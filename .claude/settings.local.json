@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(python3:*)",
+      "Bash(venv/bin/python:*)",
+      "Bash(npm create:*)",
+      "Bash(npm install:*)",
+      "Bash(npm run:*)",
+      "Bash(fuser:*)",
+      "Bash(ss:*)",
+      "Bash(curl:*)",
+      "Bash(pkill:*)",
+      "Bash(echo === CPU ===:*)",
+      "Bash(ollama pull:*)",
+      "Bash(kill:*)",
+      "Bash(pgrep:*)",
+      "Bash(systemctl:*)",
+      "Bash(systemctl restart:*)",
+      "Bash(venv/bin/pip install:*)",
+      "Bash(venv/bin/playwright install:*)",
+      "Bash(venv/bin/python3:*)",
+      "Bash(do:*)",
+      "Bash(timeout 3 ping:*)",
+      "Bash(cat:*)",
+      "Bash(echo:*)",
+      "WebFetch(domain:rapidapi.com)",
+      "WebSearch",
+      "WebFetch(domain:the-odds-api.com)",
+      "WebFetch(domain:oddsfe.com)",
+      "WebFetch(domain:odds-feed.rapi.one)",
+      "WebFetch(domain:rapi.one)",
+      "Bash(echo $resp:*)",
+      "Bash(sudo systemctl:*)",
+      "WebFetch(domain:www.forebet.com)"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+---                                                                           
+  Terminal 1 — Backend    
+  cd /home/egnooc/Documents/footballTools                                       
+  venv/bin/uvicorn backend.main:app --reload --port 8001                        
+                                                                                
+  ---                                                                           
+  Terminal 2 — Frontend
+  cd /home/egnooc/Documents/footballTools/frontend
+  npm run dev
+
+  ---
+  Setelah keduanya jalan:
+  - Frontend: http://localhost:5173
+  - Backend API: http://localhost:8001
+  - API Docs (Swagger): http://localhost:8001/docs

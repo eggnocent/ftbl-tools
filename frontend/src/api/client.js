@@ -1,0 +1,101 @@
+import axios from "axios"
+
+const api = axios.create({
+  baseURL: "/api",
+  timeout: 30000,
+})
+
+// ─── Matches ──────────────────────────────────────────────────────────────────
+
+export const getMatches = (params = {}) =>
+  api.get("/matches", { params }).then((r) => r.data)
+
+export const getMatchDetail = (id) =>
+  api.get(`/matches/${id}`).then((r) => r.data)
+
+// ─── Stats & Standings ────────────────────────────────────────────────────────
+
+export const getStats = (params = {}) =>
+  api.get("/stats", { params }).then((r) => r.data)
+
+export const getStandings = (league) =>
+  api.get("/standings", { params: { league } }).then((r) => r.data)
+
+// ─── Leagues ──────────────────────────────────────────────────────────────────
+
+export const getLeagues = () =>
+  api.get("/leagues").then((r) => r.data)
+
+// ─── Scraping ─────────────────────────────────────────────────────────────────
+
+export const scrapeFixtures = (league) =>
+  api.post("/scrape/fixtures", null, { params: { league } }).then((r) => r.data)
+
+export const scrapeStats = (league) =>
+  api.post("/scrape/stats", null, { params: { league } }).then((r) => r.data)
+
+export const scrapeEspnFixtures = (league) =>
+  api.post("/scrape/espn/fixtures", null, { params: { league } }).then((r) => r.data)
+
+export const scrapeEspnStandings = (league) =>
+  api.post("/scrape/espn/standings", null, { params: { league } }).then((r) => r.data)
+
+export const scrapeEspnAll = () =>
+  api.post("/scrape/espn/all").then((r) => r.data)
+
+export const scrapeUnderstatAll = () =>
+  api.post("/scrape/understat/all").then((r) => r.data)
+
+// ─── Predictions ──────────────────────────────────────────────────────────────
+
+// Submit predict → langsung return { task_id, status: "processing" }
+export const predictMatch = (id) =>
+  api.post(`/predict/${id}`).then((r) => r.data)
+
+// Backtest: predict finished match → evaluasi vs hasil aktual
+export const predictMatchBacktest = (id) =>
+  api.post(`/predict/${id}?backtest=true`).then((r) => r.data)
+
+// Poll status: { status: "processing"|"done"|"error", result?, error? }
+export const getPredictStatus = (taskId) =>
+  api.get(`/predict/task/${taskId}`).then((r) => r.data)
+
+export const predictBatch = (daysAhead = 3, league = null) =>
+  api.post("/predict/batch", null, { params: { days_ahead: daysAhead, league }, timeout: 600000 }).then((r) => r.data)
+
+export const getBacktestSummary = (league = null) =>
+  api.get("/predict/backtest/summary", { params: league ? { league } : {} }).then((r) => r.data)
+
+// ─── Sofascore Lineup ─────────────────────────────────────────────────────────
+
+export const getLineup = (id) =>
+  api.get(`/scrape/sofascore/${id}`).then((r) => r.data)
+
+export const scrapeLineup = (id) =>
+  api.post(`/scrape/sofascore/${id}`).then((r) => r.data)
+
+// ─── Forebet ──────────────────────────────────────────────────────────────────
+
+export const getForebetData = (id) =>
+  api.get(`/scrape/forebet/${id}`).then((r) => r.data)
+
+export const scrapeForebetData = (id, url) =>
+  api.post(`/scrape/forebet/${id}`, { url }).then((r) => r.data)
+
+// ─── Odds ─────────────────────────────────────────────────────────────────────
+
+export const getMatchOdds = (id) =>
+  api.get(`/odds/${id}`).then((r) => r.data)
+
+export const scrapeMatchOdds = (id) =>
+  api.post(`/scrape/odds/${id}`).then((r) => r.data)
+
+export const scrapeOddsAll = (daysAhead = 7) =>
+  api.post("/scrape/odds/all", null, { params: { days_ahead: daysAhead } }).then((r) => r.data)
+
+// ─── Health ───────────────────────────────────────────────────────────────────
+
+export const checkOllamaHealth = () =>
+  api.get("/health/ollama").then((r) => r.data)
+
+export default api
