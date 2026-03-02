@@ -257,9 +257,14 @@ def trigger_espn_standings(
 @router.post("/scrape/espn/all")
 def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Scrape fixtures + past results + standings semua liga dari ESPN."""
-    for league in ESPN_LEAGUES:
-        background_tasks.add_task(_save_espn_fixtures, league, db)
-        background_tasks.add_task(_save_espn_standings, league, db)
+    def _run_all():
+        for league in ESPN_LEAGUES:
+            _save_espn_fixtures(league, db)
+            _save_espn_standings(league, db)
+        # Otomatis evaluasi akurasi setelah semua fixture diupdate
+        svc = PredictionService(db=db)
+        svc.check_accuracy()
+    background_tasks.add_task(_run_all)
     return {"message": f"ESPN scraping semua {len(ESPN_LEAGUES)} liga dimulai"}
 
 
@@ -624,6 +629,39 @@ def backtest_summary(league: str | None = None, db: Session = Depends(get_db)):
     """Evaluasi semua finished matches yang punya predictions — batch backtest summary."""
     svc = PredictionService(db=db)
     return svc.get_backtest_summary(league=league)
+
+
+@router.get("/predict/backtest/candidates")
+def backtest_candidates(
+    league: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+):
+    """Finished matches yang belum punya predictions — kandidat untuk backtest."""
+    from sqlalchemy import exists as sa_exists
+    q = (
+        db.query(Match)
+        .filter(
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            ~sa_exists().where(Prediction.match_id == Match.id),
+        )
+    )
+    if league:
+        q = q.filter(Match.league == league)
+    matches = q.order_by(Match.match_date.desc()).limit(limit).all()
+    return [
+        {
+            "id":         m.id,
+            "home_team":  m.home_team,
+            "away_team":  m.away_team,
+            "home_score": m.home_score,
+            "away_score": m.away_score,
+            "match_date": m.match_date.isoformat() if m.match_date else None,
+            "league":     m.league,
+        }
+        for m in matches
+    ]
 
 
 @router.post("/predict/batch")

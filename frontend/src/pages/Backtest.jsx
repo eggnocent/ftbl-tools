@@ -1,6 +1,6 @@
-import { useState } from "react"
-import { useQuery } from "@tanstack/react-query"
-import { getBacktestSummary } from "../api/client"
+import { useState, useRef, useCallback } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { getBacktestSummary, getBacktestCandidates, predictMatchBacktest, getPredictStatus } from "../api/client"
 
 const LEAGUES = ["Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1"]
 
@@ -104,22 +104,170 @@ function MatchRow({ match }) {
   )
 }
 
+// ─── Candidates Tab ───────────────────────────────────────────────────────────
+
+function CandidateRow({ match, onDone }) {
+  const [state, setState] = useState("idle") // idle | running | done | error
+  const [result, setResult] = useState(null)
+  const pollRef = useRef(null)
+
+  const runBacktest = useCallback(async () => {
+    setState("running")
+    try {
+      const { task_id } = await predictMatchBacktest(match.id)
+      pollRef.current = setInterval(async () => {
+        try {
+          const data = await getPredictStatus(task_id)
+          if (data.status === "done") {
+            clearInterval(pollRef.current)
+            setResult(data.result?.backtest ?? null)
+            setState("done")
+            onDone()
+          } else if (data.status === "error") {
+            clearInterval(pollRef.current)
+            setState("error")
+          }
+        } catch {
+          clearInterval(pollRef.current)
+          setState("error")
+        }
+      }, 10000) // poll setiap 10 detik
+    } catch {
+      setState("error")
+    }
+  }, [match.id, onDone])
+
+  const dateStr = match.match_date
+    ? new Date(match.match_date).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "2-digit" })
+    : "—"
+
+  return (
+    <tr className="border-b border-gray-800 hover:bg-gray-800/30">
+      <td className="py-2 px-3 text-xs text-gray-400 whitespace-nowrap">{dateStr}</td>
+      <td className="py-2 px-3 text-sm">
+        <span className="text-white">{match.home_team}</span>
+        <span className="text-gray-500 mx-1">vs</span>
+        <span className="text-white">{match.away_team}</span>
+      </td>
+      <td className="py-2 px-3 text-center">
+        <span className="font-mono text-yellow-300 text-sm">
+          {match.home_score}-{match.away_score}
+        </span>
+      </td>
+      <td className="py-2 px-3 text-center text-xs text-gray-400">{match.league}</td>
+      <td className="py-2 px-3 text-center">
+        {state === "idle" && (
+          <button
+            onClick={runBacktest}
+            className="text-xs px-3 py-1 rounded bg-indigo-700 hover:bg-indigo-600 text-white font-medium"
+          >
+            ▶ Backtest
+          </button>
+        )}
+        {state === "running" && (
+          <span className="text-xs text-yellow-400 animate-pulse">⏳ Processing...</span>
+        )}
+        {state === "error" && (
+          <span className="text-xs text-red-400">✗ Gagal</span>
+        )}
+        {state === "done" && result && (
+          <span
+            className={`text-xs font-bold ${
+              result.accuracy_pct >= 60 ? "text-green-400" : result.accuracy_pct >= 40 ? "text-yellow-400" : "text-red-400"
+            }`}
+          >
+            ✓ {result.correct}/{result.evaluable} ({result.accuracy_pct}%)
+          </span>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+function CandidatesTab({ league, onDone }) {
+  const { data, isLoading, refetch } = useQuery({
+    queryKey: ["backtest-candidates", league],
+    queryFn: () => getBacktestCandidates(league || null),
+  })
+
+  const handleDone = useCallback(() => {
+    setTimeout(() => refetch(), 1000)
+    onDone()
+  }, [refetch, onDone])
+
+  if (isLoading) return <div className="text-center text-gray-400 py-12">Memuat kandidat...</div>
+
+  if (!data?.length)
+    return (
+      <div className="text-center text-gray-500 py-12">
+        Semua finished matches sudah di-backtest.
+      </div>
+    )
+
+  return (
+    <div className="bg-gray-800 rounded-lg overflow-hidden">
+      <div className="px-4 py-3 border-b border-gray-700 flex items-center justify-between">
+        <div>
+          <h2 className="text-sm font-semibold text-gray-300">
+            Kandidat Backtest ({data.length} match)
+          </h2>
+          <p className="text-xs text-gray-500 mt-0.5">Finished matches yang belum punya prediksi</p>
+        </div>
+        <button
+          onClick={() => refetch()}
+          className="text-xs px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white"
+        >
+          Refresh
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-gray-500 border-b border-gray-700">
+              <th className="py-2 px-3 text-left">Tanggal</th>
+              <th className="py-2 px-3 text-left">Match</th>
+              <th className="py-2 px-3 text-center">Skor</th>
+              <th className="py-2 px-3 text-center">Liga</th>
+              <th className="py-2 px-3 text-center">Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((match) => (
+              <CandidateRow key={match.id} match={match} onDone={handleDone} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
+
 export default function Backtest() {
   const [league, setLeague] = useState("")
+  const [tab, setTab] = useState("candidates") // "candidates" | "summary"
+  const queryClient = useQueryClient()
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["backtest-summary", league],
     queryFn: () => getBacktestSummary(league || null),
+    enabled: tab === "summary",
   })
+
+  const handleCandidateDone = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["backtest-summary"] })
+    queryClient.invalidateQueries({ queryKey: ["backtest-candidates"] })
+  }, [queryClient])
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-white">Backtest Summary</h1>
+          <h1 className="text-2xl font-bold text-white">Backtest</h1>
           <p className="text-sm text-gray-400 mt-1">
-            Evaluasi prediksi vs hasil aktual untuk semua finished matches
+            Generate prediksi pada finished matches — evaluasi otomatis disimpan ke DB
           </p>
         </div>
 
@@ -136,23 +284,53 @@ export default function Backtest() {
               </option>
             ))}
           </select>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 border-b border-gray-700">
+        {[
+          { key: "candidates", label: "▶ Kandidat Backtest" },
+          { key: "summary",    label: "📊 Summary Akurasi" },
+        ].map(({ key, label }) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              tab === key
+                ? "border-indigo-500 text-white"
+                : "border-transparent text-gray-400 hover:text-white"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Candidates Tab */}
+      {tab === "candidates" && (
+        <CandidatesTab league={league} onDone={handleCandidateDone} />
+      )}
+
+      {/* Summary Tab */}
+      {tab === "summary" && isLoading && (
+        <div className="text-center text-gray-400 py-12">Menghitung backtest...</div>
+      )}
+      {tab === "summary" && isError && (
+        <div className="text-center text-red-400 py-12">Gagal memuat data backtest.</div>
+      )}
+      {tab === "summary" && !isLoading && (
+        <div className="flex justify-end">
           <button
             onClick={() => refetch()}
-            className="text-xs px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white hover:border-gray-500"
+            className="text-xs px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white"
           >
             Refresh
           </button>
         </div>
-      </div>
-
-      {isLoading && (
-        <div className="text-center text-gray-400 py-12">Menghitung backtest...</div>
-      )}
-      {isError && (
-        <div className="text-center text-red-400 py-12">Gagal memuat data backtest.</div>
       )}
 
-      {data && (
+      {tab === "summary" && data && (
         <>
           {/* Summary cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -255,8 +433,7 @@ export default function Backtest() {
               Belum ada finished matches dengan prediksi.
               <br />
               <span className="text-xs">
-                Gunakan tombol "Backtest Prediksi" di halaman Match Detail untuk men-generate prediksi
-                pada finished matches.
+                Gunakan tab "Kandidat Backtest" untuk generate prediksi pada finished matches.
               </span>
             </div>
           )}

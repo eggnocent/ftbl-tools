@@ -66,6 +66,9 @@ export const predictBatch = (daysAhead = 3, league = null) =>
 export const getBacktestSummary = (league = null) =>
   api.get("/predict/backtest/summary", { params: league ? { league } : {} }).then((r) => r.data)
 
+export const getBacktestCandidates = (league = null) =>
+  api.get("/predict/backtest/candidates", { params: league ? { league } : {} }).then((r) => r.data)
+
 // ─── Sofascore Lineup ─────────────────────────────────────────────────────────
 
 export const getLineup = (id) =>

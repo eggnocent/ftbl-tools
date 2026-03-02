@@ -54,6 +54,9 @@ def job_scrape_fixtures():
     finally:
         db.close()
 
+    # Otomatis evaluasi akurasi setelah fixtures diupdate (skor bisa baru masuk)
+    job_check_accuracy()
+
 
 def job_scrape_standings():
     """Scrape klasemen dari ESPN untuk semua liga."""
