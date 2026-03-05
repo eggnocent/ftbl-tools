@@ -109,6 +109,11 @@ class TeamStats(Base):
     xg_away_last5       = Column(Float, nullable=True)
     xga_away_last5      = Column(Float, nullable=True)
 
+    # Variance goals (untuk Negative Binomial — variance > mean berarti overdispersed)
+    var_goals_home      = Column(Float, nullable=True)
+    var_goals_away      = Column(Float, nullable=True)
+    var_goals_overall   = Column(Float, nullable=True)
+
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
@@ -293,6 +298,9 @@ def init_db():
             ("team_stats",   "xga_home_last5",         "REAL"),
             ("team_stats",   "xg_away_last5",          "REAL"),
             ("team_stats",   "xga_away_last5",         "REAL"),
+            ("team_stats",   "var_goals_home",         "REAL"),
+            ("team_stats",   "var_goals_away",         "REAL"),
+            ("team_stats",   "var_goals_overall",      "REAL"),
         ]:
             try:
                 conn.execute(

@@ -1,4 +1,5 @@
 import math
+import time
 import ollama
 import json
 import logging
@@ -8,23 +9,40 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "deepseek-r1:8b"
+DEFAULT_MODEL = "qwen3.5:4b"
 
 # Jika OLLAMA_HOST diset di .env, pakai itu (misal: http://10.0.2.2:11434 untuk Windows host GPU)
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 _ollama_client = ollama.Client(host=_OLLAMA_HOST)
 logger.info(f"Ollama client target: {_OLLAMA_HOST}")
 
-# ─── System Prompt ────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """Analis sepakbola profesional. Poisson probabilities sudah dihitung Python — gunakan sebagai dasar matematis.
+class OllamaReActError(Exception):
+    """Raised when ReAct pipeline fails — triggers single-shot fallback."""
+    pass
 
-Confidence dari Poisson P: P>=70%->0.73-0.78 | P60-70%->0.67-0.72 | P50-60%->0.60-0.66 | P<50%->0.50-0.59 | MAX 0.80
+
+# ─── System Prompts ───────────────────────────────────────────────────────────
+
+SYSTEM_PROMPT_REACT = """Analis sepakbola elite. Ensemble NB+DixonColes sudah dihitung Python — gunakan sebagai anchor matematis, jangan override tanpa alasan kuat.
+Confidence mapping: P≥70%→0.73-0.78 | P60-70%→0.67-0.72 | P50-60%→0.60-0.66 | P<50%→0.50-0.59 | MAX 0.80.
+best_bet.confidence WAJIB SAMA dengan confidence market tersebut.
+Selalu gunakan angka spesifik — hindari generalisasi tanpa data."""
+
+SYSTEM_PROMPT = """Analis sepakbola profesional. Ensemble probabilities (NegBinomial+DixonColes atau Poisson+DixonColes) sudah dihitung Python — gunakan sebagai dasar matematis.
+
+Confidence dari model P: P>=70%->0.73-0.78 | P60-70%->0.67-0.72 | P50-60%->0.60-0.66 | P<50%->0.50-0.59 | MAX 0.80
 OffEff=Goals/xG(>1 overperform) | DefEff=xGA/GC(>1 solid) | Momentum=%(L5 vs season, +improving)
 best_bet.confidence WAJIB SAMA dengan confidence market tersebut di predictions.
 LINE SELECTION: over_under → pilih dari tabel O/U Std ATAU AsianTtl (e.g. "2.75") yang punya edge terbaik vs odds.
 asian_handicap → pilih line dari AH Eff% (-1.75 s/d +1.75) | eu_handicap → pilih dari EU HDP (-2.5 s/d +2.5).
-Jika ada odds pasar (spreads/totals), bandingkan Poisson% vs implied%; pilih yang edge ≥5%.
+Jika ada odds pasar (spreads/totals), bandingkan model probability% vs implied%; pilih yang edge ≥5%.
+
+SELF-CHECK sebelum output JSON:
+1. Pastikan probabilitas home+draw+away ≈ 100%
+2. confidence harus konsisten dengan selisih probabilitas (gap besar → confidence lebih tinggi)
+3. Jangan ignore angka ensemble model — gunakan sebagai anchor utama
+4. Jika ada kontradiksi antara stats dan form, jelaskan di reasoning
 Return HANYA JSON valid."""
 
 
@@ -35,6 +53,49 @@ def _poisson_prob(k: int, lam: float) -> float:
     if lam <= 0:
         return 1.0 if k == 0 else 0.0
     return (math.exp(-lam) * (lam ** k)) / math.factorial(k)
+
+
+# ─── Negative Binomial Distribution ──────────────────────────────────────────
+
+def _nb_prob(k: int, r: float, p: float) -> float:
+    """Negative Binomial PMF menggunakan log-gamma untuk numerical stability."""
+    if k < 0 or r <= 0 or not (0 < p < 1):
+        return 0.0
+    log_pmf = (
+        math.lgamma(k + r) - math.lgamma(k + 1) - math.lgamma(r)
+        + r * math.log(p) + k * math.log(1 - p)
+    )
+    return math.exp(log_pmf)
+
+
+def _nb_params(mean: float, variance: float) -> tuple | None:
+    """
+    Hitung r, p dari mean dan variance.
+    Return None jika variance <= mean (distribusi tidak overdispersed → pakai Poisson).
+    """
+    if variance is None or variance <= mean or mean <= 0:
+        return None
+    r = mean ** 2 / (variance - mean)  # dispersion parameter
+    p = r / (r + mean)                 # success probability
+    return r, p
+
+
+# ─── Dixon-Coles Correction ───────────────────────────────────────────────────
+
+def _dixon_coles_tau(h: int, a: int, lam_h: float, lam_a: float, rho: float = 0.08) -> float:
+    """
+    Koreksi Dixon-Coles untuk low-scoring results (0-0, 1-0, 0-1, 1-1).
+    rho=0.08 adalah nilai empiris standard untuk liga top Eropa.
+    """
+    if h == 0 and a == 0:
+        return 1 - lam_h * lam_a * rho
+    elif h == 1 and a == 0:
+        return 1 + lam_a * rho
+    elif h == 0 and a == 1:
+        return 1 + lam_h * rho
+    elif h == 1 and a == 1:
+        return 1 - rho
+    return 1.0
 
 
 def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 7) -> dict:
@@ -119,6 +180,333 @@ def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 
     }
 
 
+def _compute_ensemble_markets(
+    lam_home: float,
+    lam_away: float,
+    var_home: float | None = None,
+    var_away: float | None = None,
+    max_goals: int = 7,
+) -> dict:
+    """
+    Ensemble NegBinomial + Dixon-Coles (fallback ke Poisson+Dixon-Coles jika variance tidak ada).
+
+    Weights: 65% NB + 35% Poisson jika variance tersedia, 100% Poisson jika tidak.
+    Dixon-Coles correction diterapkan setelah ensemble untuk adjust low-scoring cells.
+    """
+    # 1. Build Poisson matrix
+    poisson_matrix = {}
+    for h in range(max_goals):
+        for a in range(max_goals):
+            poisson_matrix[(h, a)] = _poisson_prob(h, lam_home) * _poisson_prob(a, lam_away)
+
+    # 2. Build NB matrix (atau fallback ke Poisson jika variance tidak cukup)
+    nb_params_home = _nb_params(lam_home, var_home) if var_home else None
+    nb_params_away = _nb_params(lam_away, var_away) if var_away else None
+
+    use_nb = nb_params_home is not None and nb_params_away is not None
+    if use_nb:
+        r_h, p_h = nb_params_home
+        r_a, p_a = nb_params_away
+        nb_matrix = {}
+        for h in range(max_goals):
+            for a in range(max_goals):
+                nb_matrix[(h, a)] = _nb_prob(h, r_h, p_h) * _nb_prob(a, r_a, p_a)
+        model_used = "NegBinomial+DixonColes"
+    else:
+        nb_matrix = poisson_matrix
+        model_used = "Poisson+DixonColes"
+
+    # 3. Ensemble matrix
+    w_nb = 0.65 if use_nb else 1.0
+    w_po = 1.0 - w_nb
+    ensemble = {}
+    for key in poisson_matrix:
+        ensemble[key] = w_po * poisson_matrix[key] + w_nb * nb_matrix[key]
+
+    # 4. Apply Dixon-Coles correction ke low-scoring cells
+    for (h, a) in list(ensemble.keys()):
+        ensemble[(h, a)] *= _dixon_coles_tau(h, a, lam_home, lam_away)
+
+    # 5. Normalize agar sum = 1.0
+    total = sum(ensemble.values())
+    if total > 0:
+        matrix = {k: v / total for k, v in ensemble.items()}
+    else:
+        matrix = ensemble
+
+    # ── Compute markets dari corrected matrix ──
+
+    p_home = sum(v for (h, a), v in matrix.items() if h > a)
+    p_draw  = sum(v for (h, a), v in matrix.items() if h == a)
+    p_away  = sum(v for (h, a), v in matrix.items() if h < a)
+    p_btts  = sum(v for (h, a), v in matrix.items() if h >= 1 and a >= 1)
+
+    sorted_scores = sorted(matrix.items(), key=lambda x: x[1], reverse=True)
+    top8 = [
+        {"score": f"{h}-{a}", "prob_pct": round(p * 100, 2)}
+        for (h, a), p in sorted_scores[:8]
+    ]
+
+    ou_table = {}
+    for line in [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]:
+        p_over = sum(v for (h, a), v in matrix.items() if h + a > line)
+        ou_table[str(line)] = round(p_over * 100, 1)
+
+    at_table = {}
+    for line in [0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25]:
+        lo, hi = line - 0.25, line + 0.25
+        p_lo = sum(v for (h, a), v in matrix.items() if h + a > lo)
+        p_hi = sum(v for (h, a), v in matrix.items() if h + a > hi)
+        at_table[str(line)] = round((p_lo + p_hi) / 2 * 100, 1)
+
+    eu_table = {}
+    for line in [-2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]:
+        p = sum(v for (h, a), v in matrix.items() if h + line > a)
+        eu_table[f"{line:+.1f}"] = round(p * 100, 1)
+
+    ah_table = {}
+    for line in [-1.75, -1.25, -0.75, -0.25, 0.25, 0.75, 1.25, 1.75]:
+        lo, hi = line - 0.25, line + 0.25
+
+        def _eff(l, m=matrix):
+            p_win = sum(v for (h, a), v in m.items() if h + l > a)
+            if abs(l - round(l)) < 1e-9:
+                p_push = sum(v for (h, a), v in m.items() if abs(h + l - a) < 1e-9)
+                return p_win + p_push * 0.5
+            return p_win
+
+        ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
+
+    return {
+        "lambda_home": round(lam_home, 2),
+        "lambda_away": round(lam_away, 2),
+        "model_used":  model_used,
+        "var_home":    var_home,
+        "var_away":    var_away,
+        "p1x2": {
+            "home": round(p_home * 100, 1),
+            "draw": round(p_draw * 100, 1),
+            "away": round(p_away * 100, 1),
+        },
+        "p_btts": {
+            "yes": round(p_btts * 100, 1),
+            "no":  round((1 - p_btts) * 100, 1),
+        },
+        "ou_table":   ou_table,
+        "at_table":   at_table,
+        "eu_table":   eu_table,
+        "ah_table":   ah_table,
+        "top_scores": top8,
+    }
+
+
+# ─── ReAct Prompt Builders ────────────────────────────────────────────────────
+
+def _build_turn1_prompt(
+    home_team: str,
+    away_team: str,
+    home_stats: dict,
+    away_stats: dict,
+    h2h: list[dict],
+    home_record: dict | None,
+    away_record: dict | None,
+    home_streaks: dict | None,
+    away_streaks: dict | None,
+    league: str,
+) -> str:
+    home_section = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
+    away_section = _format_team_section(away_team, away_stats, away_record, away_streaks, "AWAY")
+    h2h_section  = _format_h2h(home_team, away_team, h2h)
+
+    return f"""MATCH: {home_team} vs {away_team} | {league}
+
+{home_section}
+
+{away_section}
+
+{h2h_section}
+
+ANALISIS KUALITATIF — jawab SETIAP poin dengan angka spesifik dari data di atas:
+
+1. SERANGAN: Bandingkan xG/M kandang {home_team} vs xG/M tandang {away_team}. Siapa lebih tajam secara venue-specific? Apakah OffEff > 1.0 (overperform xG) atau < 1.0?
+
+2. PERTAHANAN: Bandingkan xGA/M kandang {home_team} vs xGA/M tandang {away_team}. Siapa lebih rentan? DefEff > 1.0 berarti solid.
+
+3. MOMENTUM L5: Lihat Off/Def momentum (% vs season). Tim mana sedang naik/turun performa? Jelaskan dengan angka momentum.
+
+4. VENUE EDGE: Apakah {home_team} punya home advantage nyata (xG@Home >> xG@Away)? Apakah {away_team} performa tandang konsisten?
+
+5. H2H PATTERN: Dari 5 pertemuan terakhir — dominasi siapa? Rata-rata gol dan over 2.5 rate mengindikasikan high/low scoring?
+
+6. FORM & REKOR: Form string dan rekap W/D/L — ada tren signifikan? Siapa lebih sering cetak gol / clean sheet di 5M terakhir?
+
+7. EDGE ASSESSMENT: Verdict kualitatif: HOME EDGE / AWAY EDGE / BALANCED, dan untuk total gol: LEAN HIGH / LEAN LOW / NEUTRAL. Sertakan alasan 1 kalimat per verdict.
+
+Tulis analisis singkat dan tajam (max 600 kata). Gunakan angka aktual."""
+
+
+def _build_turn2_prompt(
+    home_team: str,
+    away_team: str,
+    poisson_data: dict,
+    market_odds: dict | None,
+    home_lineup: dict | None,
+    away_lineup: dict | None,
+    forebet_data: dict | None,
+) -> str:
+    lineup_section  = _format_lineup_section(home_team, away_team, home_lineup, away_lineup)
+    poisson_sec     = _format_poisson_section(poisson_data, home_team, away_team)
+    forebet_section = _format_forebet_section(forebet_data, home_team, away_team)
+    odds_section    = _format_odds_section(market_odds, home_team, away_team) if market_odds else ""
+
+    p1x2     = poisson_data.get("p1x2", {})
+    p1x2_home = p1x2.get("home", "?")
+    p1x2_draw = p1x2.get("draw", "?")
+    p1x2_away = p1x2.get("away", "?")
+    btts_yes  = poisson_data.get("p_btts", {}).get("yes", "?")
+
+    odds_note      = "bandingkan vs implied odds" if market_odds else "tidak ada odds pasar"
+    spreads_note   = "bandingkan vs implied spreads" if market_odds else "tidak ada spreads"
+    forebet_note   = " Bandingkan vs Forebet BTTS." if forebet_data and forebet_data.get("prob_btts_yes") else ""
+    has_lineup_str = "ada — analisis dampak absen" if (home_lineup or away_lineup) else "tidak ada"
+
+    return f"""STEP 2: REKONSILIASI KUANTITATIF
+
+{lineup_section}{poisson_sec}
+
+{forebet_section}{odds_section}
+Berdasarkan analisis Step 1, rekonsiliasi dengan data kuantitatif:
+
+1. 1X2 VALIDATION: Ensemble menunjukkan Home {p1x2_home}% / Draw {p1x2_draw}% / Away {p1x2_away}%. KONSISTEN atau KONTRADIKSI dengan verdict Step 1? Jelaskan.
+
+2. O/U LINE OPTIMAL: Dari tabel O/U Std dan AsianTtl, pilih SATU line yang paling jauh dari 50%. Sebutkan line, prob%, Std atau quarter. [{odds_note}]
+
+3. AH LINE: Dari AH Eff% (-1.75→+1.75), pilih line terbaik. Sebutkan angkanya. [{spreads_note}]
+
+4. EU HDP LINE: Dari EU HDP, pilih line home yang masih >50%. Sebutkan P(Home@line).
+
+5. BTTS: Ensemble BTTS Yes={btts_yes}%. Konsisten dengan xGA profil + H2H goals?{forebet_note}
+
+6. BEST BET: Market+selection+model prob%+edge% vs implied (atau vs 50% jika no odds).
+
+7. LINEUP IMPACT [{has_lineup_str}]: Pemain absen kunci? Dampak ke lambda estimate?
+
+Max 700 kata. Setiap LINE harus sebut angka aktual dari tabel."""
+
+
+def _build_turn3_prompt() -> str:
+    return """STEP 3: OUTPUT JSON FINAL
+
+Berdasarkan analisis kualitatif (Step 1) dan line selection (Step 2), output JSON prediksi.
+
+ATURAN KRITIS:
+- best_bet.confidence HARUS PERSIS SAMA dengan confidence market yang dipilih
+- Confidence wajib ikuti mapping: P≥70%→0.73-0.78 | P60-70%→0.67-0.72 | P50-60%→0.60-0.66 | P<50%→0.50-0.59
+- Gunakan LINE yang sudah dipilih di Step 2
+- reasoning HARUS sebut angka (Poisson%, xG, venue split)
+- Setiap market adalah key TERPISAH di top level JSON
+
+Return HANYA JSON valid:
+{"summary":"2 kalimat ringkasan","1x2":{"prediction":"Home","home_prob":0.51,"draw_prob":0.25,"away_prob":0.24,"confidence":0.68,"reasoning":"Poisson 51%+venue xG+form"},"asian_handicap":{"line":"-0.75","side":"Home","confidence":0.60,"reasoning":"AH Eff% -0.75→X% vs implied"},"over_under":{"line":"2.75","prediction":"Over","confidence":0.62,"reasoning":"AsianTtl 2.75→X% edge vs odds"},"btts":{"prediction":"Yes","confidence":0.65,"reasoning":"BTTS%+venue xGA"},"eu_handicap":{"line":"-1.5","side":"Home","confidence":0.58,"reasoning":"EU HDP -1.5→X%"},"best_bet":{"market":"over_under","selection":"Over 2.75","market_odds":1.85,"confidence":0.62,"stat_argument":"AsianTtl+venue xG+momentum"}}"""
+
+
+# ─── ReAct Orchestrator ───────────────────────────────────────────────────────
+
+def _react_predict(
+    home_team: str,
+    away_team: str,
+    home_stats: dict,
+    away_stats: dict,
+    h2h: list[dict],
+    home_record: dict | None,
+    away_record: dict | None,
+    home_streaks: dict | None,
+    away_streaks: dict | None,
+    market_odds: dict | None,
+    home_lineup: dict | None,
+    away_lineup: dict | None,
+    forebet_data: dict | None,
+    poisson_data: dict,
+    model: str,
+    league: str,
+) -> tuple[dict, dict]:
+    """
+    ReAct multi-turn pipeline: Turn1 (qualitative) → Turn2 (quantitative) → Turn3 (JSON).
+    Returns (result_dict, debug_dict) or raises OllamaReActError.
+    """
+    messages = [{"role": "system", "content": SYSTEM_PROMPT_REACT}]
+
+    # DeepSeek-R1 generate <think>...</think> secara natural — di-strip di _parse_and_validate.
+    # Tidak pakai think=False karena tidak didukung model ini.
+
+    # ── Turn 1: Qualitative analysis ──
+    t1_content = _build_turn1_prompt(
+        home_team, away_team, home_stats, away_stats, h2h,
+        home_record, away_record, home_streaks, away_streaks, league,
+    )
+    messages.append({"role": "user", "content": t1_content})
+    logger.info(f"[ReAct] Turn 1/3 — qualitative analysis...")
+    t1_start = time.time()
+    r1 = _ollama_client.chat(
+        model=model,
+        messages=messages,
+        options={"temperature": 0.6, "top_p": 0.95, "num_predict": 1500},
+    )
+    t1_raw = r1["message"]["content"]
+    t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
+    if not t1:
+        raise OllamaReActError("Turn 1 empty after stripping think block")
+    messages.append({"role": "assistant", "content": t1})
+    logger.info(f"[ReAct] Turn 1 ✓ {time.time()-t1_start:.1f}s | {len(t1)} chars | preview: {t1[:80].replace(chr(10),' ')!r}")
+
+    # ── Turn 2: Quantitative reconciliation ──
+    t2_content = _build_turn2_prompt(
+        home_team, away_team, poisson_data, market_odds,
+        home_lineup, away_lineup, forebet_data,
+    )
+    messages.append({"role": "user", "content": t2_content})
+    logger.info(f"[ReAct] Turn 2/3 — quantitative reconciliation...")
+    t2_start = time.time()
+    r2 = _ollama_client.chat(
+        model=model,
+        messages=messages,
+        options={"temperature": 0.6, "top_p": 0.95, "num_predict": 1500},
+    )
+    t2_raw = r2["message"]["content"]
+    t2 = re.sub(r"<think>.*?</think>", "", t2_raw, flags=re.DOTALL).strip()
+    if not t2:
+        raise OllamaReActError("Turn 2 empty after stripping think block")
+    messages.append({"role": "assistant", "content": t2})
+    logger.info(f"[ReAct] Turn 2 ✓ {time.time()-t2_start:.1f}s | {len(t2)} chars | preview: {t2[:80].replace(chr(10),' ')!r}")
+
+    # ── Turn 3: JSON output (2 attempts, messages fixed — only options change) ──
+    t3_content = _build_turn3_prompt()
+    messages.append({"role": "user", "content": t3_content})
+    attempt_opts = [
+        {"temperature": 0.4, "top_p": 0.90, "num_predict": 2500},
+        {"temperature": 0.2, "top_p": 0.85, "num_predict": 3000},
+    ]
+    t_react_start = time.time()
+    for i, opts in enumerate(attempt_opts, start=1):
+        logger.info(f"[ReAct] Turn 3/3 — JSON output (attempt {i}, temp={opts['temperature']})...")
+        t3_start = time.time()
+        r3 = _ollama_client.chat(model=model, messages=messages, options=opts)
+        t3_raw = r3["message"]["content"]
+        if not t3_raw.strip():
+            logger.warning(f"[ReAct] Turn 3 attempt {i}: empty response ({time.time()-t3_start:.1f}s)")
+            continue
+        try:
+            result = _parse_and_validate(t3_raw)
+            total = time.time() - t_react_start
+            logger.info(f"[ReAct] Turn 3 ✓ {time.time()-t3_start:.1f}s | Pipeline complete in {total:.1f}s total")
+            return result, {"turn1": t1, "turn2": t2, "turn3_raw": t3_raw}
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.warning(f"[ReAct] Turn 3 attempt {i} JSON failed ({time.time()-t3_start:.1f}s): {e}")
+            continue
+
+    raise OllamaReActError("Turn 3 JSON failed after 2 attempts")
+
+
 # ─── Main prediction function ─────────────────────────────────────────────────
 
 def predict_match(
@@ -137,8 +525,8 @@ def predict_match(
     forebet_data: dict | None = None,
     model: str = DEFAULT_MODEL,
 ) -> dict:
-    # 1. Pre-compute Poisson probabilities (Python math, tidak bergantung LLM)
-    # Prioritas: venue-specific L5 → venue-specific season → overall L5 → overall season
+    # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
+    # Prioritas lambda: venue-specific L5 → venue-specific season → overall L5 → overall season
     lam_home = float(
         home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
         home_stats.get("xg_last5")      or home_stats.get("xg_per_match") or 1.3
@@ -147,9 +535,63 @@ def predict_match(
         away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
         away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
     )
-    poisson_data = _compute_poisson_markets(lam_home, lam_away)
+    # Variance untuk NB: venue-specific fallback ke overall
+    var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")
+    var_away = away_stats.get("var_goals_away") or away_stats.get("var_goals_overall")
 
-    # 2. Build prompt dengan data pre-computed
+    poisson_data = _compute_ensemble_markets(lam_home, lam_away, var_home, var_away)
+    league = home_stats.get("league", "Unknown")
+
+    p1x2 = poisson_data["p1x2"]
+    logger.info(
+        f"[Ensemble] {poisson_data['model_used']} | λ={lam_home}/{lam_away} "
+        f"| 1X2={p1x2['home']}%/{p1x2['draw']}%/{p1x2['away']}% "
+        f"| BTTS={poisson_data['p_btts']['yes']}%"
+    )
+
+    # 2. ReAct pipeline — disabled, pakai single-shot
+    use_react = False
+
+    if use_react:
+      try:
+        result, debug = _react_predict(
+            home_team=home_team,
+            away_team=away_team,
+            home_stats=home_stats,
+            away_stats=away_stats,
+            h2h=h2h,
+            home_record=home_record,
+            away_record=away_record,
+            home_streaks=home_streaks,
+            away_streaks=away_streaks,
+            market_odds=market_odds,
+            home_lineup=home_lineup,
+            away_lineup=away_lineup,
+            forebet_data=forebet_data,
+            poisson_data=poisson_data,
+            model=model,
+            league=league,
+        )
+        result.update({
+            "ollama_model":    model,
+            "home_team":       home_team,
+            "away_team":       away_team,
+            "poisson_probs":   poisson_data,
+            "react_reasoning": {"turn1": debug["turn1"], "turn2": debug["turn2"]},
+            "prediction_mode": "react",
+        })
+        best = result.get("best_bet", {})
+        logger.info(
+            f"[ReAct] ✓ Pipeline complete | best_bet={best.get('market')} {best.get('selection')} "
+            f"conf={best.get('confidence')}"
+        )
+        return result
+      except (OllamaReActError, ollama.ResponseError, Exception) as e:
+        logger.warning(f"[ReAct] Failed: {e} — falling back to single-shot")
+    else:
+        logger.info(f"[Single-shot] Model {model} tidak support ReAct — langsung single-shot")
+
+    # 3. Single-shot
     prompt = _build_prompt(
         home_team, away_team,
         home_stats, away_stats,
@@ -163,15 +605,10 @@ def predict_match(
         forebet_data,
     )
 
-    logger.info(
-        f"Sending prediction request to Ollama ({model}): {home_team} vs {away_team} "
-        f"| λ={lam_home}/{lam_away} | 1X2={poisson_data['p1x2']}"
-    )
-
-    # Retry config: attempt 1 = normal, attempt 2 = suhu lebih rendah + num_predict lebih besar
+    # Qwen3: think=False skip think block, JSON output ~1000-1200 token cukup
     attempt_configs = [
-        {"temperature": 0.6, "top_p": 0.95, "num_predict": 4096},
-        {"temperature": 0.3, "top_p": 0.90, "num_predict": 5120},
+        {"temperature": 0.6, "top_p": 0.95, "num_predict": 1500},
+        {"temperature": 0.3, "top_p": 0.90, "num_predict": 2500},
     ]
 
     raw_content = ""
@@ -179,13 +616,14 @@ def predict_match(
 
     for attempt, opts in enumerate(attempt_configs, start=1):
         try:
-            logger.info(f"Ollama attempt {attempt}/{len(attempt_configs)} — temp={opts['temperature']} num_predict={opts['num_predict']}")
+            logger.info(f"[Single-shot] attempt {attempt}/{len(attempt_configs)} — temp={opts['temperature']} num_predict={opts['num_predict']}")
             response = _ollama_client.chat(
                 model=model,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user",   "content": prompt},
                 ],
+                think=False,
                 options=opts,
             )
 
@@ -194,31 +632,32 @@ def predict_match(
             # Cek apakah kosong sebelum parse (think block habiskan semua token)
             stripped_check = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
             if not stripped_check:
-                logger.warning(f"Attempt {attempt}: model returned empty content after stripping think block — retrying")
+                logger.warning(f"[Fallback] Attempt {attempt}: model returned empty content after stripping think block — retrying")
                 last_error = ValueError("Model returned empty content (think block only)")
                 continue
 
             result = _parse_and_validate(raw_content)
-            result["ollama_model"]  = model
-            result["home_team"]     = home_team
-            result["away_team"]     = away_team
-            result["poisson_probs"] = poisson_data
+            result["ollama_model"]    = model
+            result["home_team"]       = home_team
+            result["away_team"]       = away_team
+            result["poisson_probs"]   = poisson_data
+            result["prediction_mode"] = "single_shot"
             return result
 
         except ollama.ResponseError as e:
-            logger.error(f"Ollama API error (attempt {attempt}): {e}")
+            logger.error(f"[Fallback] Ollama API error (attempt {attempt}): {e}")
             return {"error": f"Ollama error: {e}"}
         except json.JSONDecodeError as e:
-            logger.warning(f"Attempt {attempt}: JSON parse failed — {e} | Raw[:200]: {raw_content[:200]}")
+            logger.warning(f"[Fallback] Attempt {attempt}: JSON parse failed — {e} | Raw[:200]: {raw_content[:200]}")
             last_error = e
             continue
         except Exception as e:
-            logger.error(f"Unexpected error calling Ollama (attempt {attempt}): {e}")
+            logger.error(f"[Fallback] Unexpected error calling Ollama (attempt {attempt}): {e}")
             last_error = e
             continue
 
     # Semua attempt gagal
-    logger.error(f"All {len(attempt_configs)} attempts failed. Last error: {last_error}")
+    logger.error(f"[Fallback] All {len(attempt_configs)} attempts failed. Last error: {last_error}")
     if isinstance(last_error, json.JSONDecodeError):
         return {"error": "Model returned invalid JSON after retry"}
     return {"error": f"Prediction failed after retry: {last_error}"}
@@ -519,8 +958,9 @@ def _format_poisson_section(p: dict, home_team: str, away_team: str) -> str:
     def _ah_str(tbl):
         return "  ".join(f"{k}→{tbl[k]}%" for k in sorted(tbl, key=lambda x: float(x)))
 
+    model_label = p.get("model_used", "Poisson")
     lines = [
-        f"── POISSON DISTRIBUTION (λ_Home={lh} [venue-specific], λ_Away={la} [venue-specific]) ──",
+        f"── ENSEMBLE MODEL: {model_label} (λ_Home={lh} [venue-specific], λ_Away={la} [venue-specific]) ──",
         f"  1X2    : Home {p1['home']}% | Draw {p1['draw']}% | Away {p1['away']}%",
         f"  BTTS   : Yes {bt['yes']}% | No {bt['no']}%",
         f"  Top skor: {top_str}",

@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -5,6 +6,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.models.database import init_db
 from backend.api.routes import router
 from backend.services.scheduler import scheduler, setup_scheduler
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+
+# Filter uvicorn access log — sembunyikan polling & health check yang berisik
+class _SuppressNoisyEndpoints(logging.Filter):
+    _SKIP = ("/api/predict/task/", "/api/health/")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        return not any(s in msg for s in self._SKIP)
+
+logging.getLogger("uvicorn.access").addFilter(_SuppressNoisyEndpoints())
 
 
 @asynccontextmanager

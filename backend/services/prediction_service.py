@@ -27,13 +27,20 @@ class PredictionService:
         if match.status == "finished" and not backtest:
             return {"error": "Match already finished, no prediction needed"}
 
-        logger.info(f"Predicting: {match.home_team} vs {match.away_team} [{match.league}]")
+        tag = f"[{match.home_team} vs {match.away_team}]"
+        logger.info(f"{'─'*60}")
+        logger.info(f"▶ PREDICT {tag} [{match.league}] (match_id={match_id})")
 
-        # 1. Ambil & enrich stats (FBref + Sofascore)
+        # 1. Ambil & enrich stats
+        logger.info(f"  [1/8] Loading team stats...")
         home_stats = self._get_enriched_stats(match.home_team, match.league)
         away_stats = self._get_enriched_stats(match.away_team, match.league)
+        h_xg = home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or home_stats.get("xg_per_match")
+        a_xg = away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or away_stats.get("xg_per_match")
+        logger.info(f"       xG/M → {match.home_team}: {h_xg} | {match.away_team}: {a_xg}")
 
         # 2. Hitung record & streaks dari match history di DB
+        logger.info(f"  [2/8] Calculating form & records...")
         home_record = calculate_record(match.home_team, match.league, self.db)
         away_record = calculate_record(match.away_team, match.league, self.db)
         home_streaks = calculate_goal_streaks(match.home_team, match.league, self.db)
@@ -44,8 +51,10 @@ class PredictionService:
         away_form = calculate_form(match.away_team, match.league, self.db)
         home_stats["form"] = home_form
         away_stats["form"] = away_form
+        logger.info(f"       Form → {match.home_team}: {home_form or '—'} | {match.away_team}: {away_form or '—'}")
 
         # 4. Standings position
+        logger.info(f"  [3/8] Loading standings...")
         home_standing = self._get_standing(match.home_team, match.league)
         away_standing = self._get_standing(match.away_team, match.league)
         if home_standing:
@@ -54,19 +63,27 @@ class PredictionService:
         if away_standing:
             away_stats["standing_position"] = away_standing.get("position")
             away_stats["standing_points"] = away_standing.get("points")
+        h_pos = home_standing.get("position") if home_standing else "?"
+        a_pos = away_standing.get("position") if away_standing else "?"
+        logger.info(f"       Rank → {match.home_team}: #{h_pos} | {match.away_team}: #{a_pos}")
 
         # 5. Ambil H2H
+        logger.info(f"  [4/8] Loading H2H...")
         h2h = self._get_h2h(match.home_team, match.away_team)
+        logger.info(f"       H2H → {len(h2h)} matches found")
 
         # 6. Fetch odds dari The Odds API / API-Football
+        logger.info(f"  [5/8] Fetching odds...")
         try:
             odds_service.fetch_and_save_odds(match_id, self.db)
             market_odds = odds_service.get_odds_summary(match_id, self.db)
+            logger.info(f"       Odds → {'found' if market_odds else 'none'}")
         except Exception as e:
-            logger.warning(f"Odds fetch failed (non-critical): {e}")
+            logger.warning(f"       Odds fetch failed (non-critical): {e}")
             market_odds = None
 
         # 7. Load lineup dari Sofascore (jika sudah discrape)
+        logger.info(f"  [6/8] Loading lineup...")
         home_lineup, away_lineup = None, None
         try:
             lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
@@ -83,25 +100,31 @@ class PredictionService:
                     "missing":   _json.loads(lineup_row.away_missing  or "[]"),
                 }
                 logger.info(
-                    f"Lineup loaded: {match.home_team} absen={len(home_lineup['missing'])}, "
-                    f"{match.away_team} absen={len(away_lineup['missing'])}"
+                    f"       Lineup → {match.home_team} [{home_lineup['formation']}] absen={len(home_lineup['missing'])} | "
+                    f"{match.away_team} [{away_lineup['formation']}] absen={len(away_lineup['missing'])}"
                 )
+            else:
+                logger.info(f"       Lineup → not available")
         except Exception as e:
-            logger.warning(f"Failed to load lineup (non-critical): {e}")
+            logger.warning(f"       Lineup load failed (non-critical): {e}")
 
         # 8. Load Forebet data (jika sudah discrape)
+        logger.info(f"  [7/8] Loading Forebet data...")
         forebet_data = None
         try:
             if match.forebet_data:
                 forebet_data = _json.loads(match.forebet_data)
                 logger.info(
-                    f"Forebet loaded: 1X2={forebet_data.get('prob_home')}/{forebet_data.get('prob_draw')}/{forebet_data.get('prob_away')} "
+                    f"       Forebet → 1X2={forebet_data.get('prob_home')}/{forebet_data.get('prob_draw')}/{forebet_data.get('prob_away')} "
                     f"pred={forebet_data.get('prediction_1x2')} score={forebet_data.get('predicted_score')}"
                 )
+            else:
+                logger.info(f"       Forebet → not available")
         except Exception as e:
-            logger.warning(f"Failed to load Forebet data (non-critical): {e}")
+            logger.warning(f"       Forebet load failed (non-critical): {e}")
 
         # 9. Call Ollama (dengan market odds + lineup + forebet jika tersedia)
+        logger.info(f"  [8/8] Calling LLM ({self.model})...")
         result = predict_match(
             home_team=match.home_team,
             away_team=match.away_team,
@@ -120,7 +143,11 @@ class PredictionService:
         )
 
         if "error" in result:
+            logger.error(f"✗ PREDICT FAILED {tag}: {result['error']}")
             return result
+
+        mode = result.get("prediction_mode", "single_shot")
+        logger.info(f"       LLM → done (mode={mode})")
 
         # 10. Hapus prediksi lama untuk match ini (jika ada)
         # Hapus AccuracyLog terkait dulu agar tidak jadi orphan / double-count
@@ -143,9 +170,16 @@ class PredictionService:
             match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
             self.db.commit()
 
+        best_bet_str = ""
+        if best_bet and isinstance(best_bet, dict):
+            best_bet_str = f" | best_bet={best_bet.get('market')} {best_bet.get('selection')} ({best_bet.get('confidence')})"
+        logger.info(f"       Saved {len(saved_types)} predictions: {saved_types}{best_bet_str}")
+
         # 11. Deteksi value bets (setelah prediksi tersimpan)
         try:
             value_bets = odds_service.detect_value_bets(match_id, self.db)
+            if value_bets:
+                logger.info(f"       Value bets → {len(value_bets)} found: {[v.get('market') for v in value_bets]}")
         except Exception as e:
             logger.warning(f"Value bet detection failed (non-critical): {e}")
             value_bets = []
@@ -163,11 +197,19 @@ class PredictionService:
             "model_used": self.model,
             "has_odds": market_odds is not None,
             "value_bets": value_bets,
+            "react_reasoning": result.get("react_reasoning"),
+            "prediction_mode": result.get("prediction_mode", "single_shot"),
         }
 
         # 12. Backtest: langsung evaluasi vs hasil aktual
         if backtest and match.home_score is not None and match.away_score is not None:
-            out["backtest"] = self._evaluate_backtest(match_id, match)
+            bt = self._evaluate_backtest(match_id, match)
+            out["backtest"] = bt
+            tag = f"[{match.home_team} vs {match.away_team}]"
+            logger.info(
+                f"  [Backtest] {tag} skor aktual {bt['actual_score']} | "
+                f"{bt['correct']}/{bt['evaluable']} benar ({bt['accuracy_pct']}%)"
+            )
 
         return out
 

@@ -107,6 +107,13 @@ def scrape_team_stats(league_name: str) -> list[dict]:
             n = len(hist)
             return round(sum(fn(h.get(field, 0)) for h in hist) / n, 3) if n > 0 else None
 
+        def _variance(hist, field, fn=float):
+            if len(hist) < 2:
+                return None
+            vals = [fn(h.get(field, 0)) for h in hist]
+            mean = sum(vals) / len(vals)
+            return round(sum((v - mean) ** 2 for v in vals) / len(vals), 3)
+
         xg_home_pm   = _avg_field(home_hist, "xG")
         xga_home_pm  = _avg_field(home_hist, "xGA")
         gf_home_pm   = _avg_field(home_hist, "scored", int)
@@ -115,6 +122,11 @@ def scrape_team_stats(league_name: str) -> list[dict]:
         xga_away_pm  = _avg_field(away_hist, "xGA")
         gf_away_pm   = _avg_field(away_hist, "scored", int)
         ga_away_pm   = _avg_field(away_hist, "missed", int)
+
+        # Variance goals (untuk Negative Binomial overdispersion)
+        var_goals_home    = _variance(home_hist, "scored", int)
+        var_goals_away    = _variance(away_hist, "scored", int)
+        var_goals_overall = _variance(history,   "scored", int)
 
         # Last 5 venue-specific
         home_l5  = home_hist[-5:] if len(home_hist) >= 5 else home_hist
@@ -172,6 +184,10 @@ def scrape_team_stats(league_name: str) -> list[dict]:
             "xga_home_last5":   xga_home_last5,
             "xg_away_last5":    xg_away_last5,
             "xga_away_last5":   xga_away_last5,
+            # Variance goals (untuk Negative Binomial)
+            "var_goals_home":    var_goals_home,
+            "var_goals_away":    var_goals_away,
+            "var_goals_overall": var_goals_overall,
             # Extra Understat fields (tidak di schema tapi berguna untuk prompt)
             "_ppda":            ppda_val,
             "_wins":            wins,
