@@ -43,8 +43,11 @@ export const scrapeEspnStandings = (league) =>
 export const scrapeEspnAll = () =>
   api.post("/scrape/espn/all").then((r) => r.data)
 
-export const scrapeUnderstatAll = () =>
-  api.post("/scrape/understat/all").then((r) => r.data)
+export const scrapeSofascoreStatsAll = () =>
+  api.post("/scrape/sofascore/stats/all").then((r) => r.data)
+
+export const scrapeSofascoreStats = (league) =>
+  api.post(`/scrape/sofascore/stats/${encodeURIComponent(league)}`).then((r) => r.data)
 
 // ─── Predictions ──────────────────────────────────────────────────────────────
 
@@ -77,6 +80,11 @@ export const getLineup = (id) =>
 export const scrapeLineup = (id) =>
   api.post(`/scrape/sofascore/${id}`).then((r) => r.data)
 
+// ─── H2H ──────────────────────────────────────────────────────────────────────
+
+export const scrapeH2H = (id) =>
+  api.post(`/scrape/h2h/${id}`).then((r) => r.data)
+
 // ─── Forebet ──────────────────────────────────────────────────────────────────
 
 export const getForebetData = (id) =>
@@ -95,6 +103,31 @@ export const scrapeMatchOdds = (id) =>
 
 export const scrapeOddsAll = (daysAhead = 7) =>
   api.post("/scrape/odds/all", null, { params: { days_ahead: daysAhead } }).then((r) => r.data)
+
+// ─── Player Stats ─────────────────────────────────────────────────────────────
+
+export const getPlayerStats = (matchId) =>
+  api.get(`/players/match/${matchId}`).then((r) => r.data)
+
+export const scrapePlayerStats = (matchId) =>
+  api.post(`/scrape/players/match/${matchId}`).then((r) => r.data)
+
+export const getWhoScoredUrl = (matchId) =>
+  api.get(`/scrape/whoscored/url/${matchId}`).then((r) => r.data)
+
+export const saveWhoScoredUrl = (matchId, url) =>
+  api.post(`/scrape/whoscored/url/${matchId}`, { url }).then((r) => r.data)
+
+// ─── Sequential Queue ─────────────────────────────────────────────────────────
+
+export const enqueueQueue = (matchIds) =>
+  api.post("/queue/enqueue", { match_ids: matchIds }).then((r) => r.data)
+
+export const getQueueStatus = () =>
+  api.get("/queue/status").then((r) => r.data)
+
+export const clearQueueApi = () =>
+  api.delete("/queue/clear").then((r) => r.data)
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 

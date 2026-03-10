@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import api from "../api/client"
 
 const getAccuracyStats = () => api.get("/accuracy/stats").then((r) => r.data)
+const getCalibration = () => api.get("/accuracy/calibration").then((r) => r.data)
 const getSchedulerStatus = () => api.get("/scheduler/status").then((r) => r.data)
 const runSchedulerJob = (jobId) => api.post(`/scheduler/run/${jobId}`).then((r) => r.data)
 
@@ -57,6 +58,98 @@ function AccuracyRow({ label, data }) {
   )
 }
 
+function CalibrationBuckets({ buckets }) {
+  if (!buckets?.length) return null
+  const hasData = buckets.some((b) => b.total > 0)
+  if (!hasData) return <p className="text-gray-500 text-sm text-center py-4">Belum ada data cukup untuk kalibrasi.</p>
+
+  return (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="bg-gray-800 text-xs text-gray-400 uppercase">
+          <th className="px-4 py-2 text-left">Confidence</th>
+          <th className="px-4 py-2 text-center">Diharapkan</th>
+          <th className="px-4 py-2 text-center">Aktual</th>
+          <th className="px-4 py-2 text-center">n</th>
+          <th className="px-4 py-2 text-left">Gap</th>
+        </tr>
+      </thead>
+      <tbody>
+        {buckets.map((b) => {
+          const gapColor =
+            b.gap === null ? "text-gray-600"
+            : b.gap >= -0.03 ? "text-green-400"
+            : b.gap >= -0.10 ? "text-yellow-400"
+            : "text-red-400"
+          const gapLabel =
+            b.gap === null ? "—"
+            : b.gap >= -0.03 ? `${b.gap > 0 ? "+" : ""}${Math.round(b.gap * 100)}% ✓`
+            : `${Math.round(b.gap * 100)}% overconfident`
+          return (
+            <tr key={b.range} className="border-t border-gray-800 hover:bg-gray-800/40">
+              <td className="px-4 py-3 font-medium text-gray-200">{b.range}</td>
+              <td className="px-4 py-3 text-center text-gray-400">{Math.round(b.expected * 100)}%</td>
+              <td className="px-4 py-3 text-center text-white">
+                {b.actual !== null ? `${Math.round(b.actual * 100)}%` : "—"}
+              </td>
+              <td className="px-4 py-3 text-center text-gray-500">{b.total}</td>
+              <td className={`px-4 py-3 text-sm ${gapColor}`}>{b.total > 0 ? gapLabel : "—"}</td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+function MarketCalibration({ perMarket }) {
+  const TYPE_LABELS = {
+    "1x2": "1X2", asian_handicap: "Asian HDP", over_under: "O/U",
+    btts: "BTTS", eu_handicap: "EU HDP",
+  }
+  if (!perMarket) return null
+  return (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="bg-gray-800 text-xs text-gray-400 uppercase">
+          <th className="px-4 py-2 text-left">Market</th>
+          <th className="px-4 py-2 text-center">n</th>
+          <th className="px-4 py-2 text-center">Avg Conf</th>
+          <th className="px-4 py-2 text-center">Aktual</th>
+          <th className="px-4 py-2 text-left">Gap</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(perMarket).map(([mkt, d]) => {
+          const gap = d.calibration_gap
+          const gapColor =
+            gap === null ? "text-gray-600"
+            : gap >= -0.03 ? "text-green-400"
+            : gap >= -0.10 ? "text-yellow-400"
+            : "text-red-400"
+          return (
+            <tr key={mkt} className="border-t border-gray-800 hover:bg-gray-800/40">
+              <td className="px-4 py-3 font-medium text-gray-200">{TYPE_LABELS[mkt] ?? mkt}</td>
+              <td className="px-4 py-3 text-center text-gray-400">{d.total}</td>
+              <td className="px-4 py-3 text-center text-gray-300">
+                {d.avg_confidence !== null ? `${Math.round(d.avg_confidence * 100)}%` : "—"}
+              </td>
+              <td className="px-4 py-3 text-center text-white">
+                {d.actual_accuracy !== null ? `${Math.round(d.actual_accuracy * 100)}%` : "—"}
+              </td>
+              <td className={`px-4 py-3 text-sm ${gapColor}`}>
+                {gap !== null && d.total > 0
+                  ? `${gap > 0 ? "+" : ""}${Math.round(gap * 100)}%`
+                  : "—"}
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
 export default function Accuracy() {
   const qc = useQueryClient()
 
@@ -64,6 +157,12 @@ export default function Accuracy() {
     queryKey: ["accuracy-stats"],
     queryFn: getAccuracyStats,
     refetchInterval: 30000,
+  })
+
+  const { data: calibration } = useQuery({
+    queryKey: ["accuracy-calibration"],
+    queryFn: getCalibration,
+    refetchInterval: 60000,
   })
 
   const { data: scheduler } = useQuery({
@@ -144,6 +243,29 @@ export default function Accuracy() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* Calibration analysis */}
+      <div className="card overflow-hidden p-0">
+        <div className="px-4 py-3 border-b border-gray-800">
+          <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wide">
+            Kalibrasi Kepercayaan Diri
+          </h2>
+          <p className="text-xs text-gray-600 mt-0.5">
+            Gap negatif = model terlalu percaya diri (overconfident). Idealnya gap mendekati 0%.
+          </p>
+        </div>
+        <CalibrationBuckets buckets={calibration?.buckets} />
+      </div>
+
+      {/* Per-market calibration gap */}
+      <div className="card overflow-hidden p-0">
+        <div className="px-4 py-3 border-b border-gray-800">
+          <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wide">
+            Kalibrasi per Market
+          </h2>
+        </div>
+        <MarketCalibration perMarket={calibration?.per_market} />
       </div>
 
       {/* Per league accuracy */}
@@ -236,6 +358,9 @@ export default function Accuracy() {
                   <p className="text-xs text-gray-500">
                     {r.league} • {TYPE_LABELS[r.prediction_type] ?? r.prediction_type}:{" "}
                     <span className="text-gray-300">{r.prediction_value}</span>
+                    {r.actual_score && (
+                      <span className="ml-2 text-gray-600">skor: {r.actual_score}</span>
+                    )}
                   </p>
                 </div>
                 <span className="text-xs text-gray-500 shrink-0">

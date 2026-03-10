@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { getMatches, getLeagues, scrapeEspnAll, scrapeUnderstatAll, predictBatch, predictMatch, getPredictStatus } from "../api/client"
+import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsAll, predictBatch } from "../api/client"
 import MatchCard from "../components/MatchCard"
+import { useCart } from "../contexts/CartContext"
 
 const DAYS_OPTIONS = [
   { label: "Hari ini", value: 1 },
@@ -15,13 +16,10 @@ export default function Dashboard() {
   const [daysAhead, setDaysAhead] = useState(7)
   const [status, setStatus] = useState("scheduled")
   const [scrapeCountdown, setScrapeCountdown] = useState(null)
-  const [cartIds, setCartIds] = useState(new Set())
-  const [cartTasks, setCartTasks] = useState({})
-  const [cartDone, setCartDone] = useState(0)
-  const [isCartGenerating, setIsCartGenerating] = useState(false)
   const countdownRef = useRef(null)
-  const cartPollRef = useRef(null)
   const qc = useQueryClient()
+  const { cartItems, setIsDrawerOpen, isGenerating } = useCart()
+  const cartTotal = cartItems.length
 
   // Auto-refresh countdown setelah scrape
   const startCountdown = (seconds) => {
@@ -41,13 +39,15 @@ export default function Dashboard() {
 
   useEffect(() => () => {
     clearInterval(countdownRef.current)
-    clearInterval(cartPollRef.current)
   }, [])
 
-  const { data: leagues = [] } = useQuery({
+  const { data: leagueGroups = [] } = useQuery({
     queryKey: ["leagues"],
     queryFn: getLeagues,
   })
+
+  // Flatten all competitions for the filter dropdown + helper
+  const allCompetitions = leagueGroups.flatMap((g) => g.competitions)
 
   const { data: matches = [], isLoading, isError } = useQuery({
     queryKey: ["matches", { league, daysAhead, status }],
@@ -65,70 +65,14 @@ export default function Dashboard() {
   })
 
   const scrapeStats = useMutation({
-    mutationFn: scrapeUnderstatAll,
-    onSuccess: () => startCountdown(300), // Understat ~4-5 menit
+    mutationFn: scrapeSofascoreStatsAll,
+    onSuccess: () => startCountdown(300),
   })
 
   const batchPredict = useMutation({
     mutationFn: () => predictBatch(daysAhead, league || null),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["matches"] }),
   })
-
-  const toggleCart = (id) => {
-    setCartIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  const clearCart = () => setCartIds(new Set())
-
-  const generateCart = async () => {
-    if (cartIds.size === 0) return
-    setIsCartGenerating(true)
-    setCartDone(0)
-
-    // Submit semua sekaligus (paralel)
-    const taskMap = {}
-    await Promise.all([...cartIds].map(async (matchId) => {
-      try {
-        const { task_id } = await predictMatch(matchId)
-        taskMap[matchId] = { taskId: task_id, status: "processing" }
-      } catch {
-        taskMap[matchId] = { taskId: null, status: "error" }
-      }
-    }))
-    setCartTasks({ ...taskMap })
-
-    // Polling 10s — cek semua pending tasks
-    clearInterval(cartPollRef.current)
-    cartPollRef.current = setInterval(async () => {
-      const pending = Object.entries(taskMap).filter(([, t]) => t.status === "processing")
-      if (pending.length === 0) {
-        clearInterval(cartPollRef.current)
-        setIsCartGenerating(false)
-        setCartIds(new Set())
-        setCartTasks({})
-        qc.invalidateQueries({ queryKey: ["matches"] })
-        return
-      }
-      for (const [matchId, task] of pending) {
-        if (!task.taskId) continue
-        try {
-          const res = await getPredictStatus(task.taskId)
-          if (res.status === "done" || res.status === "error") {
-            taskMap[matchId].status = res.status
-            setCartDone((d) => d + 1)
-          }
-        } catch {}
-      }
-      setCartTasks({ ...taskMap })
-    }, 10000)
-  }
-
-  const cartTotal = cartIds.size
 
   return (
     <div>
@@ -153,42 +97,76 @@ export default function Dashboard() {
             onClick={() => scrapeStats.mutate()}
             disabled={scrapeAll.isPending || scrapeStats.isPending}
           >
-            {scrapeStats.isPending ? "Scraping Stats..." : "📊 Scrape Stats"}
+            {scrapeStats.isPending ? "Scraping..." : "📊 Scrape Statistik"}
           </button>
-          <button
-            className="btn-primary"
-            onClick={cartTotal > 0 ? generateCart : () => batchPredict.mutate()}
-            disabled={batchPredict.isPending || isCartGenerating}
-          >
-            {isCartGenerating
-              ? `🔄 ${cartDone}/${cartTotal} selesai`
-              : batchPredict.isPending
-              ? "Memproses..."
-              : cartTotal > 0
-              ? `⚡ Generate (${cartTotal})`
-              : "⚡ Predict Semua"}
-          </button>
+          {cartTotal > 0 ? (
+            <button
+              className="btn-primary"
+              onClick={() => setIsDrawerOpen(true)}
+              disabled={isGenerating}
+            >
+              {isGenerating ? `🔄 Memproses...` : `🛒 Keranjang (${cartTotal})`}
+            </button>
+          ) : (
+            <button
+              className="btn-primary"
+              onClick={() => batchPredict.mutate()}
+              disabled={batchPredict.isPending}
+            >
+              {batchPredict.isPending ? "Memproses..." : "⚡ Predict Semua"}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Filters */}
       <div className="card mb-6">
         <div className="flex flex-wrap gap-4">
-          {/* Liga filter */}
-          <div className="flex flex-col gap-1">
-            <label className="text-xs text-gray-400">Liga</label>
-            <select
-              value={league}
-              onChange={(e) => setLeague(e.target.value)}
-              className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white"
-            >
-              <option value="">Semua Liga</option>
-              {leagues.map((l) => (
-                <option key={l.id} value={l.name}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+          {/* Country + Competition filter */}
+          <div className="flex gap-2">
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-gray-400">Negara</label>
+              <select
+                value={league ? (leagueGroups.find((g) => g.competitions.some((c) => c.name === league))?.country ?? "") : ""}
+                onChange={(e) => {
+                  const country = e.target.value
+                  if (!country) { setLeague(""); return }
+                  const group = leagueGroups.find((g) => g.country === country)
+                  setLeague(group?.competitions[0]?.name ?? "")
+                }}
+                className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white"
+              >
+                <option value="">Semua</option>
+                {leagueGroups.map((g) => (
+                  <option key={g.country} value={g.country}>{g.country}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs text-gray-400">Kompetisi</label>
+              <select
+                value={league}
+                onChange={(e) => setLeague(e.target.value)}
+                className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white"
+              >
+                <option value="">Semua Kompetisi</option>
+                {(() => {
+                  const selectedCountry = leagueGroups.find((g) => g.competitions.some((c) => c.name === league))?.country
+                  const groups = selectedCountry
+                    ? leagueGroups.filter((g) => g.country === selectedCountry)
+                    : leagueGroups
+                  return groups.map((g) => (
+                    <optgroup key={g.country} label={g.country}>
+                      {g.competitions.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name}{c.is_cup ? " 🏆" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))
+                })()}
+              </select>
+            </div>
           </div>
 
           {/* Rentang waktu */}
@@ -233,15 +211,21 @@ export default function Dashboard() {
         </div>
 
         {/* Feedback scrape/predict */}
-        {scrapeAll.isSuccess && scrapeCountdown !== null && (
+        {(scrapeAll.isSuccess || scrapeStats.isSuccess) && scrapeCountdown !== null && (
           <p className="text-green-400 text-xs mt-3">
             ✓ Scraping berjalan... auto-refresh dalam{" "}
             <span className="font-bold">{scrapeCountdown}s</span>
           </p>
         )}
-        {scrapeAll.isSuccess && scrapeCountdown === null && (
+        {(scrapeAll.isSuccess || scrapeStats.isSuccess) && scrapeCountdown === null && (
           <p className="text-green-400 text-xs mt-3">✓ Data diperbarui</p>
         )}
+        {scrapeStats.isError && (
+          <p className="text-red-400 text-xs mt-3">
+            ✗ Gagal scrape statistik: {scrapeStats.error?.response?.data?.detail ?? scrapeStats.error?.message ?? "Unknown error"}
+          </p>
+        )}
+
         {batchPredict.isSuccess && (
           <p className="text-green-400 text-xs mt-3">
             ✓ Prediksi selesai: {batchPredict.data?.processed} match diproses
@@ -256,31 +240,6 @@ export default function Dashboard() {
           </p>
         )}
       </div>
-
-      {/* Cart bar */}
-      {cartTotal > 0 && (
-        <div className="flex items-center gap-3 mb-4 px-4 py-2.5 bg-gray-800 border border-gray-700 rounded-lg">
-          <span className="text-sm text-gray-300">
-            🛒 <span className="font-semibold text-white">{cartTotal}</span> match dipilih
-          </span>
-          <button
-            onClick={clearCart}
-            disabled={isCartGenerating}
-            className="text-xs text-gray-400 hover:text-red-400 transition-colors disabled:opacity-50"
-          >
-            × Hapus Semua
-          </button>
-          <button
-            onClick={generateCart}
-            disabled={isCartGenerating}
-            className="ml-auto btn-primary text-sm py-1 px-4"
-          >
-            {isCartGenerating
-              ? `🔄 ${cartDone}/${cartTotal} selesai`
-              : `⚡ Generate (${cartTotal})`}
-          </button>
-        </div>
-      )}
 
       {/* Match grid */}
       {isLoading && (
@@ -301,12 +260,7 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {matches.map((match) => (
-          <MatchCard
-            key={match.id}
-            match={match}
-            isInCart={cartIds.has(match.id)}
-            onToggleCart={toggleCart}
-          />
+          <MatchCard key={match.id} match={match} />
         ))}
       </div>
     </div>

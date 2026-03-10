@@ -9,17 +9,23 @@ import json
 import logging
 from datetime import datetime
 from difflib import SequenceMatcher
+from playwright.async_api import async_playwright
 
 logger = logging.getLogger(__name__)
 
 # Sofascore tournament IDs
 LEAGUES = {
-    "Premier League": 17,
-    "La Liga":        8,
-    "Serie A":        23,
-    "Bundesliga":     35,
-    "Ligue 1":        34,
-    "Liga 1":         762,
+    "Premier League":   17,
+    "FA Cup":           19,
+    "Carabao Cup":      21,
+    "La Liga":          8,
+    "Serie A":          23,
+    "Bundesliga":       35,
+    "Ligue 1":          34,
+    "Liga 1":           762,
+    "Champions League": 7,
+    "Europa League":    679,
+    "Conference League":17015,
 }
 REVERSE_LEAGUES = {v: k for k, v in LEAGUES.items()}
 
@@ -41,7 +47,8 @@ async def _make_browser_context(playwright):
     )
     page = await context.new_page()
     try:
-        await page.goto("https://www.sofascore.com/", wait_until="load", timeout=45000)
+        await page.goto("https://www.sofascore.com/", wait_until="domcontentloaded", timeout=30000)
+        await asyncio.sleep(2)  # beri waktu CF cookies settle
     except Exception as e:
         logger.warning(f"Homepage load timeout (non-critical): {e}")
     finally:
@@ -49,66 +56,109 @@ async def _make_browser_context(playwright):
     return browser, context
 
 
-async def _api_get(context, path: str) -> dict | None:
-    """API request via Playwright context.request (CF cookies sudah ada)."""
+async def _api_get(context, path: str, retries: int = 3, base_delay: float = 4.0) -> dict | None:
+    """API request via Playwright context.request (CF cookies sudah ada). Retry on ECONNRESET."""
     url = f"{API_BASE}{path}"
-    try:
-        resp = await context.request.get(
-            url,
-            headers={
-                "Referer": "https://www.sofascore.com/",
-                "Accept": "application/json, text/plain, */*",
-                "Origin": "https://www.sofascore.com",
-            },
-        )
-        if resp.status == 200:
-            return await resp.json()
-        logger.warning(f"Sofascore API {path} → {resp.status}")
-    except Exception as e:
-        logger.warning(f"Sofascore API request failed [{path}]: {e}")
+    for attempt in range(retries):
+        try:
+            if attempt > 0:
+                wait = base_delay * (2 ** (attempt - 1))  # 4s, 8s, 16s
+                logger.info(f"[Sofascore] Retry {attempt}/{retries-1} untuk {path} (delay {wait}s)")
+                await asyncio.sleep(wait)
+            resp = await context.request.get(
+                url,
+                headers={
+                    "Referer": "https://www.sofascore.com/",
+                    "Accept": "application/json, text/plain, */*",
+                    "Origin": "https://www.sofascore.com",
+                },
+                timeout=30000,
+            )
+            if resp.status == 200:
+                return await resp.json()
+            logger.warning(f"Sofascore API {path} → {resp.status}")
+            return None  # non-200 tidak perlu retry
+        except Exception as e:
+            logger.warning(f"Sofascore API request failed [{path}] attempt {attempt+1}: {e}")
     return None
 
 
 def _fuzzy(a: str, b: str) -> float:
-    return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
+    a, b = a.lower().strip(), b.lower().strip()
+    ratio = SequenceMatcher(None, a, b).ratio()
+    # Bonus jika salah satu mengandung yang lain sebagai substring
+    if a in b or b in a:
+        ratio = max(ratio, 0.85)
+    return ratio
+
+
+def _match_score(home_team: str, away_team: str, event: dict) -> float:
+    h = event.get("homeTeam", {}).get("name", "")
+    a = event.get("awayTeam", {}).get("name", "")
+    # Coba kedua urutan (ESPN dan Sofascore kadang beda home/away)
+    normal  = (_fuzzy(home_team, h) + _fuzzy(away_team, a)) / 2
+    swapped = (_fuzzy(away_team, h) + _fuzzy(home_team, a)) / 2
+    return max(normal, swapped)
 
 
 # ─── Event ID Finder ──────────────────────────────────────────────────────────
 
 async def _find_event_id_async(home_team: str, away_team: str, match_date: datetime) -> int | None:
-    """Cari Sofascore event ID berdasarkan nama tim + tanggal."""
+    """Cari Sofascore event ID berdasarkan nama tim + tanggal.
+    Coba tanggal utama, lalu hari sebelum/sesudah (timezone offset ESPN vs Sofascore).
+    """
+    from datetime import timedelta
     from playwright.async_api import async_playwright
 
-    date_str = match_date.strftime("%Y-%m-%d")
+    dates_to_try = [
+        match_date,
+        match_date - timedelta(days=1),
+        match_date + timedelta(days=1),
+    ]
 
     async with async_playwright() as p:
         browser, context = await _make_browser_context(p)
         try:
-            data = await _api_get(context, f"/sport/football/scheduled-events/{date_str}")
+            best_score = 0.0
+            best_id = None
+            best_date = None
+
+            for dt in dates_to_try:
+                date_str = dt.strftime("%Y-%m-%d")
+                data = await _api_get(context, f"/sport/football/scheduled-events/{date_str}")
+                if not data:
+                    logger.warning(f"[Sofascore] Tidak dapat data scheduled events untuk {date_str}")
+                    continue
+
+                candidates = []
+                for event in data.get("events", []):
+                    score = _match_score(home_team, away_team, event)
+                    h = event.get("homeTeam", {}).get("name", "")
+                    a = event.get("awayTeam", {}).get("name", "")
+                    candidates.append((score, event.get("id"), h, a))
+                    if score > best_score:
+                        best_score = score
+                        best_id = event.get("id")
+                        best_date = date_str
+
+                # Log top 3 kandidat untuk debugging
+                top3 = sorted(candidates, reverse=True)[:3]
+                logger.info(f"[Sofascore] Top 3 kandidat untuk {date_str}: {[(f'{s:.2f}', h, a) for s, _, h, a in top3]}")
+
+                if best_score >= 0.65:
+                    break  # sudah cukup bagus, stop cari tanggal lain
+
+                await asyncio.sleep(1)  # jeda antar request tanggal
         finally:
             await browser.close()
 
-    if not data:
-        logger.warning(f"[Sofascore] Tidak dapat data scheduled events untuk {date_str}")
-        return None
-
-    best_score = 0.0
-    best_id = None
-    for event in data.get("events", []):
-        h = event.get("homeTeam", {}).get("name", "")
-        a = event.get("awayTeam", {}).get("name", "")
-        score = (_fuzzy(home_team, h) + _fuzzy(away_team, a)) / 2
-        if score > best_score:
-            best_score = score
-            best_id = event.get("id")
-
     if best_score >= 0.65 and best_id:
-        logger.info(f"[Sofascore] Match ditemukan (score={best_score:.2f}): event_id={best_id}")
+        logger.info(f"[Sofascore] Match ditemukan (score={best_score:.2f}, date={best_date}): event_id={best_id}")
         return best_id
 
     logger.warning(
         f"[Sofascore] Match tidak ditemukan untuk {home_team} vs {away_team} "
-        f"pada {date_str} (best_score={best_score:.2f})"
+        f"(best_score={best_score:.2f})"
     )
     return None
 
@@ -116,6 +166,417 @@ async def _find_event_id_async(home_team: str, away_team: str, match_date: datet
 def find_event_id(home_team: str, away_team: str, match_date: datetime) -> int | None:
     """Sync wrapper untuk _find_event_id_async."""
     return asyncio.run(_find_event_id_async(home_team, away_team, match_date))
+
+
+# ─── Player stats enrichment ──────────────────────────────────────────────────
+
+async def _get_current_season_id(context, tournament_id: int) -> int | None:
+    """Ambil season ID terbaru untuk satu liga dari Sofascore."""
+    data = await _api_get(context, f"/unique-tournament/{tournament_id}/seasons")
+    if data and data.get("seasons"):
+        return data["seasons"][0]["id"]
+    return None
+
+
+async def _enrich_missing_players(
+    context,
+    lineups: dict,
+    tournament_id: int,
+    season_id: int,
+) -> dict:
+    """
+    Enrich setiap missing player dengan stats musim ini:
+    goals, assists, rating, appearances.
+    Dijalankan dalam browser session yang sama untuk efisiensi.
+    """
+    for side in ("home", "away"):
+        missing = lineups.get(side, {}).get("missing", [])
+        for player in missing:
+            pid = player.get("player_id")
+            if not pid:
+                continue
+            await asyncio.sleep(0.3)  # throttle agar tidak kena rate limit
+            data = await _api_get(
+                context,
+                f"/player/{pid}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall",
+            )
+            if not data:
+                continue
+            s = data.get("statistics", {})
+            if s.get("goals") is not None:
+                player["goals"] = s["goals"]
+            if s.get("goalAssist") is not None:
+                player["assists"] = s["goalAssist"]
+            if s.get("rating") is not None:
+                try:
+                    player["rating"] = round(float(s["rating"]), 1)
+                except (TypeError, ValueError):
+                    pass
+            appearances = s.get("appearances") or s.get("matchesPlayed")
+            if appearances is not None:
+                player["appearances"] = appearances
+            logger.info(
+                f"[Sofascore] PlayerStats: {player['name']} → "
+                f"G:{player.get('goals')} A:{player.get('assists')} "
+                f"★{player.get('rating')} ({player.get('appearances')}ap)"
+            )
+    return lineups
+
+
+# ─── Combined: find event ID + scrape (satu browser session) ──────────────────
+
+async def _find_and_scrape_async(
+    home_team: str,
+    away_team: str,
+    match_date: datetime,
+    known_event_id: int | None = None,
+    tournament_id: int | None = None,
+) -> tuple[int | None, dict]:
+    """
+    Satu browser session untuk cari event ID + scrape semua data.
+    Menghindari ECONNRESET yang terjadi ketika dua session terpisah
+    karena CF cookies belum di-warm-up untuk api.sofascore.com.
+    Jika tournament_id disediakan, missing players akan di-enrich dengan season stats.
+    """
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            # 1. Selalu lakukan satu API call ke scheduled-events dulu untuk warm-up koneksi
+            # ke api.sofascore.com, terlepas dari apakah event_id sudah diketahui.
+            date_str = (match_date or datetime.utcnow()).strftime("%Y-%m-%d")
+            sched_data = await _api_get(context, f"/sport/football/scheduled-events/{date_str}")
+
+            event_id = known_event_id
+            found_tournament_id = tournament_id
+            best_event = None
+            if not event_id:
+                # Cari event ID — coba tanggal utama, hari sebelum, hari sesudah
+                from datetime import timedelta
+                dates_to_try = [match_date or datetime.utcnow()]
+                if match_date:
+                    dates_to_try += [match_date - timedelta(days=1), match_date + timedelta(days=1)]
+
+                best_score = 0.0
+                found_in_date = date_str
+
+                for dt in dates_to_try:
+                    dt_str = dt.strftime("%Y-%m-%d")
+                    d = sched_data if dt_str == date_str else await _api_get(context, f"/sport/football/scheduled-events/{dt_str}")
+                    if not d:
+                        continue
+                    candidates = []
+                    for event in d.get("events", []):
+                        h = event.get("homeTeam", {}).get("name", "")
+                        a = event.get("awayTeam", {}).get("name", "")
+                        score = _match_score(home_team, away_team, event)
+                        candidates.append((score, h, a))
+                        if score > best_score:
+                            best_score = score
+                            event_id = event.get("id")
+                            best_event = event
+                            found_in_date = dt_str
+                    top3 = sorted(candidates, reverse=True)[:3]
+                    logger.info(f"[Sofascore] Top 3 kandidat {dt_str}: {[(f'{s:.2f}', h, a) for s, h, a in top3]}")
+                    if best_score >= 0.65:
+                        break
+                    await asyncio.sleep(1)
+
+                if best_score >= 0.65 and event_id:
+                    logger.info(f"[Sofascore] Match ditemukan (score={best_score:.2f}, date={found_in_date}): event_id={event_id}")
+                    # Ekstrak tournament_id dari event jika belum ada
+                    if not found_tournament_id and best_event:
+                        found_tournament_id = (
+                            best_event.get("tournament", {})
+                            .get("uniqueTournament", {})
+                            .get("id")
+                        )
+                else:
+                    logger.warning(
+                        f"[Sofascore] Match tidak ditemukan untuk {home_team} vs {away_team} "
+                        f"(best_score={best_score:.2f})"
+                    )
+                    event_id = None
+            elif sched_data:
+                # event_id sudah diketahui — cari event di sched_data untuk team IDs + tournament_id
+                for event in sched_data.get("events", []):
+                    if event.get("id") == event_id:
+                        best_event = event
+                        if not found_tournament_id:
+                            found_tournament_id = (
+                                event.get("tournament", {})
+                                .get("uniqueTournament", {})
+                                .get("id")
+                            )
+                        break
+
+            if not event_id:
+                return None, {}
+
+            # 2. Fetch event detail untuk slug/customId + team IDs (perlu untuk page navigation)
+            ev_detail = await _api_get(context, f"/event/{event_id}")
+            ev_obj = (ev_detail or {}).get("event") or {}
+            slug      = ev_obj.get("slug") or (best_event or {}).get("slug", "match")
+            custom_id = ev_obj.get("customId") or (best_event or {}).get("customId", "x")
+            if not best_event:
+                best_event = ev_obj if ev_obj else None
+            home_team_id = (best_event or {}).get("homeTeam", {}).get("id")
+            away_team_id = (best_event or {}).get("awayTeam", {}).get("id")
+            if not found_tournament_id and best_event:
+                found_tournament_id = (
+                    best_event.get("tournament", {})
+                    .get("uniqueTournament", {})
+                    .get("id")
+                )
+
+            # 3. API calls for lineups, stats, incidents (paralel dalam sesi yang sama)
+            lineups_raw, stats_raw, incidents_raw = await asyncio.gather(
+                _api_get(context, f"/event/{event_id}/lineups"),
+                _api_get(context, f"/event/{event_id}/statistics/0"),
+                _api_get(context, f"/event/{event_id}/incidents"),
+            )
+            if not stats_raw:
+                stats_raw = await _api_get(context, f"/event/{event_id}/statistics")
+
+            # 4. Buka page untuk H2H DOM scraping + odds fetch (dalam sesi browser yang sama)
+            h2h_agg         = None
+            h2h_meeting_ids: list[int] = []
+            home_form_ids:   list[int] = []
+            away_form_ids:   list[int] = []
+            odds_markets:    list[dict] = []
+
+            page = await context.new_page()
+
+            async def on_h2h_response(response):
+                nonlocal h2h_agg
+                url = response.url
+                if f"/event/{event_id}/h2h" not in url or "/events" in url or response.status != 200:
+                    return
+                try:
+                    data = await response.json()
+                    h2h_agg = data
+                    logger.info(f"[Sofascore H2H] intercepted: teamDuel={data.get('teamDuel')}")
+                except Exception as e:
+                    logger.warning(f"[Sofascore H2H] intercept parse error: {e}")
+
+            page.on("response", on_h2h_response)
+
+            match_url = f"https://www.sofascore.com/football/match/{slug}/{custom_id}#id:{event_id},tab:matches"
+            logger.info(f"[Sofascore] Navigasi ke {match_url}")
+            try:
+                await page.goto(match_url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as e:
+                logger.warning(f"[Sofascore] page.goto warning (non-fatal): {e}")
+
+            await asyncio.sleep(6)
+            try:
+                await page.wait_for_selector("#tabpanel-left, #tabpanel-right", timeout=8000)
+            except Exception:
+                logger.warning("[Sofascore H2H] tabpanel tidak ditemukan dalam 8s")
+
+            def _js_get_ids(panel_js: str, limit: int = 10) -> str:
+                return f"""
+                    (() => {{
+                        const c = {panel_js};
+                        if (!c) return [];
+                        const ids = [];
+                        for (const a of c.querySelectorAll('a[data-id]')) {{
+                            const id = parseInt(a.getAttribute('data-id'));
+                            if (id && !ids.includes(id)) ids.push(id);
+                        }}
+                        return ids.slice(0, {limit});
+                    }})()
+                """
+
+            def _js_click_next(panel_js: str) -> str:
+                return f"""
+                    (() => {{
+                        const c = {panel_js};
+                        if (!c) return false;
+                        const btns = c.querySelectorAll('button:not([disabled])');
+                        if (btns.length > 0) {{ btns[btns.length - 1].click(); return true; }}
+                        return false;
+                    }})()
+                """
+
+            # Step 4a: H2H meetings + home form (tabpanel-left sudah visible)
+            h2h_meeting_ids = await page.evaluate("""
+                () => {
+                    const meetingIds = [];
+                    for (const c of document.querySelectorAll('.d_flex.flex-d_column')) {
+                        if (c.closest('#tabpanel-left') || c.closest('#tabpanel-right')) continue;
+                        for (const a of c.querySelectorAll('a[data-id]')) {
+                            const id = parseInt(a.getAttribute('data-id'));
+                            if (id && !meetingIds.includes(id)) meetingIds.push(id);
+                        }
+                        if (meetingIds.length > 0) break;
+                    }
+                    return meetingIds.slice(0, 10);
+                }
+            """)
+            home_form_ids = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-left')"))
+            logger.info(f"[Sofascore H2H] meetings={h2h_meeting_ids} home_form={home_form_ids}")
+
+            next_clicked = await page.evaluate(_js_click_next("document.getElementById('tabpanel-left')"))
+            if next_clicked:
+                await asyncio.sleep(2)
+                home_form_ids2 = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-left')"))
+                home_form_ids = list(dict.fromkeys(home_form_ids + home_form_ids2))
+
+            # Step 4b: klik tab away → ambil tabpanel-right
+            tab_clicked = await page.evaluate("""
+                () => {
+                    const tab = document.querySelector('[aria-controls="tabpanel-right"]');
+                    if (tab) { tab.click(); return 'aria-controls'; }
+                    const tabs = document.querySelectorAll('[role="tab"]');
+                    if (tabs.length >= 2) { tabs[1].click(); return 'role-tab-1'; }
+                    return null;
+                }
+            """)
+            if tab_clicked:
+                await asyncio.sleep(3)
+            away_form_ids = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-right')"))
+            next_clicked = await page.evaluate(_js_click_next("document.getElementById('tabpanel-right')"))
+            if next_clicked:
+                await asyncio.sleep(2)
+                away_form_ids2 = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-right')"))
+                away_form_ids = list(dict.fromkeys(away_form_ids + away_form_ids2))
+            logger.info(f"[Sofascore H2H] away_form={away_form_ids}")
+
+            # Step 4c: Fetch odds via page.evaluate (CF bypass — fetch dari dalam browser)
+            odds_url = f"https://www.sofascore.com/api/v1/event/{event_id}/odds/1/all"
+            try:
+                odds_data = await page.evaluate(f"""
+                    async () => {{
+                        try {{
+                            const r = await fetch("{odds_url}", {{
+                                headers: {{ "Accept": "application/json" }},
+                                credentials: "include"
+                            }});
+                            if (!r.ok) return {{ _status: r.status }};
+                            return await r.json();
+                        }} catch(e) {{
+                            return {{ _error: e.message }};
+                        }}
+                    }}
+                """)
+                if odds_data and "_status" not in odds_data and "_error" not in odds_data:
+                    from backend.scraper.sofascore_odds import _parse_markets
+                    odds_markets = _parse_markets(odds_data, event_id)
+                    logger.info(f"[Sofascore] Odds fetched: {len(odds_markets)} markets")
+                else:
+                    err = (odds_data or {}).get("_status") or (odds_data or {}).get("_error", "unknown")
+                    logger.warning(f"[Sofascore] Odds fetch failed: {err}")
+            except Exception as e:
+                logger.warning(f"[Sofascore] Odds fetch error (non-fatal): {e}")
+
+            await page.close()
+
+            # Step 4d: Fetch detail semua event IDs dari DOM
+            all_ids = list(set(h2h_meeting_ids + home_form_ids + away_form_ids))
+            id_to_event: dict = {}
+            if all_ids:
+                async def fetch_event(eid):
+                    data = await _api_get(context, f"/event/{eid}")
+                    ev = (data or {}).get("event")
+                    return (eid, ev)
+                results = await asyncio.gather(*[fetch_event(eid) for eid in all_ids])
+                id_to_event = {eid: ev for eid, ev in results if ev}
+                logger.info(f"[Sofascore H2H] fetched {len(id_to_event)} events dari DOM IDs")
+
+            def is_finished(ev: dict) -> bool:
+                return ev.get("homeScore", {}).get("current") is not None
+
+            def is_h2h_match(ev: dict) -> bool:
+                team_ids = {ev.get("homeTeam", {}).get("id"), ev.get("awayTeam", {}).get("id")}
+                return {home_team_id, away_team_id} == team_ids
+
+            h2h_meetings_fetched = [
+                id_to_event[i] for i in h2h_meeting_ids
+                if i in id_to_event and is_finished(id_to_event[i]) and is_h2h_match(id_to_event[i])
+            ][:5]
+            home_form_fetched = [
+                id_to_event[i] for i in home_form_ids
+                if i in id_to_event and is_finished(id_to_event[i])
+            ][:5]
+            away_form_fetched = [
+                id_to_event[i] for i in away_form_ids
+                if i in id_to_event and is_finished(id_to_event[i])
+            ][:5]
+
+            # Fallback H2H meetings jika DOM tidak memberi data
+            if not h2h_meetings_fetched and home_team_id and away_team_id:
+                logger.info("[Sofascore H2H] meetings kosong → fallback team events API")
+                home_evs_raw = await _api_get(context, f"/team/{home_team_id}/events/last/0")
+                home_evs = (home_evs_raw or {}).get("events", [])
+                meetings = [
+                    ev for ev in home_evs
+                    if away_team_id in (ev.get("homeTeam", {}).get("id"), ev.get("awayTeam", {}).get("id"))
+                ]
+                if len(meetings) < 5:
+                    home_p1 = ((await _api_get(context, f"/team/{home_team_id}/events/last/1")) or {}).get("events", [])
+                    extra = [ev for ev in home_p1 if away_team_id in (ev.get("homeTeam", {}).get("id"), ev.get("awayTeam", {}).get("id"))]
+                    meetings = (meetings + extra)[:5]
+                h2h_meetings_fetched = meetings
+                logger.info(f"[Sofascore H2H] fallback meetings={len(meetings)}")
+
+            # Fallback form jika DOM tidak memberi data
+            if not home_form_fetched and h2h_agg:
+                home_form_fetched = h2h_agg.get("previousEventHomeTeam", [])
+            if not away_form_fetched and h2h_agg:
+                away_form_fetched = h2h_agg.get("previousEventAwayTeam", [])
+
+            if h2h_agg is None:
+                h2h_agg = {}
+            h2h_agg["previousEventHomeTeam"] = home_form_fetched[:5]
+            h2h_agg["previousEventAwayTeam"] = away_form_fetched[:5]
+
+            lineups_parsed = _parse_lineups(lineups_raw or {})
+
+            # 5. Enrich missing players dengan season stats (goals, assists, rating)
+            if found_tournament_id:
+                try:
+                    season_id = await _get_current_season_id(context, found_tournament_id)
+                    if season_id:
+                        total_missing = sum(
+                            len(lineups_parsed.get(s, {}).get("missing", []))
+                            for s in ("home", "away")
+                        )
+                        logger.info(
+                            f"[Sofascore] Enriching {total_missing} missing players "
+                            f"(tournament={found_tournament_id}, season={season_id})"
+                        )
+                        lineups_parsed = await _enrich_missing_players(
+                            context, lineups_parsed, found_tournament_id, season_id
+                        )
+                except Exception as e:
+                    logger.warning(f"[Sofascore] Player stats enrichment failed (non-critical): {e}")
+
+        finally:
+            await browser.close()
+
+    match_data = {
+        "lineups":    lineups_parsed,
+        "statistics": _parse_statistics(stats_raw or {}),
+        "h2h":        _parse_h2h(h2h_agg or {}, {"events": h2h_meetings_fetched[:5]}),
+        "incidents":  _parse_incidents(incidents_raw or {}),
+        "odds":       odds_markets,
+    }
+    return event_id, match_data
+
+
+def find_and_scrape(
+    home_team: str,
+    away_team: str,
+    match_date: datetime,
+    known_event_id: int | None = None,
+    tournament_id: int | None = None,
+) -> tuple[int | None, dict]:
+    """Sync wrapper untuk _find_and_scrape_async."""
+    return asyncio.run(_find_and_scrape_async(
+        home_team, away_team, match_date, known_event_id, tournament_id
+    ))
 
 
 # ─── Match Data Scraper ────────────────────────────────────────────────────────
@@ -138,6 +599,38 @@ async def _scrape_match_data_async(event_id: int) -> dict:
             h2h_agg       = await _api_get(context, f"/event/{event_id}/h2h")
             h2h_events    = await _api_get(context, f"/event/{event_id}/h2h/events")
             incidents_raw = await _api_get(context, f"/event/{event_id}/incidents")
+
+            # Fallback: jika /h2h/events 404 atau kosong, build dari team last-events
+            # Butuh team IDs dari event data
+            event_raw = await _api_get(context, f"/event/{event_id}")
+            ev_obj = (event_raw or {}).get("event", {})
+            home_team_id = ev_obj.get("homeTeam", {}).get("id") if ev_obj else None
+            away_team_id = ev_obj.get("awayTeam", {}).get("id") if ev_obj else None
+            has_h2h_events = h2h_events and h2h_events.get("events")
+            has_prev_form  = h2h_agg and (h2h_agg.get("previousEventHomeTeam") or h2h_agg.get("previousEventAwayTeam"))
+            if (not has_h2h_events or not has_prev_form) and home_team_id and away_team_id:
+                logger.info(f"[Sofascore] /h2h/events unavailable — building H2H from team events (home={home_team_id}, away={away_team_id})")
+                home_evs_raw, away_evs_raw = await asyncio.gather(
+                    _api_get(context, f"/team/{home_team_id}/events/last/0"),
+                    _api_get(context, f"/team/{away_team_id}/events/last/0"),
+                )
+                home_evs = (home_evs_raw or {}).get("events", [])
+                away_evs = (away_evs_raw or {}).get("events", [])
+                if not has_h2h_events:
+                    h2h_meeting_events = [
+                        ev for ev in home_evs
+                        if away_team_id in (
+                            ev.get("homeTeam", {}).get("id"),
+                            ev.get("awayTeam", {}).get("id"),
+                        )
+                    ][:5]
+                    h2h_events = {"events": h2h_meeting_events}
+                    logger.info(f"[Sofascore] Built {len(h2h_meeting_events)} H2H meetings from team events")
+                if not has_prev_form:
+                    if h2h_agg is None:
+                        h2h_agg = {}
+                    h2h_agg["previousEventHomeTeam"] = home_evs[:5]
+                    h2h_agg["previousEventAwayTeam"] = away_evs[:5]
         finally:
             await browser.close()
 
@@ -154,6 +647,217 @@ def scrape_match_data(event_id: int) -> dict:
     return asyncio.run(_scrape_match_data_async(event_id))
 
 
+
+async def _scrape_h2h_async(event_id: int) -> dict:
+    """
+    Scrape H2H data dari halaman Sofascore tab:matches.
+    DOM structure Sofascore:
+      - class="d_flex flex-d_column" (container H2H meetings antar kedua tim)
+      - id="tabpanel-left"  (5 pertandingan terakhir home team)
+      - id="tabpanel-right" (5 pertandingan terakhir away team)
+    """
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            # Dapatkan slug + customId + team IDs dari event API
+            ev_raw = await _api_get(context, f"/event/{event_id}")
+            ev_obj = (ev_raw or {}).get("event") or {}
+            slug         = ev_obj.get("slug", "match")
+            custom_id    = ev_obj.get("customId", "x")
+            home_team_id = ev_obj.get("homeTeam", {}).get("id")
+            away_team_id = ev_obj.get("awayTeam", {}).get("id")
+            logger.info(f"[Sofascore H2H] event={event_id} slug={slug}/{custom_id} home={home_team_id} away={away_team_id}")
+
+            h2h_agg          = None
+            h2h_meeting_ids  = []
+            home_form_ids    = []
+            away_form_ids    = []
+            home_form_events = []
+            away_form_events = []
+
+            page = await context.new_page()
+
+            # Intercept API responses untuk aggregate h2h (W/D/L record)
+            async def on_response(response):
+                nonlocal h2h_agg, home_form_events, away_form_events
+                url = response.url
+                if f"/event/{event_id}/h2h" not in url or "/events" in url or response.status != 200:
+                    return
+                try:
+                    data = await response.json()
+                    h2h_agg          = data
+                    home_form_events = data.get("previousEventHomeTeam", [])
+                    away_form_events = data.get("previousEventAwayTeam", [])
+                    logger.info(f"[Sofascore H2H] intercepted /h2h → teamDuel={data.get('teamDuel')} prevHome={len(home_form_events)} prevAway={len(away_form_events)}")
+                except Exception as e:
+                    logger.warning(f"[Sofascore H2H] parse /h2h response error: {e}")
+
+            page.on("response", on_response)
+
+            # Navigasi ke match page dengan tab:matches
+            match_url = f"https://www.sofascore.com/football/match/{slug}/{custom_id}#id:{event_id},tab:matches"
+            logger.info(f"[Sofascore H2H] navigasi ke {match_url}")
+            try:
+                await page.goto(match_url, wait_until="domcontentloaded", timeout=30000)
+            except Exception as e:
+                logger.warning(f"[Sofascore H2H] goto warning (non-fatal): {e}")
+
+            # Tunggu render selesai — kedua tabpanel sudah ada di DOM tanpa perlu klik tab
+            await asyncio.sleep(6)
+            try:
+                await page.wait_for_selector("#tabpanel-left, #tabpanel-right", timeout=8000)
+            except Exception:
+                logger.warning("[Sofascore H2H] tabpanel tidak ditemukan dalam 8s")
+
+            # Ekstrak semua data sekaligus via page.evaluate
+            # Sofascore menyimpan event ID di atribut data-id pada <a> tag
+            def _js_get_ids(panel_js: str, limit: int = 10) -> str:
+                """Inline helper: JS expression untuk ambil data-id dari panel."""
+                return f"""
+                    (() => {{
+                        const c = {panel_js};
+                        if (!c) return [];
+                        const ids = [];
+                        for (const a of c.querySelectorAll('a[data-id]')) {{
+                            const id = parseInt(a.getAttribute('data-id'));
+                            if (id && !ids.includes(id)) ids.push(id);
+                        }}
+                        return ids.slice(0, {limit});
+                    }})()
+                """
+
+            def _js_click_next(panel_js: str) -> str:
+                """Inline helper: JS untuk klik next button di dalam panel."""
+                return f"""
+                    (() => {{
+                        const c = {panel_js};
+                        if (!c) return false;
+                        // Next button: button:not([disabled]) terakhir di pagination area
+                        const btns = c.querySelectorAll('button:not([disabled])');
+                        if (btns.length > 0) {{ btns[btns.length - 1].click(); return true; }}
+                        return false;
+                    }})()
+                """
+
+            # Step 1: H2H meetings + home form (sudah visible)
+            h2h_meeting_ids = await page.evaluate("""
+                () => {
+                    const meetingIds = [];
+                    for (const c of document.querySelectorAll('.d_flex.flex-d_column')) {
+                        if (c.closest('#tabpanel-left') || c.closest('#tabpanel-right')) continue;
+                        for (const a of c.querySelectorAll('a[data-id]')) {
+                            const id = parseInt(a.getAttribute('data-id'));
+                            if (id && !meetingIds.includes(id)) meetingIds.push(id);
+                        }
+                        if (meetingIds.length > 0) break;
+                    }
+                    return meetingIds.slice(0, 10);
+                }
+            """)
+            home_form_ids = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-left')"))
+            logger.info(f"[Sofascore H2H] Step1 — meetings={h2h_meeting_ids} home_form={home_form_ids}")
+
+            # Step 1b: klik next di home panel → ambil batch ke-2
+            next_clicked = await page.evaluate(_js_click_next("document.getElementById('tabpanel-left')"))
+            if next_clicked:
+                await asyncio.sleep(2)
+                home_form_ids2 = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-left')"))
+                home_form_ids = list(dict.fromkeys(home_form_ids + home_form_ids2))  # dedup, preserve order
+                logger.info(f"[Sofascore H2H] Home next page — home_form={home_form_ids}")
+
+            # Step 2: klik tab away → ambil #tabpanel-right
+            tab_clicked = await page.evaluate("""
+                () => {
+                    const tab = document.querySelector('[aria-controls="tabpanel-right"]');
+                    if (tab) { tab.click(); return 'aria-controls'; }
+                    const tabs = document.querySelectorAll('[role="tab"]');
+                    if (tabs.length >= 2) { tabs[1].click(); return 'role-tab-1'; }
+                    return null;
+                }
+            """)
+            logger.info(f"[Sofascore H2H] klik tab away: {tab_clicked}")
+            if tab_clicked:
+                await asyncio.sleep(3)
+
+            away_form_ids = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-right')"))
+            logger.info(f"[Sofascore H2H] Step2 — away_form={away_form_ids}")
+
+            # Step 2b: klik next di away panel → ambil batch ke-2
+            next_clicked = await page.evaluate(_js_click_next("document.getElementById('tabpanel-right')"))
+            if next_clicked:
+                await asyncio.sleep(2)
+                away_form_ids2 = await page.evaluate(_js_get_ids("document.getElementById('tabpanel-right')"))
+                away_form_ids = list(dict.fromkeys(away_form_ids + away_form_ids2))
+                logger.info(f"[Sofascore H2H] Away next page — away_form={away_form_ids}")
+
+            await page.close()
+
+            # Fetch detail semua event IDs yang didapat dari DOM
+            all_ids = list(set(h2h_meeting_ids + home_form_ids + away_form_ids))
+            id_to_event: dict = {}
+            if all_ids:
+                async def fetch_event(eid):
+                    data = await _api_get(context, f"/event/{eid}")
+                    ev = (data or {}).get("event")
+                    return (eid, ev)
+                results = await asyncio.gather(*[fetch_event(eid) for eid in all_ids])
+                id_to_event = {eid: ev for eid, ev in results if ev}
+                logger.info(f"[Sofascore H2H] fetched {len(id_to_event)} events dari DOM IDs")
+
+            def is_finished(ev: dict) -> bool:
+                return ev.get("homeScore", {}).get("current") is not None
+
+            def is_h2h(ev: dict) -> bool:
+                """True jika match adalah pertemuan antara home_team_id dan away_team_id."""
+                team_ids = {ev.get("homeTeam", {}).get("id"), ev.get("awayTeam", {}).get("id")}
+                return {home_team_id, away_team_id} == team_ids
+
+            h2h_meetings_fetched = [
+                id_to_event[i] for i in h2h_meeting_ids
+                if i in id_to_event and is_finished(id_to_event[i]) and is_h2h(id_to_event[i])
+            ][:5]
+            home_form_fetched    = [id_to_event[i] for i in home_form_ids if i in id_to_event and is_finished(id_to_event[i])][:5]
+            away_form_fetched    = [id_to_event[i] for i in away_form_ids if i in id_to_event and is_finished(id_to_event[i])][:5]
+
+            # Fallback untuk home/away form jika DOM tidak beri data
+            if not home_form_fetched and home_form_events:
+                home_form_fetched = home_form_events
+            if not away_form_fetched and away_form_events:
+                away_form_fetched = away_form_events
+
+            # Fallback H2H meetings dari team events jika DOM tidak beri data
+            if not h2h_meetings_fetched and home_team_id and away_team_id:
+                logger.info("[Sofascore H2H] H2H meetings kosong → fallback team events API")
+                home_evs_raw = await _api_get(context, f"/team/{home_team_id}/events/last/0")
+                home_evs = (home_evs_raw or {}).get("events", [])
+                meetings = [
+                    ev for ev in home_evs
+                    if away_team_id in (ev.get("homeTeam", {}).get("id"), ev.get("awayTeam", {}).get("id"))
+                ]
+                if len(meetings) < 5:
+                    home_p1 = ((await _api_get(context, f"/team/{home_team_id}/events/last/1")) or {}).get("events", [])
+                    extra = [ev for ev in home_p1 if away_team_id in (ev.get("homeTeam", {}).get("id"), ev.get("awayTeam", {}).get("id"))]
+                    meetings = (meetings + extra)[:5]
+                h2h_meetings_fetched = meetings
+                logger.info(f"[Sofascore H2H] fallback meetings={len(meetings)}")
+
+            # Rakitkan h2h_agg
+            if h2h_agg is None:
+                h2h_agg = {}
+            h2h_agg["previousEventHomeTeam"] = home_form_fetched[:5]
+            h2h_agg["previousEventAwayTeam"] = away_form_fetched[:5]
+
+        finally:
+            await browser.close()
+
+    return _parse_h2h(h2h_agg, {"events": h2h_meetings_fetched[:5]})
+
+
+def scrape_h2h(event_id: int) -> dict:
+    """Sync wrapper untuk _scrape_h2h_async."""
+    return asyncio.run(_scrape_h2h_async(event_id))
+
+
 # ─── Data Parsers ──────────────────────────────────────────────────────────────
 
 def _parse_lineups(data: dict) -> dict:
@@ -168,9 +872,10 @@ def _parse_lineups(data: dict) -> dict:
         for p in players:
             player = p.get("player", {})
             entry = {
-                "name":     player.get("name", ""),
-                "position": p.get("position", player.get("position", "")),
-                "number":   p.get("shirtNumber"),
+                "name":      player.get("name", ""),
+                "position":  p.get("position", player.get("position", "")),
+                "number":    p.get("shirtNumber"),
+                "player_id": player.get("id"),   # needed for player stats scraping
             }
             # Rating hanya ada untuk pertandingan yang sudah selesai
             rating = (p.get("statistics") or {}).get("rating")
@@ -186,9 +891,10 @@ def _parse_lineups(data: dict) -> dict:
         for mp in side_data.get("missingPlayers", []):
             player = mp.get("player", {})
             missing.append({
-                "name":   player.get("name", ""),
-                "type":   mp.get("type", "unknown"),    # injury / suspension / doubt
-                "reason": mp.get("participationStatus", ""),
+                "name":      player.get("name", ""),
+                "player_id": player.get("id"),          # needed for stats enrichment
+                "type":      mp.get("type", "unknown"), # injury / suspension / doubt
+                "reason":    mp.get("participationStatus", ""),
             })
 
         result[side] = {
@@ -235,8 +941,8 @@ def _parse_statistics(data: dict) -> dict:
 def _parse_h2h(agg_data: dict, events_data: dict) -> dict:
     """
     Parse H2H data:
-    - agg_data: dari /h2h → {teamDuel: {homeWins, awayWins, draws}}
-    - events_data: dari /h2h/events → {events: [...]} (bisa kosong untuk match lama)
+    - agg_data: dari /h2h → {teamDuel, previousEventHomeTeam, previousEventAwayTeam}
+    - events_data: dari /h2h/events → {events: [...]} (H2H meetings)
     """
     team_duel = agg_data.get("teamDuel", {})
     result = {
@@ -244,21 +950,33 @@ def _parse_h2h(agg_data: dict, events_data: dict) -> dict:
         "away_wins": team_duel.get("awayWins", 0),
         "draws":     team_duel.get("draws", 0),
         "events":    [],
+        "home_form": [],
+        "away_form": [],
     }
-    for event in events_data.get("events", [])[:10]:
-        home = event.get("homeTeam", {}).get("name", "")
-        away = event.get("awayTeam", {}).get("name", "")
-        h_score = event.get("homeScore", {}).get("current")
-        a_score = event.get("awayScore", {}).get("current")
-        ts = event.get("startTimestamp")
-        result["events"].append({
-            "home_team":   home,
-            "away_team":   away,
-            "home_score":  h_score,
-            "away_score":  a_score,
-            "match_date":  datetime.fromtimestamp(ts).strftime("%Y-%m-%d") if ts else None,
-            "competition": event.get("tournament", {}).get("name", ""),
-        })
+
+    def _parse_event(event: dict) -> dict:
+        home_obj = event.get("homeTeam", {})
+        away_obj = event.get("awayTeam", {})
+        ts       = event.get("startTimestamp")
+        tourn    = event.get("tournament", {})
+        return {
+            "home_team":  home_obj.get("name", ""),
+            "away_team":  away_obj.get("name", ""),
+            "home_score": event.get("homeScore", {}).get("current"),
+            "away_score": event.get("awayScore", {}).get("current"),
+            "match_date": datetime.fromtimestamp(ts).strftime("%Y-%m-%d") if ts else None,
+            "competition": tourn.get("name", ""),
+        }
+
+    for event in events_data.get("events", [])[:5]:
+        result["events"].append(_parse_event(event))
+
+    for event in agg_data.get("previousEventHomeTeam", [])[:5]:
+        result["home_form"].append(_parse_event(event))
+
+    for event in agg_data.get("previousEventAwayTeam", [])[:5]:
+        result["away_form"].append(_parse_event(event))
+
     return result
 
 
@@ -292,3 +1010,139 @@ def _parse_stat_val(val):
         return int(f) if f == int(f) else f
     except (ValueError, TypeError):
         return None
+
+
+# ─── Squad Player Stats (Fallback dari WhoScored) ─────────────────────────────
+
+async def _scrape_squad_player_stats_async(
+    player_ids: list[int],
+    tournament_id: int,
+    season_id: int,
+    team_name: str = "",
+) -> list[dict]:
+    """
+    Scrape extended stats per pemain dari Sofascore.
+    Dipakai sebagai fallback jika WhoScored gagal.
+    Returns list of player stat dicts siap upsert ke PlayerStats table.
+    """
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            results = []
+            for pid in player_ids:
+                await asyncio.sleep(0.5)
+                data = await _api_get(
+                    context,
+                    f"/player/{pid}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall",
+                )
+                if not data:
+                    logger.debug(f"[Sofascore] No stats for player_id={pid}")
+                    continue
+
+                s = data.get("statistics", {})
+                pinfo = data.get("player", {})
+                name = pinfo.get("name", "") or pinfo.get("shortName", "")
+                if not name:
+                    continue
+
+                def _f(key):
+                    v = s.get(key)
+                    if v is None:
+                        return None
+                    try:
+                        return round(float(v), 3)
+                    except (TypeError, ValueError):
+                        return None
+
+                def _i(key):
+                    v = s.get(key)
+                    if v is None:
+                        return None
+                    try:
+                        return int(float(v))
+                    except (TypeError, ValueError):
+                        return None
+
+                apps = _i("appearances") or _i("matchesPlayed") or 0
+                mins = _i("minutesPlayed")
+
+                def _pg(key):
+                    """Per-game value: divide total by appearances."""
+                    v = _f(key)
+                    if v is None or not apps:
+                        return None
+                    return round(v / apps, 3)
+
+                result = {
+                    "player_id":    pid,
+                    "player_name":  name,
+                    "team_name":    team_name,
+                    "position":     pinfo.get("position") or pinfo.get("positionCategory"),
+                    "age":          pinfo.get("age"),
+                    "appearances":  apps,
+                    "minutes":      mins,
+                    "goals":        _f("goals"),
+                    "assists":      _f("goalAssist"),
+                    "yellow_cards": _f("yellowCards"),
+                    "red_cards":    _f("redCards"),
+                    "avg_rating":   _f("rating"),
+                    # Per-game stats
+                    "shots_pg":          _pg("totalScoringAtt") or _pg("shots"),
+                    "shots_on_target_pg": _pg("ontargetScoringAtt") or _pg("shotsOnTarget"),
+                    "key_passes_pg":     _pg("keyPass") or _pg("totalKeyPasses"),
+                    "dribbles_pg":       _pg("wonContest") or _pg("dribbles"),
+                    "tackles_pg":        _pg("totalTackle") or _pg("tackles"),
+                    "interceptions_pg":  _pg("interceptionAll") or _pg("interceptions"),
+                    "clearances_pg":     _pg("totalClearance") or _pg("clearances"),
+                    "aerial_won_pg":     _pg("aerialWon"),
+                    "aerial_won_pct":    _f("aerialWonPercentage"),
+                    "passes_pg":         _pg("totalPass") or _pg("passes"),
+                    "pass_accuracy":     _f("accuratePassesPercentage") or _f("passSuccess"),
+                    "long_balls_pg":     _pg("accurateLongBalls"),
+                    "big_chances_created_pg": _pg("bigChanceCreated"),
+                    "offsides_pg":       _pg("offsideGiven"),
+                    "fouls_pg":          _pg("foulsCommitted") or _pg("totalFoulsConceded"),
+                    "xg_total":          _f("expectedGoals"),
+                    "xa_total":          _f("expectedAssists"),
+                    "xg_pg":             _pg("expectedGoals"),
+                    "xa_pg":             _pg("expectedAssists"),
+                }
+
+                results.append(result)
+                logger.info(
+                    f"[Sofascore] PlayerStats: {name} (id={pid}) | "
+                    f"G={result['goals']} A={result['assists']} "
+                    f"Rating={result['avg_rating']} Apps={apps}"
+                )
+
+        finally:
+            await browser.close()
+
+    return results
+
+
+def scrape_squad_player_stats(
+    player_ids: list[int],
+    tournament_id: int,
+    season_id: int,
+    team_name: str = "",
+) -> list[dict]:
+    """Sync wrapper untuk _scrape_squad_player_stats_async."""
+    return asyncio.run(
+        _scrape_squad_player_stats_async(player_ids, tournament_id, season_id, team_name)
+    )
+
+
+async def _get_season_id_standalone(tournament_id: int) -> int | None:
+    """Get current season ID untuk tournament — standalone (own browser session)."""
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            return await _get_current_season_id(context, tournament_id)
+        finally:
+            await browser.close()
+
+
+def get_season_id(tournament_id: int) -> int | None:
+    """Sync wrapper untuk get season ID."""
+    return asyncio.run(_get_season_id_standalone(tournament_id))

@@ -6,6 +6,7 @@ import uuid
 import threading
 import time
 import logging
+import queue as _queue_module
 from concurrent.futures import ThreadPoolExecutor
 
 from dotenv import load_dotenv
@@ -13,22 +14,21 @@ load_dotenv()
 
 from backend.models.database import (
     get_db, Match, TeamStats, HeadToHead, Prediction,
-    MatchStatistics, Standing, AccuracyLog, MatchOdds, MatchLineup
+    MatchStatistics, Standing, AccuracyLog, MatchOdds, MatchLineup, PlayerStats
 )
 from backend.services.odds_service import (
-    fetch_and_save_odds, get_raw_odds, get_odds_summary, detect_value_bets
+    fetch_and_save_odds, save_odds_from_markets, get_raw_odds, get_odds_summary, detect_value_bets
 )
 from backend.scraper.fbref import scrape_fixtures, scrape_team_stats, LEAGUES
-from backend.scraper.understat import (
-    scrape_team_stats as understat_team_stats,
-    scrape_recent_matches as understat_recent_matches,
-    LEAGUES as UNDERSTAT_LEAGUES,
-)
+from backend.scraper.sofascore_team_stats import scrape_league_team_stats as sofascore_team_stats
+from backend.scraper.sofascore import LEAGUES as SOFASCORE_LEAGUES
 from backend.scraper.espn import (
     scrape_fixtures as espn_scrape_fixtures,
     scrape_past_results as espn_scrape_past,
     scrape_standings as espn_scrape_standings,
     LEAGUES as ESPN_LEAGUES,
+    CUP_LEAGUES as ESPN_CUP_LEAGUES,
+    LEAGUES_BY_COUNTRY,
 )
 from backend.services.ollama_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
@@ -59,6 +59,86 @@ def _cleanup_old_tasks():
 
 
 _PREDICT_TIMEOUT = 25 * 60  # 25 menit max — DeepSeek-R1 generate <think> block (~1000 token) + JSON output
+
+
+# ─── Sequential Predict Queue ─────────────────────────────────────────────────
+
+_seq_queue: _queue_module.Queue = _queue_module.Queue()
+_seq_state: dict = {
+    "items": [],       # list of {match_id, status, queued_at, started_at, done_at, error}
+    "is_running": False,
+}
+_seq_lock = threading.Lock()
+
+
+def _seq_get_item(match_id: int) -> dict | None:
+    return next((i for i in _seq_state["items"] if i["match_id"] == match_id), None)
+
+
+def _seq_snapshot() -> dict:
+    with _seq_lock:
+        items = list(_seq_state["items"])
+    return {
+        "items": items,
+        "is_running": _seq_state["is_running"],
+        "total": len(items),
+        "done": sum(1 for i in items if i["status"] == "done"),
+        "error_count": sum(1 for i in items if i["status"] == "error"),
+        "waiting": sum(1 for i in items if i["status"] == "waiting"),
+    }
+
+
+def _seq_worker():
+    """Daemon thread: proses predict queue secara sequential (1 match at a time)."""
+    while True:
+        match_id = _seq_queue.get()
+        try:
+            with _seq_lock:
+                item = _seq_get_item(match_id)
+                if not item or item["status"] != "waiting":
+                    continue  # sudah dihapus/cancel
+                item["status"] = "processing"
+                item["started_at"] = datetime.utcnow().isoformat()
+                _seq_state["is_running"] = True
+
+            from backend.models.database import SessionLocal as _SL
+            db = _SL()
+            try:
+                # Auto-detect backtest: match finished → evaluasi vs hasil aktual
+                match_obj = db.query(Match).filter(Match.id == match_id).first()
+                is_backtest = bool(match_obj and match_obj.status == "finished")
+                svc = PredictionService(db=db, model=_DEFAULT_MODEL)
+                result = svc.predict_by_match_id(match_id, backtest=is_backtest)
+                with _seq_lock:
+                    item = _seq_get_item(match_id)
+                    if item:
+                        item["status"] = "error" if "error" in result else "done"
+                        item["done_at"] = datetime.utcnow().isoformat()
+                        if "error" in result:
+                            item["error"] = result.get("error", "Unknown error")
+            except Exception as e:
+                logger.error(f"[SeqQueue] predict match {match_id} failed: {e}", exc_info=True)
+                with _seq_lock:
+                    item = _seq_get_item(match_id)
+                    if item:
+                        item["status"] = "error"
+                        item["error"] = str(e)
+                        item["done_at"] = datetime.utcnow().isoformat()
+            finally:
+                db.close()
+        except Exception as e:
+            logger.error(f"[SeqQueue] worker unexpected error: {e}", exc_info=True)
+        finally:
+            _seq_queue.task_done()
+            with _seq_lock:
+                still_active = any(
+                    i["status"] in ("waiting", "processing") for i in _seq_state["items"]
+                )
+                _seq_state["is_running"] = still_active
+
+
+_seq_worker_thread = threading.Thread(target=_seq_worker, daemon=True, name="seq-predict-worker")
+_seq_worker_thread.start()
 
 
 def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False):
@@ -260,7 +340,8 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
     def _run_all():
         for league in ESPN_LEAGUES:
             _save_espn_fixtures(league, db)
-            _save_espn_standings(league, db)
+            if league not in ESPN_CUP_LEAGUES:
+                _save_espn_standings(league, db)
         # Otomatis evaluasi akurasi setelah semua fixture diupdate
         svc = PredictionService(db=db)
         svc.check_accuracy()
@@ -268,33 +349,68 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
     return {"message": f"ESPN scraping semua {len(ESPN_LEAGUES)} liga dimulai"}
 
 
-# ─── Understat Scraping ───────────────────────────────────────────────────────
-
-@router.post("/scrape/understat/stats")
-def trigger_understat_stats(
-    league: str,
+@router.post("/scrape/espn/backfill")
+def trigger_espn_backfill(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    days_back: int = 180,
+    league: str | None = None,
 ):
-    """Scrape team stats dari Understat (xG, xGA, form) untuk satu liga."""
-    if league not in UNDERSTAT_LEAGUES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"League '{league}' tidak tersedia. Pilihan: {list(UNDERSTAT_LEAGUES.keys())}",
-        )
-    background_tasks.add_task(_save_understat_stats, league, db)
-    return {"message": f"Understat stats scraping untuk {league} dimulai"}
+    """
+    Backfill historical match results dari ESPN.
+    Gunakan sekali untuk mengisi DB dengan data historis yang cukup
+    agar form_calculator dan akurasi kalibasi memiliki sampel memadai.
+    days_back: berapa hari ke belakang (default 180 = ~half season, max 365).
+    league: jika diisi, hanya scrape 1 liga. Kosong = semua liga.
+    """
+    days_back = min(max(days_back, 7), 365)  # clamp 7-365
+    target_leagues = [league] if league and league in ESPN_LEAGUES else list(ESPN_LEAGUES.keys())
 
+    def _run_backfill():
+        import time as _t
+        total_saved = 0
+        for lg in target_leagues:
+            try:
+                past = espn_scrape_past(lg, days_back=days_back)
+                saved = 0
+                for f in past:
+                    espn_id = f.get("espn_id")
+                    existing = db.query(Match).filter(Match.sofascore_id == espn_id).first() if espn_id else None
+                    if existing:
+                        existing.status = f.get("status", existing.status)
+                        existing.home_score = f.get("home_score")
+                        existing.away_score = f.get("away_score")
+                    else:
+                        db.add(Match(
+                            sofascore_id=espn_id,
+                            home_team=f["home_team"],
+                            away_team=f["away_team"],
+                            match_date=f.get("match_date"),
+                            league=f["league"],
+                            league_id=f.get("league_id"),
+                            season=f.get("season"),
+                            status=f.get("status", "finished"),
+                            home_score=f.get("home_score"),
+                            away_score=f.get("away_score"),
+                        ))
+                        saved += 1
+                db.commit()
+                total_saved += saved
+                logger.info(f"[Backfill] {lg}: {len(past)} fetched, {saved} new records saved")
+                _t.sleep(1)  # rate limiting
+            except Exception as e:
+                logger.error(f"[Backfill] {lg} failed: {e}")
+        # Evaluasi akurasi dengan data baru
+        svc = PredictionService(db=db)
+        svc.check_accuracy()
+        logger.info(f"[Backfill] Done — {total_saved} new records total across {len(target_leagues)} leagues")
 
-@router.post("/scrape/understat/all")
-def trigger_understat_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """Scrape stats semua liga dari Understat secara sequential."""
-    def _sequential():
-        for league in UNDERSTAT_LEAGUES:
-            _save_understat_stats(league, db)
-            time.sleep(3)
-    background_tasks.add_task(_sequential)
-    return {"message": f"Understat scraping semua {len(UNDERSTAT_LEAGUES)} liga dimulai (sequential)"}
+    background_tasks.add_task(_run_backfill)
+    return {
+        "message": f"Backfill dimulai: {len(target_leagues)} liga, {days_back} hari ke belakang",
+        "leagues": target_leagues,
+        "days_back": days_back,
+    }
 
 
 @router.get("/standings")
@@ -413,21 +529,40 @@ def scrape_odds_all(
         Match.status == "scheduled",
         Match.match_date <= cutoff,
     ).all()
+    match_ids = [m.id for m in matches]
 
-    def _run():
-        for m in matches:
-            try:
-                fetch_and_save_odds(m.id, db)
-                detect_value_bets(m.id, db)
-            except Exception as e:
-                logger.error(f"Odds scrape failed for match {m.id}: {e}")
+    def _run_all():
+        for mid in match_ids:
+            _run_odds_scrape(mid)
 
     if background_tasks:
-        background_tasks.add_task(_run)
+        background_tasks.add_task(_run_all)
     else:
-        _run()
+        _run_all()
 
-    return {"message": f"Scraping odds untuk {len(matches)} matches dimulai"}
+    return {"message": f"Scraping odds untuk {len(match_ids)} matches dimulai"}
+
+
+@router.post("/scrape/sofascore/stats/all")
+def trigger_sofascore_all_stats(background_tasks: BackgroundTasks):
+    """Scrape statistik tim dari Sofascore untuk semua liga (background task)."""
+    background_tasks.add_task(_save_all_sofascore_stats)
+    return {"message": f"Sofascore team stats scraping semua {len(SOFASCORE_LEAGUES)} liga dimulai"}
+
+
+@router.post("/scrape/sofascore/stats/{league}")
+def trigger_sofascore_team_stats(
+    league: str,
+    background_tasks: BackgroundTasks,
+):
+    """Scrape statistik tim dari Sofascore untuk satu liga (background task)."""
+    if league not in SOFASCORE_LEAGUES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"League '{league}' tidak tersedia. Pilihan: {list(SOFASCORE_LEAGUES.keys())}",
+        )
+    background_tasks.add_task(_save_sofascore_team_stats, league)
+    return {"message": f"Sofascore team stats scraping untuk {league} dimulai"}
 
 
 @router.post("/scrape/sofascore/{match_id}")
@@ -462,15 +597,95 @@ def get_sofascore_lineup(match_id: int, db: Session = Depends(get_db)):
         "away_missing":   _json.loads(lineup.away_missing   or "[]"),
         "home_manager":   lineup.home_manager,
         "away_manager":   lineup.away_manager,
+        "h2h":            _json.loads(lineup.h2h_data) if lineup.h2h_data else None,
         "scraped_at":     lineup.scraped_at.isoformat() if lineup.scraped_at else None,
     }
+
+
+@router.post("/scrape/h2h/{match_id}")
+def scrape_h2h_match(match_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Scrape H2H data dari Sofascore untuk satu match (dedicated, terpisah dari lineup)."""
+    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+    if not lineup or not lineup.sofascore_event_id:
+        raise HTTPException(status_code=400, detail="Scrape lineup dulu untuk mendapatkan sofascore_event_id")
+    background_tasks.add_task(_run_h2h_scrape, match_id, lineup.sofascore_event_id)
+    return {"status": "started", "match_id": match_id, "event_id": lineup.sofascore_event_id}
+
+
+def _save_h2h_to_headtohead(h2h_data: dict, db) -> int:
+    """Upsert H2H meeting events from parsed Sofascore H2H into HeadToHead table.
+    Returns count of rows inserted."""
+    from datetime import datetime as _dt
+    count = 0
+    for ev in h2h_data.get("events", []):
+        home = ev.get("home_team", "")
+        away = ev.get("away_team", "")
+        date_str = ev.get("match_date")
+        if not home or not away:
+            continue
+        match_date = None
+        if date_str:
+            try:
+                match_date = _dt.strptime(date_str, "%Y-%m-%d")
+            except ValueError:
+                pass
+        existing = db.query(HeadToHead).filter(
+            HeadToHead.home_team == home,
+            HeadToHead.away_team == away,
+            HeadToHead.match_date == match_date,
+        ).first()
+        if not existing:
+            db.add(HeadToHead(
+                home_team=home,
+                away_team=away,
+                match_date=match_date,
+                home_score=ev.get("home_score"),
+                away_score=ev.get("away_score"),
+                competition=ev.get("competition"),
+            ))
+            count += 1
+    if count:
+        db.commit()
+    return count
+
+
+def _run_h2h_scrape(match_id: int, event_id: int):
+    """Background task: scrape H2H → update h2h_data di MatchLineup."""
+    import json as _json
+    from backend.models.database import SessionLocal
+    from backend.scraper.sofascore import scrape_h2h
+
+    db = SessionLocal()
+    try:
+        logger.info(f"[H2H] Scraping H2H untuk match {match_id} (event {event_id})...")
+        h2h = scrape_h2h(event_id)
+        events_count = len(h2h.get("events", []))
+        home_form_count = len(h2h.get("home_form", []))
+        away_form_count = len(h2h.get("away_form", []))
+        logger.info(f"[H2H] Hasil: {h2h.get('home_wins')}W-{h2h.get('draws')}D-{h2h.get('away_wins')}L, events={events_count}, home_form={home_form_count}, away_form={away_form_count}")
+
+        lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+        if not lineup:
+            logger.warning(f"[H2H] Lineup tidak ditemukan untuk match {match_id}")
+            return
+        lineup.h2h_data = _json.dumps(h2h, ensure_ascii=False)
+        db.commit()
+        logger.info(f"[H2H] Saved h2h_data untuk match {match_id}")
+
+        # Populate HeadToHead table for prediction_service
+        inserted = _save_h2h_to_headtohead(h2h, db)
+        logger.info(f"[H2H] HeadToHead table: {inserted} rows inserted")
+    except Exception as e:
+        logger.error(f"[H2H] Error scraping H2H match {match_id}: {e}", exc_info=True)
+    finally:
+        db.close()
 
 
 def _run_sofascore_scrape(match_id: int):
     """Background task: find Sofascore event ID → scrape → simpan ke MatchLineup."""
     import json as _json
     from backend.models.database import SessionLocal
-    from backend.scraper.sofascore import find_event_id, scrape_match_data
+    from backend.scraper.sofascore import find_and_scrape
 
     db = SessionLocal()
     try:
@@ -479,21 +694,27 @@ def _run_sofascore_scrape(match_id: int):
             logger.warning(f"[Sofascore] Match {match_id} tidak ditemukan atau tidak punya tanggal")
             return
 
-        # 1. Cari Sofascore event ID
-        # Cek cache di MatchLineup terlebih dulu (sofascore_id di Match = ESPN ID, bukan Sofascore)
+        # Cek cache event_id di MatchLineup
         cached_lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-        event_id = cached_lineup.sofascore_event_id if cached_lineup else None
+        cached_event_id = cached_lineup.sofascore_event_id if cached_lineup else None
+
+        if not cached_event_id:
+            logger.info(f"[Sofascore] Mencari event ID untuk {match.home_team} vs {match.away_team}...")
+
+        # Satu browser session: cari event ID + scrape data sekaligus (menghindari ECONNRESET)
+        # Pass tournament_id agar missing players bisa di-enrich dengan season stats
+        tournament_id = SOFASCORE_LEAGUES.get(match.league)
+        event_id, data = find_and_scrape(
+            match.home_team, match.away_team, match.match_date,
+            known_event_id=cached_event_id,
+            tournament_id=tournament_id,
+        )
 
         if not event_id:
-            logger.info(f"[Sofascore] Mencari event ID untuk {match.home_team} vs {match.away_team}...")
-            event_id = find_event_id(match.home_team, match.away_team, match.match_date)
-            if not event_id:
-                logger.warning(f"[Sofascore] Event ID tidak ditemukan untuk match {match_id}")
-                return
+            logger.warning(f"[Sofascore] Event ID tidak ditemukan untuk match {match_id}")
+            return
 
-        # 2. Scrape data
-        logger.info(f"[Sofascore] Scraping event {event_id}...")
-        data = scrape_match_data(event_id)
+        logger.info(f"[Sofascore] Scraping selesai untuk event {event_id}...")
 
         lineups = data.get("lineups", {})
         home_l  = lineups.get("home", {})
@@ -514,8 +735,14 @@ def _run_sofascore_scrape(match_id: int):
         lineup.away_missing   = _json.dumps(away_l.get("missing",  []),  ensure_ascii=False)
         lineup.home_manager   = home_l.get("manager")
         lineup.away_manager   = away_l.get("manager")
+        lineup.h2h_data       = _json.dumps(data.get("h2h", {}), ensure_ascii=False)
         lineup.scraped_at     = datetime.utcnow()
         db.commit()
+
+        # Populate HeadToHead table for prediction_service
+        h2h_inserted = _save_h2h_to_headtohead(data.get("h2h", {}), db)
+        if h2h_inserted:
+            logger.info(f"[Sofascore] HeadToHead table: {h2h_inserted} H2H rows inserted for match {match_id}")
 
         home_xi_count  = len(home_l.get("starting", []))
         away_xi_count  = len(away_l.get("starting", []))
@@ -528,6 +755,16 @@ def _run_sofascore_scrape(match_id: int):
             f"(XI:{away_xi_count}, absen:{away_miss})"
         )
 
+        # Simpan odds yang di-fetch dalam sesi yang sama
+        odds_markets = data.get("odds", [])
+        if odds_markets:
+            saved_odds = save_odds_from_markets(match_id, odds_markets, db)
+            if saved_odds:
+                detect_value_bets(match_id, db)
+            logger.info(f"[Sofascore] Odds saved: {saved_odds} markets untuk match {match_id}")
+        else:
+            logger.info(f"[Sofascore] Tidak ada odds yang di-fetch untuk match {match_id}")
+
     except Exception as e:
         logger.error(f"[Sofascore] Error scraping match {match_id}: {e}", exc_info=True)
     finally:
@@ -539,6 +776,9 @@ def _run_sofascore_scrape(match_id: int):
 from pydantic import BaseModel
 
 class ForebetUrlBody(BaseModel):
+    url: str
+
+class WhoScoredUrlBody(BaseModel):
     url: str
 
 
@@ -609,19 +849,32 @@ def _run_forebet_scrape(match_id: int, url: str):
 
 
 @router.post("/scrape/odds/{match_id}")
-def scrape_odds_for_match(match_id: int, db: Session = Depends(get_db)):
-    """Fetch + simpan odds untuk satu match, lalu run value bet detection."""
+def scrape_odds_for_match(match_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Fetch + simpan odds Sofascore untuk satu match (background task — butuh browser)."""
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match tidak ditemukan")
-    saved = fetch_and_save_odds(match_id, db)
-    vbs   = detect_value_bets(match_id, db)
+    background_tasks.add_task(_run_odds_scrape, match_id)
     return {
-        "match_id":     match_id,
-        "odds_saved":   saved,
-        "value_bets":   len(vbs),
-        "value_bet_list": vbs,
+        "status":   "started",
+        "match_id": match_id,
+        "match":    f"{match.home_team} vs {match.away_team}",
+        "note":     "Butuh lineup discrape dulu untuk sofascore_event_id",
     }
+
+
+def _run_odds_scrape(match_id: int):
+    """Background task: scrape Sofascore odds → simpan → detect value bets."""
+    from backend.models.database import SessionLocal
+    db = SessionLocal()
+    try:
+        saved = fetch_and_save_odds(match_id, db)
+        vbs   = detect_value_bets(match_id, db)
+        logger.info(f"[Odds] Match {match_id}: {saved} markets saved, {len(vbs)} value bets")
+    except Exception as e:
+        logger.error(f"[Odds] Error scraping match {match_id}: {e}", exc_info=True)
+    finally:
+        db.close()
 
 
 @router.get("/predict/backtest/summary")
@@ -676,6 +929,59 @@ def predict_batch(
     return svc.predict_batch(days_ahead=days_ahead, league=league)
 
 
+# ─── Sequential Queue Endpoints ───────────────────────────────────────────────
+
+@router.post("/queue/enqueue")
+def queue_enqueue(body: dict):
+    """Tambahkan match IDs ke sequential predict queue. Body: {match_ids: [int,...]}"""
+    match_ids = body.get("match_ids", [])
+    if not match_ids:
+        raise HTTPException(status_code=400, detail="match_ids tidak boleh kosong")
+    with _seq_lock:
+        # Bersihkan item done/error dari run sebelumnya supaya drawer rapi
+        _seq_state["items"] = [
+            i for i in _seq_state["items"]
+            if i["status"] in ("waiting", "processing")
+        ]
+        for mid in match_ids:
+            if not any(i["match_id"] == mid for i in _seq_state["items"]):
+                _seq_state["items"].append({
+                    "match_id": mid,
+                    "status": "waiting",
+                    "queued_at": datetime.utcnow().isoformat(),
+                    "started_at": None,
+                    "done_at": None,
+                    "error": None,
+                })
+                _seq_queue.put(mid)
+        _seq_state["is_running"] = True
+    logger.info(f"[SeqQueue] Enqueued {len(match_ids)} matches → queue size={_seq_queue.qsize()}")
+    return _seq_snapshot()
+
+
+@router.get("/queue/status")
+def queue_status():
+    """Status queue prediksi sequential."""
+    return _seq_snapshot()
+
+
+@router.delete("/queue/clear")
+def queue_clear():
+    """Hapus item waiting dari queue (tidak bisa cancel yang sedang processing)."""
+    with _seq_lock:
+        _seq_state["items"] = [
+            i for i in _seq_state["items"]
+            if i["status"] != "waiting"
+        ]
+        while not _seq_queue.empty():
+            try:
+                _seq_queue.get_nowait()
+                _seq_queue.task_done()
+            except Exception:
+                break
+    return _seq_snapshot()
+
+
 @router.post("/accuracy/check")
 def check_accuracy(db: Session = Depends(get_db)):
     """Evaluasi akurasi prediksi yang sudah ada vs hasil aktual."""
@@ -691,8 +997,20 @@ def health_ollama(model: str = _DEFAULT_MODEL):
 
 @router.get("/leagues")
 def get_leagues():
-    """Daftar liga yang tersedia."""
-    return [{"name": name, "id": info["id"]} for name, info in LEAGUES.items()]
+    """Daftar liga tersedia, dikelompokkan per negara."""
+    slug_map = ESPN_LEAGUES  # name → espn slug
+    countries = []
+    for country, league_names in LEAGUES_BY_COUNTRY.items():
+        competitions = [
+            {
+                "name": name,
+                "id": slug_map.get(name, name),
+                "is_cup": name in ESPN_CUP_LEAGUES,
+            }
+            for name in league_names
+        ]
+        countries.append({"country": country, "competitions": competitions})
+    return countries
 
 
 # ─── Accuracy Stats ───────────────────────────────────────────────────────────
@@ -748,6 +1066,11 @@ def get_accuracy_stats(db: Session = Depends(get_db)):
             "confidence": p.confidence,
             "was_correct": al.was_correct,
             "checked_at": al.checked_at.isoformat() if al.checked_at else None,
+            "actual_score": (
+                f"{m.home_score}-{m.away_score}"
+                if m.home_score is not None and m.away_score is not None
+                else None
+            ),
         }
         for al, p, m in recent
     ]
@@ -757,6 +1080,96 @@ def get_accuracy_stats(db: Session = Depends(get_db)):
         "per_type": per_type,
         "per_league": per_league,
         "recent": recent_list,
+    }
+
+
+@router.get("/accuracy/calibration")
+def accuracy_calibration(db: Session = Depends(get_db)):
+    """
+    Analisis kalibrasi model:
+    - Apakah confidence 0.73 berarti akurasi aktual 73%?
+    - Per-market calibration gap (positif = underconfident, negatif = overconfident).
+    - Per-market × per-league matrix.
+    """
+    rows = (
+        db.query(
+            Prediction.prediction_type,
+            Prediction.confidence,
+            AccuracyLog.was_correct,
+            Match.league,
+        )
+        .join(AccuracyLog, AccuracyLog.prediction_id == Prediction.id)
+        .join(Match, Prediction.match_id == Match.id)
+        .filter(
+            AccuracyLog.was_correct.isnot(None),
+            Prediction.confidence.isnot(None),
+        )
+        .all()
+    )
+
+    if not rows:
+        return {"buckets": [], "per_market": {}, "per_market_league": {}, "total_evaluated": 0}
+
+    # Confidence calibration buckets
+    bucket_ranges = [
+        (0.50, 0.55), (0.55, 0.60), (0.60, 0.65),
+        (0.65, 0.70), (0.70, 0.75), (0.75, 0.81),
+    ]
+    buckets = []
+    for lo, hi in bucket_ranges:
+        br = [r for r in rows if lo <= (r.confidence or 0) < hi]
+        total = len(br)
+        correct = sum(1 for r in br if r.was_correct)
+        mid = round((lo + hi) / 2, 3)
+        actual = round(correct / total, 3) if total > 0 else None
+        gap = round(actual - mid, 3) if actual is not None else None
+        buckets.append({
+            "range": f"{int(lo * 100)}-{int(hi * 100)}%",
+            "expected": mid,
+            "total": total,
+            "correct": correct,
+            "actual": actual,
+            "gap": gap,  # negatif = overconfident
+        })
+
+    # Per-market calibration gap
+    markets = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap"]
+    per_market = {}
+    for mkt in markets:
+        mr = [r for r in rows if r.prediction_type == mkt]
+        total = len(mr)
+        correct = sum(1 for r in mr if r.was_correct)
+        avg_conf = round(sum(r.confidence for r in mr) / total, 3) if total > 0 else None
+        actual = round(correct / total, 3) if total > 0 else None
+        gap = round(actual - avg_conf, 3) if (actual is not None and avg_conf is not None) else None
+        per_market[mkt] = {
+            "total": total,
+            "correct": correct,
+            "actual_accuracy": actual,
+            "avg_confidence": avg_conf,
+            "calibration_gap": gap,
+        }
+
+    # Per-market × per-league matrix
+    per_market_league: dict = {}
+    for mkt in markets:
+        per_market_league[mkt] = {}
+        mr = [r for r in rows if r.prediction_type == mkt]
+        for lg in {r.league for r in mr}:
+            lr = [r for r in mr if r.league == lg]
+            total = len(lr)
+            correct = sum(1 for r in lr if r.was_correct)
+            per_market_league[mkt][lg] = {
+                "total": total,
+                "correct": correct,
+                "accuracy": round(correct / total, 3) if total > 0 else None,
+            }
+
+    return {
+        "buckets": buckets,
+        "per_market": per_market,
+        "per_market_league": per_market_league,
+        "total_evaluated": len(rows),
     }
 
 
@@ -774,14 +1187,15 @@ def scheduler_run_job(job_id: str, background_tasks: BackgroundTasks):
     """Trigger job scheduler secara manual."""
     from backend.services.scheduler import (
         job_scrape_fixtures, job_scrape_standings,
-        job_scrape_fbref_stats, job_auto_predict, job_check_accuracy,
+        job_scrape_sofascore_stats,
+        job_auto_predict, job_check_accuracy,
     )
     job_map = {
-        "scrape_fixtures": job_scrape_fixtures,
-        "scrape_standings": job_scrape_standings,
-        "scrape_fbref_stats": job_scrape_fbref_stats,
-        "auto_predict": job_auto_predict,
-        "check_accuracy": job_check_accuracy,
+        "scrape_fixtures":        job_scrape_fixtures,
+        "scrape_standings":       job_scrape_standings,
+        "scrape_sofascore_stats": job_scrape_sofascore_stats,
+        "auto_predict":           job_auto_predict,
+        "check_accuracy":         job_check_accuracy,
     }
     fn = job_map.get(job_id)
     if not fn:
@@ -793,12 +1207,319 @@ def scheduler_run_job(job_id: str, background_tasks: BackgroundTasks):
     return {"message": f"Job '{job_id}' dimulai"}
 
 
+# ─── Player Stats ─────────────────────────────────────────────────────────────
+
+@router.post("/scrape/players/match/{match_id}")
+def scrape_player_stats(match_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """
+    Scrape stats per pemain untuk semua pemain di lineup match ini.
+    Jika whoscored_url tersimpan → gunakan match URL flow.
+    Fallback ke Sofascore per player.
+    """
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
+    background_tasks.add_task(_run_player_stats_scrape, match_id)
+    return {
+        "status":        "started",
+        "match_id":      match_id,
+        "match":         f"{match.home_team} vs {match.away_team}",
+        "whoscored_url": match.whoscored_url,
+    }
+
+
+@router.post("/scrape/whoscored/url/{match_id}")
+def save_whoscored_url(
+    match_id: int,
+    body: WhoScoredUrlBody,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Simpan WhoScored match URL dan mulai scrape player stats."""
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
+
+    match.whoscored_url = body.url
+    db.commit()
+
+    background_tasks.add_task(_run_player_stats_scrape, match_id)
+    return {
+        "status":        "started",
+        "match_id":      match_id,
+        "whoscored_url": body.url,
+    }
+
+
+@router.get("/scrape/whoscored/url/{match_id}")
+def get_whoscored_url(match_id: int, db: Session = Depends(get_db)):
+    """Ambil WhoScored URL yang tersimpan untuk match ini."""
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
+    return {
+        "match_id":      match_id,
+        "whoscored_url": match.whoscored_url,
+    }
+
+
+@router.get("/players/match/{match_id}")
+def get_player_stats(match_id: int, db: Session = Depends(get_db)):
+    """Ambil player stats dari DB untuk semua pemain di lineup match ini."""
+    import json as _json
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
+
+    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+    if not lineup:
+        return {"match_id": match_id, "home": [], "away": []}
+
+    home_starting = _json.loads(lineup.home_starting or "[]")
+    away_starting = _json.loads(lineup.away_starting or "[]")
+    home_missing  = _json.loads(lineup.home_missing  or "[]")
+    away_missing  = _json.loads(lineup.away_missing  or "[]")
+
+    def _collect_ids(player_list):
+        return [p["player_id"] for p in player_list if p.get("player_id")]
+
+    home_ids = _collect_ids(home_starting) + _collect_ids(home_missing)
+    away_ids = _collect_ids(away_starting) + _collect_ids(away_missing)
+
+    from sqlalchemy import or_
+
+    def _query_team_stats(player_ids, team_name):
+        filters = []
+        if player_ids:
+            filters.append(PlayerStats.player_id.in_(player_ids))
+        if team_name:
+            filters.append(PlayerStats.team_name == team_name)
+        if not filters:
+            return []
+        return (
+            db.query(PlayerStats)
+            .filter(or_(*filters))
+            .order_by(PlayerStats.source.desc(), PlayerStats.avg_rating.desc())
+            .all()
+        )
+
+    home_stats = _query_team_stats(home_ids, match.home_team)
+    away_stats = _query_team_stats(away_ids, match.away_team)
+
+    def _to_dict(p: PlayerStats) -> dict:
+        import json as _json
+        return {
+            "player_id":    p.player_id,
+            "player_name":  p.player_name,
+            "team_name":    p.team_name,
+            "position":     p.position,
+            "age":          p.age,
+            "source":       p.source,
+            "appearances":  p.appearances,
+            "minutes":      p.minutes,
+            "goals":        p.goals,
+            "assists":      p.assists,
+            "avg_rating":   p.avg_rating,
+            "def_rating":   p.def_rating,
+            "off_rating":   p.off_rating,
+            "pass_rating":  p.pass_rating,
+            "yellow_cards": p.yellow_cards,
+            "red_cards":    p.red_cards,
+            "motm":              p.motm,
+            "shots_pg":          p.shots_pg,
+            "shots_on_target_pg": p.shots_on_target_pg,
+            "key_passes_pg":     p.key_passes_pg,
+            "dribbles_pg":       p.dribbles_pg,
+            "fouled_pg":         p.fouled_pg,
+            "offsides_pg":       p.offsides_pg,
+            "dispossessed_pg":   p.dispossessed_pg,
+            "turnovers_pg":      p.turnovers_pg,
+            "tackles_pg":        p.tackles_pg,
+            "interceptions_pg":  p.interceptions_pg,
+            "clearances_pg":     p.clearances_pg,
+            "blocks_pg":         p.blocks_pg,
+            "aerial_won_pg":     p.aerial_won_pg,
+            "aerial_won_pct":    p.aerial_won_pct,
+            "passes_pg":         p.passes_pg,
+            "pass_accuracy":     p.pass_accuracy,
+            "long_balls_pg":     p.long_balls_pg,
+            "cross_accuracy":    p.cross_accuracy,
+            "through_balls_pg":  p.through_balls_pg,
+            "big_chances_created_pg": p.big_chances_created_pg,
+            "fouls_pg":          p.fouls_pg,
+            "xg_pg":             p.xg_pg,
+            "xa_pg":             p.xa_pg,
+            "xg_total":          p.xg_total,
+            "xa_total":          p.xa_total,
+            "xg_diff":           p.xg_diff,
+            "shots_total":       p.shots_total,
+            "xg_per_shot":       p.xg_per_shot,
+            "xg_rating":         p.xg_rating,
+            "home_goals":        p.home_goals,
+            "away_goals":        p.away_goals,
+            "home_rating":       p.home_rating,
+            "away_rating":       p.away_rating,
+            "home_appearances":  p.home_appearances,
+            "away_appearances":  p.away_appearances,
+            "home_stats": _json.loads(p.home_stats) if p.home_stats else {},
+            "away_stats": _json.loads(p.away_stats) if p.away_stats else {},
+            "scraped_at": p.scraped_at.isoformat() if p.scraped_at else None,
+        }
+
+    return {
+        "match_id":  match_id,
+        "home_team": match.home_team,
+        "away_team": match.away_team,
+        "home":      [_to_dict(p) for p in home_stats],
+        "away":      [_to_dict(p) for p in away_stats],
+    }
+
+
+def _run_player_stats_scrape(match_id: int):
+    """
+    Background task: WhoScored per tim → filter pemain di lineup → upsert.
+    Fallback: Sofascore per player jika WhoScored return kosong.
+    """
+    import json as _json
+    from datetime import datetime as _dt
+    from backend.models.database import SessionLocal
+    from backend.scraper.whoscored import scrape_whoscored_team
+
+    db = SessionLocal()
+    try:
+        match = db.query(Match).filter(Match.id == match_id).first()
+        if not match:
+            return
+
+        lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+
+        # Kumpulkan player_ids per tim beserta nama (opsional — hanya untuk fallback nama)
+        def _extract(player_list, team_name):
+            result = {}
+            for p in player_list:
+                pid = p.get("player_id")
+                if pid:
+                    result[pid] = {"name": p.get("name", ""), "team": team_name, "position": p.get("position")}
+            return result
+
+        if lineup:
+            home_starting = _json.loads(lineup.home_starting or "[]")
+            away_starting = _json.loads(lineup.away_starting or "[]")
+            home_missing  = _json.loads(lineup.home_missing  or "[]")
+            away_missing  = _json.loads(lineup.away_missing  or "[]")
+            home_players_info = {**_extract(home_starting, match.home_team), **_extract(home_missing, match.home_team)}
+            away_players_info = {**_extract(away_starting, match.away_team), **_extract(away_missing, match.away_team)}
+        else:
+            logger.info(f"[PlayerStats] Lineup tidak ada untuk match {match_id} — lanjut tanpa filter lineup")
+            home_players_info = {}
+            away_players_info = {}
+
+        season_label = match.season or "2024/2025"
+
+        def _upsert_players(players_data: list[dict], team_name: str, player_info_map: dict):
+            """Upsert player stats ke DB."""
+            upserted = 0
+            for pd in players_data:
+                pid = pd.get("player_id")
+                if not pid:
+                    continue
+                existing = db.query(PlayerStats).filter(
+                    PlayerStats.player_id == pid,
+                    PlayerStats.league == match.league,
+                    PlayerStats.season == season_label,
+                    PlayerStats.source == pd.get("source", "sofascore"),
+                ).first()
+
+                if not existing:
+                    existing = PlayerStats(
+                        player_id=pid,
+                        league=match.league,
+                        season=season_label,
+                        source=pd.get("source", "sofascore"),
+                    )
+                    db.add(existing)
+
+                # Update fields
+                for field in (
+                    "player_name", "team_name", "position", "age",
+                    "appearances", "minutes", "goals", "assists",
+                    "yellow_cards", "red_cards", "avg_rating",
+                    "shots_pg", "shots_on_target_pg", "key_passes_pg",
+                    "dribbles_pg", "tackles_pg", "interceptions_pg",
+                    "clearances_pg", "blocks_pg", "aerial_won_pg", "aerial_won_pct",
+                    "passes_pg", "pass_accuracy", "long_balls_pg", "cross_accuracy",
+                    "through_balls_pg", "big_chances_created_pg",
+                    "offsides_pg", "fouls_pg", "fouled_pg", "dispossessed_pg", "turnovers_pg",
+                    "motm", "def_rating", "off_rating", "pass_rating",
+                    "xg_pg", "xa_pg", "xg_total", "xa_total",
+                    "xg_diff", "shots_total", "xg_per_shot", "xg_rating",
+                    "home_goals", "away_goals", "home_rating", "away_rating",
+                    "home_appearances", "away_appearances",
+                    "home_stats", "away_stats",
+                ):
+                    val = pd.get(field)
+                    if val is not None:
+                        setattr(existing, field, val)
+
+                # Set team_name dari lineup jika tidak ada di data
+                if not existing.team_name:
+                    existing.team_name = team_name
+                if not existing.player_name:
+                    pinfo = player_info_map.get(pid, {})
+                    existing.player_name = pinfo.get("name", f"Player {pid}")
+
+                existing.scraped_at = _dt.utcnow()
+                upserted += 1
+
+            db.commit()
+            logger.info(f"[PlayerStats] Upserted {upserted} players for {team_name}")
+            return upserted
+
+        # ── WhoScored scrape ──
+        # Jika whoscored_url tersimpan: navigate ke match preview → scrape 2 tim sekaligus
+        # Jika tidak: coba per-tim dari WHOSCORED_TEAMS mapping
+        whoscored_url = match.whoscored_url
+
+        if whoscored_url:
+            from backend.scraper.whoscored import scrape_from_match_url
+            logger.info(f"[PlayerStats] Menggunakan WhoScored match URL: {whoscored_url}")
+            ws_result = scrape_from_match_url(whoscored_url)
+            ws_by_team = {
+                match.home_team: ws_result.get("home", []),
+                match.away_team: ws_result.get("away", []),
+            }
+        else:
+            ws_by_team = {}
+
+        for team_name, player_info_map in (
+            (match.home_team, home_players_info),
+            (match.away_team, away_players_info),
+        ):
+            ws_players = ws_by_team.get(team_name, []) if whoscored_url else scrape_whoscored_team(team_name)
+
+            if ws_players:
+                logger.info(f"[PlayerStats] WhoScored {team_name}: {len(ws_players)} players, simpan semua")
+                for p in ws_players:
+                    p["source"] = "whoscored"
+                    p["team_name"] = team_name
+                _upsert_players(ws_players, team_name, player_info_map)
+            else:
+                logger.warning(f"[PlayerStats] WhoScored kosong untuk {team_name} — tidak ada data disimpan")
+
+    except Exception as e:
+        logger.error(f"[PlayerStats] Error match {match_id}: {e}", exc_info=True)
+    finally:
+        db.close()
+
+
 # ─── Internal helpers ──────────────────────────────────────────────────────────
 
 def _save_espn_fixtures(league: str, db: Session):
     """Simpan upcoming fixtures + past results dari ESPN ke DB."""
-    upcoming = espn_scrape_fixtures(league, days_ahead=14)
-    past = espn_scrape_past(league, days_back=30)
+    # Cup/knockout: jadwal lebih jarang, pakai window lebih lebar
+    ahead = 30 if league in ESPN_CUP_LEAGUES else 14
+    upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
+    past = espn_scrape_past(league, days_back=60)
     all_matches = upcoming + past
 
     for f in all_matches:
@@ -911,27 +1632,96 @@ _TEAM_NAME_MAP = {
 }
 
 
-def _save_understat_stats(league: str, db: Session):
-    """Simpan team stats dari Understat ke DB (upsert)."""
-    stats_list = understat_team_stats(league)
+def _save_sofascore_team_stats(league: str):
+    """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB."""
+    from difflib import SequenceMatcher
+    from backend.models.database import SessionLocal
+    db = SessionLocal()
+    stats_list = sofascore_team_stats(league)
+    existing_rows = db.query(TeamStats).filter(TeamStats.league == league).all()
+
+    SOFASCORE_FIELDS = {
+        "sofascore_team_id",
+        # Basic counts
+        "matches_played", "goals_for", "goals_against", "avg_goals_for", "avg_goals_against",
+        # Ringkasan
+        "sc_avg_rating", "sc_assists_pm",
+        # Serangan
+        "avg_possession", "avg_shots", "avg_shots_on_target", "avg_corners",
+        "avg_yellow_cards", "avg_red_cards",
+        "big_chances_created_pm", "big_chances_missed_pm", "dribbles_pm",
+        "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
+        "sc_free_kicks_pm", "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
+        "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals", "sc_free_kick_shots",
+        "sc_goals_inside_box", "sc_shots_inside_box", "sc_goals_outside_box", "sc_shots_outside_box",
+        "sc_left_foot_goals", "sc_right_foot_goals", "sc_headed_goals",
+        # Umpan
+        "accurate_passes_pm", "accurate_passes_pct", "key_passes_pm",
+        "sc_own_half_passes_pm", "sc_own_half_passes_pct",
+        "sc_opp_half_passes_pm", "sc_opp_half_passes_pct",
+        "sc_long_balls_pm", "sc_long_balls_pct",
+        "sc_crosses_pm", "sc_crosses_pct",
+        # Pertahanan
+        "tackles_pm", "interceptions_pm", "clearances_pm", "fouls_pm",
+        "clean_sheets", "clean_sheet_pct",
+        "sc_saves_pm", "sc_ball_recovery_pm",
+        "sc_errors_leading_to_shot", "sc_errors_leading_to_goal",
+        "sc_penalties_committed", "sc_penalty_goals_conceded",
+        "sc_clearances_off_line", "sc_last_man_tackles",
+        # Duel & lainnya
+        "sc_duels_won_pm", "sc_duels_won_pct",
+        "sc_ground_duels_won_pm", "sc_ground_duels_won_pct",
+        "sc_aerial_duels_won_pm", "sc_aerial_duels_won_pct",
+        "sc_possession_lost_pm", "sc_throw_ins_pm", "sc_goal_kicks_pm", "sc_offsides_pm",
+    }
+
     saved = 0
     for s in stats_list:
-        # Buang key yang tidak ada di schema (_ppda, _wins, dll)
-        clean = {k: v for k, v in s.items() if not k.startswith("_")}
-        # Normalize nama tim ke format ESPN
-        clean["team_name"] = _TEAM_NAME_MAP.get(clean["team_name"], clean["team_name"])
-        existing = db.query(TeamStats).filter(
-            TeamStats.team_name == clean["team_name"],
-            TeamStats.league == clean["league"],
-        ).first()
-        if existing:
-            for key, value in clean.items():
-                setattr(existing, key, value)
+        sc_name = s.get("sofascore_team_name", "")
+
+        # Prioritas: cocokkan via sofascore_team_id cache dulu
+        best_row = None
+        if s.get("sofascore_team_id"):
+            best_row = next(
+                (r for r in existing_rows if getattr(r, "sofascore_team_id", None) == s["sofascore_team_id"]),
+                None,
+            )
+
+        # Fallback: fuzzy match nama tim
+        if not best_row:
+            best_score = 0.0
+            for row in existing_rows:
+                score = SequenceMatcher(None, sc_name.lower(), row.team_name.lower()).ratio()
+                if score > best_score:
+                    best_score = score
+                    best_row = row
+            if best_row and best_score < 0.65:
+                logger.warning(f"[SofaStats] No match for '{sc_name}' in {league} (best={best_score:.2f})")
+                best_row = None
+
+        if best_row:
+            for field in SOFASCORE_FIELDS:
+                val = s.get(field)
+                if val is not None:
+                    setattr(best_row, field, val)
+            saved += 1
+            logger.info(f"[SofaStats] Updated {best_row.team_name} ← '{sc_name}'")
         else:
-            db.add(TeamStats(**clean))
-        saved += 1
+            logger.warning(f"[SofaStats] Skip '{sc_name}' — tidak ada row TeamStats di {league}")
+
     db.commit()
-    logger.info(f"Understat: saved {saved} team stats untuk {league}")
+    db.close()
+    logger.info(f"[SofaStats] Saved {saved}/{len(stats_list)} team stats untuk {league}")
+
+
+def _save_all_sofascore_stats():
+    """Scrape + simpan Sofascore team stats untuk semua liga secara sequential."""
+    for league in SOFASCORE_LEAGUES:
+        try:
+            _save_sofascore_team_stats(league)
+            time.sleep(5)
+        except Exception as e:
+            logger.error(f"[SofaStats] Error untuk {league}: {e}")
 
 
 def _save_fixtures(league: str, db: Session):
@@ -1015,6 +1805,8 @@ def _match_to_dict(m: Match) -> dict:
         "id": m.id,
         "home_team": m.home_team,
         "away_team": m.away_team,
+        "home_team_sofascore_id": getattr(m, "home_team_sofascore_id", None),
+        "away_team_sofascore_id": getattr(m, "away_team_sofascore_id", None),
         "match_date": m.match_date.isoformat() if m.match_date else None,
         "league": m.league,
         "status": m.status,
@@ -1062,6 +1854,77 @@ def _stats_to_dict(s: TeamStats) -> dict:
         "avg_shots": s.avg_shots,
         "avg_shots_on_target": s.avg_shots_on_target,
         "avg_corners": s.avg_corners,
+        "ppda": getattr(s, "ppda", None),
+        # Sofascore — ringkasan
+        "sc_avg_rating":          getattr(s, "sc_avg_rating",          None),
+        "sc_assists_pm":          getattr(s, "sc_assists_pm",          None),
+        # Sofascore — serangan
+        "avg_possession":         getattr(s, "avg_possession",         None),
+        "avg_shots":              getattr(s, "avg_shots",              None),
+        "avg_shots_on_target":    getattr(s, "avg_shots_on_target",    None),
+        "avg_corners":            getattr(s, "avg_corners",            None),
+        "avg_yellow_cards":       getattr(s, "avg_yellow_cards",       None),
+        "avg_red_cards":          getattr(s, "avg_red_cards",          None),
+        "big_chances_created_pm": getattr(s, "big_chances_created_pm", None),
+        "big_chances_missed_pm":  getattr(s, "big_chances_missed_pm",  None),
+        "dribbles_pm":            getattr(s, "dribbles_pm",            None),
+        "sc_big_chances_pm":      getattr(s, "sc_big_chances_pm",      None),
+        "sc_shots_off_target_pm": getattr(s, "sc_shots_off_target_pm", None),
+        "sc_blocked_shots_pm":    getattr(s, "sc_blocked_shots_pm",    None),
+        "sc_free_kicks_pm":       getattr(s, "sc_free_kicks_pm",       None),
+        "sc_hit_woodwork":        getattr(s, "sc_hit_woodwork",        None),
+        "sc_fast_breaks":         getattr(s, "sc_fast_breaks",         None),
+        "sc_fast_break_goals":    getattr(s, "sc_fast_break_goals",    None),
+        "sc_penalty_goals":       getattr(s, "sc_penalty_goals",       None),
+        "sc_penalties_taken":     getattr(s, "sc_penalties_taken",     None),
+        "sc_free_kick_goals":     getattr(s, "sc_free_kick_goals",     None),
+        "sc_free_kick_shots":     getattr(s, "sc_free_kick_shots",     None),
+        "sc_goals_inside_box":    getattr(s, "sc_goals_inside_box",    None),
+        "sc_shots_inside_box":    getattr(s, "sc_shots_inside_box",    None),
+        "sc_goals_outside_box":   getattr(s, "sc_goals_outside_box",   None),
+        "sc_shots_outside_box":   getattr(s, "sc_shots_outside_box",   None),
+        "sc_left_foot_goals":     getattr(s, "sc_left_foot_goals",     None),
+        "sc_right_foot_goals":    getattr(s, "sc_right_foot_goals",    None),
+        "sc_headed_goals":        getattr(s, "sc_headed_goals",        None),
+        # Sofascore — umpan
+        "accurate_passes_pct":    getattr(s, "accurate_passes_pct",    None),
+        "key_passes_pm":          getattr(s, "key_passes_pm",          None),
+        "sc_own_half_passes_pm":  getattr(s, "sc_own_half_passes_pm",  None),
+        "sc_own_half_passes_pct": getattr(s, "sc_own_half_passes_pct", None),
+        "sc_opp_half_passes_pm":  getattr(s, "sc_opp_half_passes_pm",  None),
+        "sc_opp_half_passes_pct": getattr(s, "sc_opp_half_passes_pct", None),
+        "sc_long_balls_pm":       getattr(s, "sc_long_balls_pm",       None),
+        "sc_long_balls_pct":      getattr(s, "sc_long_balls_pct",      None),
+        "sc_crosses_pm":          getattr(s, "sc_crosses_pm",          None),
+        "sc_crosses_pct":         getattr(s, "sc_crosses_pct",         None),
+        # Sofascore — pertahanan
+        "tackles_pm":             getattr(s, "tackles_pm",             None),
+        "interceptions_pm":       getattr(s, "interceptions_pm",       None),
+        "clearances_pm":          getattr(s, "clearances_pm",          None),
+        "fouls_pm":               getattr(s, "fouls_pm",               None),
+        "clean_sheets":           getattr(s, "clean_sheets",           None),
+        "clean_sheet_pct":        getattr(s, "clean_sheet_pct",        None),
+        "sc_saves_pm":            getattr(s, "sc_saves_pm",            None),
+        "sc_ball_recovery_pm":    getattr(s, "sc_ball_recovery_pm",    None),
+        "sc_errors_leading_to_shot":  getattr(s, "sc_errors_leading_to_shot",  None),
+        "sc_errors_leading_to_goal":  getattr(s, "sc_errors_leading_to_goal",  None),
+        "sc_penalties_committed":     getattr(s, "sc_penalties_committed",     None),
+        "sc_penalty_goals_conceded":  getattr(s, "sc_penalty_goals_conceded",  None),
+        "sc_clearances_off_line":     getattr(s, "sc_clearances_off_line",     None),
+        "sc_last_man_tackles":        getattr(s, "sc_last_man_tackles",        None),
+        # Sofascore — duel & lainnya
+        "sc_duels_won_pm":        getattr(s, "sc_duels_won_pm",        None),
+        "sc_duels_won_pct":       getattr(s, "sc_duels_won_pct",       None),
+        "sc_ground_duels_won_pm": getattr(s, "sc_ground_duels_won_pm", None),
+        "sc_ground_duels_won_pct":getattr(s, "sc_ground_duels_won_pct",None),
+        "sc_aerial_duels_won_pm": getattr(s, "sc_aerial_duels_won_pm", None),
+        "sc_aerial_duels_won_pct":getattr(s, "sc_aerial_duels_won_pct",None),
+        "sc_possession_lost_pm":  getattr(s, "sc_possession_lost_pm",  None),
+        "sc_throw_ins_pm":        getattr(s, "sc_throw_ins_pm",        None),
+        "sc_goal_kicks_pm":       getattr(s, "sc_goal_kicks_pm",       None),
+        "sc_offsides_pm":         getattr(s, "sc_offsides_pm",         None),
+        "sc_xg_per_match":        getattr(s, "sc_xg_per_match",        None),
+        "sc_xga_per_match":       getattr(s, "sc_xga_per_match",       None),
         "updated_at": s.updated_at.isoformat() if s.updated_at else None,
     }
 

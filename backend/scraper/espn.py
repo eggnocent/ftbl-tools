@@ -10,13 +10,42 @@ STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/soccer"
 
 # ESPN league slugs
 LEAGUES = {
+    # England
     "Premier League": "eng.1",
+    "FA Cup":         "eng.fa",
+    "Carabao Cup":    "eng.league_cup",
+    # Spain
     "La Liga":        "esp.1",
+    # Italy
     "Serie A":        "ita.1",
+    # Germany
     "Bundesliga":     "ger.1",
+    # France
     "Ligue 1":        "fra.1",
+    # Indonesia
     "Liga 1":         "idn.1",
     "Liga 2":         "idn.2",
+    # UEFA Club Competitions
+    "Champions League": "uefa.champions",
+    "Europa League":    "uefa.europa",
+    "Conference League":"uefa.europa.conf",
+}
+
+# Kompetisi cup/knockout — tidak punya standings tradisional
+CUP_LEAGUES = {
+    "FA Cup", "Carabao Cup",
+    "Champions League", "Europa League", "Conference League",
+}
+
+# Pengelompokan per negara (untuk UI)
+LEAGUES_BY_COUNTRY = {
+    "England":   ["Premier League", "FA Cup", "Carabao Cup"],
+    "Spain":     ["La Liga"],
+    "Italy":     ["Serie A"],
+    "Germany":   ["Bundesliga"],
+    "France":    ["Ligue 1"],
+    "Indonesia": ["Liga 1", "Liga 2"],
+    "UEFA":      ["Champions League", "Europa League", "Conference League"],
 }
 
 HEADERS = {

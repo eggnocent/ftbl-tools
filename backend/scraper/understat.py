@@ -188,8 +188,8 @@ def scrape_team_stats(league_name: str) -> list[dict]:
             "var_goals_home":    var_goals_home,
             "var_goals_away":    var_goals_away,
             "var_goals_overall": var_goals_overall,
-            # Extra Understat fields (tidak di schema tapi berguna untuk prompt)
-            "_ppda":            ppda_val,
+            "ppda":             ppda_val,
+            # Extra Understat fields (tidak di schema, di-strip saat save ke DB)
             "_wins":            wins,
             "_draws":           draws,
             "_losses":          losses,

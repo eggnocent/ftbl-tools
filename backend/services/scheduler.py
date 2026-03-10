@@ -10,16 +10,15 @@ from backend.scraper.espn import (
     scrape_past_results as espn_past,
     scrape_standings as espn_standings,
     LEAGUES as ESPN_LEAGUES,
+    CUP_LEAGUES as ESPN_CUP_LEAGUES,
 )
 from backend.scraper.fbref import (
     scrape_fixtures as fbref_fixtures,
     scrape_team_stats as fbref_stats,
     LEAGUES as FBREF_LEAGUES,
 )
-from backend.scraper.understat import (
-    scrape_team_stats as understat_stats,
-    LEAGUES as UNDERSTAT_LEAGUES,
-)
+from backend.scraper.sofascore_team_stats import scrape_league_team_stats as sofascore_stats
+from backend.scraper.sofascore import LEAGUES as SOFASCORE_LEAGUES
 from backend.services.prediction_service import PredictionService
 
 logger = logging.getLogger(__name__)
@@ -30,7 +29,7 @@ scheduler = AsyncIOScheduler(timezone="UTC")
 _last_runs: dict[str, datetime | None] = {
     "scrape_fixtures": None,
     "scrape_standings": None,
-    "scrape_fbref_stats": None,
+    "scrape_sofascore_stats": None,
     "auto_predict": None,
     "check_accuracy": None,
 }
@@ -44,8 +43,9 @@ def job_scrape_fixtures():
     db = SessionLocal()
     try:
         for league_name in ESPN_LEAGUES:
-            upcoming = espn_fixtures(league_name, days_ahead=14)
-            past = espn_past(league_name, days_back=30)
+            ahead = 30 if league_name in ESPN_CUP_LEAGUES else 14
+            upcoming = espn_fixtures(league_name, days_ahead=ahead)
+            past = espn_past(league_name, days_back=60)
             _upsert_fixtures(upcoming + past, db)
         _last_runs["scrape_fixtures"] = datetime.utcnow()
         logger.info("[Scheduler] scrape_fixtures done")
@@ -59,11 +59,13 @@ def job_scrape_fixtures():
 
 
 def job_scrape_standings():
-    """Scrape klasemen dari ESPN untuk semua liga."""
+    """Scrape klasemen dari ESPN untuk semua liga (skip cup/knockout)."""
     logger.info("[Scheduler] Running: scrape_standings")
     db = SessionLocal()
     try:
         for league_name in ESPN_LEAGUES:
+            if league_name in ESPN_CUP_LEAGUES:
+                continue  # cup tidak punya standings
             standings = espn_standings(league_name)
             _upsert_standings(standings, db)
         _last_runs["scrape_standings"] = datetime.utcnow()
@@ -74,26 +76,82 @@ def job_scrape_standings():
         db.close()
 
 
-def job_scrape_fbref_stats():
-    """Scrape statistik tim dari Understat (xG, xGA, form, dll) semua liga."""
-    logger.info("[Scheduler] Running: scrape_fbref_stats (via Understat)")
+def job_scrape_sofascore_stats():
+    """Scrape statistik tim dari Sofascore (possession, shots, big chances, dll) semua liga."""
+    logger.info("[Scheduler] Running: scrape_sofascore_stats")
+    from difflib import SequenceMatcher
+    from backend.models.database import TeamStats
+
     db = SessionLocal()
+    SOFASCORE_FIELDS = {
+        "sofascore_team_id",
+        "matches_played", "goals_for", "goals_against", "avg_goals_for", "avg_goals_against",
+        "sc_avg_rating", "sc_assists_pm",
+        "avg_possession", "avg_shots", "avg_shots_on_target", "avg_corners",
+        "avg_yellow_cards", "avg_red_cards",
+        "big_chances_created_pm", "big_chances_missed_pm", "dribbles_pm",
+        "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
+        "sc_free_kicks_pm", "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
+        "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals", "sc_free_kick_shots",
+        "sc_goals_inside_box", "sc_shots_inside_box", "sc_goals_outside_box", "sc_shots_outside_box",
+        "sc_left_foot_goals", "sc_right_foot_goals", "sc_headed_goals",
+        "accurate_passes_pm", "accurate_passes_pct", "key_passes_pm",
+        "sc_own_half_passes_pm", "sc_own_half_passes_pct",
+        "sc_opp_half_passes_pm", "sc_opp_half_passes_pct",
+        "sc_long_balls_pm", "sc_long_balls_pct", "sc_crosses_pm", "sc_crosses_pct",
+        "tackles_pm", "interceptions_pm", "clearances_pm", "fouls_pm",
+        "clean_sheets", "clean_sheet_pct", "sc_saves_pm", "sc_ball_recovery_pm",
+        "sc_errors_leading_to_shot", "sc_errors_leading_to_goal",
+        "sc_penalties_committed", "sc_penalty_goals_conceded",
+        "sc_clearances_off_line", "sc_last_man_tackles",
+        "sc_duels_won_pm", "sc_duels_won_pct",
+        "sc_ground_duels_won_pm", "sc_ground_duels_won_pct",
+        "sc_aerial_duels_won_pm", "sc_aerial_duels_won_pct",
+        "sc_possession_lost_pm", "sc_throw_ins_pm", "sc_goal_kicks_pm", "sc_offsides_pm",
+        "sc_xg_per_match", "sc_xga_per_match",
+    }
     try:
-        for league_name in UNDERSTAT_LEAGUES:
-            stats_list = understat_stats(league_name)
-            # Buang key internal (_ppda, _wins, dll)
-            clean_list = [{k: v for k, v in s.items() if not k.startswith("_")} for s in stats_list]
-            _upsert_team_stats(clean_list, db)
-            import time as _t; _t.sleep(3)  # jeda antar liga
-        _last_runs["scrape_fbref_stats"] = datetime.utcnow()
-        logger.info("[Scheduler] scrape_fbref_stats (Understat) done")
+        for league_name in SOFASCORE_LEAGUES:
+            try:
+                stats_list     = sofascore_stats(league_name)
+                existing_rows  = db.query(TeamStats).filter(TeamStats.league == league_name).all()
+                saved = 0
+                for s in stats_list:
+                    sc_name  = s.get("sofascore_team_name", "")
+                    best_row = None
+                    if s.get("sofascore_team_id"):
+                        best_row = next(
+                            (r for r in existing_rows if getattr(r, "sofascore_team_id", None) == s["sofascore_team_id"]),
+                            None,
+                        )
+                    if not best_row:
+                        best_score = 0.0
+                        for row in existing_rows:
+                            score = SequenceMatcher(None, sc_name.lower(), row.team_name.lower()).ratio()
+                            if score > best_score:
+                                best_score, best_row = score, row
+                        if best_row and best_score < 0.65:
+                            best_row = None
+                    if best_row:
+                        for field in SOFASCORE_FIELDS:
+                            val = s.get(field)
+                            if val is not None:
+                                setattr(best_row, field, val)
+                        saved += 1
+                db.commit()
+                logger.info(f"[Scheduler] sofascore_stats {league_name}: {saved}/{len(stats_list)} saved")
+                import time as _t; _t.sleep(5)
+            except Exception as e:
+                logger.error(f"[Scheduler] sofascore_stats failed for {league_name}: {e}")
+        _last_runs["scrape_sofascore_stats"] = datetime.utcnow()
+        logger.info("[Scheduler] scrape_sofascore_stats done")
     except Exception as e:
-        logger.error(f"[Scheduler] scrape_fbref_stats failed: {e}")
+        logger.error(f"[Scheduler] scrape_sofascore_stats failed: {e}")
     finally:
         db.close()
 
 
-def job_auto_predict(days_ahead: int = 2, model: str = "mistral"):
+def job_auto_predict(days_ahead: int = 2, model: str = "qwen3:8b"):
     """Generate prediksi otomatis untuk match dalam X hari ke depan."""
     logger.info(f"[Scheduler] Running: auto_predict (next {days_ahead} days)")
     db = SessionLocal()
@@ -156,12 +214,12 @@ def setup_scheduler():
         misfire_grace_time=300,
     )
 
-    # Scrape FBref stats setiap Senin jam 07:00 UTC
+    # Scrape Sofascore team stats setiap Senin jam 07:00 UTC
     scheduler.add_job(
-        job_scrape_fbref_stats,
+        job_scrape_sofascore_stats,
         trigger=CronTrigger(day_of_week="mon", hour=7, minute=0),
-        id="scrape_fbref_stats",
-        name="Scrape team stats (FBref)",
+        id="scrape_sofascore_stats",
+        name="Scrape team stats (Sofascore)",
         replace_existing=True,
         misfire_grace_time=600,
     )

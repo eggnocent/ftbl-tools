@@ -12,8 +12,7 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 
-from backend.models.database import Match, MatchOdds, Prediction
-from backend.scraper.odds_api import fetch_odds as odds_api_fetch, LEAGUE_MAP as ODDS_API_LEAGUES
+from backend.models.database import Match, MatchOdds, MatchLineup, Prediction
 
 logger = logging.getLogger(__name__)
 
@@ -29,46 +28,81 @@ def _match_team(db_name: str, api_name: str) -> bool:
     return _similarity(db_name, api_name) >= 0.75
 
 
-def fetch_and_save_odds(match_id: int, db: Session) -> int:
+def save_odds_from_markets(match_id: int, markets: list[dict], db: Session) -> int:
     """
-    Fetch odds dari API dan simpan ke tabel match_odds.
+    Simpan list markets yang sudah di-fetch ke tabel match_odds.
+    Digunakan ketika odds sudah di-fetch dalam satu sesi browser bersama lineup.
     Return jumlah baris yang disimpan.
     """
+    if not markets:
+        return 0
+    db.query(MatchOdds).filter(MatchOdds.match_id == match_id).delete()
+    saved = 0
+    for mkt in markets:
+        db.add(MatchOdds(
+            match_id=match_id,
+            source=mkt["source"],
+            bookmaker=mkt["bookmaker"],
+            market=mkt["market"],
+            home_odds=mkt["home_odds"],
+            draw_odds=mkt["draw_odds"],
+            away_odds=mkt["away_odds"],
+            handicap_line=mkt["handicap_line"],
+            over_under_line=mkt["over_under_line"],
+            fetched_at=datetime.now(timezone.utc),
+        ))
+        saved += 1
+    db.commit()
+    logger.info(f"[Odds] Saved {saved} markets for match {match_id} (from unified scrape)")
+    return saved
+
+
+def fetch_and_save_odds(match_id: int, db: Session) -> int:
+    """
+    Fetch odds dari Sofascore dan simpan ke tabel match_odds.
+    Membutuhkan sofascore_event_id dari MatchLineup.
+    Return jumlah baris yang disimpan.
+    """
+    from backend.scraper.sofascore_odds import scrape_sofascore_odds
+
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         logger.error(f"Match {match_id} tidak ditemukan")
         return 0
 
-    league = match.league
-    saved  = 0
+    # Ambil event_id dari MatchLineup
+    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+    if not lineup or not lineup.sofascore_event_id:
+        logger.warning(
+            f"[Odds] Match {match_id} tidak punya sofascore_event_id "
+            f"— scrape lineup dulu sebelum ambil odds"
+        )
+        return 0
+
+    event_id = lineup.sofascore_event_id
 
     # Hapus odds lama
     db.query(MatchOdds).filter(MatchOdds.match_id == match_id).delete()
 
-    # --- The Odds API (utama) ---
-    if league in ODDS_API_LEAGUES:
-        events = odds_api_fetch(league)
-        for ev in events:
-            if (_match_team(match.home_team, ev["home_team"]) and
-                    _match_team(match.away_team, ev["away_team"])):
-                for bk in ev["bookmakers"]:
-                    db.add(MatchOdds(
-                        match_id=match_id,
-                        source="the_odds_api",
-                        bookmaker=bk["bookmaker"],
-                        market=bk["market"],
-                        home_odds=bk["home_odds"],
-                        draw_odds=bk["draw_odds"],
-                        away_odds=bk["away_odds"],
-                        handicap_line=bk["handicap_line"],
-                        over_under_line=bk["over_under_line"],
-                        fetched_at=datetime.now(timezone.utc),
-                    ))
-                    saved += 1
-                break  # satu match saja
+    markets = scrape_sofascore_odds(event_id)
+    saved = 0
+    for mkt in markets:
+        db.add(MatchOdds(
+            match_id=match_id,
+            source=mkt["source"],
+            bookmaker=mkt["bookmaker"],
+            market=mkt["market"],
+            home_odds=mkt["home_odds"],
+            draw_odds=mkt["draw_odds"],
+            away_odds=mkt["away_odds"],
+            handicap_line=mkt["handicap_line"],
+            over_under_line=mkt["over_under_line"],
+            fetched_at=datetime.now(timezone.utc),
+        ))
+        saved += 1
 
     db.commit()
-    logger.info(f"Odds saved for match {match_id}: {saved} rows")
+    logger.info(f"[Odds] Saved {saved} markets for match {match_id} (event {event_id})")
     return saved
 
 
@@ -117,36 +151,180 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
                 "vig_pct": round((total - 1) * 100, 2),
             }
 
-    # --- totals (Over/Under) ---
+    # --- totals (Over/Under goals) — semua line, diindex per line value ---
     if "totals" in by_market:
         rows = by_market["totals"]
-        over_avg  = _avg([r.home_odds for r in rows if r.home_odds])
-        under_avg = _avg([r.away_odds for r in rows if r.away_odds])
-        line_avg  = _avg([r.over_under_line for r in rows if r.over_under_line])
-        if over_avg and under_avg:
-            imp_o = 1 / over_avg
-            imp_u = 1 / under_avg
-            total = imp_o + imp_u
-            result["totals"] = {
-                "line": line_avg, "over": over_avg, "under": under_avg,
-                "implied_over":  round(imp_o / total, 4),
-                "implied_under": round(imp_u / total, 4),
-            }
+        # Group by line
+        lines_map: dict = {}
+        for r in rows:
+            lv = r.over_under_line
+            if lv is None:
+                continue
+            if lv not in lines_map:
+                lines_map[lv] = []
+            lines_map[lv].append(r)
+        totals_lines = []
+        for lv in sorted(lines_map.keys()):
+            lrows = lines_map[lv]
+            over_avg  = _avg([r.home_odds for r in lrows if r.home_odds])
+            under_avg = _avg([r.away_odds for r in lrows if r.away_odds])
+            if over_avg and under_avg:
+                imp_o = 1 / over_avg
+                imp_u = 1 / under_avg
+                total = imp_o + imp_u
+                totals_lines.append({
+                    "line": lv, "over": over_avg, "under": under_avg,
+                    "implied_over":  round(imp_o / total, 4),
+                    "implied_under": round(imp_u / total, 4),
+                })
+        if totals_lines:
+            # Untuk backward compat: key "totals" tetap pakai line 2.5 jika ada
+            main = next((t for t in totals_lines if t["line"] == 2.5), totals_lines[0])
+            result["totals"]       = main
+            result["totals_lines"] = totals_lines   # semua line untuk prompt
 
-    # --- spreads (Handicap) ---
+    # --- spreads (Asian Handicap) — semua line ---
     if "spreads" in by_market:
         rows = by_market["spreads"]
+        lines_map = {}
+        for r in rows:
+            lv = r.handicap_line
+            if lv is None:
+                continue
+            if lv not in lines_map:
+                lines_map[lv] = []
+            lines_map[lv].append(r)
+        spreads_lines = []
+        for lv in sorted(lines_map.keys()):
+            lrows = lines_map[lv]
+            home_avg = _avg([r.home_odds for r in lrows if r.home_odds])
+            away_avg = _avg([r.away_odds for r in lrows if r.away_odds])
+            if home_avg and away_avg:
+                imp_h = 1 / home_avg
+                imp_a = 1 / away_avg
+                total = imp_h + imp_a
+                spreads_lines.append({
+                    "line": lv, "home": home_avg, "away": away_avg,
+                    "implied_home": round(imp_h / total, 4),
+                    "implied_away": round(imp_a / total, 4),
+                })
+        if spreads_lines:
+            result["spreads"]       = spreads_lines[0]   # backward compat
+            result["spreads_lines"] = spreads_lines
+
+    # --- double_chance ---
+    if "double_chance" in by_market:
+        rows = by_market["double_chance"]
+        dc = {}
+        for key, field in [("1X", "home_odds"), ("X2", "away_odds"), ("12", "draw_odds")]:
+            vals = [getattr(r, field) for r in rows if getattr(r, field)]
+            avg  = _avg(vals)
+            if avg:
+                dc[key] = avg
+        if dc:
+            result["double_chance"] = dc
+
+    # --- draw_no_bet ---
+    if "dnb" in by_market:
+        rows = by_market["dnb"]
         home_avg = _avg([r.home_odds for r in rows if r.home_odds])
         away_avg = _avg([r.away_odds for r in rows if r.away_odds])
-        line_avg = _avg([r.handicap_line for r in rows if r.handicap_line])
         if home_avg and away_avg:
-            imp_h = 1 / home_avg
-            imp_a = 1 / away_avg
-            total = imp_h + imp_a
-            result["spreads"] = {
-                "line": line_avg, "home": home_avg, "away": away_avg,
-                "implied_home": round(imp_h / total, 4),
-                "implied_away": round(imp_a / total, 4),
+            result["dnb"] = {"home": home_avg, "away": away_avg}
+
+    # --- first half 1X2 ---
+    if "h2h_ht" in by_market:
+        rows = by_market["h2h_ht"]
+        home_avg = _avg([r.home_odds for r in rows if r.home_odds])
+        draw_avg = _avg([r.draw_odds for r in rows if r.draw_odds])
+        away_avg = _avg([r.away_odds for r in rows if r.away_odds])
+        if home_avg and draw_avg and away_avg:
+            imp_h = 1 / home_avg; imp_d = 1 / draw_avg; imp_a = 1 / away_avg
+            tot   = imp_h + imp_d + imp_a
+            result["h2h_ht"] = {
+                "home": home_avg, "draw": draw_avg, "away": away_avg,
+                "implied_home": round(imp_h / tot, 4),
+                "implied_draw": round(imp_d / tot, 4),
+                "implied_away": round(imp_a / tot, 4),
+            }
+
+    # --- cards over/under ---
+    if "cards_ou" in by_market:
+        rows = by_market["cards_ou"]
+        lines_map = {}
+        for r in rows:
+            lv = r.over_under_line
+            if lv is None:
+                continue
+            if lv not in lines_map:
+                lines_map[lv] = []
+            lines_map[lv].append(r)
+        cards_lines = []
+        for lv in sorted(lines_map.keys()):
+            lrows = lines_map[lv]
+            over_avg  = _avg([r.home_odds for r in lrows if r.home_odds])
+            under_avg = _avg([r.away_odds for r in lrows if r.away_odds])
+            if over_avg and under_avg:
+                imp_o = 1 / over_avg; imp_u = 1 / under_avg; tot = imp_o + imp_u
+                cards_lines.append({
+                    "line": lv, "over": over_avg, "under": under_avg,
+                    "implied_over":  round(imp_o / tot, 4),
+                    "implied_under": round(imp_u / tot, 4),
+                })
+        if cards_lines:
+            result["cards_ou"] = cards_lines[0]
+
+    # --- corners over/under ---
+    if "corners_ou" in by_market:
+        rows = by_market["corners_ou"]
+        lines_map = {}
+        for r in rows:
+            lv = r.over_under_line
+            if lv is None:
+                continue
+            if lv not in lines_map:
+                lines_map[lv] = []
+            lines_map[lv].append(r)
+        corners_lines = []
+        for lv in sorted(lines_map.keys()):
+            lrows = lines_map[lv]
+            over_avg  = _avg([r.home_odds for r in lrows if r.home_odds])
+            under_avg = _avg([r.away_odds for r in lrows if r.away_odds])
+            if over_avg and under_avg:
+                imp_o = 1 / over_avg; imp_u = 1 / under_avg; tot = imp_o + imp_u
+                corners_lines.append({
+                    "line": lv, "over": over_avg, "under": under_avg,
+                    "implied_over":  round(imp_o / tot, 4),
+                    "implied_under": round(imp_u / tot, 4),
+                })
+        if corners_lines:
+            result["corners_ou"] = corners_lines[0]
+
+    # --- btts ---
+    if "btts" in by_market:
+        rows     = by_market["btts"]
+        yes_avg  = _avg([r.home_odds for r in rows if r.home_odds])
+        no_avg   = _avg([r.away_odds for r in rows if r.away_odds])
+        if yes_avg and no_avg:
+            imp_y = 1 / yes_avg
+            imp_n = 1 / no_avg
+            tot   = imp_y + imp_n
+            result["btts"] = {
+                "home_odds":    yes_avg,
+                "away_odds":    no_avg,
+                "implied_yes":  round(imp_y / tot, 4),
+                "implied_no":   round(imp_n / tot, 4),
+            }
+
+    # --- first to score ---
+    if "first_to_score" in by_market:
+        rows = by_market["first_to_score"]
+        home_avg = _avg([r.home_odds for r in rows if r.home_odds])
+        away_avg = _avg([r.away_odds for r in rows if r.away_odds])
+        no_goal  = _avg([r.draw_odds for r in rows if r.draw_odds])
+        if home_avg:
+            result["first_to_score"] = {
+                "home": home_avg, "away": away_avg, "no_goal": no_goal
             }
 
     if not result:
@@ -197,6 +375,13 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                 implied_prob = spreads["implied_home"]
             elif "away" in pred_value:
                 implied_prob = spreads["implied_away"]
+
+        elif pred.prediction_type == "btts" and "btts" in summary:
+            btts = summary["btts"]
+            if "yes" in pred_value:
+                implied_prob = btts["implied_yes"]
+            elif "no" in pred_value:
+                implied_prob = btts["implied_no"]
 
         if implied_prob is not None:
             edge = confidence - implied_prob

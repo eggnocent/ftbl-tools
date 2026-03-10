@@ -2,6 +2,7 @@ import { Link } from "react-router-dom"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { predictMatch } from "../api/client"
 import PredictionBadge from "./PredictionBadge"
+import { useCart } from "../contexts/CartContext"
 
 function formatDate(iso) {
   if (!iso) return "TBA"
@@ -15,8 +16,10 @@ function formatDate(iso) {
   })
 }
 
-export default function MatchCard({ match, isInCart = false, onToggleCart }) {
+export default function MatchCard({ match }) {
   const qc = useQueryClient()
+  const { cartIds, toggleCart, isGenerating, setIsDrawerOpen } = useCart()
+  const isInCart = cartIds.has(match.id)
   const hasPredictions = match.predictions?.length > 0
 
   const mutation = useMutation({
@@ -38,19 +41,22 @@ export default function MatchCard({ match, isInCart = false, onToggleCart }) {
           <p className="text-xs text-gray-500 mt-1">{formatDate(match.match_date)}</p>
         </div>
         <div className="flex items-center gap-2">
-          {match.status !== "finished" && onToggleCart && (
-            <button
-              onClick={(e) => { e.preventDefault(); onToggleCart(match.id) }}
-              className={`text-base leading-none px-1.5 py-0.5 rounded transition-colors ${
-                isInCart
-                  ? "text-green-400 bg-green-900/40 border border-green-700"
-                  : "text-gray-500 hover:text-gray-300 bg-gray-800 border border-gray-700"
-              }`}
-              title={isInCart ? "Hapus dari keranjang" : "Tambah ke keranjang"}
-            >
-              🛒
-            </button>
-          )}
+          <button
+            onClick={(e) => {
+              e.preventDefault()
+              toggleCart(match)
+              if (!isInCart) setIsDrawerOpen(true)
+            }}
+            disabled={isGenerating}
+            className={`w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold transition-all border ${
+              isInCart
+                ? "text-green-400 bg-green-900/40 border-green-600 scale-110"
+                : "text-gray-400 bg-gray-800 border-gray-600 hover:border-green-600 hover:text-green-400"
+            } disabled:opacity-40`}
+            title={isInCart ? "Hapus dari keranjang" : match.status === "finished" ? "Tambah ke backtest" : "Tambah ke keranjang"}
+          >
+            {isInCart ? "✓" : "+"}
+          </button>
           <span
             className={`badge ${
               match.status === "finished"

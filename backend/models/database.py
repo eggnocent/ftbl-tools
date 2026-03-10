@@ -1,6 +1,6 @@
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float,
-    DateTime, Boolean, Text, ForeignKey
+    DateTime, Boolean, Text, ForeignKey, UniqueConstraint
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
@@ -43,6 +43,7 @@ class Match(Base):
     best_bet = Column(Text, nullable=True)   # JSON string dari Ollama: {market, selection, odds, confidence, stat_argument}
     forebet_url  = Column(String, nullable=True)   # URL halaman Forebet untuk match ini
     forebet_data = Column(Text, nullable=True)     # JSON: {prob_home, prob_draw, prob_away, prediction_1x2, predicted_score, avg_goals, prob_over25, prob_btts_yes, home_form, away_form, h2h, ...}
+    whoscored_url = Column(String, nullable=True)  # URL match preview WhoScored untuk scrape player stats
 
     predictions = relationship("Prediction", back_populates="match")
     statistics = relationship("MatchStatistics", back_populates="match", uselist=False)
@@ -113,6 +114,96 @@ class TeamStats(Base):
     var_goals_home      = Column(Float, nullable=True)
     var_goals_away      = Column(Float, nullable=True)
     var_goals_overall   = Column(Float, nullable=True)
+
+    # Pressing intensity (Passes Per Defensive Action — makin kecil makin agresif)
+    ppda                = Column(Float, nullable=True)
+
+    # ─ Sofascore team stats ──────────────────────────────────────────────────
+    sofascore_team_id   = Column(Integer, nullable=True)
+
+    # Ringkasan
+    sc_avg_rating          = Column(Float, nullable=True)   # rating rata-rata Sofascore
+    sc_assists_pm          = Column(Float, nullable=True)   # asis per match
+
+    # Serangan — existing
+    big_chances_created_pm = Column(Float, nullable=True)
+    big_chances_missed_pm  = Column(Float, nullable=True)
+    dribbles_pm            = Column(Float, nullable=True)
+    avg_shots              = Column(Float, nullable=True)   # total shots/mp
+    avg_shots_on_target    = Column(Float, nullable=True)
+    avg_corners            = Column(Float, nullable=True)
+    avg_yellow_cards       = Column(Float, nullable=True)
+    avg_red_cards          = Column(Float, nullable=True)
+    clean_sheets           = Column(Integer, nullable=True)
+    clean_sheet_pct        = Column(Float, nullable=True)
+    avg_possession         = Column(Float, nullable=True)
+
+    # Serangan — new
+    sc_big_chances_pm      = Column(Float, nullable=True)   # total peluang emas/mp
+    sc_shots_off_target_pm = Column(Float, nullable=True)
+    sc_blocked_shots_pm    = Column(Float, nullable=True)
+    sc_free_kicks_pm       = Column(Float, nullable=True)
+    sc_hit_woodwork        = Column(Integer, nullable=True)
+    sc_fast_breaks         = Column(Integer, nullable=True)
+    sc_fast_break_goals    = Column(Integer, nullable=True)
+    sc_penalty_goals       = Column(Integer, nullable=True)
+    sc_penalties_taken     = Column(Integer, nullable=True)
+    sc_free_kick_goals     = Column(Integer, nullable=True)
+    sc_free_kick_shots     = Column(Integer, nullable=True)
+    sc_goals_inside_box    = Column(Integer, nullable=True)
+    sc_shots_inside_box    = Column(Integer, nullable=True)
+    sc_goals_outside_box   = Column(Integer, nullable=True)
+    sc_shots_outside_box   = Column(Integer, nullable=True)
+    sc_left_foot_goals     = Column(Integer, nullable=True)
+    sc_right_foot_goals    = Column(Integer, nullable=True)
+    sc_headed_goals        = Column(Integer, nullable=True)
+
+    # Umpan — existing
+    accurate_passes_pm     = Column(Float, nullable=True)   # umpan akurat per match (count)
+    accurate_passes_pct    = Column(Float, nullable=True)
+    key_passes_pm          = Column(Float, nullable=True)
+
+    # Umpan — new
+    sc_own_half_passes_pm  = Column(Float, nullable=True)   # umpan akurat area sendiri/mp
+    sc_own_half_passes_pct = Column(Float, nullable=True)
+    sc_opp_half_passes_pm  = Column(Float, nullable=True)   # umpan akurat area lawan/mp
+    sc_opp_half_passes_pct = Column(Float, nullable=True)
+    sc_long_balls_pm       = Column(Float, nullable=True)   # umpan panjang akurat/mp
+    sc_long_balls_pct      = Column(Float, nullable=True)
+    sc_crosses_pm          = Column(Float, nullable=True)   # umpan silang akurat/mp
+    sc_crosses_pct         = Column(Float, nullable=True)
+
+    # Pertahanan — existing
+    tackles_pm             = Column(Float, nullable=True)
+    interceptions_pm       = Column(Float, nullable=True)
+    clearances_pm          = Column(Float, nullable=True)
+    fouls_pm               = Column(Float, nullable=True)
+
+    # Pertahanan — new
+    sc_saves_pm            = Column(Float, nullable=True)
+    sc_ball_recovery_pm    = Column(Float, nullable=True)
+    sc_errors_leading_to_shot  = Column(Integer, nullable=True)
+    sc_errors_leading_to_goal  = Column(Integer, nullable=True)
+    sc_penalties_committed     = Column(Integer, nullable=True)
+    sc_penalty_goals_conceded  = Column(Integer, nullable=True)
+    sc_clearances_off_line     = Column(Integer, nullable=True)
+    sc_last_man_tackles        = Column(Integer, nullable=True)
+
+    # Duel & lainnya
+    sc_duels_won_pm        = Column(Float, nullable=True)
+    sc_duels_won_pct       = Column(Float, nullable=True)
+    sc_ground_duels_won_pm = Column(Float, nullable=True)
+    sc_ground_duels_won_pct = Column(Float, nullable=True)
+    sc_aerial_duels_won_pm = Column(Float, nullable=True)
+    sc_aerial_duels_won_pct = Column(Float, nullable=True)
+    sc_possession_lost_pm  = Column(Float, nullable=True)
+    sc_throw_ins_pm        = Column(Float, nullable=True)
+    sc_goal_kicks_pm       = Column(Float, nullable=True)
+    sc_offsides_pm         = Column(Float, nullable=True)
+
+    # Sofascore xG (tidak tersedia di endpoint ini)
+    sc_xg_per_match        = Column(Float, nullable=True)
+    sc_xga_per_match       = Column(Float, nullable=True)
 
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -254,10 +345,103 @@ class MatchLineup(Base):
     away_missing   = Column(Text, nullable=True)
     home_manager   = Column(String, nullable=True)
     away_manager   = Column(String, nullable=True)
+    h2h_data       = Column(Text, nullable=True)   # JSON: {home_wins, away_wins, draws, events:[...]}
 
     scraped_at = Column(DateTime, default=datetime.utcnow)
 
     match = relationship("Match", back_populates="lineup")
+
+
+class PlayerStats(Base):
+    """Statistik musim per pemain (dari WhoScored atau Sofascore)."""
+    __tablename__ = "player_stats"
+
+    id               = Column(Integer, primary_key=True, autoincrement=True)
+    player_id        = Column(Integer, nullable=False)
+    player_name      = Column(String, nullable=False)
+    team_name        = Column(String, nullable=False)
+    league           = Column(String, nullable=True)
+    season           = Column(String, nullable=True)
+    source           = Column(String, default="sofascore")  # "whoscored" | "sofascore"
+    position         = Column(String, nullable=True)
+    age              = Column(Integer, nullable=True)
+
+    # Summary
+    appearances      = Column(Integer, nullable=True)
+    minutes          = Column(Integer, nullable=True)
+    goals            = Column(Float, nullable=True)
+    assists          = Column(Float, nullable=True)
+    yellow_cards     = Column(Float, nullable=True)
+    red_cards        = Column(Float, nullable=True)
+    shots_pg         = Column(Float, nullable=True)
+    key_passes_pg    = Column(Float, nullable=True)
+    dribbles_pg      = Column(Float, nullable=True)
+    fouls_pg         = Column(Float, nullable=True)
+    avg_rating       = Column(Float, nullable=True)
+
+    # Defensive
+    tackles_pg       = Column(Float, nullable=True)
+    interceptions_pg = Column(Float, nullable=True)
+    blocks_pg        = Column(Float, nullable=True)
+    clearances_pg    = Column(Float, nullable=True)
+    aerial_won_pg    = Column(Float, nullable=True)
+    aerial_won_pct   = Column(Float, nullable=True)
+
+    # Offensive
+    shots_on_target_pg     = Column(Float, nullable=True)
+    big_chances_created_pg = Column(Float, nullable=True)
+    offsides_pg            = Column(Float, nullable=True)
+
+    # Passing
+    passes_pg        = Column(Float, nullable=True)
+    pass_accuracy    = Column(Float, nullable=True)
+    through_balls_pg = Column(Float, nullable=True)
+    long_balls_pg    = Column(Float, nullable=True)
+    cross_accuracy   = Column(Float, nullable=True)
+
+    # xG
+    xg_pg            = Column(Float, nullable=True)
+    xa_pg            = Column(Float, nullable=True)
+    xg_total         = Column(Float, nullable=True)
+    xa_total         = Column(Float, nullable=True)
+    xg_diff          = Column(Float, nullable=True)   # Goals - xG (over/underperform)
+    shots_total      = Column(Integer, nullable=True)  # Total shots musim
+    xg_per_shot      = Column(Float, nullable=True)
+    xg_rating        = Column(Float, nullable=True)
+
+    # Summary extras
+    motm             = Column(Float, nullable=True)  # Man of the Match count
+    pass_accuracy    = Column(Float, nullable=True)  # PS% overall (from Summary)
+
+    # Offensive extras
+    fouled_pg        = Column(Float, nullable=True)  # Fouls suffered per game
+    dispossessed_pg  = Column(Float, nullable=True)
+    turnovers_pg     = Column(Float, nullable=True)
+
+    # Per-tab rating
+    def_rating       = Column(Float, nullable=True)
+    off_rating       = Column(Float, nullable=True)
+    pass_rating      = Column(Float, nullable=True)
+
+    # Home/Away split — flat (Summary)
+    home_goals       = Column(Float, nullable=True)
+    away_goals       = Column(Float, nullable=True)
+    home_rating      = Column(Float, nullable=True)
+    away_rating      = Column(Float, nullable=True)
+    home_appearances = Column(Integer, nullable=True)
+    away_appearances = Column(Integer, nullable=True)
+
+    # Home/Away split — full per-tab JSON
+    # {summary:{...}, defensive:{...}, offensive:{...}, passing:{...}, xg:{...}}
+    home_stats       = Column(Text, nullable=True)
+    away_stats       = Column(Text, nullable=True)
+
+    scraped_at       = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("player_id", "league", "season", "source",
+                         name="uq_player_season_source"),
+    )
 
 
 class AccuracyLog(Base):
@@ -273,6 +457,7 @@ class AccuracyLog(Base):
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    PlayerStats.__table__.create(bind=engine, checkfirst=True)
     # Tambah kolom baru ke tabel yang sudah ada (ALTER TABLE SQLite)
     with engine.connect() as conn:
         for table, col, typedef in [
@@ -282,6 +467,18 @@ def init_db():
             ("matches",      "best_bet",               "TEXT"),
             ("matches",      "forebet_url",            "TEXT"),
             ("matches",      "forebet_data",           "TEXT"),
+            ("matches",      "whoscored_url",          "TEXT"),
+            ("match_lineups", "h2h_data",              "TEXT"),
+            ("player_stats", "motm",                  "REAL"),
+            ("player_stats", "pass_accuracy",         "REAL"),
+            ("player_stats", "fouled_pg",             "REAL"),
+            ("player_stats", "dispossessed_pg",       "REAL"),
+            ("player_stats", "turnovers_pg",          "REAL"),
+            ("player_stats", "def_rating",            "REAL"),
+            ("player_stats", "off_rating",            "REAL"),
+            ("player_stats", "pass_rating",           "REAL"),
+            ("player_stats", "home_stats",            "TEXT"),
+            ("player_stats", "away_stats",            "TEXT"),
             ("team_stats",   "xg_last5",               "REAL"),
             ("team_stats",   "xga_last5",              "REAL"),
             ("team_stats",   "goals_for_last5",        "REAL"),
@@ -301,6 +498,73 @@ def init_db():
             ("team_stats",   "var_goals_home",         "REAL"),
             ("team_stats",   "var_goals_away",         "REAL"),
             ("team_stats",   "var_goals_overall",      "REAL"),
+            ("team_stats",   "ppda",                    "REAL"),
+            ("team_stats",   "accurate_passes_pm",      "REAL"),
+            ("team_stats",   "sofascore_team_id",        "INTEGER"),
+            ("team_stats",   "big_chances_created_pm",   "REAL"),
+            ("team_stats",   "big_chances_missed_pm",    "REAL"),
+            ("team_stats",   "accurate_passes_pct",      "REAL"),
+            ("team_stats",   "key_passes_pm",            "REAL"),
+            ("team_stats",   "tackles_pm",               "REAL"),
+            ("team_stats",   "interceptions_pm",         "REAL"),
+            ("team_stats",   "clearances_pm",            "REAL"),
+            ("team_stats",   "fouls_pm",                 "REAL"),
+            ("team_stats",   "clean_sheets",             "INTEGER"),
+            ("team_stats",   "clean_sheet_pct",          "REAL"),
+            ("team_stats",   "dribbles_pm",              "REAL"),
+            ("team_stats",   "sc_xg_per_match",          "REAL"),
+            ("team_stats",   "sc_xga_per_match",         "REAL"),
+            # Sofascore extended stats
+            ("team_stats",   "sc_avg_rating",            "REAL"),
+            ("team_stats",   "sc_assists_pm",            "REAL"),
+            ("team_stats",   "sc_big_chances_pm",        "REAL"),
+            ("team_stats",   "sc_shots_off_target_pm",   "REAL"),
+            ("team_stats",   "sc_blocked_shots_pm",      "REAL"),
+            ("team_stats",   "sc_free_kicks_pm",         "REAL"),
+            ("team_stats",   "sc_hit_woodwork",          "INTEGER"),
+            ("team_stats",   "sc_fast_breaks",           "INTEGER"),
+            ("team_stats",   "sc_fast_break_goals",      "INTEGER"),
+            ("team_stats",   "sc_penalty_goals",         "INTEGER"),
+            ("team_stats",   "sc_penalties_taken",       "INTEGER"),
+            ("team_stats",   "sc_free_kick_goals",       "INTEGER"),
+            ("team_stats",   "sc_free_kick_shots",       "INTEGER"),
+            ("team_stats",   "sc_goals_inside_box",      "INTEGER"),
+            ("team_stats",   "sc_shots_inside_box",      "INTEGER"),
+            ("team_stats",   "sc_goals_outside_box",     "INTEGER"),
+            ("team_stats",   "sc_shots_outside_box",     "INTEGER"),
+            ("team_stats",   "sc_left_foot_goals",       "INTEGER"),
+            ("team_stats",   "sc_right_foot_goals",      "INTEGER"),
+            ("team_stats",   "sc_headed_goals",          "INTEGER"),
+            ("team_stats",   "sc_own_half_passes_pm",    "REAL"),
+            ("team_stats",   "sc_own_half_passes_pct",   "REAL"),
+            ("team_stats",   "sc_opp_half_passes_pm",    "REAL"),
+            ("team_stats",   "sc_opp_half_passes_pct",   "REAL"),
+            ("team_stats",   "sc_long_balls_pm",         "REAL"),
+            ("team_stats",   "sc_long_balls_pct",        "REAL"),
+            ("team_stats",   "sc_crosses_pm",            "REAL"),
+            ("team_stats",   "sc_crosses_pct",           "REAL"),
+            ("team_stats",   "sc_saves_pm",              "REAL"),
+            ("team_stats",   "sc_ball_recovery_pm",      "REAL"),
+            ("team_stats",   "sc_errors_leading_to_shot","INTEGER"),
+            ("team_stats",   "sc_errors_leading_to_goal","INTEGER"),
+            ("team_stats",   "sc_penalties_committed",   "INTEGER"),
+            ("team_stats",   "sc_penalty_goals_conceded","INTEGER"),
+            ("team_stats",   "sc_clearances_off_line",   "INTEGER"),
+            ("team_stats",   "sc_last_man_tackles",      "INTEGER"),
+            ("team_stats",   "sc_duels_won_pm",          "REAL"),
+            ("team_stats",   "sc_duels_won_pct",         "REAL"),
+            ("team_stats",   "sc_ground_duels_won_pm",   "REAL"),
+            ("team_stats",   "sc_ground_duels_won_pct",  "REAL"),
+            ("team_stats",   "sc_aerial_duels_won_pm",   "REAL"),
+            ("team_stats",   "sc_aerial_duels_won_pct",  "REAL"),
+            ("team_stats",   "sc_possession_lost_pm",    "REAL"),
+            ("team_stats",   "sc_throw_ins_pm",          "REAL"),
+            ("team_stats",   "sc_goal_kicks_pm",         "REAL"),
+            ("team_stats",   "sc_offsides_pm",           "REAL"),
+            ("player_stats", "xg_diff",                  "REAL"),
+            ("player_stats", "shots_total",               "INTEGER"),
+            ("player_stats", "xg_per_shot",               "REAL"),
+            ("player_stats", "xg_rating",                 "REAL"),
         ]:
             try:
                 conn.execute(

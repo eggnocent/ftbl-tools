@@ -32,7 +32,12 @@
       "WebFetch(domain:rapi.one)",
       "Bash(echo $resp:*)",
       "Bash(sudo systemctl:*)",
-      "WebFetch(domain:www.forebet.com)"
+      "WebFetch(domain:www.forebet.com)",
+      "Bash(journalctl:*)",
+      "Bash(sudo:*)",
+      "Bash(venv/bin/pip show:*)",
+      "WebFetch(domain:oddspedia.com)",
+      "WebFetch(domain:www.whoscored.com)"
     ]
   }
 }

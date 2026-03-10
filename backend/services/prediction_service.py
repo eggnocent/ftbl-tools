@@ -2,16 +2,28 @@ import logging
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
-from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup
+from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats
 from backend.services.ollama_service import predict_match
-from backend.services.form_calculator import calculate_form, calculate_record, calculate_goal_streaks
+from backend.services.form_calculator import (
+    calculate_form, calculate_record, calculate_goal_streaks,
+    calculate_venue_form, calculate_clean_sheet_pct, get_days_since_last_match,
+)
 from backend.services import odds_service
 
 logger = logging.getLogger(__name__)
 
+# Kompetisi tanpa stats musim penuh yang reliable — dipakai untuk fallback logic
+_CUP_LEAGUES = {
+    "FA Cup", "Carabao Cup",
+    "Champions League", "Europa League", "Conference League",
+}
+
+# Minimum matches agar stats kompetisi dianggap reliable
+_MIN_MATCHES_FOR_COMPETITION_STATS = 8
+
 
 class PredictionService:
-    def __init__(self, db: Session, model: str = "mistral"):
+    def __init__(self, db: Session, model: str = "qwen3.5:4b"):
         self.db = db
         self.model = model
 
@@ -53,6 +65,30 @@ class PredictionService:
         away_stats["form"] = away_form
         logger.info(f"       Form → {match.home_team}: {home_form or '—'} | {match.away_team}: {away_form or '—'}")
 
+        # Venue-specific form
+        home_stats["form_home"] = calculate_venue_form(match.home_team, match.league, self.db, venue="home")
+        home_stats["form_away"] = calculate_venue_form(match.home_team, match.league, self.db, venue="away")
+        away_stats["form_home"] = calculate_venue_form(match.away_team, match.league, self.db, venue="home")
+        away_stats["form_away"] = calculate_venue_form(match.away_team, match.league, self.db, venue="away")
+
+        # Clean sheet percentage
+        home_cs = calculate_clean_sheet_pct(match.home_team, match.league, self.db)
+        away_cs = calculate_clean_sheet_pct(match.away_team, match.league, self.db)
+        home_stats.update({"cs_pct_overall": home_cs["overall"], "cs_pct_home": home_cs["home"], "cs_pct_away": home_cs["away"]})
+        away_stats.update({"cs_pct_overall": away_cs["overall"], "cs_pct_home": away_cs["home"], "cs_pct_away": away_cs["away"]})
+
+        # Rest days since last match (lintas kompetisi)
+        home_rest = get_days_since_last_match(match.home_team, match.league, self.db)
+        away_rest = get_days_since_last_match(match.away_team, match.league, self.db)
+        home_stats["rest_days"] = home_rest["days"]
+        home_stats["rest_last_competition"] = home_rest["competition"]
+        away_stats["rest_days"] = away_rest["days"]
+        away_stats["rest_last_competition"] = away_rest["competition"]
+
+        # Match statistics averages (dari MatchStatistics — Sofascore)
+        home_stats.update(self._get_match_stats_avg(match.home_team, match.league))
+        away_stats.update(self._get_match_stats_avg(match.away_team, match.league))
+
         # 4. Standings position
         logger.info(f"  [3/8] Loading standings...")
         home_standing = self._get_standing(match.home_team, match.league)
@@ -66,6 +102,19 @@ class PredictionService:
         h_pos = home_standing.get("position") if home_standing else "?"
         a_pos = away_standing.get("position") if away_standing else "?"
         logger.info(f"       Rank → {match.home_team}: #{h_pos} | {match.away_team}: #{a_pos}")
+
+        # 3b. Opponent-adjusted lambda (Dixon-Coles style)
+        adj_h, adj_a = self._compute_adjusted_lambdas(
+            home_stats, away_stats, match.league
+        )
+        if adj_h is not None:
+            home_stats["adj_lambda"] = adj_h
+            away_stats["adj_lambda"] = adj_a
+            raw_h = home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or home_stats.get("xg_per_match")
+            raw_a = away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or away_stats.get("xg_per_match")
+            logger.info(
+                f"       λ adj → {match.home_team}: {raw_h}→{adj_h} | {match.away_team}: {raw_a}→{adj_a}"
+            )
 
         # 5. Ambil H2H
         logger.info(f"  [4/8] Loading H2H...")
@@ -123,7 +172,93 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Forebet load failed (non-critical): {e}")
 
-        # 9. Call Ollama (dengan market odds + lineup + forebet jika tersedia)
+        # 8b. Load player stats + mark is_starting
+        home_players, away_players = None, None
+        home_starting_pids: set = set()
+        away_starting_pids: set = set()
+        try:
+            lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+            if lineup_row:
+                home_starting = _json.loads(lineup_row.home_starting or "[]")
+                away_starting = _json.loads(lineup_row.away_starting or "[]")
+                home_missing  = _json.loads(lineup_row.home_missing  or "[]")
+                away_missing  = _json.loads(lineup_row.away_missing  or "[]")
+
+                def _collect_pids(player_list):
+                    return [p["player_id"] for p in player_list if p.get("player_id")]
+
+                home_starting_pids = set(_collect_pids(home_starting))
+                away_starting_pids = set(_collect_pids(away_starting))
+                home_pids = list(home_starting_pids) + _collect_pids(home_missing)
+                away_pids = list(away_starting_pids) + _collect_pids(away_missing)
+
+                if home_pids:
+                    rows = self.db.query(PlayerStats).filter(
+                        PlayerStats.player_id.in_(home_pids)
+                    ).order_by(PlayerStats.avg_rating.desc()).all()
+                    if rows:
+                        home_players = [
+                            {c.name: getattr(r, c.name) for c in PlayerStats.__table__.columns}
+                            for r in rows
+                        ]
+                        for p in home_players:
+                            p["is_starting"] = p.get("player_id") in home_starting_pids
+                        logger.info(f"       Player stats → {match.home_team}: {len(home_players)} pemain")
+
+                if away_pids:
+                    rows = self.db.query(PlayerStats).filter(
+                        PlayerStats.player_id.in_(away_pids)
+                    ).order_by(PlayerStats.avg_rating.desc()).all()
+                    if rows:
+                        away_players = [
+                            {c.name: getattr(r, c.name) for c in PlayerStats.__table__.columns}
+                            for r in rows
+                        ]
+                        for p in away_players:
+                            p["is_starting"] = p.get("player_id") in away_starting_pids
+                        logger.info(f"       Player stats → {match.away_team}: {len(away_players)} pemain")
+        except Exception as e:
+            logger.warning(f"       Player stats load failed (non-critical): {e}")
+
+        # 8c. Compute team metrics from starters + blend lineup xG into adj_lambda
+        BLEND_LINEUP = 0.30
+        try:
+            from backend.services.ollama_service import _compute_player_team_metrics
+            for side, players, stats, label in [
+                ("home", home_players, home_stats, match.home_team),
+                ("away", away_players, away_stats, match.away_team),
+            ]:
+                if not players:
+                    continue
+                venue = side  # "home" or "away"
+                starters = [p for p in players if p.get("is_starting")]
+                if not starters:
+                    continue
+                metrics = _compute_player_team_metrics(starters, venue)
+                stats.update(metrics)
+                # Log which metrics were populated vs None
+                populated = [k.replace("lineup_", "") for k, v in metrics.items() if v is not None]
+                logger.info(f"       LineupMetrics → {label} ({venue}) [{len(starters)} starters]: {', '.join(populated) or 'none'}")
+
+                l_xg = metrics.get("lineup_xg_projection")
+                if l_xg is not None and "adj_lambda" in stats:
+                    xg_diff = metrics.get("lineup_xg_diff") or 0.0
+                    if xg_diff > 2:
+                        reg = max(0.92, 1 - (xg_diff - 2) * 0.015)
+                    elif xg_diff < -2:
+                        reg = min(1.04, 1 + (-xg_diff - 2) * 0.01)
+                    else:
+                        reg = 1.0
+                    blended = round((1 - BLEND_LINEUP) * stats["adj_lambda"] + BLEND_LINEUP * (l_xg * reg), 3)
+                    stats["adj_lambda"] = max(0.3, min(4.5, blended))
+                    logger.info(
+                        f"       Lineup xG blend → {label} ({venue}): "
+                        f"adj_λ={stats['adj_lambda']} (lineup_xg={l_xg}, reg={reg:.3f}, xg_diff={xg_diff:.2f})"
+                    )
+        except Exception as e:
+            logger.warning(f"       Lineup xG blend failed (non-critical): {e}")
+
+        # 9. Call Ollama (dengan market odds + lineup + forebet + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
         result = predict_match(
             home_team=match.home_team,
@@ -139,6 +274,8 @@ class PredictionService:
             home_lineup=home_lineup,
             away_lineup=away_lineup,
             forebet_data=forebet_data,
+            home_players=home_players,
+            away_players=away_players,
             model=self.model,
         )
 
@@ -179,7 +316,7 @@ class PredictionService:
         try:
             value_bets = odds_service.detect_value_bets(match_id, self.db)
             if value_bets:
-                logger.info(f"       Value bets → {len(value_bets)} found: {[v.get('market') for v in value_bets]}")
+                logger.info(f"       Value bets → {len(value_bets)} found: {[v.get('prediction_type') for v in value_bets]}")
         except Exception as e:
             logger.warning(f"Value bet detection failed (non-critical): {e}")
             value_bets = []
@@ -311,17 +448,125 @@ class PredictionService:
 
     # ─── Private helpers ──────────────────────────────────────────────────────
 
+    def _compute_adjusted_lambdas(
+        self,
+        home_stats: dict,
+        away_stats: dict,
+        league: str,
+    ) -> tuple[float | None, float | None]:
+        """
+        Hitung λ yang disesuaikan dengan kekuatan pertahanan lawan (Dixon-Coles style).
+
+        Formula:
+          λ_home = raw_home_λ × (away_team's xGA_away / league_avg_xGA_away)
+          λ_away = raw_away_λ × (home_team's xGA_home / league_avg_xGA_home)
+
+        Jika lawan punya pertahanan lemah (xGA > avg), λ naik.
+        Jika lawan punya pertahanan kuat (xGA < avg), λ turun.
+        Blended 65% adjusted + 35% raw untuk menghindari overcorrection.
+
+        Returns (adj_lambda_home, adj_lambda_away) atau (None, None) jika data kurang.
+        """
+        # xGA lawan: home team concedes from away teams, away team concedes from home teams
+        h_xga_home = home_stats.get("xga_home_pm")   # gol yang diterima home team saat main di kandang
+        a_xga_away = away_stats.get("xga_away_pm")   # gol yang diterima away team saat main di tandang
+
+        if not h_xga_home or not a_xga_away:
+            return None, None
+
+        # League averages — butuh minimal 4 tim dengan data venue split
+        league_rows = (
+            self.db.query(TeamStats)
+            .filter(
+                TeamStats.league == league,
+                TeamStats.xga_home_pm.isnot(None),
+                TeamStats.xga_away_pm.isnot(None),
+            )
+            .all()
+        )
+        if len(league_rows) < 4:
+            return None, None
+
+        lg_avg_xga_home = sum(r.xga_home_pm for r in league_rows) / len(league_rows)
+        lg_avg_xga_away = sum(r.xga_away_pm for r in league_rows) / len(league_rows)
+
+        if lg_avg_xga_home <= 0 or lg_avg_xga_away <= 0:
+            return None, None
+
+        # Raw λ (venue-specific L5 priority)
+        raw_home = float(
+            home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
+            home_stats.get("xg_last5")      or home_stats.get("xg_per_match") or 1.3
+        )
+        raw_away = float(
+            away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
+            away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
+        )
+
+        # Opponent defense factor (1.0 = league average defense)
+        away_def_factor = a_xga_away / lg_avg_xga_away   # <1 = kuat, >1 = lemah
+        home_def_factor = h_xga_home / lg_avg_xga_home   # <1 = kuat, >1 = lemah
+
+        adj_home = raw_home * away_def_factor
+        adj_away = raw_away * home_def_factor
+
+        # Blend 65% adjusted + 35% raw
+        BLEND = 0.65
+        blended_home = BLEND * adj_home + (1 - BLEND) * raw_home
+        blended_away = BLEND * adj_away + (1 - BLEND) * raw_away
+
+        # Cap at ±20% from raw lambda to prevent Dixon-Coles overcorrection
+        blended_home = max(raw_home * 0.80, min(raw_home * 1.20, blended_home))
+        blended_away = max(raw_away * 0.80, min(raw_away * 1.20, blended_away))
+
+        final_home = round(max(0.3, min(4.5, blended_home)), 3)
+        final_away = round(max(0.3, min(4.5, blended_away)), 3)
+
+        return final_home, final_away
+
+    def _find_domestic_league_stats(self, team_name: str) -> "TeamStats | None":
+        """
+        Cari row TeamStats dengan matches_played terbanyak dari liga domestik (bukan cup/UEFA).
+        Dipakai sebagai fallback ketika stats kompetisi spesifik kurang dari threshold.
+        """
+        rows = (
+            self.db.query(TeamStats)
+            .filter(TeamStats.team_name == team_name)
+            .all()
+        )
+        domestic = [r for r in rows if r.league not in _CUP_LEAGUES]
+        if not domestic:
+            return None
+        return max(domestic, key=lambda r: r.matches_played or 0)
+
     def _get_enriched_stats(self, team_name: str, league: str) -> dict:
         stats = (
             self.db.query(TeamStats)
             .filter(TeamStats.team_name == team_name, TeamStats.league == league)
             .first()
         )
+
+        # Fallback ke liga domestik jika:
+        # 1. Tidak ada data untuk kompetisi ini, atau
+        # 2. Data ada tapi kurang dari threshold (sample terlalu kecil)
+        stats_source = league
+        if not stats or (stats.matches_played or 0) < _MIN_MATCHES_FOR_COMPETITION_STATS:
+            fallback = self._find_domestic_league_stats(team_name)
+            if fallback and (not stats or (fallback.matches_played or 0) > (stats.matches_played or 0)):
+                logger.info(
+                    f"       Stats fallback: {team_name} [{league}] "
+                    f"({stats.matches_played if stats else 0} games) → [{fallback.league}] "
+                    f"({fallback.matches_played} games)"
+                )
+                stats = fallback
+                stats_source = fallback.league
+
         if not stats:
-            return {"league": league}
+            return {"league": league, "stats_source": league}
 
         return {
             "league": stats.league,
+            "stats_source": stats_source,
             "matches_played": stats.matches_played,
             "goals_for": stats.goals_for,
             "goals_against": stats.goals_against,
@@ -350,11 +595,74 @@ class PredictionService:
             "xga_home_last5":   stats.xga_home_last5,
             "xg_away_last5":    stats.xg_away_last5,
             "xga_away_last5":   stats.xga_away_last5,
-            # Sofascore stats
-            "avg_possession": stats.avg_possession,
-            "avg_shots": stats.avg_shots,
+            # Sofascore basic stats
+            "avg_possession":      stats.avg_possession,
+            "avg_shots":           stats.avg_shots,
             "avg_shots_on_target": stats.avg_shots_on_target,
-            "avg_corners": stats.avg_corners,
+            "avg_corners":         stats.avg_corners,
+            # Pressing (Understat)
+            "ppda": getattr(stats, "ppda", None),
+            # Sofascore extended stats
+            "big_chances_created_pm": getattr(stats, "big_chances_created_pm", None),
+            "big_chances_missed_pm":  getattr(stats, "big_chances_missed_pm",  None),
+            "accurate_passes_pct":    getattr(stats, "accurate_passes_pct",    None),
+            "key_passes_pm":          getattr(stats, "key_passes_pm",          None),
+            "tackles_pm":             getattr(stats, "tackles_pm",             None),
+            "interceptions_pm":       getattr(stats, "interceptions_pm",       None),
+            "clearances_pm":          getattr(stats, "clearances_pm",          None),
+            "fouls_pm":               getattr(stats, "fouls_pm",               None),
+            "clean_sheets":           getattr(stats, "clean_sheets",           None),
+            "clean_sheet_pct":        getattr(stats, "clean_sheet_pct",        None),
+            "dribbles_pm":            getattr(stats, "dribbles_pm",            None),
+            "sc_xg_per_match":        getattr(stats, "sc_xg_per_match",        None),
+            "sc_xga_per_match":       getattr(stats, "sc_xga_per_match",       None),
+            # Bug fix — var_goals (kritikal untuk NegBinomial)
+            "var_goals_home":         getattr(stats, "var_goals_home",         None),
+            "var_goals_away":         getattr(stats, "var_goals_away",         None),
+            "var_goals_overall":      getattr(stats, "var_goals_overall",      None),
+            # Kartu (disiplin)
+            "avg_yellow_cards":       getattr(stats, "avg_yellow_cards",       None),
+            "avg_red_cards":          getattr(stats, "avg_red_cards",          None),
+            # sc_* extended stats
+            "sc_avg_rating":              getattr(stats, "sc_avg_rating",              None),
+            "sc_assists_pm":              getattr(stats, "sc_assists_pm",              None),
+            "sc_big_chances_pm":          getattr(stats, "sc_big_chances_pm",          None),
+            "sc_shots_off_target_pm":     getattr(stats, "sc_shots_off_target_pm",     None),
+            "sc_blocked_shots_pm":        getattr(stats, "sc_blocked_shots_pm",        None),
+            "sc_hit_woodwork":            getattr(stats, "sc_hit_woodwork",            None),
+            "sc_fast_breaks":             getattr(stats, "sc_fast_breaks",             None),
+            "sc_fast_break_goals":        getattr(stats, "sc_fast_break_goals",        None),
+            "sc_penalty_goals":           getattr(stats, "sc_penalty_goals",           None),
+            "sc_penalties_taken":         getattr(stats, "sc_penalties_taken",         None),
+            "sc_free_kick_goals":         getattr(stats, "sc_free_kick_goals",         None),
+            "sc_free_kick_shots":         getattr(stats, "sc_free_kick_shots",         None),
+            "sc_goals_inside_box":        getattr(stats, "sc_goals_inside_box",        None),
+            "sc_shots_inside_box":        getattr(stats, "sc_shots_inside_box",        None),
+            "sc_goals_outside_box":       getattr(stats, "sc_goals_outside_box",       None),
+            "sc_shots_outside_box":       getattr(stats, "sc_shots_outside_box",       None),
+            "sc_left_foot_goals":         getattr(stats, "sc_left_foot_goals",         None),
+            "sc_right_foot_goals":        getattr(stats, "sc_right_foot_goals",        None),
+            "sc_headed_goals":            getattr(stats, "sc_headed_goals",            None),
+            "sc_own_half_passes_pm":      getattr(stats, "sc_own_half_passes_pm",      None),
+            "sc_own_half_passes_pct":     getattr(stats, "sc_own_half_passes_pct",     None),
+            "sc_opp_half_passes_pm":      getattr(stats, "sc_opp_half_passes_pm",      None),
+            "sc_opp_half_passes_pct":     getattr(stats, "sc_opp_half_passes_pct",     None),
+            "sc_long_balls_pm":           getattr(stats, "sc_long_balls_pm",           None),
+            "sc_long_balls_pct":          getattr(stats, "sc_long_balls_pct",          None),
+            "sc_crosses_pm":              getattr(stats, "sc_crosses_pm",              None),
+            "sc_crosses_pct":             getattr(stats, "sc_crosses_pct",             None),
+            "sc_saves_pm":                getattr(stats, "sc_saves_pm",                None),
+            "sc_ball_recovery_pm":        getattr(stats, "sc_ball_recovery_pm",        None),
+            "sc_errors_leading_to_shot":  getattr(stats, "sc_errors_leading_to_shot",  None),
+            "sc_errors_leading_to_goal":  getattr(stats, "sc_errors_leading_to_goal",  None),
+            "sc_penalties_committed":     getattr(stats, "sc_penalties_committed",     None),
+            "sc_penalty_goals_conceded":  getattr(stats, "sc_penalty_goals_conceded",  None),
+            "sc_duels_won_pm":            getattr(stats, "sc_duels_won_pm",            None),
+            "sc_duels_won_pct":           getattr(stats, "sc_duels_won_pct",           None),
+            "sc_aerial_duels_won_pm":     getattr(stats, "sc_aerial_duels_won_pm",     None),
+            "sc_aerial_duels_won_pct":    getattr(stats, "sc_aerial_duels_won_pct",    None),
+            "sc_possession_lost_pm":      getattr(stats, "sc_possession_lost_pm",      None),
+            "sc_offsides_pm":             getattr(stats, "sc_offsides_pm",             None),
         }
 
     def _get_standing(self, team_name: str, league: str) -> dict | None:
@@ -369,6 +677,60 @@ class PredictionService:
             "position": standing.position,
             "points": standing.points,
             "goal_difference": standing.goal_difference,
+        }
+
+    def _get_match_stats_avg(self, team_name: str, league: str, last_n: int = 10) -> dict:
+        """
+        Hitung rata-rata possession, shots, corners dari MatchStatistics
+        untuk last_n pertandingan terakhir tim ini (home + away).
+        Return dict dengan prefix 'ms_' agar tidak konflik dengan TeamStats.
+        """
+        matches = (
+            self.db.query(Match)
+            .filter(
+                Match.league == league,
+                Match.status == "finished",
+                (Match.home_team == team_name) | (Match.away_team == team_name),
+            )
+            .order_by(Match.match_date.desc())
+            .limit(last_n)
+            .all()
+        )
+
+        poss_list, shots_list, sot_list, corners_list = [], [], [], []
+        pass_acc_list, yellow_list, red_list = [], [], []
+        for m in matches:
+            ms = self.db.query(MatchStatistics).filter(MatchStatistics.match_id == m.id).first()
+            if not ms:
+                continue
+            is_home = m.home_team == team_name
+            poss     = ms.home_possession    if is_home else ms.away_possession
+            shots    = ms.home_shots         if is_home else ms.away_shots
+            sot      = ms.home_shots_on_target if is_home else ms.away_shots_on_target
+            corners  = ms.home_corners       if is_home else ms.away_corners
+            pass_acc = ms.home_pass_accuracy if is_home else ms.away_pass_accuracy
+            yellow   = ms.home_yellow_cards  if is_home else ms.away_yellow_cards
+            red      = ms.home_red_cards     if is_home else ms.away_red_cards
+            if poss     is not None: poss_list.append(poss)
+            if shots    is not None: shots_list.append(shots)
+            if sot      is not None: sot_list.append(sot)
+            if corners  is not None: corners_list.append(corners)
+            if pass_acc is not None: pass_acc_list.append(pass_acc)
+            if yellow   is not None: yellow_list.append(yellow)
+            if red      is not None: red_list.append(red)
+
+        def _avg(lst):
+            return round(sum(lst) / len(lst), 1) if lst else None
+
+        return {
+            "ms_avg_possession": _avg(poss_list),
+            "ms_avg_shots":      _avg(shots_list),
+            "ms_avg_sot":        _avg(sot_list),
+            "ms_avg_corners":    _avg(corners_list),
+            "ms_avg_pass_acc":   _avg(pass_acc_list),
+            "ms_avg_yellow":     _avg(yellow_list),
+            "ms_avg_red":        _avg(red_list),
+            "ms_matches":        len(poss_list),
         }
 
     def _get_h2h(self, home_team: str, away_team: str) -> list[dict]:

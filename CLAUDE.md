@@ -32,11 +32,12 @@ npm run lint     # ESLint
 **Entry point:** `backend/main.py` — sets up CORS, mounts `/api` router, starts APScheduler on lifespan startup, calls `init_db()`.
 
 **Database:** `backend/models/database.py` — SQLAlchemy ORM. Key tables:
-- `Match` — ESPN fixtures (ID stored in `sofascore_id` column — legacy naming); also holds `forebet_url`/`forebet_data` (JSON) and `best_bet` (JSON)
-- `TeamStats` — xG, xGA, form, goals, PPDA + venue-split stats (`*_home_pm`, `*_away_pm`, `*_last5`) + variance columns (`var_goals_home/away/overall`) for Negative Binomial
+- `Match` — ESPN fixtures (ID stored in `sofascore_id` column — legacy naming); also holds `forebet_url`/`forebet_data` (JSON), `best_bet` (JSON), and `whoscored_url` (match preview URL for player stats scraping)
+- `TeamStats` — xG, xGA, form, goals, PPDA + venue-split stats (`*_home_pm`, `*_away_pm`, `*_last5`) + variance columns (`var_goals_home/away/overall`) for Negative Binomial + extended Sofascore stats (`sc_*` columns: possession, shots, big chances, passes, defense, duels)
 - `Prediction` — one row per market per match (1x2, asian_handicap, over_under, btts, eu_handicap)
-- `MatchLineup` — Sofascore lineups; `sofascore_event_id` is the actual Sofascore ID
-- `MatchOdds` — bookmaker odds; `is_value_bet`/`value_bet_edge` on Prediction rows
+- `MatchLineup` — Sofascore lineups; `sofascore_event_id` is the actual Sofascore event ID (required for odds scraping)
+- `MatchOdds` — bookmaker odds (now sourced from Sofascore/bet365); `is_value_bet`/`value_bet_edge` on Prediction rows
+- `PlayerStats` — player-level season stats from WhoScored or Sofascore; keyed by `(player_id, league, season, source)`; includes per-tab stats (summary, defensive, offensive, passing, xg) and home/away JSON splits
 - `AccuracyLog` — prediction outcomes for accuracy tracking
 - `HeadToHead` — H2H match history between two teams
 - `Standing` — league table positions (scraped from ESPN)
@@ -45,8 +46,8 @@ npm run lint     # ESLint
 **All API routes:** `backend/api/routes.py`
 
 **Supporting services:**
-- `backend/services/form_calculator.py` — `calculate_form()`, `calculate_record()`, `calculate_goal_streaks()` from `matches` table history
-- `backend/services/odds_service.py` — fetch + save odds, value bet detection (≥7% edge vs implied probability)
+- `backend/services/form_calculator.py` — `calculate_form()`, `calculate_record()`, `calculate_goal_streaks()`, `calculate_venue_form()`, `calculate_clean_sheet_pct()`, `get_days_since_last_match()` from `matches` table history
+- `backend/services/odds_service.py` — fetch + save odds via `sofascore_odds.py` (requires `sofascore_event_id` from MatchLineup), value bet detection (≥7% edge vs implied probability)
 
 **Prediction pipeline** (`backend/services/prediction_service.py`):
 1. Fetch match + team stats from DB
@@ -85,10 +86,13 @@ Manual trigger: `POST /api/scheduler/run/{job_id}` with valid job IDs above.
 |------|--------|--------|-------|
 | `espn.py` | ESPN | HTTP (public API) | Primary fixture source |
 | `understat.py` | Understat | Playwright Firefox | xG, xGA, PPDA per team |
-| `sofascore.py` | Sofascore | Playwright `context.request` | Lineups, ~1h before kickoff |
+| `sofascore.py` | Sofascore | Playwright `context.request` | Lineups, H2H, match stats; ~1h before kickoff |
+| `sofascore_odds.py` | Sofascore/bet365 | Playwright `page.evaluate()` | Pre-match odds; requires `sofascore_event_id` from lineup first; CF blocks direct API calls so fetch runs inside browser context |
+| `sofascore_team_stats.py` | Sofascore | Playwright `context.request` | Season-level team stats (possession, shots, big chances, etc.); uses `_make_browser_context` + `_api_get` from `sofascore.py` |
+| `whoscored.py` | WhoScored | Playwright Firefox | Player stats per team; has `WHOSCORED_TEAMS` dict (name → (id, slug)); supports team-by-name and match-URL flows |
 | `forebet.py` | Forebet | Playwright Firefox | Poisson probabilities, user-provided URL |
-| `odds_api.py` | The Odds API | HTTP | 500 req/month free |
-| `api_football_odds.py` | API-Football | RapidAPI | 100 req/day |
+| `odds_api.py` | The Odds API | HTTP | 500 req/month free — secondary/legacy |
+| `api_football_odds.py` | API-Football | RapidAPI | 100 req/day — secondary/legacy |
 | `fbref.py` | FBref | BeautifulSoup | **Deprecated** — 403 blocked |
 
 ## Environment Variables
@@ -96,13 +100,15 @@ Manual trigger: `POST /api/scheduler/run/{job_id}` with valid job IDs above.
 Create `.env` in project root:
 ```
 OLLAMA_HOST=http://<host>:11434   # Ollama server (Windows host when running in VM)
-ODDS_API_KEY=                      # The Odds API
-RAPIDAPI_KEY=                      # RapidAPI (API-Football)
+ODDS_API_KEY=                      # The Odds API (legacy)
+RAPIDAPI_KEY=                      # RapidAPI / API-Football (legacy)
 ```
 
 ## Key Design Decisions
 
 - **ESPN ID stored in `sofascore_id` column** — column was reused when migrating from Sofascore to ESPN; do not rename without a migration.
+- **`CUP_LEAGUES` in `espn.py`** — separate dict for cup/continental competitions (FA Cup, Carabao Cup, Champions League, Europa League, Conference League). `prediction_service.py` uses `_CUP_LEAGUES` set + `_MIN_MATCHES_FOR_COMPETITION_STATS = 8` to apply fallback logic when season stats are unreliable for cups.
+- **`PredictionService.__init__` default model** — defaults to `"mistral"` in the class signature, but `routes.py` always passes `_DEFAULT_MODEL` (from `ollama_service.DEFAULT_MODEL`) when creating the service for API-triggered predictions. The scheduler's `job_auto_predict()` is separately hardcoded to `model="mistral"` in `scheduler.py`.
 - **Predictions run as background tasks** — `POST /api/predict/{id}` returns `task_id`; caller polls `GET /api/predict/task/{task_id}`. Timeout is 25 minutes to accommodate DeepSeek-R1 `<think>` blocks.
 - **Default Ollama model** — `qwen3.5:4b` (`DEFAULT_MODEL` in `ollama_service.py`). Override via `model` param on `PredictionService`. `ollama_service.py` has two system prompts: `SYSTEM_PROMPT_REACT` (ReAct pipeline) and `SYSTEM_PROMPT` (single-shot fallback).
 - **Ollama on Windows host** — when running backend in a Linux VM, set `OLLAMA_HOST` to the Windows host IP (NAT: `10.0.2.2`, bridged: `192.168.0.162`). Windows must set `OLLAMA_HOST=0.0.0.0:11434`.
@@ -113,3 +119,7 @@ RAPIDAPI_KEY=                      # RapidAPI (API-Football)
 - **Team name normalization** — `_TEAM_NAME_MAP` in `routes.py` maps Understat names → ESPN display names (e.g. `"Tottenham"` → `"Tottenham Hotspur"`). Update this map when adding new leagues or mismatches appear.
 - **Concurrent predict workers** — `ThreadPoolExecutor(max_workers=2)` in `routes.py`; at most 2 predictions run simultaneously. Task TTL is 30 min after completion.
 - **Scheduler auto_predict model** — hardcoded `model="mistral"` in `job_auto_predict()` in `scheduler.py`, not `DEFAULT_MODEL`. Update there if you change the default model.
+- **Odds source** — now exclusively `sofascore_odds.py` (bet365 via Sofascore). `fetch_and_save_odds()` requires a `MatchLineup` row with a valid `sofascore_event_id` — scrape lineup first or odds fetch returns 0. The Odds API / API-Football scrapers still exist but are no longer called by default.
+- **WhoScored player stats** — two scrape flows: (1) team-by-name via `WHOSCORED_TEAMS` dict + individual team URLs, (2) match preview URL (`whoscored_url` on Match) → auto-discover both team URLs in one browser session. Store the match URL via `POST /api/scrape/whoscored/url/{match_id}`. WhoScored uses AngularJS — tab clicks must be dispatched as real `MouseEvent` via `page.evaluate()`.
+- **Sofascore team stats** — `sofascore_team_stats.py` auto-discovers the active season via `/unique-tournament/{tid}/seasons`, then fetches per-team stats. Results are fuzzy-matched to `TeamStats` rows in DB by `_save_sofascore_team_stats()` in `routes.py`. `sc_xg_per_match` / `sc_xga_per_match` are always `None` (not available from this endpoint).
+- **`init_db()` migration pattern** — new columns are added via `ALTER TABLE ... ADD COLUMN` in a try/except loop inside `init_db()`. SQLite silently fails if the column already exists, so adding new columns here is safe and idempotent.
