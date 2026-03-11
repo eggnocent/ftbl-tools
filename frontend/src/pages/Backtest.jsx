@@ -1,6 +1,9 @@
 import { useState, useRef, useCallback } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { getBacktestSummary, getBacktestCandidates, predictMatchBacktest, getPredictStatus } from "../api/client"
+import Pagination from "../components/Pagination"
+
+const PAGE_SIZE = 15
 
 const LEAGUES = ["Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1"]
 
@@ -185,6 +188,7 @@ function CandidateRow({ match, onDone }) {
 }
 
 function CandidatesTab({ league, onDone }) {
+  const [page, setPage] = useState(1)
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["backtest-candidates", league],
     queryFn: () => getBacktestCandidates(league || null),
@@ -203,6 +207,9 @@ function CandidatesTab({ league, onDone }) {
         Semua finished matches sudah di-backtest.
       </div>
     )
+
+  const totalPages = Math.ceil(data.length / PAGE_SIZE)
+  const paged = data.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
   return (
     <div className="bg-gray-800 rounded-lg overflow-hidden">
@@ -232,11 +239,14 @@ function CandidatesTab({ league, onDone }) {
             </tr>
           </thead>
           <tbody>
-            {data.map((match) => (
+            {paged.map((match) => (
               <CandidateRow key={match.id} match={match} onDone={handleDone} />
             ))}
           </tbody>
         </table>
+      </div>
+      <div className="px-4 pb-4">
+        <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
       </div>
     </div>
   )
@@ -247,6 +257,7 @@ function CandidatesTab({ league, onDone }) {
 export default function Backtest() {
   const [league, setLeague] = useState("")
   const [tab, setTab] = useState("candidates") // "candidates" | "summary"
+  const [summaryPage, setSummaryPage] = useState(1)
   const queryClient = useQueryClient()
 
   const { data, isLoading, isError, refetch } = useQuery({
@@ -421,11 +432,20 @@ export default function Backtest() {
                     </tr>
                   </thead>
                   <tbody>
-                    {data.matches.map((match) => (
-                      <MatchRow key={match.match_id} match={match} />
-                    ))}
+                    {data.matches
+                      .slice((summaryPage - 1) * PAGE_SIZE, summaryPage * PAGE_SIZE)
+                      .map((match) => (
+                        <MatchRow key={match.match_id} match={match} />
+                      ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="px-4 pb-4">
+                <Pagination
+                  page={summaryPage}
+                  totalPages={Math.ceil(data.matches.length / PAGE_SIZE)}
+                  onPageChange={setSummaryPage}
+                />
               </div>
             </div>
           ) : (

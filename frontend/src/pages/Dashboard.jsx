@@ -1,8 +1,11 @@
 import { useState, useEffect, useRef } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsAll, predictBatch } from "../api/client"
+import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsAll, predictBatch, scrapeForebetAuto, scrapeWhoScoredAuto } from "../api/client"
 import MatchCard from "../components/MatchCard"
+import Pagination from "../components/Pagination"
 import { useCart } from "../contexts/CartContext"
+
+const PAGE_SIZE = 15
 
 const DAYS_OPTIONS = [
   { label: "Hari ini", value: 1 },
@@ -15,6 +18,7 @@ export default function Dashboard() {
   const [league, setLeague] = useState("")
   const [daysAhead, setDaysAhead] = useState(7)
   const [status, setStatus] = useState("scheduled")
+  const [page, setPage] = useState(1)
   const [scrapeCountdown, setScrapeCountdown] = useState(null)
   const countdownRef = useRef(null)
   const qc = useQueryClient()
@@ -59,6 +63,12 @@ export default function Dashboard() {
       }),
   })
 
+  // Reset ke halaman 1 saat filter berubah
+  useEffect(() => { setPage(1) }, [league, daysAhead, status])
+
+  const totalPages = Math.ceil(matches.length / PAGE_SIZE)
+  const pagedMatches = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+
   const scrapeAll = useMutation({
     mutationFn: scrapeEspnAll,
     onSuccess: () => startCountdown(60),
@@ -73,6 +83,9 @@ export default function Dashboard() {
     mutationFn: () => predictBatch(daysAhead, league || null),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["matches"] }),
   })
+
+  const forebetAuto = useMutation({ mutationFn: () => scrapeForebetAuto(1) })
+  const whoScoredAuto = useMutation({ mutationFn: () => scrapeWhoScoredAuto(3) })
 
   return (
     <div>
@@ -98,6 +111,22 @@ export default function Dashboard() {
             disabled={scrapeAll.isPending || scrapeStats.isPending}
           >
             {scrapeStats.isPending ? "Scraping..." : "📊 Scrape Statistik"}
+          </button>
+          <button
+            className="btn-ghost"
+            onClick={() => forebetAuto.mutate()}
+            disabled={forebetAuto.isPending}
+            title="Auto-discover & scrape Forebet untuk hari ini + besok"
+          >
+            {forebetAuto.isPending ? "Discovering..." : "🔮 Forebet Auto"}
+          </button>
+          <button
+            className="btn-ghost"
+            onClick={() => whoScoredAuto.mutate()}
+            disabled={whoScoredAuto.isPending}
+            title="Auto-scrape WhoScored player stats untuk tim di upcoming matches"
+          >
+            {whoScoredAuto.isPending ? "Scraping..." : "👤 WhoScored Auto"}
           </button>
           {cartTotal > 0 ? (
             <button
@@ -226,6 +255,19 @@ export default function Dashboard() {
           </p>
         )}
 
+        {forebetAuto.isSuccess && (
+          <p className="text-green-400 text-xs mt-3">✓ Forebet auto-scrape dimulai (background)</p>
+        )}
+        {forebetAuto.isError && (
+          <p className="text-red-400 text-xs mt-3">✗ Forebet auto gagal: {forebetAuto.error?.message}</p>
+        )}
+        {whoScoredAuto.isSuccess && (
+          <p className="text-green-400 text-xs mt-3">✓ WhoScored auto-scrape dimulai (background)</p>
+        )}
+        {whoScoredAuto.isError && (
+          <p className="text-red-400 text-xs mt-3">✗ WhoScored auto gagal: {whoScoredAuto.error?.message}</p>
+        )}
+
         {batchPredict.isSuccess && (
           <p className="text-green-400 text-xs mt-3">
             ✓ Prediksi selesai: {batchPredict.data?.processed} match diproses
@@ -259,10 +301,12 @@ export default function Dashboard() {
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {matches.map((match) => (
+        {pagedMatches.map((match) => (
           <MatchCard key={match.id} match={match} />
         ))}
       </div>
+
+      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
   )
 }

@@ -15,14 +15,180 @@ logger = logging.getLogger(__name__)
 
 # Sofascore tournament IDs
 LEAGUES = {
+    # England
     "Premier League":   17,
+    "Championship":     18,
+    "League One":       24,
+    "League Two":       25,
     "FA Cup":           19,
     "Carabao Cup":      21,
+    # Spain
     "La Liga":          8,
+    "La Liga 2":        54,
+    "Copa del Rey":     329,
+    # Italy
     "Serie A":          23,
+    "Serie B":          53,
+    "Coppa Italia":     328,
+    # Germany
     "Bundesliga":       35,
+    "2. Bundesliga":    44,
+    "3. Liga":          491,
+    "DFB-Pokal":        217,
+    # France
     "Ligue 1":          34,
+    "Ligue 2":          182,
+    "Coupe de France":  335,
+    # Netherlands
+    "Eredivisie":           37,
+    "Eerste Divisie":       131,
+    "KNVB Cup":             330,
+    # Portugal
+    "Primeira Liga":        238,
+    "Liga Portugal 2":      239,
+    "Taça de Portugal":     336,
+    # Turkey
+    "Süper Lig":            52,
+    "TFF First League":     98,
+    "Turkish Cup":          96,
+    # Scotland
+    "Scottish Premiership": 36,
+    "Scottish Championship":206,
+    "Scottish Cup":         347,
+    "Scottish League Cup":  332,
+    # Belgium
+    "Pro League":           38,
+    "Challenger Pro League":9,
+    "Belgian Cup":          326,
+    # Russia
+    "Russian Premier League":   203,
+    "Russian National League":  204,
+    "Russian Cup":              91,
+    # Greece
+    "Super League":             185,
+    "Super League 2":           186,
+    "Greek Cup":                375,
+    # Austria
+    "Austrian Bundesliga":      45,
+    "Austrian 2. Liga":         135,
+    "ÖFB Cup":                  445,
+    # Switzerland
+    "Swiss Super League":       215,
+    "Swiss Challenge League":   216,
+    "Swiss Cup":                399,
+    # Croatia
+    "HNL":                      170,
+    "Croatian 1. NL":           724,
+    "Croatian Cup":             307,
+    # Brazil
+    "Brasileirão Série A":  325,
+    "Brasileirão Série B":  390,
+    "Copa do Brasil":       373,
+    # Argentina
+    "Liga Profesional":     155,
+    "Primera Nacional":     703,
+    "Copa Argentina":       1024,
+    # USA
+    "MLS":                  242,
+    "USL Championship":     13363,
+    "US Open Cup":          495,
+    # Mexico
+    "Liga MX":              352,
+    "Liga de Expansión MX": 697,
+    # Japan
+    "J1 League":            196,
+    "J2 League":            402,
+    "Emperor's Cup":        323,
+    # South Korea
+    "K League 1":           410,
+    "K League 2":           777,
+    "Korean FA Cup":        615,
+    # Saudi Arabia
+    "Saudi Pro League":     955,
+    "Saudi First Division": 2120,
+    "King's Cup":           2058,
+    # Scandinavia — Denmark
+    "Danish Superliga":     39,
+    "Danish 1st Division":  47,
+    "Danish Cup":           134,
+    # Scandinavia — Sweden
+    "Allsvenskan":          40,
+    "Superettan":           46,
+    "Swedish Cup":          80,
+    # Scandinavia — Norway
+    "Eliteserien":          20,
+    "Norwegian 1st Division": 22,
+    "Norwegian Cup":        29,
+    # Eastern Europe — Poland
+    "Ekstraklasa":          202,
+    "I Liga":               229,
+    "Polish Cup":           281,
+    # Eastern Europe — Czech Republic
+    "Fortuna Liga":         172,
+    "Czech FNL":            205,
+    "Czech Cup":            282,
+    # Eastern Europe — Romania
+    "Romanian Superliga":   152,
+    "Liga II":              562,
+    "Romanian Cup":         355,
+    # Eastern Europe — Serbia
+    "SuperLiga":            210,
+    "Serbian First League": 721,
+    "Serbian Cup":          314,
+    # Middle East — UAE
+    "Arabian Gulf League":  971,
+    "UAE First Division":   10665,
+    "UAE League Cup":       1369,
+    # Middle East — Qatar
+    "Qatar Stars League":   825,
+    "Qatar League 2":       20052,
+    "Amir Cup":             22412,
+    # Middle East — Iran
+    "Persian Gulf Pro League": 915,
+    "Azadegan League":      11338,
+    "Hazfi Cup":            11497,
+    # China
+    "Chinese Super League": 649,
+    "China League One":     782,
+    "China League Two":     10381,
+    "Chinese FA Cup":       882,
+    # Australia
+    "A-League Men":         136,
+    "Australia Cup":        1786,
+    # India
+    "ISL":                  1900,
+    "I-League":             848,
+    # Thailand
+    "Thai League 1":        1032,
+    "Thai League 2":        10511,
+    "Thai League 3":        24333,
+    "Thai League Cup":      23798,
+    # South America — Colombia
+    "Liga BetPlay":         11539,
+    "Colombian Primera B":  1238,
+    "Copa Colombia":        1335,
+    # South America — Chile
+    "Chilean Primera División": 11653,
+    "Chilean Primera B":    1240,
+    "Copa Chile":           1221,
+    # South America — Uruguay
+    "Uruguayan Primera":    278,
+    "Uruguayan Segunda":    1908,
+    "Copa Uruguay":         18877,
+    # South America — Peru
+    "Liga 1 Peru":          406,
+    "Liga 2 Peru":          10297,
+    # Africa — Egypt
+    "Egyptian Premier League": 808,
+    "Egypt Cup":            2305,
+    # Africa — Morocco
+    "Botola Pro":           937,
+    "Botola Pro 2":         10554,
+    "Throne Cup":           1434,
+    # Indonesia
     "Liga 1":           762,
+    "Liga 2":           23229,
+    # UEFA Club Competitions
     "Champions League": 7,
     "Europa League":    679,
     "Conference League":17015,
@@ -944,7 +1110,7 @@ def _parse_h2h(agg_data: dict, events_data: dict) -> dict:
     - agg_data: dari /h2h → {teamDuel, previousEventHomeTeam, previousEventAwayTeam}
     - events_data: dari /h2h/events → {events: [...]} (H2H meetings)
     """
-    team_duel = agg_data.get("teamDuel", {})
+    team_duel = agg_data.get("teamDuel") or {}
     result = {
         "home_wins": team_duel.get("homeWins", 0),
         "away_wins": team_duel.get("awayWins", 0),
@@ -1146,3 +1312,169 @@ async def _get_season_id_standalone(tournament_id: int) -> int | None:
 def get_season_id(tournament_id: int) -> int | None:
     """Sync wrapper untuk get season ID."""
     return asyncio.run(_get_season_id_standalone(tournament_id))
+
+
+# ─── Team Player Stats (tanpa lineup, langsung dari Sofascore team page) ──────
+
+async def _scrape_team_player_stats_by_name_async(
+    team_name: str,
+    tournament_id: int,
+) -> list[dict]:
+    """
+    Scrape player season stats dari Sofascore berdasarkan nama tim + tournament.
+    Tidak butuh lineup — auto-discover team ID via API.
+    Dipakai sebagai fallback WhoScored untuk tim kecil.
+    Returns list of player dicts (format sama dengan scrape_squad_player_stats).
+    """
+    from difflib import SequenceMatcher
+
+    def _sim(a: str, b: str) -> float:
+        return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
+
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            # 1. Season aktif
+            season_id = await _get_current_season_id(context, tournament_id)
+            if not season_id:
+                logger.warning(f"[SofaPlayer] Tidak dapat season_id untuk tournament {tournament_id}")
+                return []
+
+            # 2. Cari team_id via daftar tim di liga
+            teams_data = await _api_get(
+                context,
+                f"/unique-tournament/{tournament_id}/season/{season_id}/teams",
+            )
+            if not teams_data:
+                return []
+
+            teams = teams_data.get("teams", [])
+            best_id, best_score, best_name = None, 0.0, ""
+            for t in teams:
+                sc = _sim(t.get("name", ""), team_name)
+                if sc > best_score:
+                    best_score, best_id, best_name = sc, t.get("id"), t.get("name", "")
+
+            if not best_id or best_score < 0.5:
+                logger.warning(
+                    f"[SofaPlayer] Tim '{team_name}' tidak ditemukan di tournament {tournament_id} "
+                    f"(best='{best_name}' score={best_score:.2f})"
+                )
+                return []
+
+            logger.info(
+                f"[SofaPlayer] '{team_name}' → '{best_name}' (id={best_id}, score={best_score:.2f})"
+            )
+
+            # 3. Daftar pemain tim
+            squad_data = await _api_get(context, f"/team/{best_id}/players")
+            if not squad_data:
+                logger.warning(f"[SofaPlayer] /team/{best_id}/players tidak ada data")
+                return []
+
+            player_entries = squad_data.get("players", [])
+            player_ids = []
+            for entry in player_entries:
+                pid = (entry.get("player") or {}).get("id")
+                if pid:
+                    player_ids.append(pid)
+
+            if not player_ids:
+                logger.warning(f"[SofaPlayer] Tidak ada player ID dari squad data")
+                return []
+
+            logger.info(
+                f"[SofaPlayer] {len(player_ids)} pemain ditemukan untuk '{best_name}' "
+                f"(tournament={tournament_id}, season={season_id})"
+            )
+
+            # 4. Fetch stats per pemain (reuse logika _scrape_squad_player_stats_async)
+            results = []
+            for pid in player_ids:
+                await asyncio.sleep(0.4)
+                data = await _api_get(
+                    context,
+                    f"/player/{pid}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall",
+                )
+                if not data:
+                    logger.debug(f"[SofaPlayer] No stats for player_id={pid}")
+                    continue
+
+                s     = data.get("statistics", {})
+                pinfo = data.get("player", {})
+                name  = pinfo.get("name", "") or pinfo.get("shortName", "")
+                if not name:
+                    continue
+
+                def _f(key):
+                    v = s.get(key)
+                    if v is None:
+                        return None
+                    try:
+                        return round(float(v), 3)
+                    except (TypeError, ValueError):
+                        return None
+
+                apps = int(float(s.get("appearances") or s.get("matchesPlayed") or 0))
+                mins = s.get("minutesPlayed")
+
+                def _pg(key):
+                    v = _f(key)
+                    if v is None or not apps:
+                        return None
+                    return round(v / apps, 3)
+
+                results.append({
+                    "player_id":    pid,
+                    "player_name":  name,
+                    "team_name":    team_name,
+                    "position":     pinfo.get("position") or pinfo.get("positionCategory"),
+                    "age":          pinfo.get("age"),
+                    "appearances":  apps,
+                    "minutes":      int(float(mins)) if mins else None,
+                    "goals":        _f("goals"),
+                    "assists":      _f("goalAssist"),
+                    "yellow_cards": _f("yellowCards"),
+                    "red_cards":    _f("redCards"),
+                    "avg_rating":   _f("rating"),
+                    "shots_pg":          _pg("totalScoringAtt") or _pg("shots"),
+                    "shots_on_target_pg": _pg("ontargetScoringAtt") or _pg("shotsOnTarget"),
+                    "key_passes_pg":     _pg("keyPass") or _pg("totalKeyPasses"),
+                    "dribbles_pg":       _pg("wonContest") or _pg("dribbles"),
+                    "tackles_pg":        _pg("totalTackle") or _pg("tackles"),
+                    "interceptions_pg":  _pg("interceptionAll") or _pg("interceptions"),
+                    "clearances_pg":     _pg("totalClearance") or _pg("clearances"),
+                    "aerial_won_pg":     _pg("aerialWon"),
+                    "aerial_won_pct":    _f("aerialWonPercentage"),
+                    "passes_pg":         _pg("totalPass") or _pg("passes"),
+                    "pass_accuracy":     _f("accuratePassesPercentage") or _f("passSuccess"),
+                    "long_balls_pg":     _pg("accurateLongBalls"),
+                    "big_chances_created_pg": _pg("bigChanceCreated"),
+                    "offsides_pg":       _pg("offsideGiven"),
+                    "fouls_pg":          _pg("foulsCommitted") or _pg("totalFoulsConceded"),
+                    "xg_total":          _f("expectedGoals"),
+                    "xa_total":          _f("expectedAssists"),
+                    "xg_pg":             _pg("expectedGoals"),
+                    "xa_pg":             _pg("expectedAssists"),
+                })
+
+            logger.info(f"[SofaPlayer] '{best_name}': {len(results)} player stats fetched")
+            return results
+
+        finally:
+            await browser.close()
+
+
+def scrape_team_player_stats_by_name(team_name: str, tournament_id: int) -> list[dict]:
+    """
+    Sync wrapper. Scrape player season stats dari Sofascore berdasarkan nama tim.
+    Tidak butuh lineup — cocok untuk tim kecil yang tidak ada di WhoScored mapping
+    atau WhoScored-nya timeout.
+    Returns list of player dicts siap upsert ke PlayerStats table.
+    """
+    logger.info(f"[SofaPlayer] Scraping player stats for '{team_name}' (tournament={tournament_id})")
+    try:
+        return asyncio.run(_scrape_team_player_stats_by_name_async(team_name, tournament_id))
+    except Exception as e:
+        logger.warning(f"[SofaPlayer] gagal untuk '{team_name}': {e}")
+        return []

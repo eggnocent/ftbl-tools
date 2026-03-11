@@ -12,16 +12,174 @@ STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/soccer"
 LEAGUES = {
     # England
     "Premier League": "eng.1",
+    "Championship":   "eng.2",
+    "League One":     "eng.3",
+    "League Two":     "eng.4",
     "FA Cup":         "eng.fa",
     "Carabao Cup":    "eng.league_cup",
     # Spain
     "La Liga":        "esp.1",
+    "La Liga 2":      "esp.2",
+    "Copa del Rey":   "esp.copa_del_rey",
     # Italy
     "Serie A":        "ita.1",
+    "Serie B":        "ita.2",
+    "Coppa Italia":   "ita.coppa_italia",
     # Germany
     "Bundesliga":     "ger.1",
+    "2. Bundesliga":  "ger.2",
+    "3. Liga":        "ger.3",
+    "DFB-Pokal":      "ger.dfb_pokal",
     # France
     "Ligue 1":        "fra.1",
+    "Ligue 2":        "fra.2",
+    "Coupe de France":"fra.coupe_de_france",
+    # Netherlands
+    "Eredivisie":           "ned.1",
+    "Eerste Divisie":       "ned.2",
+    "KNVB Cup":             "ned.cup",
+    # Portugal
+    "Primeira Liga":        "por.1",
+    "Liga Portugal 2":      "por.2",
+    "Taça de Portugal":     "por.taça",
+    # Turkey
+    "Süper Lig":            "tur.1",
+    "TFF First League":     "tur.2",
+    "Turkish Cup":          "tur.cup",
+    # Scotland
+    "Scottish Premiership": "sco.1",
+    "Scottish Championship":"sco.2",
+    "Scottish Cup":         "sco.cup",
+    "Scottish League Cup":  "sco.league_cup",
+    # Belgium
+    "Pro League":           "bel.1",
+    "Challenger Pro League":"bel.2",
+    "Belgian Cup":          "bel.cup",
+    # Russia
+    "Russian Premier League":   "rus.1",
+    "Russian National League":  "rus.2",
+    "Russian Cup":              "rus.cup",
+    # Greece
+    "Super League":             "gre.1",
+    "Super League 2":           "gre.2",
+    "Greek Cup":                "gre.cup",
+    # Austria
+    "Austrian Bundesliga":      "aut.1",
+    "Austrian 2. Liga":         "aut.2",
+    "ÖFB Cup":                  "aut.cup",
+    # Switzerland
+    "Swiss Super League":       "sui.1",
+    "Swiss Challenge League":   "sui.2",
+    "Swiss Cup":                "sui.cup",
+    # Croatia
+    "HNL":                      "cro.1",
+    "Croatian 1. NL":           "cro.2",
+    "Croatian Cup":             "cro.cup",
+    # Brazil
+    "Brasileirão Série A":  "bra.1",
+    "Brasileirão Série B":  "bra.2",
+    "Copa do Brasil":       "bra.copa_do_brasil",
+    # Argentina
+    "Liga Profesional":     "arg.1",
+    "Primera Nacional":     "arg.2",
+    "Copa Argentina":       "arg.copa",
+    # USA
+    "MLS":                  "usa.1",
+    "USL Championship":     "usa.usl",
+    "US Open Cup":          "usa.open",
+    # Mexico
+    "Liga MX":              "mex.1",
+    "Liga de Expansión MX": "mex.2",
+    # Japan
+    "J1 League":            "jpn.1",
+    "J2 League":            "jpn.2",
+    "Emperor's Cup":        "jpn.emp_cup",
+    # South Korea
+    "K League 1":           "kor.1",
+    "K League 2":           "kor.2",
+    "Korean FA Cup":        "kor.fa_cup",
+    # Saudi Arabia
+    "Saudi Pro League":     "ksa.1",
+    "Saudi First Division": "ksa.2",
+    "King's Cup":           "ksa.cup",
+    # Scandinavia — Denmark
+    "Danish Superliga":     "den.1",
+    "Danish 1st Division":  "den.2",
+    "Danish Cup":           "den.cup",
+    # Scandinavia — Sweden
+    "Allsvenskan":          "swe.1",
+    "Superettan":           "swe.2",
+    "Swedish Cup":          "swe.cup",
+    # Scandinavia — Norway
+    "Eliteserien":          "nor.1",
+    "Norwegian 1st Division": "nor.2",
+    "Norwegian Cup":        "nor.cup",
+    # Eastern Europe — Poland
+    "Ekstraklasa":          "pol.1",
+    "I Liga":               "pol.2",
+    "Polish Cup":           "pol.cup",
+    # Eastern Europe — Czech Republic
+    "Fortuna Liga":         "cze.1",
+    "Czech FNL":            "cze.2",
+    "Czech Cup":            "cze.cup",
+    # Eastern Europe — Romania
+    "Romanian Superliga":   "rou.1",
+    "Liga II":              "rou.2",
+    "Romanian Cup":         "rou.cup",
+    # Eastern Europe — Serbia
+    "SuperLiga":            "srb.1",
+    "Serbian First League": "srb.2",
+    "Serbian Cup":          "srb.cup",
+    # Middle East — UAE
+    "Arabian Gulf League":  "uae.1",
+    "UAE First Division":   "uae.2",
+    "UAE League Cup":       "uae.cup",
+    # Middle East — Qatar
+    "Qatar Stars League":   "qat.1",
+    "Qatar League 2":       "qat.2",
+    "Amir Cup":             "qat.cup",
+    # Middle East — Iran
+    "Persian Gulf Pro League": "irn.1",
+    "Azadegan League":      "irn.2",
+    "Hazfi Cup":            "irn.cup",
+    # China
+    "Chinese Super League": "chn.1",
+    "China League One":     "chn.2",
+    "China League Two":     "chn.3",
+    "Chinese FA Cup":       "chn.fa_cup",
+    # Australia
+    "A-League Men":         "aus.1",
+    "Australia Cup":        "aus.cup",
+    # India
+    "ISL":                  "ind.1",
+    "I-League":             "ind.2",
+    # Thailand
+    "Thai League 1":        "tha.1",
+    "Thai League 2":        "tha.2",
+    "Thai League 3":        "tha.3",
+    "Thai League Cup":      "tha.cup",
+    # South America — Colombia
+    "Liga BetPlay":         "col.1",
+    "Colombian Primera B":  "col.2",
+    "Copa Colombia":        "col.cup",
+    # South America — Chile
+    "Chilean Primera División": "chl.1",
+    "Chilean Primera B":    "chl.2",
+    "Copa Chile":           "chl.cup",
+    # South America — Uruguay
+    "Uruguayan Primera":    "uru.1",
+    "Uruguayan Segunda":    "uru.2",
+    "Copa Uruguay":         "uru.cup",
+    # South America — Peru
+    "Liga 1 Peru":          "per.1",
+    "Liga 2 Peru":          "per.2",
+    # Africa — Egypt
+    "Egyptian Premier League": "egy.1",
+    "Egypt Cup":            "egy.cup",
+    # Africa — Morocco
+    "Botola Pro":           "mar.1",
+    "Botola Pro 2":         "mar.2",
+    "Throne Cup":           "mar.cup",
     # Indonesia
     "Liga 1":         "idn.1",
     "Liga 2":         "idn.2",
@@ -34,18 +192,75 @@ LEAGUES = {
 # Kompetisi cup/knockout — tidak punya standings tradisional
 CUP_LEAGUES = {
     "FA Cup", "Carabao Cup",
+    "Copa del Rey",
+    "DFB-Pokal",
+    "Coupe de France",
+    "KNVB Cup",
+    "Taça de Portugal",
+    "Turkish Cup",
+    "Scottish Cup", "Scottish League Cup",
+    "Belgian Cup",
+    "Russian Cup", "Greek Cup", "ÖFB Cup", "Swiss Cup", "Croatian Cup",
+    "Coppa Italia",
+    "Copa do Brasil", "Copa Argentina", "US Open Cup",
+    "Emperor's Cup", "Korean FA Cup", "King's Cup",
+    "Danish Cup", "Swedish Cup", "Norwegian Cup",
+    "Polish Cup", "Czech Cup", "Romanian Cup", "Serbian Cup",
+    "UAE League Cup", "Amir Cup", "Hazfi Cup",
+    "Chinese FA Cup",
+    "Australia Cup",
+    "Thai League Cup",
+    "Copa Colombia", "Copa Chile", "Copa Uruguay",
+    "Egypt Cup", "Throne Cup",
     "Champions League", "Europa League", "Conference League",
 }
 
 # Pengelompokan per negara (untuk UI)
 LEAGUES_BY_COUNTRY = {
-    "England":   ["Premier League", "FA Cup", "Carabao Cup"],
-    "Spain":     ["La Liga"],
-    "Italy":     ["Serie A"],
-    "Germany":   ["Bundesliga"],
-    "France":    ["Ligue 1"],
-    "Indonesia": ["Liga 1", "Liga 2"],
-    "UEFA":      ["Champions League", "Europa League", "Conference League"],
+    "England":     ["Premier League", "Championship", "League One", "League Two", "FA Cup", "Carabao Cup"],
+    "Spain":       ["La Liga", "La Liga 2", "Copa del Rey"],
+    "Italy":       ["Serie A", "Serie B", "Coppa Italia"],
+    "Germany":     ["Bundesliga", "2. Bundesliga", "3. Liga", "DFB-Pokal"],
+    "France":      ["Ligue 1", "Ligue 2", "Coupe de France"],
+    "Netherlands": ["Eredivisie", "Eerste Divisie", "KNVB Cup"],
+    "Portugal":    ["Primeira Liga", "Liga Portugal 2", "Taça de Portugal"],
+    "Turkey":      ["Süper Lig", "TFF First League", "Turkish Cup"],
+    "Scotland":    ["Scottish Premiership", "Scottish Championship", "Scottish Cup", "Scottish League Cup"],
+    "Belgium":     ["Pro League", "Challenger Pro League", "Belgian Cup"],
+    "Russia":      ["Russian Premier League", "Russian National League", "Russian Cup"],
+    "Greece":      ["Super League", "Super League 2", "Greek Cup"],
+    "Austria":     ["Austrian Bundesliga", "Austrian 2. Liga", "ÖFB Cup"],
+    "Switzerland": ["Swiss Super League", "Swiss Challenge League", "Swiss Cup"],
+    "Croatia":       ["HNL", "Croatian 1. NL", "Croatian Cup"],
+    "Denmark":       ["Danish Superliga", "Danish 1st Division", "Danish Cup"],
+    "Sweden":        ["Allsvenskan", "Superettan", "Swedish Cup"],
+    "Norway":        ["Eliteserien", "Norwegian 1st Division", "Norwegian Cup"],
+    "Poland":        ["Ekstraklasa", "I Liga", "Polish Cup"],
+    "Czech Republic":["Fortuna Liga", "Czech FNL", "Czech Cup"],
+    "Romania":       ["Romanian Superliga", "Liga II", "Romanian Cup"],
+    "Serbia":        ["SuperLiga", "Serbian First League", "Serbian Cup"],
+    "UAE":           ["Arabian Gulf League", "UAE First Division", "UAE League Cup"],
+    "Qatar":         ["Qatar Stars League", "Qatar League 2", "Amir Cup"],
+    "Iran":          ["Persian Gulf Pro League", "Azadegan League", "Hazfi Cup"],
+    "China":         ["Chinese Super League", "China League One", "China League Two", "Chinese FA Cup"],
+    "Australia":     ["A-League Men", "Australia Cup"],
+    "India":         ["ISL", "I-League"],
+    "Thailand":      ["Thai League 1", "Thai League 2", "Thai League 3", "Thai League Cup"],
+    "Brazil":        ["Brasileirão Série A", "Brasileirão Série B", "Copa do Brasil"],
+    "Argentina":     ["Liga Profesional", "Primera Nacional", "Copa Argentina"],
+    "Colombia":      ["Liga BetPlay", "Colombian Primera B", "Copa Colombia"],
+    "Chile":         ["Chilean Primera División", "Chilean Primera B", "Copa Chile"],
+    "Uruguay":       ["Uruguayan Primera", "Uruguayan Segunda", "Copa Uruguay"],
+    "Peru":          ["Liga 1 Peru", "Liga 2 Peru"],
+    "USA":           ["MLS", "USL Championship", "US Open Cup"],
+    "Mexico":        ["Liga MX", "Liga de Expansión MX"],
+    "Japan":         ["J1 League", "J2 League", "Emperor's Cup"],
+    "South Korea":   ["K League 1", "K League 2", "Korean FA Cup"],
+    "Saudi Arabia":  ["Saudi Pro League", "Saudi First Division", "King's Cup"],
+    "Egypt":         ["Egyptian Premier League", "Egypt Cup"],
+    "Morocco":       ["Botola Pro", "Botola Pro 2", "Throne Cup"],
+    "Indonesia":     ["Liga 1", "Liga 2"],
+    "UEFA":          ["Champions League", "Europa League", "Conference League"],
 }
 
 HEADERS = {
