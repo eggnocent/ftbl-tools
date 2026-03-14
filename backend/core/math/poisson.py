@@ -1,0 +1,144 @@
+import math
+
+
+# ─── Poisson Distribution ─────────────────────────────────────────────────────
+
+def _poisson_prob(k: int, lam: float) -> float:
+    """P(X=k) untuk distribusi Poisson dengan mean lam."""
+    if lam <= 0:
+        return 1.0 if k == 0 else 0.0
+    return (math.exp(-lam) * (lam ** k)) / math.factorial(k)
+
+
+# ─── Negative Binomial Distribution ──────────────────────────────────────────
+
+def _nb_prob(k: int, r: float, p: float) -> float:
+    """Negative Binomial PMF menggunakan log-gamma untuk numerical stability."""
+    if k < 0 or r <= 0 or not (0 < p < 1):
+        return 0.0
+    log_pmf = (
+        math.lgamma(k + r) - math.lgamma(k + 1) - math.lgamma(r)
+        + r * math.log(p) + k * math.log(1 - p)
+    )
+    return math.exp(log_pmf)
+
+
+def _nb_params(mean: float, variance: float) -> tuple | None:
+    """
+    Hitung r, p dari mean dan variance.
+    Return None jika variance <= mean (distribusi tidak overdispersed → pakai Poisson).
+    """
+    if variance is None or variance <= mean or mean <= 0:
+        return None
+    r = mean ** 2 / (variance - mean)  # dispersion parameter
+    p = r / (r + mean)                 # success probability
+    return r, p
+
+
+def _apply_l5_momentum(base_lam: float, xg_l5, xg_pm, cap: float = 0.20) -> float:
+    """Blend season lambda 70% + L5-adjusted 30% untuk capture recent momentum."""
+    if not xg_l5 or not xg_pm or xg_pm <= 0:
+        return base_lam
+    mom = max(-cap, min(cap, (xg_l5 - xg_pm) / xg_pm))
+    l5_lam = base_lam * (1 + mom)
+    return round(0.7 * base_lam + 0.3 * l5_lam, 3)
+
+
+# ─── Dixon-Coles Correction ───────────────────────────────────────────────────
+
+def _dixon_coles_tau(h: int, a: int, lam_h: float, lam_a: float, rho: float = 0.08) -> float:
+    """
+    Koreksi Dixon-Coles untuk low-scoring results (0-0, 1-0, 0-1, 1-1).
+    rho=0.08 adalah nilai empiris standard untuk liga top Eropa.
+    """
+    if h == 0 and a == 0:
+        return 1 - lam_h * lam_a * rho
+    elif h == 1 and a == 0:
+        return 1 + lam_a * rho
+    elif h == 0 and a == 1:
+        return 1 + lam_h * rho
+    elif h == 1 and a == 1:
+        return 1 - rho
+    return 1.0
+
+
+def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 7) -> dict:
+    """
+    Pre-compute score matrix dan semua market probabilities menggunakan Poisson Distribution.
+    lam_home, lam_away = expected goals per match (prioritaskan L5, fallback season avg).
+    Returns dict dengan probabilitas per market siap untuk disisipkan ke prompt.
+    """
+    # Build 7×7 score probability matrix
+    matrix = {}
+    for h in range(max_goals):
+        for a in range(max_goals):
+            matrix[(h, a)] = _poisson_prob(h, lam_home) * _poisson_prob(a, lam_away)
+
+    # 1X2
+    p_home = sum(v for (h, a), v in matrix.items() if h > a)
+    p_draw  = sum(v for (h, a), v in matrix.items() if h == a)
+    p_away  = sum(v for (h, a), v in matrix.items() if h < a)
+
+    # BTTS
+    p_btts = sum(v for (h, a), v in matrix.items() if h >= 1 and a >= 1)
+
+    # Top 8 most likely scores
+    sorted_scores = sorted(matrix.items(), key=lambda x: x[1], reverse=True)
+    top8 = [
+        {"score": f"{h}-{a}", "prob_pct": round(p * 100, 2)}
+        for (h, a), p in sorted_scores[:8]
+    ]
+
+    # ── O/U Standard table (Over % untuk setiap line) ──
+    ou_table = {}
+    for line in [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5]:
+        p_over = sum(v for (h, a), v in matrix.items() if h + a > line)
+        ou_table[str(line)] = round(p_over * 100, 1)
+
+    # ── Asian Total quarter lines (effective Over %) ──
+    at_table = {}
+    for line in [0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25]:
+        lo, hi = line - 0.25, line + 0.25
+        p_lo = sum(v for (h, a), v in matrix.items() if h + a > lo)
+        p_hi = sum(v for (h, a), v in matrix.items() if h + a > hi)
+        at_table[str(line)] = round((p_lo + p_hi) / 2 * 100, 1)
+
+    # ── EU Handicap: P(Home win setelah handicap, 3-way) ──
+    # line = handicap home (negatif = home beri voor, positif = home dapat voor)
+    eu_table = {}
+    for line in [-2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]:
+        p = sum(v for (h, a), v in matrix.items() if h + line > a)
+        eu_table[f"{line:+.1f}"] = round(p * 100, 1)
+
+    # ── Asian Handicap quarter lines: P(Home eff win %) ──
+    # Quarter ball = split antara (line-0.25) dan (line+0.25)
+    ah_table = {}
+    for line in [-1.75, -1.25, -0.75, -0.25, 0.25, 0.75, 1.25, 1.75]:
+        lo, hi = line - 0.25, line + 0.25
+        # Efektif: hitung P(win) + 0.5*P(push) untuk tiap half, rata-ratakan
+        def _eff(l):
+            p_win  = sum(v for (h, a), v in matrix.items() if h + l > a)
+            if abs(l - round(l)) < 1e-9:  # whole number → push possible
+                p_push = sum(v for (h, a), v in matrix.items() if abs(h + l - a) < 1e-9)
+                return p_win + p_push * 0.5
+            return p_win
+        ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
+
+    return {
+        "lambda_home": round(lam_home, 2),
+        "lambda_away": round(lam_away, 2),
+        "p1x2": {
+            "home": round(p_home * 100, 1),
+            "draw": round(p_draw * 100, 1),
+            "away": round(p_away * 100, 1),
+        },
+        "p_btts": {
+            "yes": round(p_btts * 100, 1),
+            "no":  round((1 - p_btts) * 100, 1),
+        },
+        "ou_table":  ou_table,
+        "at_table":  at_table,
+        "eu_table":  eu_table,
+        "ah_table":  ah_table,
+        "top_scores": top8,
+    }

@@ -43,13 +43,13 @@ from backend.scraper.espn import (
     CUP_LEAGUES as ESPN_CUP_LEAGUES,
     LEAGUES_BY_COUNTRY,
 )
-from backend.services.ollama_service import check_ollama_connection
+from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-from backend.services.ollama_service import DEFAULT_MODEL as _DEFAULT_MODEL
+from backend.core.config import DEFAULT_MODEL as _DEFAULT_MODEL
 
 
 # ─── Async predict task store ─────────────────────────────────────────────────

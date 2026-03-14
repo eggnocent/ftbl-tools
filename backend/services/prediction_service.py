@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
 from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats, MatchOdds
-from backend.services.ollama_service import predict_match
+from backend.services.llm_service import predict_match
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
     calculate_venue_form, calculate_clean_sheet_pct, get_days_since_last_match,
@@ -307,7 +307,7 @@ class PredictionService:
         # 8c. Compute team metrics from starters + blend lineup xG into adj_lambda
         BLEND_LINEUP = 0.30
         try:
-            from backend.services.ollama_service import _compute_player_team_metrics
+            from backend.core.formatters.lineup import _compute_player_team_metrics
             for side, players, stats, label in [
                 ("home", home_players, home_stats, match.home_team),
                 ("away", away_players, away_stats, match.away_team),
