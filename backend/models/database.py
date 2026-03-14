@@ -245,6 +245,10 @@ class MatchStatistics(Base):
     home_fouls = Column(Integer, nullable=True)
     away_fouls = Column(Integer, nullable=True)
 
+    # Expected Goals
+    home_xg = Column(Float, nullable=True)
+    away_xg = Column(Float, nullable=True)
+
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     match = relationship("Match", back_populates="statistics")
@@ -565,6 +569,8 @@ def init_db():
             ("player_stats", "shots_total",               "INTEGER"),
             ("player_stats", "xg_per_shot",               "REAL"),
             ("player_stats", "xg_rating",                 "REAL"),
+            ("match_statistics", "home_xg",               "REAL"),
+            ("match_statistics", "away_xg",               "REAL"),
         ]:
             try:
                 conn.execute(

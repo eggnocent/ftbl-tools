@@ -6,7 +6,6 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.models.database import init_db
 from backend.api.routes import router
-from backend.services.scheduler import scheduler, setup_scheduler
 
 import os
 _LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
@@ -40,13 +39,8 @@ logging.getLogger("uvicorn.access").addFilter(_SuppressNoisyEndpoints())
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
     init_db()
-    setup_scheduler()
-    scheduler.start()
     yield
-    # Shutdown
-    scheduler.shutdown(wait=False)
 
 
 app = FastAPI(

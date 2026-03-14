@@ -162,9 +162,14 @@ function CandidateRow({ match, onDone }) {
         {state === "idle" && (
           <button
             onClick={runBacktest}
-            className="text-xs px-3 py-1 rounded bg-indigo-700 hover:bg-indigo-600 text-white font-medium"
+            className={`text-xs px-3 py-1 rounded font-medium text-white ${
+              match.has_prediction
+                ? "bg-yellow-700 hover:bg-yellow-600"
+                : "bg-indigo-700 hover:bg-indigo-600"
+            }`}
+            title={match.has_prediction ? "Hapus prediksi lama dan backtest ulang" : ""}
           >
-            ▶ Backtest
+            {match.has_prediction ? "↩ Re-run" : "▶ Backtest"}
           </button>
         )}
         {state === "running" && (
@@ -189,9 +194,11 @@ function CandidateRow({ match, onDone }) {
 
 function CandidatesTab({ league, onDone }) {
   const [page, setPage] = useState(1)
+  const [includeDone, setIncludeDone] = useState(false)
+
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ["backtest-candidates", league],
-    queryFn: () => getBacktestCandidates(league || null),
+    queryKey: ["backtest-candidates", league, includeDone],
+    queryFn: () => getBacktestCandidates(league || null, includeDone),
   })
 
   const handleDone = useCallback(() => {
@@ -204,7 +211,17 @@ function CandidatesTab({ league, onDone }) {
   if (!data?.length)
     return (
       <div className="text-center text-gray-500 py-12">
-        Semua finished matches sudah di-backtest.
+        {includeDone ? "Tidak ada finished matches." : "Semua finished matches sudah di-backtest."}
+        {!includeDone && (
+          <div className="mt-2">
+            <button
+              onClick={() => setIncludeDone(true)}
+              className="text-xs text-indigo-400 hover:text-indigo-300 underline"
+            >
+              Tampilkan yang sudah di-backtest (untuk re-run)
+            </button>
+          </div>
+        )}
       </div>
     )
 
@@ -218,14 +235,27 @@ function CandidatesTab({ league, onDone }) {
           <h2 className="text-sm font-semibold text-gray-300">
             Kandidat Backtest ({data.length} match)
           </h2>
-          <p className="text-xs text-gray-500 mt-0.5">Finished matches yang belum punya prediksi</p>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {includeDone ? "Semua finished matches — re-run akan hapus prediksi lama" : "Finished matches yang belum punya prediksi"}
+          </p>
         </div>
-        <button
-          onClick={() => refetch()}
-          className="text-xs px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white"
-        >
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 cursor-pointer text-xs text-gray-400 hover:text-white">
+            <input
+              type="checkbox"
+              checked={includeDone}
+              onChange={(e) => setIncludeDone(e.target.checked)}
+              className="accent-indigo-500"
+            />
+            Include re-run
+          </label>
+          <button
+            onClick={() => refetch()}
+            className="text-xs px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white"
+          >
+            Refresh
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">

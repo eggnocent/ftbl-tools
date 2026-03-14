@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsAll, predictBatch, scrapeForebetAuto, scrapeWhoScoredAuto } from "../api/client"
+import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsContinent, predictBatch, scrapeForebetAuto, scrapeWhoScoredAuto } from "../api/client"
 import MatchCard from "../components/MatchCard"
 import Pagination from "../components/Pagination"
 import { useCart } from "../contexts/CartContext"
@@ -8,21 +8,45 @@ import { useCart } from "../contexts/CartContext"
 const PAGE_SIZE = 15
 
 const DAYS_OPTIONS = [
-  { label: "Hari ini", value: 1 },
-  { label: "3 hari", value: 3 },
-  { label: "7 hari", value: 7 },
-  { label: "Semua", value: 30 },
+  { label: "Hari ini", value: 1, from: 0 },
+  { label: "Besok",    value: 1, from: 1 },
+  { label: "3 hari",  value: 3, from: 0 },
+  { label: "7 hari",  value: 7, from: 0 },
+  { label: "Semua",   value: 30, from: 0 },
+]
+
+const HOUR_OPTIONS = [
+  { label: "Semua", start: null, end: null },
+  { label: "00–03", start: 0,  end: 3  },
+  { label: "03–06", start: 3,  end: 6  },
+  { label: "06–09", start: 6,  end: 9  },
+  { label: "09–12", start: 9,  end: 12 },
+  { label: "12–15", start: 12, end: 15 },
+  { label: "15–18", start: 15, end: 18 },
+  { label: "18–21", start: 18, end: 21 },
+  { label: "21–24", start: 21, end: 24 },
 ]
 
 export default function Dashboard() {
   const [league, setLeague] = useState("")
   const [daysAhead, setDaysAhead] = useState(7)
+  const [daysFrom, setDaysFrom] = useState(0)
+  const [hourFilter, setHourFilter] = useState({ start: null, end: null })
   const [status, setStatus] = useState("scheduled")
   const [page, setPage] = useState(1)
   const [scrapeCountdown, setScrapeCountdown] = useState(null)
+  const [statsMenuOpen, setStatsMenuOpen] = useState(false)
+  const [scrapingContinent, setScrapingContinent] = useState(null)
   const countdownRef = useRef(null)
   const qc = useQueryClient()
   const { cartItems, setIsDrawerOpen, isGenerating } = useCart()
+
+  useEffect(() => {
+    if (!statsMenuOpen) return
+    const close = () => setStatsMenuOpen(false)
+    const timer = setTimeout(() => document.addEventListener("click", close, { once: true }), 0)
+    return () => { clearTimeout(timer); document.removeEventListener("click", close) }
+  }, [statsMenuOpen])
   const cartTotal = cartItems.length
 
   // Auto-refresh countdown setelah scrape
@@ -54,12 +78,15 @@ export default function Dashboard() {
   const allCompetitions = leagueGroups.flatMap((g) => g.competitions)
 
   const { data: matches = [], isLoading, isError } = useQuery({
-    queryKey: ["matches", { league, daysAhead, status }],
+    queryKey: ["matches", { league, daysAhead, daysFrom, status, hourFilter }],
     queryFn: () =>
       getMatches({
         league: league || undefined,
         status,
         days_ahead: daysAhead,
+        days_from: daysFrom,
+        hour_from: hourFilter.start ?? undefined,
+        hour_to: hourFilter.end ?? undefined,
       }),
   })
 
@@ -75,9 +102,16 @@ export default function Dashboard() {
   })
 
   const scrapeStats = useMutation({
-    mutationFn: scrapeSofascoreStatsAll,
-    onSuccess: () => startCountdown(300),
+    mutationFn: (continent) => scrapeSofascoreStatsContinent(continent),
+    onMutate: (continent) => setScrapingContinent(continent),
+    onSettled: () => { setScrapingContinent(null); setStatsMenuOpen(false); startCountdown(300) },
   })
+
+  const CONTINENT_OPTIONS = [
+    { key: "europe",   label: "🌍 Eropa" },
+    { key: "asia",     label: "🌏 Asia" },
+    { key: "americas", label: "🌎 Amerika" },
+  ]
 
   const batchPredict = useMutation({
     mutationFn: () => predictBatch(daysAhead, league || null),
@@ -105,13 +139,31 @@ export default function Dashboard() {
           >
             {scrapeAll.isPending ? "Scraping..." : "🔄 Scrape Fixtures"}
           </button>
-          <button
-            className="btn-ghost"
-            onClick={() => scrapeStats.mutate()}
-            disabled={scrapeAll.isPending || scrapeStats.isPending}
-          >
-            {scrapeStats.isPending ? "Scraping..." : "📊 Scrape Statistik"}
-          </button>
+          <div className="relative">
+            <button
+              className="btn-ghost"
+              onClick={() => setStatsMenuOpen((v) => !v)}
+              disabled={scrapeAll.isPending || scrapeStats.isPending}
+            >
+              {scrapeStats.isPending
+                ? `Scraping ${scrapingContinent}...`
+                : "📊 Scrape Statistik ▾"}
+            </button>
+            {statsMenuOpen && (
+              <div className="absolute right-0 mt-1 w-40 bg-gray-800 border border-gray-700 rounded shadow-lg z-50">
+                {CONTINENT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    className="w-full text-left px-4 py-2 text-sm text-gray-200 hover:bg-gray-700"
+                    onClick={() => scrapeStats.mutate(opt.key)}
+                    disabled={scrapeStats.isPending}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             className="btn-ghost"
             onClick={() => forebetAuto.mutate()}
@@ -204,13 +256,33 @@ export default function Dashboard() {
             <div className="flex gap-1">
               {DAYS_OPTIONS.map((opt) => (
                 <button
-                  key={opt.value}
+                  key={opt.label}
                   className={`btn text-xs px-3 py-1.5 ${
-                    daysAhead === opt.value
+                    daysAhead === opt.value && daysFrom === opt.from
                       ? "bg-green-700 text-white"
                       : "bg-gray-800 text-gray-300 hover:bg-gray-700"
                   }`}
-                  onClick={() => setDaysAhead(opt.value)}
+                  onClick={() => { setDaysAhead(opt.value); setDaysFrom(opt.from) }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Filter jam */}
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-gray-400">Jam (WIB)</label>
+            <div className="flex flex-wrap gap-1">
+              {HOUR_OPTIONS.map((opt) => (
+                <button
+                  key={opt.label}
+                  className={`btn text-xs px-2 py-1.5 ${
+                    hourFilter.start === opt.start && hourFilter.end === opt.end
+                      ? "bg-blue-700 text-white"
+                      : "bg-gray-800 text-gray-300 hover:bg-gray-700"
+                  }`}
+                  onClick={() => setHourFilter({ start: opt.start, end: opt.end })}
                 >
                   {opt.label}
                 </button>

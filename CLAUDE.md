@@ -61,16 +61,7 @@ npm run lint     # ESLint
 9. `_parse_and_validate()` clamps `best_bet.confidence` to market value
 10. Save predictions + evaluate accuracy if match is finished
 
-**Scheduler** (`backend/services/scheduler.py`) — APScheduler cron jobs:
-| Job ID | Function | Schedule |
-|--------|----------|----------|
-| `scrape_fixtures` | ESPN fixtures + past results, all leagues | daily 06:00 UTC (+ calls `check_accuracy` after) |
-| `scrape_standings` | ESPN standings, all leagues | daily 06:10 UTC |
-| `scrape_fbref_stats` | Understat team stats (job ID is legacy; actually Understat) | every Monday 07:00 UTC |
-| `auto_predict` | Batch predict next 2 days | daily 08:00 UTC |
-| `check_accuracy` | Evaluate predictions vs results | every 3h |
-
-Manual trigger: `POST /api/scheduler/run/{job_id}` with valid job IDs above.
+**No automatic scheduler** — semua scrape dan predict dijalankan manual via API endpoints.
 
 ### Frontend (React + Vite + Tailwind)
 
@@ -91,6 +82,7 @@ Manual trigger: `POST /api/scheduler/run/{job_id}` with valid job IDs above.
 | `sofascore_team_stats.py` | Sofascore | Playwright `context.request` | Season-level team stats (possession, shots, big chances, etc.); uses `_make_browser_context` + `_api_get` from `sofascore.py` |
 | `whoscored.py` | WhoScored | Playwright Firefox | Player stats per team; has `WHOSCORED_TEAMS` dict (name → (id, slug)); supports team-by-name and match-URL flows |
 | `forebet.py` | Forebet | Playwright Firefox | Poisson probabilities, user-provided URL |
+| `fotmob.py` | FotMob | HTTP + Playwright Firefox | Last starting lineup fallback; `TEAMS` dict covers Championship/League One/League Two; `get_last_lineup(home, away)` is called from `routes.py` when Sofascore lineup is unavailable |
 | `odds_api.py` | The Odds API | HTTP | 500 req/month free — secondary/legacy |
 | `api_football_odds.py` | API-Football | RapidAPI | 100 req/day — secondary/legacy |
 | `fbref.py` | FBref | BeautifulSoup | **Deprecated** — 403 blocked |
@@ -108,14 +100,18 @@ RAPIDAPI_KEY=                      # RapidAPI / API-Football (legacy)
 
 - **ESPN ID stored in `sofascore_id` column** — column was reused when migrating from Sofascore to ESPN; do not rename without a migration.
 - **`CUP_LEAGUES` in `espn.py`** — separate dict for cup/continental competitions (FA Cup, Carabao Cup, Champions League, Europa League, Conference League). `prediction_service.py` uses `_CUP_LEAGUES` set + `_MIN_MATCHES_FOR_COMPETITION_STATS = 8` to apply fallback logic when season stats are unreliable for cups.
-- **`PredictionService.__init__` default model** — defaults to `"mistral"` in the class signature, but `routes.py` always passes `_DEFAULT_MODEL` (from `ollama_service.DEFAULT_MODEL`) when creating the service for API-triggered predictions. The scheduler's `job_auto_predict()` is separately hardcoded to `model="mistral"` in `scheduler.py`.
+- **`PredictionService.__init__` default model** — defaults to `"qwen3.5:4b"` in the class signature, but `routes.py` always passes `_DEFAULT_MODEL` (from `ollama_service.DEFAULT_MODEL`, currently `qwen3:8b`) when creating the service for API-triggered predictions. The scheduler's `job_auto_predict()` is separately hardcoded to `model="mistral"` in `scheduler.py`.
 - **Predictions run as background tasks** — `POST /api/predict/{id}` returns `task_id`; caller polls `GET /api/predict/task/{task_id}`. Timeout is 25 minutes to accommodate DeepSeek-R1 `<think>` blocks.
-- **Default Ollama model** — `qwen3.5:4b` (`DEFAULT_MODEL` in `ollama_service.py`). Override via `model` param on `PredictionService`. `ollama_service.py` has two system prompts: `SYSTEM_PROMPT_REACT` (ReAct pipeline) and `SYSTEM_PROMPT` (single-shot fallback).
+- **Default Ollama model** — `qwen3:8b` (`DEFAULT_MODEL` in `ollama_service.py`). Override via `model` param on `PredictionService`. `ollama_service.py` has two system prompts: `SYSTEM_PROMPT_REACT` (ReAct pipeline) and `SYSTEM_PROMPT` (single-shot fallback).
 - **Ollama on Windows host** — when running backend in a Linux VM, set `OLLAMA_HOST` to the Windows host IP (NAT: `10.0.2.2`, bridged: `192.168.0.162`). Windows must set `OLLAMA_HOST=0.0.0.0:11434`.
 - **Quarter-ball Asian Handicap** — effective probability = avg(P_low, P_high); half-win/half-lose results are stored as `None` (not evaluable). Only full win/lose is counted for accuracy.
 - **Venue split stats** — `TeamStats` has separate home/away averages; Poisson lambda priority: venue L5 → venue season → overall L5 → overall season.
 - **Confidence clamping** — `best_bet.confidence` is forced equal to `market.confidence` in `_parse_and_validate()` to prevent LLM confidence inflation.
+- **English lower leagues** — Championship (`eng.2`), League One (`eng.3`), League Two (`eng.4`) are in ESPN's `LEAGUES` dict. `fotmob.py`'s `TEAMS` dict covers these leagues for last-lineup fallback. No xG/Understat data available.
+- **`LEAGUES_BY_COUNTRY`** dict in `espn.py` groups leagues by country for UI display.
 - **Liga 1 & Liga 2** (Indonesian leagues) are in ESPN's `LEAGUES` dict (`idn.1`, `idn.2`) and Sofascore (`762`), but **not** in Understat — no xG data for those leagues.
+- **Domestic cups added** — Copa del Rey (`esp.copa_del_rey`), Coppa Italia (`ita.coppa_italia`), DFB-Pokal (`ger.dfb_pokal`), Coupe de France (`fra.coupe_de_france`) — semua masuk `CUP_LEAGUES`.
+- **Second divisions added** — La Liga 2 (`esp.2`), Serie B (`ita.2`), 2. Bundesliga (`ger.2`), Ligue 2 (`fra.2`). No xG/Understat data for these leagues.
 - **Team name normalization** — `_TEAM_NAME_MAP` in `routes.py` maps Understat names → ESPN display names (e.g. `"Tottenham"` → `"Tottenham Hotspur"`). Update this map when adding new leagues or mismatches appear.
 - **Concurrent predict workers** — `ThreadPoolExecutor(max_workers=2)` in `routes.py`; at most 2 predictions run simultaneously. Task TTL is 30 min after completion.
 - **Scheduler auto_predict model** — hardcoded `model="mistral"` in `job_auto_predict()` in `scheduler.py`, not `DEFAULT_MODEL`. Update there if you change the default model.

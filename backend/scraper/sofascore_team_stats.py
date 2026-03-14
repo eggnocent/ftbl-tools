@@ -74,7 +74,12 @@ async def _scrape_async(tournament_id: int) -> list[dict]:
                 logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
                 return []
 
-            season     = seasons_data["seasons"][0]  # index 0 = paling baru
+            import re
+            seasons = seasons_data["seasons"]
+            # Pilih season dengan nama year-pattern (misal "2024/25" atau "2024") — hindari futsal/cup seasons
+            year_pattern = re.compile(r"\b20\d{2}")
+            league_seasons = [s for s in seasons if year_pattern.search(s.get("name", ""))]
+            season = (league_seasons[0] if league_seasons else seasons[0])
             season_id  = season["id"]
             season_name = season.get("name", str(season_id))
             logger.info(f"[SofaStats] Tournament {tournament_id} → season: {season_name} (id={season_id})")
@@ -113,10 +118,10 @@ async def _scrape_async(tournament_id: int) -> list[dict]:
 
                     # ─ Basic counts ─
                     "matches_played":         mp,
-                    "goals_for":              s.get("goals"),
-                    "goals_against":          s.get("goalsAgainst"),
-                    "avg_goals_for":          _div(s.get("goals"),        mp),
-                    "avg_goals_against":      _div(s.get("goalsAgainst"), mp),
+                    "goals_for":              s.get("goalsScored"),
+                    "goals_against":          s.get("goalsConceded"),
+                    "avg_goals_for":          _div(s.get("goalsScored"),   mp),
+                    "avg_goals_against":      _div(s.get("goalsConceded"), mp),
 
                     # ─ Ringkasan ─
                     "sc_avg_rating":          _f(s.get("avgRating")),

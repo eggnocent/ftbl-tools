@@ -46,6 +46,12 @@ export const scrapeEspnAll = () =>
 export const scrapeSofascoreStatsAll = () =>
   api.post("/scrape/sofascore/stats/all").then((r) => r.data)
 
+export const scrapeSofascoreStatsContinent = (continent) =>
+  api.post(`/scrape/sofascore/stats/continent/${continent}`).then((r) => r.data)
+
+export const getSofascoreContinentsInfo = () =>
+  api.get("/scrape/sofascore/stats/continents").then((r) => r.data)
+
 export const scrapeSofascoreStats = (league) =>
   api.post(`/scrape/sofascore/stats/${encodeURIComponent(league)}`).then((r) => r.data)
 
@@ -69,8 +75,10 @@ export const predictBatch = (daysAhead = 3, league = null) =>
 export const getBacktestSummary = (league = null) =>
   api.get("/predict/backtest/summary", { params: league ? { league } : {} }).then((r) => r.data)
 
-export const getBacktestCandidates = (league = null) =>
-  api.get("/predict/backtest/candidates", { params: league ? { league } : {} }).then((r) => r.data)
+export const getBacktestCandidates = (league = null, includeDone = false) =>
+  api.get("/predict/backtest/candidates", {
+    params: { ...(league ? { league } : {}), ...(includeDone ? { include_done: true } : {}) },
+  }).then((r) => r.data)
 
 // ─── Sofascore Lineup ─────────────────────────────────────────────────────────
 

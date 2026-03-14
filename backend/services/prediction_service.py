@@ -2,7 +2,7 @@ import logging
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
-from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats
+from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats, MatchOdds
 from backend.services.ollama_service import predict_match
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
@@ -15,11 +15,16 @@ logger = logging.getLogger(__name__)
 # Kompetisi tanpa stats musim penuh yang reliable — dipakai untuk fallback logic
 _CUP_LEAGUES = {
     "FA Cup", "Carabao Cup",
+    "Copa del Rey", "Coppa Italia", "DFB-Pokal", "Coupe de France",
     "Champions League", "Europa League", "Conference League",
+    "CONMEBOL Libertadores", "CONMEBOL Sudamericana",
+    "AFC Champions League Elite",
+    "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
 }
 
 # Minimum matches agar stats kompetisi dianggap reliable
-_MIN_MATCHES_FOR_COMPETITION_STATS = 8
+# UEFA group stage maks ~8 match — naikkan threshold agar tim UEFA fallback ke liga domestik
+_MIN_MATCHES_FOR_COMPETITION_STATS = 20
 
 
 class PredictionService:
@@ -45,11 +50,28 @@ class PredictionService:
 
         # 1. Ambil & enrich stats
         logger.info(f"  [1/8] Loading team stats...")
-        home_stats = self._get_enriched_stats(match.home_team, match.league)
-        away_stats = self._get_enriched_stats(match.away_team, match.league)
+        home_stats = self._apply_goals_fallback(self._get_enriched_stats(match.home_team, match.league))
+        away_stats = self._apply_goals_fallback(self._get_enriched_stats(match.away_team, match.league))
         h_xg = home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or home_stats.get("xg_per_match")
         a_xg = away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or away_stats.get("xg_per_match")
         logger.info(f"       xG/M → {match.home_team}: {h_xg} | {match.away_team}: {a_xg}")
+
+        # [Cup-C] Home advantage damp — blend venue stats toward overall for cup/knockout
+        # Reduces home venue gap yang tidak relevan di format eliminasi
+        if match.league in _CUP_LEAGUES:
+            _CUP_VENUE_BLEND = 0.50
+            for _s in (home_stats, away_stats):
+                _ovr_xg = _s.get("xg_per_match") or 0
+                if _ovr_xg:
+                    for _k in ("xg_home_pm", "xg_away_pm", "xg_home_last5", "xg_away_last5"):
+                        if _s.get(_k) is not None:
+                            _s[_k] = round(_s[_k] * (1 - _CUP_VENUE_BLEND) + _ovr_xg * _CUP_VENUE_BLEND, 3)
+                _ovr_xga = _s.get("xga_per_match") or 0
+                if _ovr_xga:
+                    for _k in ("xga_home_pm", "xga_away_pm"):
+                        if _s.get(_k) is not None:
+                            _s[_k] = round(_s[_k] * (1 - _CUP_VENUE_BLEND) + _ovr_xga * _CUP_VENUE_BLEND, 3)
+            logger.info(f"  [Cup-C] Venue gap dampened 50% → cup/knockout ({match.league})")
 
         # 2. Hitung record & streaks dari match history di DB
         logger.info(f"  [2/8] Calculating form & records...")
@@ -121,15 +143,77 @@ class PredictionService:
         h2h = self._get_h2h(match.home_team, match.away_team)
         logger.info(f"       H2H → {len(h2h)} matches found")
 
-        # 6. Fetch odds dari The Odds API / API-Football
-        logger.info(f"  [5/8] Fetching odds...")
-        try:
-            odds_service.fetch_and_save_odds(match_id, self.db)
+        # [Cup-D] Detect first leg / aggregate untuk two-legged cup ties
+        cup_context = None
+        if match.league in _CUP_LEAGUES:
+            from sqlalchemy import or_ as _or
+            _UEFA_CUPS = {
+                "Champions League", "Europa League", "Conference League",
+                "CONMEBOL Libertadores", "CONMEBOL Sudamericana",
+                "AFC Champions League Elite", "Concacaf Champions Cup",
+            }
+            _cutoff = match.match_date - timedelta(days=21)
+            _first_leg = (
+                self.db.query(Match)
+                .filter(
+                    Match.league == match.league,
+                    Match.status == "finished",
+                    Match.match_date >= _cutoff,
+                    Match.match_date < match.match_date,
+                    Match.id != match.id,
+                    _or(
+                        (Match.home_team == match.away_team) & (Match.away_team == match.home_team),
+                        (Match.home_team == match.home_team) & (Match.away_team == match.away_team),
+                    )
+                )
+                .order_by(Match.match_date.desc())
+                .first()
+            )
+            _aggregate = None
+            if _first_leg and _first_leg.home_score is not None:
+                if _first_leg.home_team == match.home_team:
+                    _home_agg1, _away_agg1 = _first_leg.home_score, _first_leg.away_score
+                else:
+                    _home_agg1, _away_agg1 = _first_leg.away_score, _first_leg.home_score
+                _aggregate = {
+                    "home_agg_leg1": _home_agg1,
+                    "away_agg_leg1": _away_agg1,
+                    "leader": "home" if _home_agg1 > _away_agg1 else ("away" if _away_agg1 > _home_agg1 else "level"),
+                }
+            cup_context = {
+                "competition_type": "uefa" if match.league in _UEFA_CUPS else "domestic",
+                "first_leg": {
+                    "home_team": _first_leg.home_team,
+                    "away_team": _first_leg.away_team,
+                    "home_score": _first_leg.home_score,
+                    "away_score": _first_leg.away_score,
+                    "date": _first_leg.match_date.strftime("%d %b %Y") if _first_leg.match_date else "",
+                } if _first_leg else None,
+                "aggregate": _aggregate,
+            }
+            if _first_leg and _aggregate:
+                logger.info(
+                    f"  [Cup-D] Leg 2 detected: {_first_leg.home_team} {_first_leg.home_score}-{_first_leg.away_score} {_first_leg.away_team}"
+                    f" → agg {match.home_team} {_aggregate['home_agg_leg1']}-{_aggregate['away_agg_leg1']} {match.away_team}"
+                    f" (leader={_aggregate['leader']})"
+                )
+            else:
+                logger.info(f"  [Cup-D] No first leg found — likely leg 1 or domestic single-match cup")
+
+        # 6. Pakai odds yang sudah ada di DB; fetch hanya jika belum ada
+        existing_odds = self.db.query(MatchOdds).filter(MatchOdds.match_id == match_id).first()
+        if existing_odds:
+            logger.info(f"  [5/8] Odds sudah ada di DB, skip fetch")
             market_odds = odds_service.get_odds_summary(match_id, self.db)
-            logger.info(f"       Odds → {'found' if market_odds else 'none'}")
-        except Exception as e:
-            logger.warning(f"       Odds fetch failed (non-critical): {e}")
-            market_odds = None
+        else:
+            logger.info(f"  [5/8] Fetching odds...")
+            try:
+                odds_service.fetch_and_save_odds(match_id, self.db)
+                market_odds = odds_service.get_odds_summary(match_id, self.db)
+                logger.info(f"       Odds → {'found' if market_odds else 'none'}")
+            except Exception as e:
+                logger.warning(f"       Odds fetch failed (non-critical): {e}")
+                market_odds = None
 
         # 7. Load lineup dari Sofascore (jika sudah discrape)
         logger.info(f"  [6/8] Loading lineup...")
@@ -277,6 +361,8 @@ class PredictionService:
             home_players=home_players,
             away_players=away_players,
             model=self.model,
+            match_league=match.league,
+            cup_context=cup_context,
         )
 
         if "error" in result:
@@ -524,6 +610,60 @@ class PredictionService:
 
         return final_home, final_away
 
+    def _blend_euro_stats(self, d: dict, team_name: str, match_league: str) -> dict:
+        """
+        Jika match adalah kompetisi UEFA/continental dan stats diambil dari liga domestik,
+        blend field numerik penting dengan stats European competition (jika ada).
+        Weighted by matches_played: domestic bobot lebih besar karena sample lebih banyak.
+        Fields yang di-blend: avg_goals_for, avg_goals_against, avg_goals_for/against L5,
+        xg_per_match, xga_per_match (jika tersedia di euro stats).
+        """
+        if match_league not in _CUP_LEAGUES:
+            return d
+        stats_source = d.get("stats_source", "")
+        if stats_source == match_league:
+            return d  # stats sudah dari kompetisi yang sama, tidak perlu blend
+
+        # Cari European competition stats untuk tim ini
+        euro_stats = (
+            self.db.query(TeamStats)
+            .filter(TeamStats.team_name == team_name, TeamStats.league == match_league)
+            .first()
+        )
+        if not euro_stats or not euro_stats.matches_played:
+            return d
+
+        n_dom  = d.get("matches_played") or 1
+        n_euro = euro_stats.matches_played or 1
+        total  = n_dom + n_euro
+
+        def _blend(dom_val, euro_val):
+            if dom_val is None and euro_val is None:
+                return None
+            dv = dom_val if dom_val is not None else euro_val
+            ev = euro_val if euro_val is not None else dom_val
+            return round((dv * n_dom + ev * n_euro) / total, 3)
+
+        blended_fields = {
+            "avg_goals_for":      (d.get("avg_goals_for"),      euro_stats.avg_goals_for),
+            "avg_goals_against":  (d.get("avg_goals_against"),  euro_stats.avg_goals_against),
+            "xg_per_match":       (d.get("xg_per_match"),       euro_stats.xg_per_match),
+            "xga_per_match":      (d.get("xga_per_match"),      euro_stats.xga_per_match),
+            "goals_for_last5":    (d.get("goals_for_last5"),    euro_stats.goals_for_last5),
+            "goals_against_last5":(d.get("goals_against_last5"),euro_stats.goals_against_last5),
+        }
+
+        blended = {k: _blend(dv, ev) for k, (dv, ev) in blended_fields.items()}
+        changed = {k: v for k, v in blended.items() if v is not None and v != d.get(k)}
+        if changed:
+            logger.info(
+                f"       EuroBlend {team_name} [{stats_source}+{match_league}] "
+                f"({n_dom}+{n_euro}mp): " +
+                ", ".join(f"{k}={d.get(k,'?')}→{v}" for k, v in changed.items())
+            )
+            d.update(blended)
+        return d
+
     def _find_domestic_league_stats(self, team_name: str) -> "TeamStats | None":
         """
         Cari row TeamStats dengan matches_played terbanyak dari liga domestik (bukan cup/UEFA).
@@ -564,7 +704,7 @@ class PredictionService:
         if not stats:
             return {"league": league, "stats_source": league}
 
-        return {
+        d = {
             "league": stats.league,
             "stats_source": stats_source,
             "matches_played": stats.matches_played,
@@ -665,6 +805,108 @@ class PredictionService:
             "sc_offsides_pm":             getattr(stats, "sc_offsides_pm",             None),
         }
 
+        # Blend dengan European competition stats jika match adalah UEFA/continental
+        d = self._blend_euro_stats(d, team_name, league)
+
+        # Fallback xG dari MatchStatistics jika Understat tidak cover liga ini
+        if d.get("xg_per_match") is None and d.get("xga_per_match") is None:
+            ms_xg = self._get_xg_from_match_stats(team_name)
+            if ms_xg:
+                d.update(ms_xg)
+
+        # Fallback form dari match history jika Understat tidak cover liga ini
+        if not d.get("form"):
+            form = calculate_form(team_name, league, self.db)
+            if form and form != "N/A":
+                d["form"] = form
+            else:
+                # Cari form dari liga domestik (fallback lintas liga)
+                domestic_form = calculate_form(team_name, stats.league, self.db)
+                if domestic_form and domestic_form != "N/A":
+                    d["form"] = domestic_form
+
+        return d
+
+    def _apply_goals_fallback(self, d: dict) -> dict:
+        """
+        Untuk liga tanpa data Understat (Championship, League One, League Two, dll),
+        gunakan avg_goals_for/against sebagai proxy xG/xGA agar Poisson engine
+        tidak jatuh ke lambda default 1.3.
+        """
+        gf = d.get("avg_goals_for")
+        ga = d.get("avg_goals_against")
+        if gf is None:
+            return d
+
+        # xg_per_match / xga_per_match — dipakai di log [1/8] dan lambda calc
+        if d.get("xg_per_match") is None:
+            d["xg_per_match"] = gf
+        if d.get("xga_per_match") is None:
+            d["xga_per_match"] = ga
+
+        # venue split — pakai gf_home_pm / ga_home_pm jika ada
+        if d.get("xg_home_pm") is None and d.get("gf_home_pm") is not None:
+            d["xg_home_pm"]  = d["gf_home_pm"]
+            d["xga_home_pm"] = d.get("ga_home_pm")
+        if d.get("xg_away_pm") is None and d.get("gf_away_pm") is not None:
+            d["xg_away_pm"]  = d["gf_away_pm"]
+            d["xga_away_pm"] = d.get("ga_away_pm")
+
+        # Jika venue split juga kosong, spread overall ke home/away
+        if d.get("xg_home_pm") is None:
+            d["xg_home_pm"]  = gf
+            d["xga_home_pm"] = ga
+        if d.get("xg_away_pm") is None:
+            d["xg_away_pm"]  = gf
+            d["xga_away_pm"] = ga
+
+        return d
+
+    def _get_xg_from_match_stats(self, team_name: str, last_n: int = 10) -> dict:
+        """
+        Hitung rata-rata xG/xGA dari tabel match_statistics untuk tim ini.
+        Dipakai sebagai fallback ketika Understat tidak cover liga (misal Greek Super League).
+        """
+        from sqlalchemy import or_
+        rows = (
+            self.db.query(Match, MatchStatistics)
+            .join(MatchStatistics, Match.id == MatchStatistics.match_id)
+            .filter(
+                Match.status == "finished",
+                or_(Match.home_team == team_name, Match.away_team == team_name),
+                MatchStatistics.home_xg.isnot(None),
+            )
+            .order_by(Match.match_date.desc())
+            .limit(last_n)
+            .all()
+        )
+        if not rows:
+            return {}
+
+        xg_vals, xga_vals = [], []
+        for match, ms in rows:
+            if match.home_team == team_name:
+                xg_vals.append(ms.home_xg)
+                xga_vals.append(ms.away_xg)
+            else:
+                xg_vals.append(ms.away_xg)
+                xga_vals.append(ms.home_xg)
+
+        xg_vals  = [v for v in xg_vals  if v is not None]
+        xga_vals = [v for v in xga_vals if v is not None]
+
+        result = {}
+        if xg_vals:
+            result["xg_per_match"]  = round(sum(xg_vals)  / len(xg_vals),  3)
+            result["xg_last5"]      = round(sum(xg_vals[:5]) / len(xg_vals[:5]), 3) if xg_vals[:5] else None
+        if xga_vals:
+            result["xga_per_match"] = round(sum(xga_vals) / len(xga_vals), 3)
+            result["xga_last5"]     = round(sum(xga_vals[:5]) / len(xga_vals[:5]), 3) if xga_vals[:5] else None
+
+        if result:
+            logger.info(f"       xG from MatchStats ({len(xg_vals)} matches): {team_name} xG={result.get('xg_per_match')} xGA={result.get('xga_per_match')}")
+        return result
+
     def _get_standing(self, team_name: str, league: str) -> dict | None:
         standing = (
             self.db.query(Standing)
@@ -734,16 +976,37 @@ class PredictionService:
         }
 
     def _get_h2h(self, home_team: str, away_team: str) -> list[dict]:
-        records = (
+        from difflib import SequenceMatcher
+
+        def _sim(a: str, b: str) -> float:
+            return SequenceMatcher(None, a.lower(), b.lower()).ratio()
+
+        def _team_match(stored: str, query: str, threshold: float = 0.70) -> bool:
+            return _sim(stored, query) >= threshold
+
+        # Fetch semua H2H, filter Python-side untuk handle karakter non-ASCII (ç, ü, ş, dll)
+        all_records = (
             self.db.query(HeadToHead)
-            .filter(
-                ((HeadToHead.home_team == home_team) & (HeadToHead.away_team == away_team))
-                | ((HeadToHead.home_team == away_team) & (HeadToHead.away_team == home_team))
-            )
             .order_by(HeadToHead.match_date.desc())
-            .limit(5)
+            .limit(500)
             .all()
         )
+
+        matched = []
+        for r in all_records:
+            is_normal = (
+                _team_match(r.home_team, home_team) and
+                _team_match(r.away_team, away_team)
+            )
+            is_reversed = (
+                _team_match(r.home_team, away_team) and
+                _team_match(r.away_team, home_team)
+            )
+            if is_normal or is_reversed:
+                matched.append(r)
+            if len(matched) >= 5:
+                break
+
         return [
             {
                 "home_team": r.home_team,
@@ -752,7 +1015,7 @@ class PredictionService:
                 "home_score": r.home_score,
                 "away_score": r.away_score,
             }
-            for r in records
+            for r in matched
         ]
 
     def _save_predictions(self, match_id: int, result: dict) -> list[str]:

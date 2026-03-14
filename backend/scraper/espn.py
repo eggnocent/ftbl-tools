@@ -1,7 +1,10 @@
 import requests
 import time
 import logging
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone, UTC
+from zoneinfo import ZoneInfo
+
+_WIB = ZoneInfo("Asia/Jakarta")
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +185,50 @@ LEAGUES = {
     "Throne Cup":           "mar.cup",
     # Indonesia
     "Liga 1":         "idn.1",
-    "Liga 2":         "idn.2",
+    # Asia
+    "Japanese J.League":          "jpn.1",
+    "Chinese Super League":       "chn.1",
+    "Indian Super League":        "ind.1",
+    "Indian I-League":            "ind.2",
+    "Australian A-League Men":    "aus.1",
+    "Thai League 1":              "tha.1",
+    "Israeli Premier League":     "isr.1",
+    "Saudi Pro League":           "sau.1",
+    "Malaysian Super League":     "mys.1",
+    "Singaporean Premier League": "sgp.1",
+    # Russia
+    "Russian Premier League":     "rus.1",
+    # AFC
+    "AFC Champions League Elite": "afc.champions",
+    # North America — USA
+    "MLS":                        "usa.1",
+    "U.S. Open Cup":              "usa.open",
+    # North America — Mexico
+    "Mexican Liga BBVA MX":       "mex.1",
+    "Mexican Liga de Expansión MX": "mex.2",
+    # Central America & Caribbean
+    "Costa Rican Primera Division":  "crc.1",
+    "Salvadoran Primera Division":   "slv.1",
+    "Jamaican Premier League":       "jam.1",
+    # CONCACAF
+    "Concacaf Champions Cup":     "concacaf.champions",
+    "Concacaf League":            "concacaf.league",
+    # South America
+    "Argentine Liga Profesional de Fútbol": "arg.1",
+    "Argentine Nacional B":                 "arg.2",
+    "Brazilian Serie A":                    "bra.1",
+    "Brazilian Serie B":                    "bra.2",
+    "Chilean Primera División":             "chi.1",
+    "Colombian Primera A":                  "col.1",
+    "Peruvian Liga 1":                      "per.1",
+    "Liga AUF Uruguaya":                    "uru.1",
+    "Venezuelan Primera División":          "ven.1",
+    "LigaPro Ecuador":                      "ecu.1",
+    "Bolivian Liga Profesional":            "bol.1",
+    "Paraguayan Primera División":          "par.1",
+    # CONMEBOL
+    "CONMEBOL Libertadores":    "conmebol.libertadores",
+    "CONMEBOL Sudamericana":    "conmebol.sudamericana",
     # UEFA Club Competitions
     "Champions League": "uefa.champions",
     "Europa League":    "uefa.europa",
@@ -213,6 +259,10 @@ CUP_LEAGUES = {
     "Copa Colombia", "Copa Chile", "Copa Uruguay",
     "Egypt Cup", "Throne Cup",
     "Champions League", "Europa League", "Conference League",
+    "CONMEBOL Libertadores", "CONMEBOL Sudamericana",
+    "AFC Champions League Elite",
+    # CONCACAF cups
+    "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
 }
 
 # Pengelompokan per negara (untuk UI)
@@ -452,15 +502,38 @@ def _parse_iso(date_str: str) -> datetime | None:
     if not date_str:
         return None
     try:
-        return datetime.fromisoformat(date_str.replace("Z", "+00:00")).replace(tzinfo=None)
+        utc_dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+        return utc_dt.astimezone(_WIB).replace(tzinfo=None)
     except ValueError:
         return None
 
 
+_CALENDAR_YEAR_LEAGUES = {
+    # Indonesia
+    "Liga 1",
+    # Scandinavia
+    "Eliteserien", "Allsvenskan",
+    # South America (semua pakai kalender tahun)
+    "Argentine Liga Profesional de Fútbol", "Argentine Nacional B",
+    "Brazilian Serie A", "Brazilian Serie B",
+    "Chilean Primera División", "Colombian Primera A",
+    "Peruvian Liga 1", "Liga AUF Uruguaya",
+    "Venezuelan Primera División", "LigaPro Ecuador",
+    "Bolivian Liga Profesional", "Paraguayan Primera División",
+    # Asia (calendar year)
+    "Japanese J.League", "Chinese Super League",
+    "Thai League 1", "Malaysian Super League", "Singaporean Premier League",
+    # North & Central America (calendar year)
+    "MLS", "Mexican Liga BBVA MX", "Mexican Liga de Expansión MX",
+    "Costa Rican Primera Division", "Salvadoran Primera Division",
+    "Jamaican Premier League", "Concacaf League",
+}
+
+
 def _current_season(league_name: str = "") -> str:
     now = datetime.utcnow()
-    # Liga Indonesia pakai kalender tahun, bukan split musim Eropa
-    if league_name in ("Liga 1", "Liga 2"):
+    # Beberapa liga pakai kalender tahun (bukan split musim Eropa)
+    if league_name in _CALENDAR_YEAR_LEAGUES:
         return str(now.year)
     if now.month >= 7:
         return f"{now.year}-{now.year + 1}"

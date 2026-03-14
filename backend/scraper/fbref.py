@@ -1,273 +1,352 @@
-import requests
-import pandas as pd
-from bs4 import BeautifulSoup
-from datetime import datetime
+"""
+FBref scraper — Playwright Firefox (bypasses Cloudflare 403).
+Provides season-level team stats: xG, xGA, goals, and home/away split.
+
+Intentionally does NOT use requests / BeautifulSoup alone — FBref returns 403
+for non-browser clients.  A full Firefox browser context is required.
+"""
+import re
+import random
 import time
 import logging
+from datetime import datetime
+from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
-# FBref league IDs
-LEAGUES = {
-    "Premier League": {"id": "9",     "slug": "Premier-League"},
-    "La Liga":        {"id": "12",    "slug": "La-Liga"},
-    "Serie A":        {"id": "11",    "slug": "Serie-A"},
-    "Bundesliga":     {"id": "20",    "slug": "Bundesliga"},
-    "Ligue 1":        {"id": "13",    "slug": "Ligue-1"},
-    "Liga 1":         {"id": "idn.1", "slug": "Liga-1"},
-    "Liga 2":         {"id": "idn.2", "slug": "Liga-2"},
+# ─── League catalogue ─────────────────────────────────────────────────────────
+# key  = ESPN league name (used as TeamStats.league)
+# id   = FBref competition ID
+# slug = URL path segment used by FBref
+LEAGUES: dict[str, dict] = {
+    # ── Top 5 European leagues ────────────────────────────────────────────────
+    "Premier League":       {"id": "9",   "slug": "Premier-League"},
+    "La Liga":              {"id": "12",  "slug": "La-Liga"},
+    "Serie A":              {"id": "11",  "slug": "Serie-A"},
+    "Bundesliga":           {"id": "20",  "slug": "Bundesliga"},
+    "Ligue 1":              {"id": "13",  "slug": "Ligue-1"},
+    # ── English lower leagues ─────────────────────────────────────────────────
+    "Championship":         {"id": "10",  "slug": "Championship"},
+    "League One":           {"id": "15",  "slug": "League-One"},
+    "League Two":           {"id": "16",  "slug": "League-Two"},
+    # ── Second divisions ──────────────────────────────────────────────────────
+    "2. Bundesliga":        {"id": "33",  "slug": "2-Bundesliga"},
+    "La Liga 2":            {"id": "17",  "slug": "Segunda-Division"},
+    "Serie B":              {"id": "18",  "slug": "Serie-B"},
+    "Ligue 2":              {"id": "60",  "slug": "Ligue-2"},
+    # ── Other European top leagues ────────────────────────────────────────────
+    "Primeira Liga":        {"id": "32",  "slug": "Primeira-Liga"},
+    "Eredivisie":           {"id": "23",  "slug": "Eredivisie"},
+    "Süper Lig":            {"id": "26",  "slug": "Super-Lig"},
+    "Belgian Pro League":   {"id": "37",  "slug": "Belgian-Pro-League"},
+    "Scottish Premiership": {"id": "40",  "slug": "Scottish-Premiership"},
+    "Hungarian NB I":       {"id": "46",  "slug": "Hungarian-OTP-Bank-Liga"},
+    # ── European competitions ─────────────────────────────────────────────────
+    "Champions League":     {"id": "8",   "slug": "Champions-League"},
+    "Europa League":        {"id": "19",  "slug": "Europa-League"},
+    "Conference League":    {"id": "882", "slug": "UEFA-Europa-Conference-League"},
+    # ── Domestic cups ─────────────────────────────────────────────────────────
+    "FA Cup":               {"id": "514", "slug": "FA-Cup"},
+    "Copa del Rey":         {"id": "569", "slug": "Copa-del-Rey"},
+    "Coppa Italia":         {"id": "529", "slug": "Coppa-Italia"},
+    "DFB-Pokal":            {"id": "521", "slug": "DFB-Pokal"},
+    # ── Indonesian leagues ────────────────────────────────────────────────────
+    "Liga 1":               {"id": "44",  "slug": "Liga-1"},
 }
 
 BASE_URL = "https://fbref.com"
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Referer": "https://fbref.com/",
-}
+_FF_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"
+)
 
 
-def _get(url: str, retries: int = 3) -> requests.Response | None:
-    for attempt in range(retries):
-        try:
-            response = requests.get(url, headers=HEADERS, timeout=15)
-            response.raise_for_status()
-            return response
-        except requests.RequestException as e:
-            logger.warning(f"Attempt {attempt + 1} failed for {url}: {e}")
-            if attempt < retries - 1:
-                time.sleep(3 * (attempt + 1))
-    return None
-
+# ─── Public API ───────────────────────────────────────────────────────────────
 
 def scrape_team_stats(league_name: str) -> list[dict]:
     """
-    Scrape squad standard stats dari FBref untuk satu liga.
-    Return list of dict berisi statistik per tim.
+    Scrape squad-level season stats from FBref for *league_name*.
+
+    Returns a list of dicts whose keys map 1-to-1 to TeamStats ORM columns
+    (safe to pass directly to ``setattr``).  Home/away split fields are
+    included when FBref's home-and-away sub-page is reachable.
+
+    Args:
+        league_name: Must match a key in ``LEAGUES`` (= ESPN display name).
+
+    Returns:
+        List of team stat dicts, empty on error.
     """
     league = LEAGUES.get(league_name)
     if not league:
-        logger.error(f"League '{league_name}' not found")
+        logger.error("FBref: unknown league '%s'", league_name)
         return []
 
-    url = f"{BASE_URL}/en/comps/{league['id']}/stats/{league['slug']}-Stats"
-    logger.info(f"Scraping team stats: {url}")
-
-    response = _get(url)
-    if not response:
-        return []
+    lid  = league["id"]
+    slug = league["slug"]
 
     try:
-        # FBref punya beberapa tabel, ambil tabel "Squad Standard Stats"
-        tables = pd.read_html(response.text, attrs={"id": f"stats_squads_standard_for"})
-        df = tables[0]
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.firefox.launch(headless=True)
+            try:
+                ctx = browser.new_context(
+                    user_agent=_FF_UA,
+                    viewport={"width": 1366, "height": 768},
+                    locale="en-US",
+                    extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
+                )
+                page = ctx.new_page()
+                page.set_default_timeout(60_000)
 
-        # Flatten multi-level columns jika ada
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = [
-                f"{a}_{b}" if b and b != "Unnamed" else a
-                for a, b in df.columns
-            ]
+                # ── Page 1: overall squad stats ───────────────────────────────
+                url1 = f"{BASE_URL}/en/comps/{lid}/stats/{slug}-Stats"
+                logger.info("FBref overall: %s", url1)
+                page.goto(url1, wait_until="domcontentloaded")
+                time.sleep(random.uniform(3, 6))
 
-        results = []
-        for _, row in df.iterrows():
-            squad = str(row.get("Squad", "")).strip()
-            if not squad or squad == "nan" or squad == "Squad":
-                continue
+                results = _parse_overall_stats(page.content(), league_name, lid)
 
-            mp = _safe_int(row.get("MP") or row.get("Playing Time_MP"))
-            gf = _safe_int(row.get("Gls") or row.get("Performance_Gls"))
-            ga = _safe_int(row.get("GA") or row.get("Performance_GA"))
-            xg_val = _safe_float(row.get("xG") or row.get("Expected_xG"))
-            xga_val = _safe_float(row.get("xGA") or row.get("Expected_xGA"))
+                if not results:
+                    logger.warning("FBref: no squads parsed for %s", league_name)
+                    return []
 
-            results.append({
-                "team_name": squad,
-                "league": league_name,
-                "league_id": league["id"],
-                "season": _get_current_season(),
-                "matches_played": mp,
-                "goals_for": gf,
-                "goals_against": ga,
-                "xg": xg_val,
-                "xga": xga_val,
-                "xg_per_match": round(xg_val / mp, 2) if xg_val and mp else None,
-                "xga_per_match": round(xga_val / mp, 2) if xga_val and mp else None,
-                "avg_goals_for": round(gf / mp, 2) if gf and mp else None,
-                "avg_goals_against": round(ga / mp, 2) if ga and mp else None,
-            })
+                # ── Page 2: home/away split ───────────────────────────────────
+                delay = random.uniform(8, 15)
+                logger.info("FBref: waiting %.1fs before home/away page", delay)
+                time.sleep(delay)
 
-        logger.info(f"Scraped {len(results)} teams from {league_name}")
-        return results
+                url2 = f"{BASE_URL}/en/comps/{lid}/home-and-away/{slug}-Stats"
+                logger.info("FBref home/away: %s", url2)
+                try:
+                    page.goto(url2, wait_until="domcontentloaded")
+                    time.sleep(random.uniform(3, 6))
+                    _merge_home_away_split(results, page.content())
+                except Exception as exc:
+                    logger.warning(
+                        "FBref home/away failed for %s (%s) — continuing without split",
+                        league_name, exc,
+                    )
 
-    except Exception as e:
-        logger.error(f"Error parsing team stats for {league_name}: {e}")
+                logger.info("FBref: scraped %d teams for %s", len(results), league_name)
+                return results
+            finally:
+                browser.close()
+
+    except Exception as exc:
+        logger.error("FBref scrape_team_stats error for %s: %s", league_name, exc)
         return []
 
 
 def scrape_fixtures(league_name: str) -> list[dict]:
     """
-    Scrape jadwal pertandingan dari FBref.
-    Return list of dict berisi upcoming & recent matches.
+    Stub — ESPN is the primary fixture source; this function is kept so
+    existing imports in routes.py do not break.
     """
-    league = LEAGUES.get(league_name)
-    if not league:
-        logger.error(f"League '{league_name}' not found")
+    logger.info("FBref.scrape_fixtures: no-op (ESPN handles fixtures)")
+    return []
+
+
+# ─── HTML parsers ─────────────────────────────────────────────────────────────
+
+def _parse_overall_stats(html: str, league_name: str, league_id: str) -> list[dict]:
+    """Parse stats_squads_standard_for (and _against) from the main stats page."""
+    soup = BeautifulSoup(html, "html.parser")
+    season = _get_current_season()
+
+    for_tbl = _find_table(soup, "stats_squads_standard_for")
+    if not for_tbl:
+        logger.warning("FBref: table stats_squads_standard_for not found for %s", league_name)
         return []
 
-    url = f"{BASE_URL}/en/comps/{league['id']}/schedule/{league['slug']}-Scores-and-Fixtures"
-    logger.info(f"Scraping fixtures: {url}")
+    results_map: dict[str, dict] = {}
 
-    response = _get(url)
-    if not response:
-        return []
+    for tr in _tbody_rows(for_tbl):
+        squad_cell = tr.find("td", {"data-stat": "team"})
+        if not squad_cell:
+            continue
+        squad = squad_cell.get_text(strip=True)
+        if not squad or squad.lower() in ("", "squad"):
+            continue
 
-    try:
-        tables = pd.read_html(response.text)
-        df = tables[0]
+        fbref_team_id: str | None = None
+        a_tag = squad_cell.find("a")
+        if a_tag and a_tag.get("href"):
+            m = re.search(r"/squads/([a-f0-9]+)/", a_tag["href"])
+            if m:
+                fbref_team_id = m.group(1)
 
-        # Flatten multi-level columns
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = [
-                f"{a}_{b}" if b and "Unnamed" not in str(b) else a
-                for a, b in df.columns
-            ]
+        mp  = _td_int(tr,  "games")
+        gf  = _td_int(tr,  "goals")
+        ga  = _td_int(tr,  "goals_against")   # may be None if column absent
+        xg  = _td_float(tr, "xg")
+        xga = _td_float(tr, "xga")
 
-        results = []
-        for _, row in df.iterrows():
-            home = str(row.get("Home", "")).strip()
-            away = str(row.get("Away", "")).strip()
-            date_str = str(row.get("Date", "")).strip()
+        results_map[squad] = {
+            "team_name":        squad,
+            "league":           league_name,
+            "league_id":        league_id,
+            "season":           season,
+            "fbref_team_id":    fbref_team_id,
+            "matches_played":   mp,
+            "goals_for":        gf,
+            "goals_against":    ga,
+            "xg":               xg,
+            "xga":              xga,
+            "xg_per_match":     _per(xg,  mp),
+            "xga_per_match":    _per(xga, mp),
+            "avg_goals_for":    _per(gf,  mp),
+            "avg_goals_against": _per(ga, mp),
+            # home/away — filled later by _merge_home_away_split
+            "xg_home_pm":  None,
+            "xga_home_pm": None,
+            "gf_home_pm":  None,
+            "ga_home_pm":  None,
+            "xg_away_pm":  None,
+            "xga_away_pm": None,
+            "gf_away_pm":  None,
+            "ga_away_pm":  None,
+        }
 
-            if not home or not away or home == "nan" or away == "nan":
+    # Supplement GA from the "against" table if not already present
+    against_tbl = _find_table(soup, "stats_squads_standard_against")
+    if against_tbl:
+        for tr in _tbody_rows(against_tbl):
+            squad_cell = tr.find("td", {"data-stat": "team"})
+            if not squad_cell:
                 continue
-            if home == "Home" or away == "Away":
+            squad = squad_cell.get_text(strip=True)
+            r = results_map.get(squad)
+            if not r:
                 continue
+            # In the "against" table "goals" = opponents' goals = GA for this squad
+            ga_against = _td_int(tr, "goals")
+            if r["goals_against"] is None and ga_against is not None:
+                r["goals_against"]    = ga_against
+                r["avg_goals_against"] = _per(ga_against, r["matches_played"])
 
-            match_date = _parse_date(date_str)
-            score = str(row.get("Score", "")).strip()
-            home_score, away_score, status = _parse_score(score)
-
-            # Ambil match_id dari FBref jika ada (untuk link ke match report)
-            fbref_id = str(row.get("Match Report", "")).strip()
-            if fbref_id == "nan":
-                fbref_id = None
-
-            results.append({
-                "home_team": home,
-                "away_team": away,
-                "match_date": match_date,
-                "league": league_name,
-                "league_id": league["id"],
-                "season": _get_current_season(),
-                "status": status,
-                "home_score": home_score,
-                "away_score": away_score,
-                "fbref_id": fbref_id,
-            })
-
-        logger.info(f"Scraped {len(results)} fixtures from {league_name}")
-        return results
-
-    except Exception as e:
-        logger.error(f"Error parsing fixtures for {league_name}: {e}")
-        return []
+    return list(results_map.values())
 
 
-def scrape_head_to_head(home_team: str, away_team: str, league_name: str) -> list[dict]:
+def _merge_home_away_split(results: list[dict], html: str) -> None:
     """
-    Scrape head-to-head history antara dua tim dari FBref.
-    Mencari dari halaman squad kedua tim.
+    Parse home-and-away split page and mutate results in-place.
+
+    FBref home-and-away pages contain four tables:
+      stats_squads_home_for, stats_squads_home_against,
+      stats_squads_away_for, stats_squads_away_against
     """
-    league = LEAGUES.get(league_name)
-    if not league:
-        return []
+    soup = BeautifulSoup(html, "html.parser")
+    by_team: dict[str, dict] = {r["team_name"]: r for r in results}
 
-    # Cari team page dari fixtures page
-    url = f"{BASE_URL}/en/comps/{league['id']}/schedule/{league['slug']}-Scores-and-Fixtures"
-    response = _get(url)
-    if not response:
-        return []
+    _apply_venue_table(soup, by_team, "home", "for")
+    _apply_venue_table(soup, by_team, "home", "against")
+    _apply_venue_table(soup, by_team, "away", "for")
+    _apply_venue_table(soup, by_team, "away", "against")
 
-    soup = BeautifulSoup(response.text, "lxml")
-    h2h = []
 
-    try:
-        table = soup.find("table")
-        if not table:
-            return []
+def _apply_venue_table(
+    soup: BeautifulSoup,
+    by_team: dict[str, dict],
+    venue: str,    # "home" | "away"
+    side: str,     # "for" | "against"
+) -> None:
+    """Read one venue/side table and write split stats into matching team dicts."""
+    tbl = _find_table(soup, f"stats_squads_{venue}_{side}")
+    if not tbl:
+        logger.debug("FBref: table stats_squads_%s_%s not found", venue, side)
+        return
 
-        rows = table.find_all("tr")
-        for row in rows:
-            cells = row.find_all(["td", "th"])
-            if len(cells) < 5:
-                continue
+    for tr in _tbody_rows(tbl):
+        squad_cell = tr.find("td", {"data-stat": "team"})
+        if not squad_cell:
+            continue
+        squad = squad_cell.get_text(strip=True)
+        r = by_team.get(squad)
+        if not r:
+            continue
 
-            texts = [c.get_text(strip=True) for c in cells]
+        mp  = _td_int(tr,  "games")
+        gf  = _td_int(tr,  "goals")
+        xg  = _td_float(tr, "xg")
+        xga = _td_float(tr, "xga")
 
-            # Cari baris yang mengandung kedua tim
-            row_text = " ".join(texts)
-            if home_team in row_text and away_team in row_text:
-                score_cell = row.find("td", {"data-stat": "score"})
-                date_cell = row.find("td", {"data-stat": "date"})
-                home_cell = row.find("td", {"data-stat": "home_team"})
-                away_cell = row.find("td", {"data-stat": "away_team"})
+        if venue == "home" and side == "for":
+            r["xg_home_pm"] = _per(xg, mp)
+            r["gf_home_pm"] = _per(gf, mp)
+            # xGA in "for" table = expected goals the team concedes
+            r["xga_home_pm"] = _per(xga, mp)
 
-                if not all([score_cell, date_cell, home_cell, away_cell]):
-                    continue
+        elif venue == "home" and side == "against":
+            # "goals" in the "against" table = actual GA for this venue
+            r["ga_home_pm"] = _per(gf, mp)  # gf here = opponent goals = GA
+            # fill xga_home_pm from against if still None
+            if r["xga_home_pm"] is None:
+                r["xga_home_pm"] = _per(xga, mp)
 
-                score_text = score_cell.get_text(strip=True)
-                h_score, a_score, _ = _parse_score(score_text)
+        elif venue == "away" and side == "for":
+            r["xg_away_pm"] = _per(xg, mp)
+            r["gf_away_pm"] = _per(gf, mp)
+            r["xga_away_pm"] = _per(xga, mp)
 
-                if h_score is None:
-                    continue
-
-                h2h.append({
-                    "home_team": home_cell.get_text(strip=True),
-                    "away_team": away_cell.get_text(strip=True),
-                    "match_date": _parse_date(date_cell.get_text(strip=True)),
-                    "home_score": h_score,
-                    "away_score": a_score,
-                    "competition": league_name,
-                    "season": _get_current_season(),
-                })
-
-    except Exception as e:
-        logger.error(f"Error scraping H2H for {home_team} vs {away_team}: {e}")
-
-    return h2h
+        elif venue == "away" and side == "against":
+            r["ga_away_pm"] = _per(gf, mp)
+            if r["xga_away_pm"] is None:
+                r["xga_away_pm"] = _per(xga, mp)
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-def _parse_score(score: str) -> tuple[int | None, int | None, str]:
-    """Parse skor 'X–Y' atau 'X-Y', return (home, away, status)."""
-    if not score or score in ("nan", "", "–", "-"):
-        return None, None, "scheduled"
-
-    for sep in ["–", "-", ":"]:
-        if sep in score:
-            parts = score.split(sep)
-            if len(parts) == 2:
-                try:
-                    return int(parts[0].strip()), int(parts[1].strip()), "finished"
-                except ValueError:
-                    pass
-
-    return None, None, "scheduled"
+def _find_table(soup: BeautifulSoup, table_id: str):
+    """Find a table by exact id, with fallback regex search."""
+    tbl = soup.find("table", {"id": table_id})
+    if not tbl:
+        tbl = soup.find("table", id=re.compile(re.escape(table_id)))
+    return tbl
 
 
-def _parse_date(date_str: str) -> datetime | None:
-    for fmt in ["%Y-%m-%d", "%d/%m/%Y", "%B %d, %Y"]:
-        try:
-            return datetime.strptime(date_str.strip(), fmt)
-        except ValueError:
-            continue
-    return None
+def _tbody_rows(table) -> list:
+    """Return all <tr> from <tbody>, skipping sub-header rows."""
+    tbody = table.find("tbody")
+    if not tbody:
+        return []
+    return [
+        tr for tr in tbody.find_all("tr")
+        if "thead" not in tr.get("class", [])
+        and "spacer" not in tr.get("class", [])
+    ]
+
+
+def _td_int(tr, data_stat: str) -> int | None:
+    td = tr.find("td", {"data-stat": data_stat})
+    if not td:
+        return None
+    txt = td.get_text(strip=True)
+    try:
+        return int(float(txt))
+    except (ValueError, TypeError):
+        return None
+
+
+def _td_float(tr, data_stat: str) -> float | None:
+    td = tr.find("td", {"data-stat": data_stat})
+    if not td:
+        return None
+    txt = td.get_text(strip=True)
+    try:
+        return float(txt)
+    except (ValueError, TypeError):
+        return None
+
+
+def _per(value, mp: int | None, decimals: int = 3) -> float | None:
+    """Return value/mp rounded to *decimals*, or None if either is falsy."""
+    if value is None or not mp:
+        return None
+    try:
+        return round(float(value) / int(mp), decimals)
+    except (ZeroDivisionError, TypeError, ValueError):
+        return None
 
 
 def _get_current_season() -> str:
@@ -275,17 +354,3 @@ def _get_current_season() -> str:
     if now.month >= 7:
         return f"{now.year}-{now.year + 1}"
     return f"{now.year - 1}-{now.year}"
-
-
-def _safe_int(val) -> int | None:
-    try:
-        return int(float(str(val)))
-    except (ValueError, TypeError):
-        return None
-
-
-def _safe_float(val) -> float | None:
-    try:
-        return float(str(val))
-    except (ValueError, TypeError):
-        return None

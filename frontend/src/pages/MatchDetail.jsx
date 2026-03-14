@@ -839,18 +839,35 @@ export default function MatchDetail() {
     queryFn: () => getMatchDetail(Number(id)),
   })
 
+  const UEFA_COMPETITIONS = new Set([
+    "Champions League", "Europa League", "Conference League",
+    "FA Cup", "Carabao Cup", "Copa del Rey", "Coppa Italia",
+    "DFB-Pokal", "Coupe de France", "CONMEBOL Libertadores",
+    "CONMEBOL Sudamericana", "AFC Champions League Elite",
+    "Concacaf Champions Cup", "Concacaf League", "U.S. Open Cup",
+  ])
+
+  const pickBestStats = (rows) => {
+    if (!rows?.length) return undefined
+    const domestic = rows.filter((r) => !UEFA_COMPETITIONS.has(r.league))
+    const pool = domestic.length ? domestic : rows
+    return pool.reduce((best, r) =>
+      (r.matches_played ?? 0) > (best.matches_played ?? 0) ? r : best
+    )
+  }
+
   const { data: homeStats } = useQuery({
-    queryKey: ["stats", match?.home_team, match?.league],
-    queryFn: () => getStats({ team: match?.home_team, league: match?.league }),
+    queryKey: ["stats", match?.home_team],
+    queryFn: () => getStats({ team: match?.home_team }),
     enabled: !!match,
-    select: (d) => d[0],
+    select: pickBestStats,
   })
 
   const { data: awayStats } = useQuery({
-    queryKey: ["stats", match?.away_team, match?.league],
-    queryFn: () => getStats({ team: match?.away_team, league: match?.league }),
+    queryKey: ["stats", match?.away_team],
+    queryFn: () => getStats({ team: match?.away_team }),
     enabled: !!match,
-    select: (d) => d[0],
+    select: pickBestStats,
   })
 
   const { data: standings = [] } = useQuery({
@@ -881,6 +898,13 @@ export default function MatchDetail() {
 
   // ── Backtest state ───────────────────────────────────────────────────────
   const [backtestResult, setBacktestResult] = useState(null)
+
+  // Auto-populate backtest result dari DB jika match sudah finished & punya prediksi
+  useEffect(() => {
+    if (match?.backtest && !backtestResult) {
+      setBacktestResult(match.backtest)
+    }
+  }, [match?.backtest])
 
   // ── Forebet ──────────────────────────────────────────────────────────────
   const [forebetUrl, setForebetUrl] = useState("")

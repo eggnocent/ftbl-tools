@@ -7,7 +7,7 @@ api.sofascore.com menggunakan context.request (cookies dibagi dengan browser).
 import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, date, timedelta
 from difflib import SequenceMatcher
 from playwright.async_api import async_playwright
 
@@ -80,6 +80,8 @@ LEAGUES = {
     "HNL":                      170,
     "Croatian 1. NL":           724,
     "Croatian Cup":             307,
+    # Hungary
+    "Hungarian NB I":           187,
     # Brazil
     "Brasileirão Série A":  325,
     "Brasileirão Série B":  390,
@@ -147,6 +149,8 @@ LEAGUES = {
     "Persian Gulf Pro League": 915,
     "Azadegan League":      11338,
     "Hazfi Cup":            11497,
+    # Middle East — Israel
+    "Israeli Premier League":   266,
     # China
     "Chinese Super League": 649,
     "China League One":     782,
@@ -163,6 +167,9 @@ LEAGUES = {
     "Thai League 2":        10511,
     "Thai League 3":        24333,
     "Thai League Cup":      23798,
+    # Malaysia & Singapore
+    "Malaysian Super League":     357,
+    "Singaporean Premier League": 314,
     # South America — Colombia
     "Liga BetPlay":         11539,
     "Colombian Primera B":  1238,
@@ -178,6 +185,11 @@ LEAGUES = {
     # South America — Peru
     "Liga 1 Peru":          406,
     "Liga 2 Peru":          10297,
+    # South America — Venezuela, Ecuador, Bolivia, Paraguay
+    "Venezuelan Primera División":  231,
+    "LigaPro Ecuador":              240,
+    "Bolivian Liga Profesional":    16368,
+    "Paraguayan Primera División":  385,
     # Africa — Egypt
     "Egyptian Premier League": 808,
     "Egypt Cup":            2305,
@@ -188,6 +200,14 @@ LEAGUES = {
     # Indonesia
     "Liga 1":           762,
     "Liga 2":           23229,
+    # CONCACAF
+    "Concacaf Champions Cup":   1282,
+    "Concacaf League":          683,
+    # AFC
+    "AFC Champions League Elite": 2076,
+    # CONMEBOL
+    "CONMEBOL Libertadores":    384,
+    "CONMEBOL Sudamericana":    480,
     # UEFA Club Competitions
     "Champions League": 7,
     "Europa League":    679,
@@ -203,7 +223,7 @@ API_BASE = "https://api.sofascore.com/api/v1"
 
 # ─── Playwright helpers ────────────────────────────────────────────────────────
 
-async def _make_browser_context(playwright):
+async def _make_browser_context(playwright, warmup_url: str = "https://www.sofascore.com/"):
     """Launch Firefox dan visit sofascore.com untuk dapat CF clearance cookies."""
     browser = await playwright.firefox.launch(headless=True)
     context = await browser.new_context(
@@ -213,16 +233,23 @@ async def _make_browser_context(playwright):
     )
     page = await context.new_page()
     try:
-        await page.goto("https://www.sofascore.com/", wait_until="domcontentloaded", timeout=30000)
-        await asyncio.sleep(2)  # beri waktu CF cookies settle
+        await page.goto(warmup_url, wait_until="domcontentloaded", timeout=60000)
+        await asyncio.sleep(3)  # beri waktu CF cookies settle
     except Exception as e:
         logger.warning(f"Homepage load timeout (non-critical): {e}")
+        # Fallback: coba visit halaman lebih ringan
+        if warmup_url == "https://www.sofascore.com/":
+            try:
+                await page.goto("https://www.sofascore.com/football/", wait_until="domcontentloaded", timeout=30000)
+                await asyncio.sleep(2)
+            except Exception:
+                pass
     finally:
         await page.close()
     return browser, context
 
 
-async def _api_get(context, path: str, retries: int = 3, base_delay: float = 4.0) -> dict | None:
+async def _api_get(context, path: str, retries: int = 3, base_delay: float = 6.0) -> dict | None:
     """API request via Playwright context.request (CF cookies sudah ada). Retry on ECONNRESET."""
     url = f"{API_BASE}{path}"
     for attempt in range(retries):
@@ -332,6 +359,108 @@ async def _find_event_id_async(home_team: str, away_team: str, match_date: datet
 def find_event_id(home_team: str, away_team: str, match_date: datetime) -> int | None:
     """Sync wrapper untuk _find_event_id_async."""
     return asyncio.run(_find_event_id_async(home_team, away_team, match_date))
+
+
+# ─── Batch match statistics discovery ────────────────────────────────────────
+
+async def _batch_fetch_match_stats_async(
+    matches: list[dict],
+    delay_between: float = 4.0,
+) -> list[dict]:
+    """
+    Buka 1 browser context, lalu untuk setiap match:
+    1. Cari sofascore_event_id via /scheduled-events/{date} (cache per tanggal)
+    2. Fetch /event/{event_id}/statistics
+    3. Return list of {match_id, event_id, home_xg, away_xg}
+
+    matches: list of {match_id, home_team, away_team, match_date (datetime)}
+    """
+    from collections import defaultdict
+
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            # Cache scheduled-events per tanggal (hindari request duplikat)
+            date_cache: dict[str, list] = {}
+
+            # Group match by date untuk efisiensi
+            by_date: dict[str, list] = defaultdict(list)
+            for m in matches:
+                date_str = m["match_date"].strftime("%Y-%m-%d")
+                by_date[date_str].append(m)
+
+            results = []
+
+            for date_str, day_matches in sorted(by_date.items()):
+                # Fetch scheduled events untuk tanggal ini + ±1 hari
+                for d_offset in [0, -1, 1]:
+                    from datetime import timedelta
+                    dt = datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=d_offset)
+                    ds = dt.strftime("%Y-%m-%d")
+                    if ds not in date_cache:
+                        data = await _api_get(context, f"/sport/football/scheduled-events/{ds}")
+                        date_cache[ds] = data.get("events", []) if data else []
+                        await asyncio.sleep(delay_between)
+
+                for match in day_matches:
+                    match_id   = match["match_id"]
+                    home_team  = match["home_team"]
+                    away_team  = match["away_team"]
+
+                    # Cari event_id — coba tanggal utama dulu, lalu ±1
+                    best_score = 0.0
+                    best_id    = None
+                    for d_offset in [0, -1, 1]:
+                        from datetime import timedelta
+                        dt = datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=d_offset)
+                        ds = dt.strftime("%Y-%m-%d")
+                        for event in date_cache.get(ds, []):
+                            score = _match_score(home_team, away_team, event)
+                            if score > best_score:
+                                best_score = score
+                                best_id    = event.get("id")
+                        if best_score >= 0.65:
+                            break
+
+                    if best_score < 0.65 or not best_id:
+                        logger.warning(
+                            f"[BatchStats] event_id tidak ditemukan untuk match_id={match_id} "
+                            f"({home_team} vs {away_team}, best_score={best_score:.2f})"
+                        )
+                        results.append({"match_id": match_id, "event_id": None,
+                                        "home_xg": None, "away_xg": None})
+                        continue
+
+                    logger.info(
+                        f"[BatchStats] match_id={match_id} → event_id={best_id} "
+                        f"(score={best_score:.2f})"
+                    )
+
+                    # Fetch statistics
+                    stat_data = (
+                        await _api_get(context, f"/event/{best_id}/statistics/0")
+                        or await _api_get(context, f"/event/{best_id}/statistics")
+                    )
+                    parsed = _parse_statistics(stat_data or {})
+
+                    results.append({
+                        "match_id":  match_id,
+                        "event_id":  best_id,
+                        "home_xg":   parsed.get("home_xg"),
+                        "away_xg":   parsed.get("away_xg"),
+                        "stats":     parsed,
+                    })
+                    await asyncio.sleep(delay_between)
+
+        finally:
+            await browser.close()
+
+    return results
+
+
+def batch_fetch_match_stats(matches: list[dict], delay_between: float = 4.0) -> list[dict]:
+    """Sync wrapper untuk _batch_fetch_match_stats_async."""
+    return asyncio.run(_batch_fetch_match_stats_async(matches, delay_between))
 
 
 # ─── Player stats enrichment ──────────────────────────────────────────────────
@@ -743,6 +872,135 @@ def find_and_scrape(
     return asyncio.run(_find_and_scrape_async(
         home_team, away_team, match_date, known_event_id, tournament_id
     ))
+
+
+# ─── League Fixtures Scraper ──────────────────────────────────────────────────
+
+_STATUS_MAP = {
+    "notstarted": "scheduled",
+    "inprogress":  "live",
+    "finished":    "finished",
+    "postponed":   "postponed",
+    "canceled":    "cancelled",
+    "cancelled":   "cancelled",
+}
+
+
+def _parse_event_fixture(event: dict, league_name: str) -> dict | None:
+    """Parse satu event Sofascore menjadi dict fixture standar."""
+    try:
+        ts = event.get("startTimestamp")
+        if not ts:
+            return None
+        match_date = datetime.utcfromtimestamp(ts)
+        raw_status = event.get("status", {}).get("type", "notstarted")
+        status = _STATUS_MAP.get(raw_status, "scheduled")
+        home_score = event.get("homeScore", {}).get("current")
+        away_score = event.get("awayScore", {}).get("current")
+        tid = event.get("tournament", {}).get("uniqueTournament", {}).get("id")
+        season = event.get("season", {}).get("name", "")
+        return {
+            "sofascore_id": event["id"],
+            "home_team":    event["homeTeam"]["name"],
+            "away_team":    event["awayTeam"]["name"],
+            "match_date":   match_date,
+            "league":       league_name,
+            "league_id":    str(tid) if tid else "",
+            "season":       season,
+            "status":       status,
+            "home_score":   home_score,
+            "away_score":   away_score,
+        }
+    except (KeyError, TypeError) as e:
+        logger.warning(f"[Sofascore] Gagal parse event: {e} — {event.get('id')}")
+        return None
+
+
+async def _scrape_league_fixtures_async(
+    league_name: str,
+    days_ahead: int = 14,
+    days_back: int = 60,
+) -> list[dict]:
+    """
+    Ambil upcoming fixtures + past results untuk satu liga dari Sofascore.
+    Menggunakan endpoint /unique-tournament/{tid}/season/{sid}/events/next/{page}
+    dan /unique-tournament/{tid}/season/{sid}/events/last/{page}.
+    """
+    tid = LEAGUES.get(league_name)
+    if not tid:
+        logger.error(f"[Sofascore] League '{league_name}' tidak ditemukan di LEAGUES")
+        return []
+
+    cutoff_future = datetime.utcnow() + timedelta(days=days_ahead)
+    cutoff_past   = datetime.utcnow() - timedelta(days=days_back)
+    results: list[dict] = []
+
+    async with async_playwright() as p:
+        browser, context = await _make_browser_context(p)
+        try:
+            # 1. Get season ID
+            sid = await _get_current_season_id(context, tid)
+            if not sid:
+                logger.error(f"[Sofascore] Gagal get season ID untuk {league_name} (tid={tid})")
+                return []
+            logger.info(f"[Sofascore] {league_name}: tid={tid}, sid={sid}")
+
+            # 2. Upcoming events (next pages)
+            page_idx = 0
+            while True:
+                data = await _api_get(context, f"/unique-tournament/{tid}/season/{sid}/events/next/{page_idx}")
+                if not data:
+                    break
+                events = data.get("events", [])
+                if not events:
+                    break
+                for ev in events:
+                    f = _parse_event_fixture(ev, league_name)
+                    if f and f["match_date"] <= cutoff_future:
+                        results.append(f)
+                # Cek apakah semua event di halaman ini masih dalam rentang
+                last_ts = events[-1].get("startTimestamp", 0)
+                last_dt = datetime.utcfromtimestamp(last_ts) if last_ts else datetime.utcnow()
+                if last_dt > cutoff_future or not data.get("hasNextPage", False):
+                    break
+                page_idx += 1
+                await asyncio.sleep(0.5)
+
+            # 3. Past results (last pages)
+            page_idx = 0
+            while True:
+                data = await _api_get(context, f"/unique-tournament/{tid}/season/{sid}/events/last/{page_idx}")
+                if not data:
+                    break
+                events = data.get("events", [])
+                if not events:
+                    break
+                for ev in events:
+                    f = _parse_event_fixture(ev, league_name)
+                    if f and f["match_date"] >= cutoff_past:
+                        results.append(f)
+                # Events di-return terbalik (terbaru dulu), stop jika sudah melewati cutoff_past
+                last_ts = events[-1].get("startTimestamp", 0)
+                last_dt = datetime.utcfromtimestamp(last_ts) if last_ts else datetime.utcnow()
+                if last_dt < cutoff_past or not data.get("hasNextPage", False):
+                    break
+                page_idx += 1
+                await asyncio.sleep(0.5)
+
+        finally:
+            await browser.close()
+
+    logger.info(f"[Sofascore] {league_name}: {len(results)} fixtures ditemukan")
+    return results
+
+
+def scrape_league_fixtures(
+    league_name: str,
+    days_ahead: int = 14,
+    days_back: int = 60,
+) -> list[dict]:
+    """Sync wrapper untuk _scrape_league_fixtures_async."""
+    return asyncio.run(_scrape_league_fixtures_async(league_name, days_ahead, days_back))
 
 
 # ─── Match Data Scraper ────────────────────────────────────────────────────────

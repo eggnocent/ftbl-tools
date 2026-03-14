@@ -1,7 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+_WIB = ZoneInfo("Asia/Jakarta")
+
+def _now_wib():
+    return datetime.now(_WIB).replace(tzinfo=None)
 import uuid
 import threading
 import time
@@ -20,8 +26,15 @@ from backend.services.odds_service import (
     fetch_and_save_odds, save_odds_from_markets, get_raw_odds, get_odds_summary, detect_value_bets
 )
 from backend.scraper.fbref import scrape_fixtures, scrape_team_stats, LEAGUES
+from backend.scraper.fotmob_team_stats import (
+    scrape_fotmob_team_stats,
+    LEAGUES as FOTMOB_LEAGUES,
+)
 from backend.scraper.sofascore_team_stats import scrape_league_team_stats as sofascore_team_stats
-from backend.scraper.sofascore import LEAGUES as SOFASCORE_LEAGUES
+from backend.scraper.sofascore import (
+    LEAGUES as SOFASCORE_LEAGUES,
+    scrape_league_fixtures as sofascore_scrape_fixtures,
+)
 from backend.scraper.espn import (
     scrape_fixtures as espn_scrape_fixtures,
     scrape_past_results as espn_scrape_past,
@@ -45,6 +58,35 @@ _predict_tasks: dict[str, dict] = {}
 _predict_tasks_lock = threading.Lock()
 _predict_executor = ThreadPoolExecutor(max_workers=2)
 _TASK_TTL = 30 * 60  # 30 menit
+
+LEAGUES_BY_CONTINENT = {
+    "europe": [
+        "Premier League", "Championship", "League One", "League Two",
+        "La Liga", "La Liga 2", "Serie A", "Serie B", "Bundesliga", "2. Bundesliga", "Ligue 1", "Ligue 2",
+        "Primeira Liga", "Eredivisie", "Süper Lig", "Pro League", "Scottish Premiership",
+        "Austrian Bundesliga", "Romanian Superliga", "Danish Superliga", "Eliteserien",
+        "Swiss Super League", "Super League", "Allsvenskan", "Fortuna Liga", "Hungarian NB I",
+        "Russian Premier League", "Israeli Premier League",
+    ],
+    "asia": [
+        "Liga 1", "Japanese J.League", "Chinese Super League",
+        "Indian Super League", "Indian I-League", "Australian A-League Men",
+        "Thai League 1", "Saudi Pro League", "Malaysian Super League",
+        "Singaporean Premier League",
+    ],
+    "americas": [
+        "MLS", "Mexican Liga BBVA MX", "Mexican Liga de Expansión MX",
+        "Costa Rican Primera Division", "Salvadoran Primera Division", "Jamaican Premier League",
+        "Argentine Liga Profesional de Fútbol", "Argentine Nacional B",
+        "Brazilian Serie A", "Brazilian Serie B", "Chilean Primera División",
+        "Colombian Primera A", "Peruvian Liga 1", "Liga AUF Uruguaya",
+        "Venezuelan Primera División", "LigaPro Ecuador",
+        "Bolivian Liga Profesional", "Paraguayan Primera División",
+    ],
+}
+
+# backwards compat
+_UEFA_DOMESTIC_LEAGUES = LEAGUES_BY_CONTINENT["europe"]
 
 
 def _cleanup_old_tasks():
@@ -203,9 +245,13 @@ def get_matches(
     league: str | None = None,
     status: str = "scheduled",
     days_ahead: int = 7,
+    days_from: int = 0,
+    hour_from: int | None = None,
+    hour_to: int | None = None,
     db: Session = Depends(get_db),
 ):
     """Ambil daftar pertandingan upcoming atau finished."""
+    from sqlalchemy import extract
     query = db.query(Match)
 
     if league:
@@ -213,8 +259,15 @@ def get_matches(
     if status:
         query = query.filter(Match.status == status)
     if status == "scheduled":
-        cutoff = datetime.utcnow() + timedelta(days=days_ahead)
-        query = query.filter(Match.match_date <= cutoff)
+        today = _now_wib().replace(hour=0, minute=0, second=0, microsecond=0)
+        start = today + timedelta(days=days_from)
+        cutoff = start + timedelta(days=days_ahead)
+        query = query.filter(Match.match_date >= start, Match.match_date <= cutoff)
+    if hour_from is not None:
+        query = query.filter(extract("hour", Match.match_date) >= hour_from)
+    if hour_to is not None:
+        end_hour = 23 if hour_to >= 24 else hour_to
+        query = query.filter(extract("hour", Match.match_date) < end_hour)
 
     matches = query.order_by(Match.match_date.asc()).all()
     return [_match_to_dict(m) for m in matches]
@@ -228,9 +281,16 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Match not found")
 
     predictions = db.query(Prediction).filter(Prediction.match_id == match_id).all()
+
+    backtest = None
+    if match.status == "finished" and match.home_score is not None and predictions:
+        svc = PredictionService(db=db)
+        backtest = svc._evaluate_backtest(match_id, match)
+
     return {
         **_match_to_dict(match),
         "predictions": [_prediction_to_dict(p) for p in predictions],
+        "backtest": backtest,
     }
 
 
@@ -250,7 +310,33 @@ def get_team_stats(
         query = query.filter(TeamStats.team_name.ilike(f"%{team}%"))
 
     stats = query.all()
-    return [_stats_to_dict(s) for s in stats]
+    result = []
+    for s in stats:
+        d = _stats_to_dict(s)
+        # Hitung form dari match history jika tidak tersedia dari Understat
+        if not d.get("form"):
+            from backend.services.form_calculator import calculate_form as _calc_form
+            from sqlalchemy import or_
+            form = _calc_form(s.team_name, s.league, db)
+            if not form or form == "N/A":
+                # Coba semua liga yang punya finished matches untuk tim ini
+                leagues_with_matches = [
+                    r[0] for r in db.execute(
+                        __import__("sqlalchemy").text(
+                            "SELECT DISTINCT league FROM matches "
+                            "WHERE status='finished' AND (home_team=:t OR away_team=:t)"
+                        ),
+                        {"t": s.team_name},
+                    ).fetchall()
+                ]
+                for lg in leagues_with_matches:
+                    form = _calc_form(s.team_name, lg, db)
+                    if form and form != "N/A":
+                        break
+            if form and form != "N/A":
+                d["form"] = form
+        result.append(d)
+    return result
 
 
 # ─── Scraping ─────────────────────────────────────────────────────────────────
@@ -332,6 +418,22 @@ def trigger_espn_standings(
         )
     background_tasks.add_task(_save_espn_standings, league, db)
     return {"message": f"ESPN standings scraping untuk {league} dimulai"}
+
+
+@router.post("/scrape/sofascore/fixtures")
+def trigger_sofascore_fixtures(
+    league: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Scrape upcoming fixtures + past results dari Sofascore untuk satu liga."""
+    if league not in SOFASCORE_LEAGUES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"League '{league}' tidak tersedia di Sofascore. Pilihan: {list(SOFASCORE_LEAGUES.keys())}",
+        )
+    background_tasks.add_task(_save_sofascore_fixtures, league, db)
+    return {"message": f"Sofascore fixture scraping untuk {league} dimulai"}
 
 
 @router.post("/scrape/espn/all")
@@ -523,8 +625,7 @@ def scrape_odds_all(
     db: Session = Depends(get_db),
 ):
     """Fetch odds untuk semua scheduled matches dalam X hari ke depan."""
-    from datetime import timedelta
-    cutoff  = datetime.utcnow() + timedelta(days=days_ahead)
+    cutoff  = _now_wib() + timedelta(days=days_ahead)
     matches = db.query(Match).filter(
         Match.status == "scheduled",
         Match.match_date <= cutoff,
@@ -548,6 +649,38 @@ def trigger_sofascore_all_stats(background_tasks: BackgroundTasks):
     """Scrape statistik tim dari Sofascore untuk semua liga (background task)."""
     background_tasks.add_task(_save_all_sofascore_stats)
     return {"message": f"Sofascore team stats scraping semua {len(SOFASCORE_LEAGUES)} liga dimulai"}
+
+
+@router.post("/scrape/sofascore/stats/uefa-feeders")
+def trigger_sofascore_uefa_feeders(background_tasks: BackgroundTasks):
+    """Scrape statistik tim liga domestik Eropa (feeder UEFA) — lebih cepat dari /all."""
+    valid = [l for l in _UEFA_DOMESTIC_LEAGUES if l in SOFASCORE_LEAGUES]
+    background_tasks.add_task(_save_uefa_feeder_stats, valid)
+    return {"message": f"Scraping {len(valid)} liga domestik UEFA dimulai", "leagues": valid}
+
+
+@router.get("/scrape/sofascore/stats/continents")
+def get_continents_info():
+    """Info liga per benua yang tersedia untuk scraping."""
+    result = {}
+    for continent, leagues in LEAGUES_BY_CONTINENT.items():
+        valid = [l for l in leagues if l in SOFASCORE_LEAGUES]
+        result[continent] = {"count": len(valid), "leagues": valid}
+    return result
+
+
+@router.post("/scrape/sofascore/stats/continent/{continent}")
+def trigger_sofascore_continent_stats(continent: str, background_tasks: BackgroundTasks):
+    """Scrape statistik tim untuk semua liga di satu benua."""
+    continent = continent.lower()
+    if continent not in LEAGUES_BY_CONTINENT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Benua '{continent}' tidak valid. Pilihan: {list(LEAGUES_BY_CONTINENT.keys())}",
+        )
+    valid = [l for l in LEAGUES_BY_CONTINENT[continent] if l in SOFASCORE_LEAGUES]
+    background_tasks.add_task(_save_uefa_feeder_stats, valid)
+    return {"message": f"Scraping {len(valid)} liga ({continent}) dimulai", "leagues": valid}
 
 
 @router.post("/scrape/sofascore/stats/{league}")
@@ -755,6 +888,65 @@ def _run_sofascore_scrape(match_id: int):
             f"(XI:{away_xi_count}, absen:{away_miss})"
         )
 
+        # Fallback FotMob: jika Sofascore belum punya lineup (terlalu awal)
+        if not home_l.get("formation") and not away_l.get("formation"):
+            logger.info(f"[Sofascore] Lineup kosong → fallback ke FotMob last starting lineup...")
+            try:
+                from backend.scraper.fotmob import get_last_lineup
+                fb_home, fb_away = get_last_lineup(match.home_team, match.away_team)
+                if fb_home or fb_away:
+                    if fb_home and fb_home.get("starting"):
+                        lineup.home_formation = fb_home.get("formation")
+                        lineup.home_starting  = _json.dumps(fb_home["starting"], ensure_ascii=False)
+                    if fb_away and fb_away.get("starting"):
+                        lineup.away_formation = fb_away.get("formation")
+                        lineup.away_starting  = _json.dumps(fb_away["starting"], ensure_ascii=False)
+                    db.commit()
+                    logger.info(
+                        f"[FotMob] Fallback saved: "
+                        f"{match.home_team} [{lineup.home_formation}] | "
+                        f"{match.away_team} [{lineup.away_formation}]"
+                    )
+                else:
+                    logger.info(f"[FotMob] Lineup juga tidak tersedia di FotMob")
+            except Exception as e:
+                logger.warning(f"[FotMob] Fallback gagal: {e}")
+
+        # Simpan MatchStatistics (termasuk xG) dari match yang baru selesai
+        stat_data = data.get("statistics", {})
+        if stat_data:
+            ms = db.query(MatchStatistics).filter(MatchStatistics.match_id == match_id).first()
+            if not ms:
+                ms = MatchStatistics(match_id=match_id)
+                db.add(ms)
+            ms.home_possession      = stat_data.get("home_possession")
+            ms.away_possession      = stat_data.get("away_possession")
+            ms.home_shots           = stat_data.get("home_shots")
+            ms.away_shots           = stat_data.get("away_shots")
+            ms.home_shots_on_target = stat_data.get("home_shots_on_target")
+            ms.away_shots_on_target = stat_data.get("away_shots_on_target")
+            ms.home_corners         = stat_data.get("home_corners")
+            ms.away_corners         = stat_data.get("away_corners")
+            ms.home_yellow_cards    = stat_data.get("home_yellow_cards")
+            ms.away_yellow_cards    = stat_data.get("away_yellow_cards")
+            ms.home_red_cards       = stat_data.get("home_red_cards")
+            ms.away_red_cards       = stat_data.get("away_red_cards")
+            ms.home_passes          = stat_data.get("home_passes")
+            ms.away_passes          = stat_data.get("away_passes")
+            ms.home_pass_accuracy   = stat_data.get("home_pass_accuracy")
+            ms.away_pass_accuracy   = stat_data.get("away_pass_accuracy")
+            ms.home_tackles         = stat_data.get("home_tackles")
+            ms.away_tackles         = stat_data.get("away_tackles")
+            ms.home_fouls           = stat_data.get("home_fouls")
+            ms.away_fouls           = stat_data.get("away_fouls")
+            ms.home_xg              = stat_data.get("home_xg")
+            ms.away_xg              = stat_data.get("away_xg")
+            db.commit()
+            logger.info(
+                f"[Sofascore] MatchStatistics saved for match {match_id} "
+                f"(xG: {stat_data.get('home_xg')} - {stat_data.get('away_xg')})"
+            )
+
         # Simpan odds yang di-fetch dalam sesi yang sama
         odds_markets = data.get("odds", [])
         if odds_markets:
@@ -888,30 +1080,40 @@ def backtest_summary(league: str | None = None, db: Session = Depends(get_db)):
 def backtest_candidates(
     league: str | None = None,
     limit: int = 50,
+    include_done: bool = False,
     db: Session = Depends(get_db),
 ):
-    """Finished matches yang belum punya predictions — kandidat untuk backtest."""
+    """Finished matches untuk backtest.
+    include_done=true → include matches yang sudah punya predictions (untuk re-run).
+    """
     from sqlalchemy import exists as sa_exists
-    q = (
-        db.query(Match)
-        .filter(
-            Match.status == "finished",
-            Match.home_score.isnot(None),
-            ~sa_exists().where(Prediction.match_id == Match.id),
-        )
+    q = db.query(Match).filter(
+        Match.status == "finished",
+        Match.home_score.isnot(None),
     )
+    if not include_done:
+        q = q.filter(~sa_exists().where(Prediction.match_id == Match.id))
     if league:
         q = q.filter(Match.league == league)
     matches = q.order_by(Match.match_date.desc()).limit(limit).all()
+
+    has_pred_ids = set()
+    if include_done:
+        ids = [m.id for m in matches]
+        if ids:
+            rows = db.query(Prediction.match_id).filter(Prediction.match_id.in_(ids)).distinct().all()
+            has_pred_ids = {r[0] for r in rows}
+
     return [
         {
-            "id":         m.id,
-            "home_team":  m.home_team,
-            "away_team":  m.away_team,
-            "home_score": m.home_score,
-            "away_score": m.away_score,
-            "match_date": m.match_date.isoformat() if m.match_date else None,
-            "league":     m.league,
+            "id":           m.id,
+            "home_team":    m.home_team,
+            "away_team":    m.away_team,
+            "home_score":   m.home_score,
+            "away_score":   m.away_score,
+            "match_date":   m.match_date.isoformat() if m.match_date else None,
+            "league":       m.league,
+            "has_prediction": m.id in has_pred_ids,
         }
         for m in matches
     ]
@@ -1172,41 +1374,6 @@ def accuracy_calibration(db: Session = Depends(get_db)):
         "total_evaluated": len(rows),
     }
 
-
-# ─── Scheduler ───────────────────────────────────────────────────────────────
-
-@router.get("/scheduler/status")
-def scheduler_status():
-    """Status scheduler dan semua jobs."""
-    from backend.services.scheduler import get_scheduler_status
-    return get_scheduler_status()
-
-
-@router.post("/scheduler/run/{job_id}")
-def scheduler_run_job(job_id: str, background_tasks: BackgroundTasks):
-    """Trigger job scheduler secara manual."""
-    from backend.services.scheduler import (
-        job_scrape_fixtures, job_scrape_standings,
-        job_scrape_sofascore_stats,
-        job_auto_predict, job_check_accuracy,
-    )
-    job_map = {
-        "scrape_fixtures":        job_scrape_fixtures,
-        "scrape_standings":       job_scrape_standings,
-        "scrape_sofascore_stats": job_scrape_sofascore_stats,
-        "auto_predict":           job_auto_predict,
-        "check_accuracy":         job_check_accuracy,
-    }
-    fn = job_map.get(job_id)
-    if not fn:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Job '{job_id}' tidak ditemukan. Pilihan: {list(job_map.keys())}",
-        )
-    background_tasks.add_task(fn)
-    return {"message": f"Job '{job_id}' dimulai"}
-
-
 # ─── Player Stats ─────────────────────────────────────────────────────────────
 
 @router.post("/scrape/players/match/{match_id}")
@@ -1261,6 +1428,210 @@ def get_whoscored_url(match_id: int, db: Session = Depends(get_db)):
         "match_id":      match_id,
         "whoscored_url": match.whoscored_url,
     }
+
+
+@router.post("/scrape/sofascore/batch-stats/{league}")
+def scrape_batch_match_stats(league: str, db: Session = Depends(get_db)):
+    """
+    Batch scrape xG match statistics dari Sofascore untuk semua finished matches suatu liga.
+    Flow:
+    1. Ambil semua finished matches yang belum punya home_xg di MatchStatistics
+    2. Discover sofascore_event_id via scheduled-events API (1 browser session)
+    3. Fetch /event/{id}/statistics per match → simpan ke MatchStatistics
+    4. Agregasi xg_home_pm / xg_away_pm per tim → update TeamStats
+    """
+    from backend.scraper.sofascore import batch_fetch_match_stats
+
+    # Finished matches yang belum punya xG di MatchStatistics
+    already_done = {
+        ms.match_id
+        for ms in db.query(MatchStatistics).filter(MatchStatistics.home_xg.isnot(None)).all()
+    }
+    matches_q = (
+        db.query(Match)
+        .filter(Match.league == league, Match.status == "finished", Match.match_date.isnot(None))
+        .order_by(Match.match_date)
+        .all()
+    )
+    pending = [m for m in matches_q if m.id not in already_done]
+
+    if not pending:
+        return {"message": f"Tidak ada match baru untuk di-scrape di {league}", "processed": 0}
+
+    logger.info(f"[BatchStats] {league}: {len(pending)} matches pending xG stats")
+
+    match_inputs = [
+        {
+            "match_id":   m.id,
+            "home_team":  m.home_team,
+            "away_team":  m.away_team,
+            "match_date": m.match_date,
+        }
+        for m in pending
+    ]
+
+    results = batch_fetch_match_stats(match_inputs)
+
+    saved = 0
+    for r in results:
+        if r.get("home_xg") is None and r.get("away_xg") is None:
+            continue
+        match_id = r["match_id"]
+        ms = db.query(MatchStatistics).filter(MatchStatistics.match_id == match_id).first()
+        if not ms:
+            ms = MatchStatistics(match_id=match_id)
+            db.add(ms)
+        ms.home_xg = r.get("home_xg")
+        ms.away_xg = r.get("away_xg")
+        stats = r.get("stats", {})
+        if stats.get("home_possession") is not None:
+            ms.home_possession      = stats.get("home_possession")
+            ms.away_possession      = stats.get("away_possession")
+            ms.home_shots           = stats.get("home_shots")
+            ms.away_shots           = stats.get("away_shots")
+            ms.home_shots_on_target = stats.get("home_shots_on_target")
+            ms.away_shots_on_target = stats.get("away_shots_on_target")
+            ms.home_corners         = stats.get("home_corners")
+            ms.away_corners         = stats.get("away_corners")
+            ms.home_yellow_cards    = stats.get("home_yellow_cards")
+            ms.away_yellow_cards    = stats.get("away_yellow_cards")
+            ms.home_red_cards       = stats.get("home_red_cards")
+            ms.away_red_cards       = stats.get("away_red_cards")
+            ms.home_tackles         = stats.get("home_tackles")
+            ms.away_tackles         = stats.get("away_tackles")
+            ms.home_fouls           = stats.get("home_fouls")
+            ms.away_fouls           = stats.get("away_fouls")
+
+        # Simpan event_id ke MatchLineup jika belum ada
+        if r.get("event_id"):
+            lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+            if not lineup:
+                lineup = MatchLineup(match_id=match_id)
+                db.add(lineup)
+            if not lineup.sofascore_event_id:
+                lineup.sofascore_event_id = r["event_id"]
+
+        saved += 1
+
+    db.commit()
+    logger.info(f"[BatchStats] {league}: {saved}/{len(results)} matches saved")
+
+    # Agregasi xg_home_pm / xg_away_pm dari MatchStatistics → update TeamStats
+    updated_teams = _compute_venue_xg_from_stats(league, db)
+
+    return {
+        "league":        league,
+        "pending":       len(pending),
+        "processed":     len(results),
+        "saved":         saved,
+        "teams_updated": updated_teams,
+    }
+
+
+def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
+    """
+    Dari finished matches suatu liga, hitung dan update TeamStats:
+    - xg_home_pm / xga_home_pm / xg_away_pm / xga_away_pm  (dari MatchStatistics.home_xg)
+    - var_goals_home / var_goals_away / var_goals_overall    (dari Match.home_score / away_score)
+    Return jumlah tim yang di-update.
+    """
+    import statistics
+    from collections import defaultdict
+
+    # ── 1. xG venue split dari MatchStatistics ────────────────────────────────
+    ms_rows = (
+        db.query(Match, MatchStatistics)
+        .join(MatchStatistics, Match.id == MatchStatistics.match_id)
+        .filter(
+            Match.league == league,
+            Match.status == "finished",
+            MatchStatistics.home_xg.isnot(None),
+        )
+        .all()
+    )
+
+    team_xg: dict[str, dict] = defaultdict(lambda: {
+        "home_xg": [], "home_xga": [], "away_xg": [], "away_xga": []
+    })
+    for match, ms in ms_rows:
+        team_xg[match.home_team]["home_xg"].append(ms.home_xg)
+        team_xg[match.home_team]["home_xga"].append(ms.away_xg)
+        team_xg[match.away_team]["away_xg"].append(ms.away_xg)
+        team_xg[match.away_team]["away_xga"].append(ms.home_xg)
+
+    # ── 2. var_goals dari actual goals di match history ───────────────────────
+    goal_rows = (
+        db.query(Match)
+        .filter(
+            Match.league == league,
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
+        )
+        .all()
+    )
+
+    team_goals: dict[str, dict] = defaultdict(lambda: {
+        "home": [], "away": []
+    })
+    for m in goal_rows:
+        team_goals[m.home_team]["home"].append(m.home_score)
+        team_goals[m.away_team]["away"].append(m.away_score)
+
+    # ── 3. Update TeamStats ───────────────────────────────────────────────────
+    all_ts = db.query(TeamStats).filter(TeamStats.league == league).all()
+    ts_map = {t.team_name: t for t in all_ts}
+    ts_names = list(ts_map.keys())
+
+    def _avg(lst):
+        return round(sum(lst) / len(lst), 3) if lst else None
+
+    def _var(lst):
+        return round(statistics.variance(lst), 3) if len(lst) >= 2 else None
+
+    all_team_names = set(team_xg.keys()) | set(team_goals.keys())
+    updated = 0
+
+    for team_name in all_team_names:
+        ts = ts_map.get(team_name)
+        if not ts:
+            matched = _fuzzy_best(team_name, ts_names, threshold=0.60)
+            if matched:
+                logger.info(f"[BatchStats] Fuzzy match: '{team_name}' → '{matched}'")
+                ts = ts_map[matched]
+        if not ts:
+            logger.warning(f"[BatchStats] Tim tidak ditemukan di TeamStats: '{team_name}'")
+            continue
+
+        xg  = team_xg.get(team_name, {})
+        gls = team_goals.get(team_name, {})
+
+        # xG venue split
+        if xg:
+            ts.xg_home_pm  = _avg(xg.get("home_xg", []))
+            ts.xga_home_pm = _avg(xg.get("home_xga", []))
+            ts.xg_away_pm  = _avg(xg.get("away_xg", []))
+            ts.xga_away_pm = _avg(xg.get("away_xga", []))
+
+        # variance dari actual goals
+        home_goals = gls.get("home", [])
+        away_goals = gls.get("away", [])
+        all_goals  = home_goals + away_goals
+        if home_goals:
+            ts.var_goals_home = _var(home_goals)
+        if away_goals:
+            ts.var_goals_away = _var(away_goals)
+        if all_goals:
+            ts.var_goals_overall = _var(all_goals)
+
+        updated += 1
+
+    db.commit()
+    logger.info(
+        f"[BatchStats] Updated {updated} teams in {league} "
+        f"(xG venue split + var_goals)"
+    )
+    return updated
 
 
 @router.get("/players/match/{match_id}")
@@ -1514,6 +1885,55 @@ def _run_player_stats_scrape(match_id: int):
 
 # ─── Internal helpers ──────────────────────────────────────────────────────────
 
+def _save_sofascore_fixtures(league: str, db: Session):
+    """
+    Simpan upcoming fixtures + past results dari Sofascore ke DB.
+    Sofascore event ID langsung disimpan di Match.sofascore_id — tidak perlu
+    fuzzy matching terpisah saat scrape lineup/odds.
+    """
+    fixtures = sofascore_scrape_fixtures(league, days_ahead=14, days_back=60)
+    saved = 0
+    updated = 0
+    for f in fixtures:
+        sc_id = f["sofascore_id"]
+        existing = db.query(Match).filter(Match.sofascore_id == sc_id).first()
+        if existing:
+            existing.status     = f["status"]
+            existing.home_score = f.get("home_score")
+            existing.away_score = f.get("away_score")
+            updated += 1
+        else:
+            # Cari duplikat berdasarkan tim + liga (mungkin sudah ada dari ESPN)
+            by_teams = db.query(Match).filter(
+                Match.home_team == f["home_team"],
+                Match.away_team == f["away_team"],
+                Match.league    == f["league"],
+                Match.match_date == f.get("match_date"),
+            ).first()
+            if by_teams:
+                by_teams.sofascore_id = sc_id  # upgrade ESPN ID → Sofascore ID
+                by_teams.status       = f["status"]
+                by_teams.home_score   = f.get("home_score")
+                by_teams.away_score   = f.get("away_score")
+                updated += 1
+            else:
+                db.add(Match(
+                    sofascore_id = sc_id,
+                    home_team    = f["home_team"],
+                    away_team    = f["away_team"],
+                    match_date   = f.get("match_date"),
+                    league       = f["league"],
+                    league_id    = f.get("league_id", ""),
+                    season       = f.get("season", ""),
+                    status       = f["status"],
+                    home_score   = f.get("home_score"),
+                    away_score   = f.get("away_score"),
+                ))
+                saved += 1
+    db.commit()
+    logger.info(f"[Sofascore Fixtures] {league}: {saved} baru, {updated} diperbarui")
+
+
 def _save_espn_fixtures(league: str, db: Session):
     """Simpan upcoming fixtures + past results dari ESPN ke DB."""
     # Cup/knockout: jadwal lebih jarang, pakai window lebih lebar
@@ -1535,6 +1955,7 @@ def _save_espn_fixtures(league: str, db: Session):
                 Match.home_team == f["home_team"],
                 Match.away_team == f["away_team"],
                 Match.league == f["league"],
+                Match.match_date == f.get("match_date"),
             ).first()
             if by_teams:
                 by_teams.sofascore_id = espn_id
@@ -1605,6 +2026,7 @@ _TEAM_NAME_MAP = {
     "West Ham":              "West Ham United",
     "Leeds":                 "Leeds United",
     # Bundesliga
+    "Bayer Leverkusen":      "Bayer 04 Leverkusen",
     "FC Heidenheim":         "1. FC Heidenheim 1846",
     "Union Berlin":          "1. FC Union Berlin",
     "Borussia M.Gladbach":   "Borussia Mönchengladbach",
@@ -1629,7 +2051,189 @@ _TEAM_NAME_MAP = {
     "Le Havre":              "Le Havre AC",
     "Paris Saint Germain":   "Paris Saint-Germain",
     "Rennes":                "Stade Rennais",
+    # Primeira Liga (Sofascore → ESPN)
+    "Vitória SC":            "Vitória de Guimaraes",
+    "Sporting Braga":        "Braga",
+    "FC Alverca":            "Alverca",
+    "Estoril Praia":         "Estoril",
+    "CF Estrela Amadora":    "Estrela",
+    "Famalicão":             "FC Famalicao",
+    "CD Nacional":           "C.D. Nacional",
+    "AVS - Futebol SAD":     "AVS",
+    # Hungarian NB I (Sofascore → ESPN)
+    "Ferencváros TC":        "Ferencvaros",
+    # Super League Greece (Sofascore → ESPN)
+    "Panathinaikos FC":      "Panathinaikos",
+    "Olympiacos FC":         "Olympiacos",
+    "PAOK":                  "PAOK Salonika",
+    "APS Atromitos Athinon": "Atromitos",
+    "APO Levadiakos":        "Levadiakos",
+    "AE Kifisia":            "Kifisia",
+    "NPS Volos":             "Volos NFC",
+    "Aris Thessaloniki":     "Aris",
+    "GFS Panetolikos":       "Panetolikos",
+    "Asteras Aktor":         "Asteras Tripoli",
+    # Eredivisie (Sofascore → ESPN)
+    "Ajax":                  "Ajax Amsterdam",
+    "Feyenoord":             "Feyenoord Rotterdam",
+    "PSV":                   "PSV Eindhoven",
+    "AZ":                    "AZ Alkmaar",
+    # Scottish Premiership
+    "Hearts":                "Heart of Midlothian",
+    # Süper Lig
+    "Beşiktaş":              "Besiktas",
+    "Fenerbahçe":            "Fenerbahce",
+    "Başakşehir":            "Istanbul Basaksehir",
+    "Fatih Karagümrük":      "Fatih Karagümrük",
+    # ── FBref abbreviated names → ESPN display names ──────────────────────────
+    # Premier League
+    "Newcastle Utd":         "Newcastle United",
+    "Manchester Utd":        "Manchester United",
+    "Nottm Forest":          "Nottingham Forest",
+    "Nott'ham Forest":       "Nottingham Forest",
+    "Wolves":                "Wolverhampton Wanderers",
+    "Sheffield Utd":         "Sheffield United",
+    "Ipswich Town":          "Ipswich Town",
+    # Bundesliga
+    "Dortmund":              "Borussia Dortmund",
+    "Leverkusen":            "Bayer 04 Leverkusen",
+    "Stuttgart":             "VfB Stuttgart",
+    "Köln":                  "FC Cologne",
+    "M'gladbach":            "Borussia Mönchengladbach",
+    "Schalke 04":            "Schalke",
+    "St. Pauli":             "FC St. Pauli",
+    "Holstein Kiel":         "Holstein Kiel",
+    # La Liga
+    "Betis":                 "Real Betis",
+    "Celta Vigo":            "Celta de Vigo",
+    "Osasuna":               "CA Osasuna",
+    "Valladolid":            "Real Valladolid",
+    # Serie A
+    "Milan":                 "AC Milan",
+    "Lazio":                 "SS Lazio",
+    "Napoli":                "SSC Napoli",
+    "Parma":                 "Parma",
+    # Ligue 1
+    "Paris S-G":             "Paris Saint-Germain",
+    "Marseille":             "Olympique de Marseille",
+    "Lyon":                  "Olympique Lyonnais",
+    "Lille":                 "LOSC Lille",
+    "Strasbourg":            "Strasbourg",
+    "Nantes":                "FC Nantes",
+    # Primeira Liga
+    "Porto":                 "FC Porto",
+    "Benfica":               "SL Benfica",
+    "Sp Braga":              "Braga",
+    "Moreirense":            "Moreirense FC",
+    "Rio Ave":               "Rio Ave FC",
+    "Boavista":              "Boavista FC",
+    # Eredivisie
+    "Twente":                "FC Twente",
+    "Utrecht":               "FC Utrecht",
+    "Heracles":              "Heracles Almelo",
+    "Go Ahead Eagles":       "Go Ahead Eagles",
+    # Scottish Premiership
+    "Dundee Utd":            "Dundee United",
+    "St. Mirren":            "St Mirren",
+    "St. Johnstone":         "St Johnstone",
+    "Kilmarnock":            "Kilmarnock",
+    # Hungarian NB I
+    "Ferencváros":           "Ferencvaros",
+    "Puskás Akadémia":       "Puskas Akademia",
+    "Fehérvár":              "Fehervar",
+    "Zalaegerszegi TE":      "Zalaegerszeg",
+    # Süper Lig (FBref names)
+    "Trabzonspor":           "Trabzonspor",
+    "Sivasspor":             "Sivasspor",
+    "Alanyaspor":            "Alanyaspor",
+    "Antalyaspor":           "Antalyaspor",
+    "Rizespor":              "Caykur Rizespor",
+    # Sofascore Süper Lig names
+    "Beşiktaş JK":           "Besiktas",
+    "Başakşehir FK":         "Istanbul Basaksehir",
+    "Çaykur Rizespor":       "Caykur Rizespor",
+    # Austrian Bundesliga (Sofascore/FotMob → ESPN)
+    "LASK":                  "LASK Linz",
+    "Rapid Wien":            "SK Rapid Wien",
+    "Sturm Graz":            "SK Sturm Graz",
+    # Belgian Pro League (FotMob → ESPN)
+    "Union St.Gilloise":     "Union St.-Gilloise",
+    "St.Truiden":            "Sint-Truidense",
+    "Royal Antwerp":         "Antwerp",
+    "Standard Liege":        "Standard Liege",
+    "Standard Liège":        "Standard Liege",
+    "Genk":                  "Racing Genk",
+    "Gent":                  "KAA Gent",
+    "Westerlo":              "KVC Westerlo",
+    "Sporting Charleroi":    "Royal Charleroi SC",
+    "Zulte Waregem":         "Zulte-Waregem",
+    "Cercle Brugge":         "Cercle Brugge KSV",
+    "RAAL La Louviere":      "RAAL La Louvière",
+    "FCV Dender EH":         "Dender",
+    # 2. Bundesliga (FotMob → ESPN)
+    "Magdeburg":             "1. FC Magdeburg",
+    "Preussen Münster":      "Preußen Münster",
+    "Eintracht Braunschweig": "TSV Eintracht Braunschweig",
+    "Greuther Fürth":        "SpVgg Greuther Fürth",
+    "Hertha BSC":            "Hertha Berlin",
+    "Paderborn":             "SC Paderborn 07",
+    "Darmstadt":             "SV Darmstadt 98",
+    "Elversberg":            "SV 07 Elversberg",
+    "Bochum":                "VfL Bochum",
+    # La Liga 2 (FotMob → ESPN)
+    "Almeria":               "Almería",
+    "Burgos CF":             "Burgos",
+    "Castellon":             "Castellón",
+    "Deportivo La Coruna":   "Deportivo La Coruña",
+    "Cordoba":               "Córdoba",
+    "Cadiz":                 "Cádiz",
+    "Malaga":                "Málaga",
+    "Eibar":                 "Eibar",
+    "SD Huesca":             "Huesca",
+    "Cultural Leonesa":      "Cultural Leonesa",
+    "CD Mirandes":           "Mirandés",
+    "AD Ceuta FC":           "Ceuta",
+    "Leganes":               "Leganés",
+    "Real Sociedad B":       "Real Sociedad II",
+    "Sporting Gijon":        "Sporting Gijón",
+    "Real Valladolid":       "Real Valladolid",
+    "Real Zaragoza":         "Real Zaragoza",
+    "Las Palmas":            "Las Palmas",
+    "Racing Santander":      "Racing Santander",
+    "Albacete":              "Albacete",
+    "Granada":               "Granada",
+    "FC Andorra":            "FC Andorra",
+    # Ligue 2 (FotMob → ESPN)
+    "Nancy":                 "AS Nancy Lorraine",
+    "Annecy FC":             "Annecy",
+    "SC Bastia":             "Bastia",
+    "Red Star":              "Red Star FC 93",
+    "Rodez":                 "Rodez Aveyron",
+    "Laval":                 "Stade Laval",
+    "Reims":                 "Stade de Reims",
+    "Saint-Etienne":         "Saint-Étienne",
+    "Amiens":                "SC Amiens",
+    # Serie B (FotMob → ESPN)
+    "Sudtirol":              "Suditrol",
+    "Avellino":              "US Avellino",
+    # Conference League extras
+    "Raków Częstochowa":     "Raków Częstochowa",
+    "Jagiellonia Bialystok": "Jagiellonia Białystok",
+    "FK Crvena Zvezda":      "Crvena zvezda",
+    "FC Noah":               "Noah FC",
 }
+
+
+def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> str | None:
+    """Cari string terbaik dari candidates menggunakan fuzzy matching. Return None jika < threshold."""
+    from difflib import SequenceMatcher
+    best, best_score = None, 0.0
+    name_l = name.lower()
+    for c in candidates:
+        score = SequenceMatcher(None, name_l, c.lower()).ratio()
+        if score > best_score:
+            best_score, best = score, c
+    return best if best_score >= threshold else None
 
 
 def _save_sofascore_team_stats(league: str):
@@ -1639,6 +2243,17 @@ def _save_sofascore_team_stats(league: str):
     db = SessionLocal()
     stats_list = sofascore_team_stats(league)
     existing_rows = db.query(TeamStats).filter(TeamStats.league == league).all()
+
+    # Kumpulkan nama ESPN dari tabel matches untuk fuzzy match saat buat row baru
+    from sqlalchemy import or_
+    espn_names_raw = db.execute(
+        __import__("sqlalchemy").text(
+            "SELECT DISTINCT home_team FROM matches WHERE league=:lg "
+            "UNION SELECT DISTINCT away_team FROM matches WHERE league=:lg"
+        ),
+        {"lg": league},
+    ).fetchall()
+    espn_names = [r[0] for r in espn_names_raw]
 
     SOFASCORE_FIELDS = {
         "sofascore_team_id",
@@ -1687,27 +2302,50 @@ def _save_sofascore_team_stats(league: str):
                 None,
             )
 
-        # Fallback: fuzzy match nama tim
+        # Fallback: fuzzy match ke existing TeamStats rows
         if not best_row:
-            best_score = 0.0
-            for row in existing_rows:
-                score = SequenceMatcher(None, sc_name.lower(), row.team_name.lower()).ratio()
-                if score > best_score:
-                    best_score = score
-                    best_row = row
-            if best_row and best_score < 0.65:
-                logger.warning(f"[SofaStats] No match for '{sc_name}' in {league} (best={best_score:.2f})")
-                best_row = None
+            existing_names = [r.team_name for r in existing_rows]
+            # Apply _TEAM_NAME_MAP dulu sebelum fuzzy agar nama Sofascore → ESPN bisa dicocokkan
+            mapped_sc = _TEAM_NAME_MAP.get(sc_name, sc_name)
+            matched_name = _fuzzy_best(mapped_sc, existing_names, threshold=0.65)
+            if not matched_name and mapped_sc != sc_name:
+                matched_name = _fuzzy_best(sc_name, existing_names, threshold=0.65)
+            if matched_name:
+                best_row = next(r for r in existing_rows if r.team_name == matched_name)
+            else:
+                logger.warning(f"[SofaStats] No match for '{sc_name}' in {league} — will create new row")
 
         if best_row:
             for field in SOFASCORE_FIELDS:
                 val = s.get(field)
                 if val is not None:
                     setattr(best_row, field, val)
+            # Normalisasi nama tim ke ESPN display name jika ada di map
+            mapped_name = _TEAM_NAME_MAP.get(best_row.team_name, best_row.team_name)
+            if mapped_name != best_row.team_name:
+                logger.info(f"[SofaStats] Rename '{best_row.team_name}' → '{mapped_name}'")
+                best_row.team_name = mapped_name
             saved += 1
             logger.info(f"[SofaStats] Updated {best_row.team_name} ← '{sc_name}'")
         else:
-            logger.warning(f"[SofaStats] Skip '{sc_name}' — tidak ada row TeamStats di {league}")
+            # Tidak ada row existing → buat baru
+            # Coba manual map dulu, lalu fuzzy match ke ESPN names dari matches
+            espn_name = _TEAM_NAME_MAP.get(sc_name) or _fuzzy_best(sc_name, espn_names, threshold=0.6) or sc_name
+            if espn_name != sc_name:
+                logger.info(f"[SofaStats] Name resolved: '{sc_name}' → '{espn_name}' (ESPN)")
+            new_row = TeamStats(
+                team_name = espn_name,
+                league    = league,
+                season    = s.get("season_name", ""),
+            )
+            for field in SOFASCORE_FIELDS:
+                val = s.get(field)
+                if val is not None and hasattr(new_row, field):
+                    setattr(new_row, field, val)
+            db.add(new_row)
+            existing_rows.append(new_row)  # hindari duplikat dalam loop yang sama
+            saved += 1
+            logger.info(f"[SofaStats] Created new TeamStats: '{espn_name}' ({league})")
 
     db.commit()
     db.close()
@@ -1722,6 +2360,17 @@ def _save_all_sofascore_stats():
             time.sleep(5)
         except Exception as e:
             logger.error(f"[SofaStats] Error untuk {league}: {e}")
+
+
+def _save_uefa_feeder_stats(leagues: list[str]):
+    """Scrape + simpan Sofascore team stats khusus liga domestik Eropa feeder UEFA."""
+    for league in leagues:
+        try:
+            logger.info(f"[SofaStats UEFA] Scraping {league}...")
+            _save_sofascore_team_stats(league)
+            time.sleep(8)  # jeda lebih panjang untuk hindari rate-limit
+        except Exception as e:
+            logger.error(f"[SofaStats UEFA] Error untuk {league}: {e}")
 
 
 def _save_fixtures(league: str, db: Session):
@@ -1745,17 +2394,33 @@ def _save_fixtures(league: str, db: Session):
 
 
 def _save_team_stats(league: str, db: Session):
-    stats_list = scrape_team_stats(league)
+    # FotMob = primary source (HTTP, no CF blocking)
+    # FBref  = fallback (often blocked by CF in headless environments)
+    stats_list = scrape_fotmob_team_stats(league)
+    if not stats_list:
+        logger.info("FotMob returned no data for %s, falling back to FBref", league)
+        stats_list = scrape_team_stats(league)
+    if not stats_list:
+        logger.warning("_save_team_stats: no data for league '%s'", league)
+        return
+
     for s in stats_list:
+        # Normalisasi nama tim → ESPN display name
+        s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+
+        # Match by team_name + league only — season format bisa beda antar sumber
+        # (Sofascore: "Liga Portugal 25/26", FotMob/FBref: "2025-2026")
         existing = db.query(TeamStats).filter(
             TeamStats.team_name == s["team_name"],
             TeamStats.league == s["league"],
-            TeamStats.season == s["season"],
         ).first()
 
         if existing:
             for key, value in s.items():
-                setattr(existing, key, value)
+                # FBref hanya return kolom xG/goals (sama seperti Understat dulu).
+                # Kolom Sofascore (sc_*) tidak ada di dict ini, jadi tidak akan tersentuh.
+                if value is not None:
+                    setattr(existing, key, value)
         else:
             db.add(TeamStats(**s))
 
@@ -1771,6 +2436,7 @@ def _get_team_stats_dict(team_name: str, league: str, db: Session) -> dict:
 
 
 def _get_h2h(home_team: str, away_team: str, db: Session) -> list[dict]:
+    # Coba exact match dulu
     records = (
         db.query(HeadToHead)
         .filter(
@@ -1781,6 +2447,28 @@ def _get_h2h(home_team: str, away_team: str, db: Session) -> list[dict]:
         .limit(5)
         .all()
     )
+
+    # Fallback: LIKE match untuk handle perbedaan karakter (misal Fenerbahce vs Fenerbahçe)
+    if not records:
+        def _like(name: str) -> str:
+            # Ambil 6 karakter pertama sebagai prefix untuk LIKE query
+            return name[:6] + "%"
+        records = (
+            db.query(HeadToHead)
+            .filter(
+                (
+                    HeadToHead.home_team.like(_like(home_team)) &
+                    HeadToHead.away_team.like(_like(away_team))
+                ) | (
+                    HeadToHead.home_team.like(_like(away_team)) &
+                    HeadToHead.away_team.like(_like(home_team))
+                )
+            )
+            .order_by(HeadToHead.match_date.desc())
+            .limit(5)
+            .all()
+        )
+
     return [
         {
             "home_team": r.home_team,
