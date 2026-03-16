@@ -69,20 +69,60 @@ async def _scrape_async(tournament_id: int) -> list[dict]:
         browser, context = await _make_browser_context(p)
         try:
             # 1. Cari season aktif
-            seasons_data = await _api_get(context, f"/unique-tournament/{tournament_id}/seasons")
-            if not seasons_data or not seasons_data.get("seasons"):
-                logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
-                return []
-
             import re
-            seasons = seasons_data["seasons"]
-            # Pilih season dengan nama year-pattern (misal "2024/25" atau "2024") — hindari futsal/cup seasons
-            year_pattern = re.compile(r"\b20\d{2}")
-            league_seasons = [s for s in seasons if year_pattern.search(s.get("name", ""))]
-            season = (league_seasons[0] if league_seasons else seasons[0])
-            season_id  = season["id"]
-            season_name = season.get("name", str(season_id))
-            logger.info(f"[SofaStats] Tournament {tournament_id} → season: {season_name} (id={season_id})")
+            season_id = None
+            season_name = None
+
+            # Cara 1a: ambil dari event terbaru
+            events_data = await _api_get(context, f"/unique-tournament/{tournament_id}/events/last/0")
+            if events_data:
+                events = events_data.get("events", [])
+                if events:
+                    s = events[0].get("season", {})
+                    if s.get("id"):
+                        season_id   = s["id"]
+                        season_name = s.get("name", str(season_id))
+                        logger.info(f"[SofaStats] Tournament {tournament_id} → season (from last event): {season_name} (id={season_id})")
+
+            # Cara 1b: ambil dari event berikutnya (liga yang sedang berjalan, last/ = 404)
+            if not season_id:
+                events_data = await _api_get(context, f"/unique-tournament/{tournament_id}/events/next/0")
+                if events_data:
+                    events = events_data.get("events", [])
+                    if events:
+                        s = events[0].get("season", {})
+                        if s.get("id"):
+                            season_id   = s["id"]
+                            season_name = s.get("name", str(season_id))
+                            logger.info(f"[SofaStats] Tournament {tournament_id} → season (from next event): {season_name} (id={season_id})")
+
+            # Cara 2: fallback ke /seasons, pilih season terbaru berdasarkan tahun
+            if not season_id:
+                seasons_data = await _api_get(context, f"/unique-tournament/{tournament_id}/seasons")
+                if not seasons_data or not seasons_data.get("seasons"):
+                    logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
+                    return []
+                seasons = seasons_data["seasons"]
+
+                def _season_year(s: dict) -> tuple:
+                    """Parse tahun mulai season dari nama untuk sorting. Return (year, id) untuk tiebreak."""
+                    name = s.get("name", "")
+                    # Format "YY/YY" seperti "25/26", "69/70"
+                    m = re.search(r"\b(\d{2})/(\d{2})\b", name)
+                    if m:
+                        y = int(m.group(1))
+                        year = (2000 + y) if y <= 50 else (1900 + y)
+                        return (year, s["id"])
+                    # Format "YYYY" seperti "2026", "2025"
+                    m = re.search(r"\b(20\d{2}|19\d{2})\b", name)
+                    if m:
+                        return (int(m.group(1)), s["id"])
+                    return (0, s["id"])
+
+                season = max(seasons, key=_season_year)
+                season_id   = season["id"]
+                season_name = season.get("name", str(season_id))
+                logger.info(f"[SofaStats] Tournament {tournament_id} → season (fallback): {season_name} (id={season_id})")
 
             # 2. Daftar tim dalam liga ini
             teams_data = await _api_get(context, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")

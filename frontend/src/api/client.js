@@ -49,6 +49,9 @@ export const scrapeSofascoreStatsAll = () =>
 export const scrapeSofascoreStatsContinent = (continent) =>
   api.post(`/scrape/sofascore/stats/continent/${continent}`).then((r) => r.data)
 
+export const scrapeSofascoreStatsAllContinents = () =>
+  api.post("/scrape/sofascore/stats/continents/all").then((r) => r.data)
+
 export const getSofascoreContinentsInfo = () =>
   api.get("/scrape/sofascore/stats/continents").then((r) => r.data)
 
@@ -101,8 +104,11 @@ export const getForebetData = (id) =>
 export const scrapeForebetData = (id, url) =>
   api.post(`/scrape/forebet/${id}`, { url }).then((r) => r.data)
 
-export const scrapeForebetAuto = (daysAhead = 1) =>
-  api.post("/scrape/forebet/auto", null, { params: { days_ahead: daysAhead } }).then((r) => r.data)
+export const scrapeForebetAuto = (daysAhead = 0, daysFrom = 0) =>
+  api.post("/scrape/forebet/auto", null, { params: { days_ahead: daysAhead, days_from: daysFrom } }).then((r) => r.data)
+
+export const getForebetAutoTask = (taskId) =>
+  api.get(`/scrape/forebet/auto/task/${taskId}`).then((r) => r.data)
 
 export const scrapeWhoScoredAuto = (daysAhead = 3) =>
   api.post("/scrape/whoscored/auto", null, { params: { days_ahead: daysAhead } }).then((r) => r.data)

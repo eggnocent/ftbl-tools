@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsContinent, predictBatch, scrapeForebetAuto, scrapeWhoScoredAuto } from "../api/client"
+import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsContinent, scrapeSofascoreStatsAllContinents, predictBatch, scrapeForebetAuto, getForebetAutoTask, scrapeWhoScoredAuto } from "../api/client"
 import MatchCard from "../components/MatchCard"
 import Pagination from "../components/Pagination"
 import { useCart } from "../contexts/CartContext"
@@ -68,6 +68,7 @@ export default function Dashboard() {
 
   useEffect(() => () => {
     clearInterval(countdownRef.current)
+    clearInterval(forebetPollRef.current)
   }, [])
 
   const { data: leagueGroups = [] } = useQuery({
@@ -115,6 +116,12 @@ export default function Dashboard() {
     onSettled: () => { setScrapingContinent(null); setStatsMenuOpen(false); startCountdown(300) },
   })
 
+  const scrapeAllContinents = useMutation({
+    mutationFn: scrapeSofascoreStatsAllContinents,
+    onMutate: () => setScrapingContinent("all"),
+    onSettled: () => { setScrapingContinent(null); setStatsMenuOpen(false); startCountdown(300) },
+  })
+
   const CONTINENT_OPTIONS = [
     { key: "europe",   label: "🌍 Eropa" },
     { key: "asia",     label: "🌏 Asia" },
@@ -126,7 +133,39 @@ export default function Dashboard() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["matches"] }),
   })
 
-  const forebetAuto = useMutation({ mutationFn: () => scrapeForebetAuto(1) })
+  const [forebetProgress, setForebetProgress] = useState(null)
+  const [forebetMenuOpen, setForebetMenuOpen] = useState(false)
+  const forebetPollRef = useRef(null)
+
+  useEffect(() => {
+    if (!forebetMenuOpen) return
+    const close = () => setForebetMenuOpen(false)
+    const timer = setTimeout(() => document.addEventListener("click", close, { once: true }), 0)
+    return () => { clearTimeout(timer); document.removeEventListener("click", close) }
+  }, [forebetMenuOpen])
+
+  const forebetAuto = useMutation({
+    mutationFn: ({ daysFrom }) => scrapeForebetAuto(0, daysFrom),
+    onSuccess: (data) => {
+      const taskId = data?.task_id
+      if (!taskId) return
+      setForebetProgress({ status: "processing", scraped: 0, matched: 0, total: 0, failed: 0 })
+      let tries = 0
+      forebetPollRef.current = setInterval(async () => {
+        tries++
+        try {
+          const task = await getForebetAutoTask(taskId)
+          setForebetProgress(task)
+          if (task?.status === "done" || task?.status === "error" || tries >= 60) {
+            clearInterval(forebetPollRef.current)
+          }
+        } catch {
+          clearInterval(forebetPollRef.current)
+        }
+      }, 3000)
+    },
+  })
+
   const whoScoredAuto = useMutation({ mutationFn: () => scrapeWhoScoredAuto(3) })
 
   return (
@@ -152,20 +191,29 @@ export default function Dashboard() {
             <button
               className="btn-ghost"
               onClick={() => setStatsMenuOpen((v) => !v)}
-              disabled={scrapeAll.isPending || scrapeStats.isPending}
+              disabled={scrapeAll.isPending || scrapeStats.isPending || scrapeAllContinents.isPending}
             >
-              {scrapeStats.isPending
+              {scrapeAllContinents.isPending
+                ? "Scraping semua benua..."
+                : scrapeStats.isPending
                 ? `Scraping ${scrapingContinent}...`
                 : "📊 Scrape Statistik ▾"}
             </button>
             {statsMenuOpen && (
-              <div className="absolute right-0 mt-1 w-40 bg-gray-800 border border-gray-700 rounded shadow-lg z-50">
+              <div className="absolute right-0 mt-1 w-44 bg-gray-800 border border-gray-700 rounded shadow-lg z-50">
+                <button
+                  className="w-full text-left px-4 py-2 text-sm text-yellow-300 hover:bg-gray-700 border-b border-gray-700 font-medium"
+                  onClick={() => scrapeAllContinents.mutate()}
+                  disabled={scrapeStats.isPending || scrapeAllContinents.isPending}
+                >
+                  🌐 Semua Benua
+                </button>
                 {CONTINENT_OPTIONS.map((opt) => (
                   <button
                     key={opt.key}
                     className="w-full text-left px-4 py-2 text-sm text-gray-200 hover:bg-gray-700"
                     onClick={() => scrapeStats.mutate(opt.key)}
-                    disabled={scrapeStats.isPending}
+                    disabled={scrapeStats.isPending || scrapeAllContinents.isPending}
                   >
                     {opt.label}
                   </button>
@@ -173,14 +221,37 @@ export default function Dashboard() {
               </div>
             )}
           </div>
-          <button
-            className="btn-ghost"
-            onClick={() => forebetAuto.mutate()}
-            disabled={forebetAuto.isPending}
-            title="Auto-discover & scrape Forebet untuk hari ini + besok"
-          >
-            {forebetAuto.isPending ? "Discovering..." : "🔮 Forebet Auto"}
-          </button>
+          <div className="relative">
+            <button
+              className="btn-ghost"
+              onClick={() => setForebetMenuOpen((v) => !v)}
+              disabled={forebetAuto.isPending || forebetProgress?.status === "processing"}
+            >
+              {forebetAuto.isPending || forebetProgress?.status === "processing"
+                ? `🔮 ${forebetProgress?.scraped ?? 0}/${forebetProgress?.matched ?? 0} scraped...`
+                : "🔮 Forebet Auto ▾"}
+            </button>
+            {forebetMenuOpen && (
+              <div className="absolute right-0 mt-1 w-36 bg-gray-800 border border-gray-700 rounded shadow-lg z-50">
+                {[
+                  { label: "📅 Hari ini", daysFrom: 0 },
+                  { label: "📅 Besok",    daysFrom: 1 },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    className="w-full text-left px-4 py-2 text-sm text-gray-200 hover:bg-gray-700"
+                    onClick={() => {
+                      setForebetMenuOpen(false)
+                      setForebetProgress(null)
+                      forebetAuto.mutate({ daysFrom: opt.daysFrom })
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             className="btn-ghost"
             onClick={() => whoScoredAuto.mutate()}
@@ -358,10 +429,22 @@ export default function Dashboard() {
           </p>
         )}
 
-        {forebetAuto.isSuccess && (
-          <p className="text-green-400 text-xs mt-3">✓ Forebet auto-scrape dimulai (background)</p>
+        {forebetProgress?.status === "processing" && (
+          <p className="text-blue-400 text-xs mt-3">
+            🔮 Forebet: discovered {forebetProgress.total} · matched {forebetProgress.matched} · scraped {forebetProgress.scraped}
+            {forebetProgress.failed > 0 && <span className="text-red-400"> · failed {forebetProgress.failed}</span>}
+          </p>
         )}
-        {forebetAuto.isError && (
+        {forebetProgress?.status === "done" && (
+          <p className="text-green-400 text-xs mt-3">
+            ✓ Forebet selesai — {forebetProgress.scraped} match di-scrape dari {forebetProgress.matched} yang cocok
+            {forebetProgress.failed > 0 && <span className="text-red-400"> ({forebetProgress.failed} gagal)</span>}
+          </p>
+        )}
+        {forebetProgress?.status === "error" && (
+          <p className="text-red-400 text-xs mt-3">✗ Forebet auto error: {forebetProgress.error}</p>
+        )}
+        {forebetAuto.isError && !forebetProgress && (
           <p className="text-red-400 text-xs mt-3">✗ Forebet auto gagal: {forebetAuto.error?.message}</p>
         )}
         {whoScoredAuto.isSuccess && (
