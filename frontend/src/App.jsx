@@ -7,6 +7,7 @@ import MatchDetail from "./pages/MatchDetail"
 import Standings from "./pages/Standings"
 import Accuracy from "./pages/Accuracy"
 import Backtest from "./pages/Backtest"
+import History from "./pages/History"
 import { CartProvider } from "./contexts/CartContext"
 
 const queryClient = new QueryClient({
@@ -33,6 +34,7 @@ export default function App() {
                 <Route path="/standings" element={<Standings />} />
                 <Route path="/accuracy" element={<Accuracy />} />
                 <Route path="/backtest" element={<Backtest />} />
+                <Route path="/history" element={<History />} />
               </Routes>
             </main>
           </div>

@@ -130,33 +130,16 @@ def _build_turn1_prompt(
 
 {lineup_section}{player_section}{h2h_section}
 
-QUALITATIVE ANALYSIS — answer EACH point with specific numbers from the data above:
+ANALYSIS GUIDE (use numbers from data above):
+1. ATTACK/DEFENSE: Compare venue-level xG/M and xGA/M. Who is sharper / more vulnerable?
+2. MOMENTUM: Off/Def momentum % — who is trending up or down in last 5?
+3. H2H + FORM: Who dominates recent meetings? Any clean sheet or scoring streaks?
+4. KEY FACTOR: {lineup_note} Any absences or tactical mismatch that shifts the balance?
 
-1. ATTACK: Compare {home_team} home xG/M vs {away_team} away xG/M. Who is sharper at venue level? OffEff > 1.0 = overperforming xG, < 1.0 = underperforming.
-
-2. DEFENSE: Compare {home_team} home xGA/M vs {away_team} away xGA/M. Who is more vulnerable? DefEff > 1.0 = solid defensively.
-
-3. L5 MOMENTUM: Check Off/Def momentum (% change vs season). Which team is trending up/down? State momentum numbers explicitly.
-
-4. VENUE EDGE: Does {home_team} have real home advantage (home xG >> overall)? Is {away_team}'s away form consistent with their season average?
-
-5. H2H PATTERNS: From last 5 meetings — who dominates? Average goals and over 2.5 rate → high or low-scoring fixture?
-
-6. FORM & RECORD: Form string + W/D/L recap — any significant trend? Who scores more / keeps clean sheets in last 5?
-
-7. FORMATION & PLAYER IMPACT: {lineup_note} How do tactical setups affect expected output?
-
-8. GOAL COMPOSITION: Any patterns in how goals are scored (set pieces, fast breaks, headers, inside-box ratio)? Relevant for BTTS and O/U assessment.
-
-9. EDGE VERDICT: Clear verdict: HOME EDGE / AWAY EDGE / BALANCED for result, and LEAN HIGH / LEAN LOW / NEUTRAL for total goals. One sentence per verdict with numbers.
-
-10. STATISTICAL FAVORITE: Explicitly name the team with higher expected goals AND better standing. State: "[Team] is the STATISTICAL FAVORITE — in AH/EU they deserve a NEGATIVE line (they must win by a margin), NOT a positive line." If close/balanced, state that too.
-
-Write sharp analysis (max 600 words). Use actual numbers from the data.
-Final lines MUST be exactly (3 lines, no other text after):
-"Overall assessment: [Home advantage / Close match / Away likely]"
-"1X2 pick: [Home / Draw / Away]"
-"AH side: [Home / Away] (the team you think will cover handicap)" """
+Write max 120 words using specific numbers. Then output exactly:
+Overall assessment: [Home advantage / Close match / Away likely]
+1X2 pick: [Home / Draw / Away]
+AH side: [Home / Away]"""
 
 
 def _build_turn2_prompt(
@@ -495,6 +478,7 @@ def _react_predict(
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
     cup_context: dict | None = None,
+    log_queue=None,
 ) -> tuple[dict, dict]:
     """
     ReAct pipeline: Turn 1 (qualitative + direction picks) → Python market selection.
@@ -571,14 +555,21 @@ def _react_predict(
         logger.info(f"[ReAct] Momentum alert injected into Turn 1 prompt")
     messages.append({"role": "user", "content": t1_content})
     logger.info("[ReAct] Turn 1/1 — qualitative analysis + direction picks...")
+    if log_queue:
+        log_queue.put(f"[ReAct] Menganalisis {home_team} vs {away_team}...\\n")
     t1_start = time.time()
-    r1 = _ollama_client.chat(
+    t1_raw = ""
+    for _chunk in _ollama_client.chat(
         model=model,
         messages=messages,
         think=False,
-        options={"temperature": 0.6, "top_p": 0.95, "num_predict": 1500, "num_ctx": 3072},
-    )
-    t1_raw = r1["message"]["content"]
+        stream=True,
+        options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+    ):
+        _tok = _chunk["message"]["content"]
+        t1_raw += _tok
+        if log_queue:
+            log_queue.put(_tok.replace("\n", "\\n"))
     t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
     if not t1:
         raise OllamaReActError("Turn 1 empty after stripping think block")
@@ -640,6 +631,7 @@ def _react_predict(
         home_streaks=home_streaks,
         away_streaks=away_streaks,
         cup_context=cup_context,
+        match_league=league,
     )
 
     # Inject p1x2 raw probs into 1x2 dict
@@ -1194,6 +1186,7 @@ def predict_match(
     model: str = DEFAULT_MODEL,
     match_league: str | None = None,
     cup_context: dict | None = None,
+    log_queue=None,
 ) -> dict:
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
     # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
@@ -1279,6 +1272,7 @@ def predict_match(
             home_players=home_players,
             away_players=away_players,
             cup_context=cup_context,
+            log_queue=log_queue,
         )
         # Inject poisson probs into 1x2 if new format didn't include them
         if "1x2" in result and result["1x2"].get("home_prob") is None:
@@ -1321,8 +1315,8 @@ def predict_match(
 
     # Qwen3: think=False skip think block, JSON output ~1000-1200 token cukup
     attempt_configs = [
-        {"temperature": 0.6, "top_p": 0.95, "num_predict": 1500, "num_ctx": 3072},
-        {"temperature": 0.3, "top_p": 0.90, "num_predict": 2500, "num_ctx": 3072},
+        {"temperature": 0.4, "top_p": 0.90, "num_predict": 1600, "num_ctx": 3072},
+        {"temperature": 0.3, "top_p": 0.90, "num_predict": 2000, "num_ctx": 3072},
     ]
 
     raw_content = ""
@@ -1331,17 +1325,23 @@ def predict_match(
     for attempt, opts in enumerate(attempt_configs, start=1):
         try:
             logger.info(f"[Single-shot] attempt {attempt}/{len(attempt_configs)} — temp={opts['temperature']} num_predict={opts['num_predict']}")
-            response = _ollama_client.chat(
+            if log_queue:
+                log_queue.put(f"\\n[Single-shot attempt {attempt}] Menganalisis...\\n")
+            raw_content = ""
+            for _chunk in _ollama_client.chat(
                 model=model,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user",   "content": prompt},
                 ],
                 think=False,
+                stream=True,
                 options=opts,
-            )
-
-            raw_content = response["message"]["content"]
+            ):
+                _tok = _chunk["message"]["content"]
+                raw_content += _tok
+                if log_queue:
+                    log_queue.put(_tok.replace("\n", "\\n"))
 
             # Cek apakah kosong sebelum parse (think block habiskan semua token)
             stripped_check = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
@@ -1361,6 +1361,52 @@ def predict_match(
                 if _rc_ss > 0.70:
                     _1x2_ss["confidence"] = 0.70
                     logger.warning(f"[Fallback/AutoFix] 1X2 confidence capped at 0.70 (λ gap={abs(_lam_h_ss - _lam_a_ss):.2f})")
+
+            # ── Override O/U, AH, EU dengan Python selection (sama seperti ReAct path) ──
+            # Single-shot LLM memilih line dari prompt (bisa quarter/integer) → phantom edge.
+            # Python selection menerapkan semua fixes (valid .5 lines, per-league baseline, dll).
+            try:
+                def _calc_mom_ss(stats):
+                    xg_l5 = stats.get("xg_last5"); xg_pm = stats.get("xg_per_match")
+                    xga_l5 = stats.get("xga_last5"); xga_pm = stats.get("xga_per_match")
+                    off = round((xg_l5-xg_pm)/xg_pm*100,1) if xg_l5 and xg_pm and xg_pm>0 else None
+                    def_ = round((xga_pm-xga_l5)/xga_pm*100,1) if xga_l5 and xga_pm and xga_pm>0 else None
+                    return off, def_
+                _ss_h_off, _ss_h_def = _calc_mom_ss(home_stats)
+                _ss_a_off, _ss_a_def = _calc_mom_ss(away_stats)
+                _ss_h_xga = float(home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or 0)
+                _ss_a_xga = float(away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or 0)
+                # Turn 1 direction tidak tersedia di single-shot → pakai "" (Python pakai stat_fav)
+                _ss_1x2 = result.get("1x2", {}).get("prediction", "")
+                _ss_py = _python_select_markets(
+                    poisson_data=poisson_data,
+                    market_odds=market_odds,
+                    forebet_data=forebet_data,
+                    h2h=h2h,
+                    turn1_verdict="",
+                    home_team=home_team,
+                    away_team=away_team,
+                    turn1_1x2=_ss_1x2,
+                    turn1_ou="",
+                    turn1_ah_side="",
+                    home_off_mom=_ss_h_off,
+                    home_def_mom=_ss_h_def,
+                    away_off_mom=_ss_a_off,
+                    away_def_mom=_ss_a_def,
+                    home_xga_pm=_ss_h_xga,
+                    away_xga_pm=_ss_a_xga,
+                    home_streaks=home_streaks,
+                    away_streaks=away_streaks,
+                    cup_context=cup_context,
+                    match_league=match_league,
+                )
+                # Override hanya market yang dikontrol Python (O/U, AH, EU, BTTS)
+                for _mkt in ("over_under", "asian_handicap", "eu_handicap", "btts"):
+                    if _mkt in _ss_py:
+                        result[_mkt] = _ss_py[_mkt]
+                logger.info("[Single-shot] Python market selection applied (O/U, AH, EU, BTTS overridden)")
+            except Exception as _ss_py_err:
+                logger.warning(f"[Single-shot] Python selection failed (non-critical): {_ss_py_err}")
 
             result["ollama_model"]    = model
             result["home_team"]       = home_team

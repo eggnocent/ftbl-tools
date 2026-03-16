@@ -44,6 +44,20 @@ function StatRow({ label, home, away }) {
   )
 }
 
+function StreamLogBox({ log }) {
+  const bottomRef = useRef(null)
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" })
+  }, [log])
+  return (
+    <div className="mt-3 rounded-lg border border-gray-700 bg-gray-950 p-3 max-h-52 overflow-y-auto">
+      <p className="text-[10px] text-gray-500 mb-1 uppercase tracking-wider">Live Ollama Output</p>
+      <pre className="font-mono text-xs text-green-400 whitespace-pre-wrap break-words leading-relaxed">{log}</pre>
+      <div ref={bottomRef} />
+    </div>
+  )
+}
+
 const POSITION_LABELS = { G: "GK", D: "CB/FB", M: "MF", F: "FW" }
 
 function PlayerStatsModal({ player, allPlayerStats, onClose }) {
@@ -751,10 +765,13 @@ export default function MatchDetail() {
   const [taskStatus, setTaskStatus] = useState(null)  // "processing" | "done" | "error"
   const [taskError, setTaskError] = useState(null)
   const [elapsed, setElapsed] = useState(0)
+  const [streamLog, setStreamLog] = useState("")
 
   const pollRef = useRef(null)
   const elapsedRef = useRef(null)
   const taskIdRef = useRef(null)
+  const streamLogRef = useRef("")
+  const esRef = useRef(null)
 
   const isPolling = taskStatus === "processing"
 
@@ -805,6 +822,42 @@ export default function MatchDetail() {
 
     return () => stopPolling()
   }, [taskId, poll, stopPolling])
+
+  // ── SSE stream log ────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!taskId) return
+    streamLogRef.current = ""
+    setStreamLog("")
+
+    if (esRef.current) {
+      esRef.current.close()
+    }
+
+    const es = new EventSource(`/api/predict/task/${taskId}/logs`)
+    esRef.current = es
+
+    es.onmessage = (e) => {
+      if (e.data === "__DONE__") {
+        es.close()
+        esRef.current = null
+        return
+      }
+      // Unescape \n yang di-escape di backend
+      const token = e.data.replace(/\\n/g, "\n")
+      streamLogRef.current += token
+      setStreamLog(streamLogRef.current)
+    }
+
+    es.onerror = () => {
+      es.close()
+      esRef.current = null
+    }
+
+    return () => {
+      es.close()
+      esRef.current = null
+    }
+  }, [taskId])
 
   // ── Submit mutation ──────────────────────────────────────────────────────
   const mutation = useMutation({
@@ -1155,6 +1208,9 @@ export default function MatchDetail() {
                 🤖 Ollama sedang menganalisis... otomatis update saat selesai.
               </p>
             )}
+            {isPolling && streamLog && (
+              <StreamLogBox log={streamLog} />
+            )}
             {taskStatus === "done" && !isPolling && backtestResult && (
               <p className="text-yellow-400 text-xs text-center">
                 🔬 Backtest selesai — {backtestResult.correct}/{backtestResult.evaluable} benar
@@ -1260,6 +1316,9 @@ export default function MatchDetail() {
                 🤖 Ollama sedang menganalisis di background... otomatis update saat selesai.
               </p>
             )}
+            {isPolling && streamLog && (
+              <StreamLogBox log={streamLog} />
+            )}
             {taskStatus === "done" && !isPolling && (
               <p className="text-green-400 text-xs text-center">✓ Prediksi selesai!</p>
             )}
@@ -1327,18 +1386,35 @@ export default function MatchDetail() {
             <StatRow label="PPDA" home={homeStats?.ppda} away={awayStats?.ppda} />
           )}
 
-          {/* 5 Match Terakhir (Understat) */}
-          {(homeStats?.xg_last5 || awayStats?.xg_last5) && (
+          {/* xG & Performa */}
+          {(homeStats?.xg_last5 || awayStats?.xg_last5 || homeStats?.xg_per_match || awayStats?.xg_per_match) && (
             <>
               <div className="py-2 border-b border-gray-800">
-                <p className="text-xs text-gray-600 text-center uppercase tracking-wide">— 5 Match Terakhir (Understat) —</p>
+                <p className="text-xs text-gray-600 text-center uppercase tracking-wide">— xG & Performa (Season) —</p>
               </div>
               <StatRow label="xG/match" home={homeStats?.xg_per_match} away={awayStats?.xg_per_match} />
               <StatRow label="xGA/match" home={homeStats?.xga_per_match} away={awayStats?.xga_per_match} />
-              <StatRow label="xG/match (L5)" home={homeStats?.xg_last5} away={awayStats?.xg_last5} />
-              <StatRow label="xGA/match (L5)" home={homeStats?.xga_last5} away={awayStats?.xga_last5} />
-              <StatRow label="Gol/match (L5)" home={homeStats?.goals_for_last5} away={awayStats?.goals_for_last5} />
-              <StatRow label="Kebobolan/match (L5)" home={homeStats?.goals_against_last5} away={awayStats?.goals_against_last5} />
+              {(homeStats?.xg_last5 || awayStats?.xg_last5) && (
+                <>
+                  <StatRow label="xG/match (L5)" home={homeStats?.xg_last5} away={awayStats?.xg_last5} />
+                  <StatRow label="xGA/match (L5)" home={homeStats?.xga_last5} away={awayStats?.xga_last5} />
+                  <StatRow label="Gol/match (L5)" home={homeStats?.goals_for_last5} away={awayStats?.goals_for_last5} />
+                  <StatRow label="Kebobolan/match (L5)" home={homeStats?.goals_against_last5} away={awayStats?.goals_against_last5} />
+                </>
+              )}
+            </>
+          )}
+
+          {/* xG Venue Split */}
+          {(homeStats?.xg_home_pm || awayStats?.xg_home_pm || homeStats?.xg_away_pm || awayStats?.xg_away_pm) && (
+            <>
+              <div className="py-2 border-b border-gray-800">
+                <p className="text-xs text-gray-600 text-center uppercase tracking-wide">— xG Venue Split —</p>
+              </div>
+              <StatRow label="xG/match (Kandang)" home={homeStats?.xg_home_pm} away={awayStats?.xg_home_pm} />
+              <StatRow label="xGA/match (Kandang)" home={homeStats?.xga_home_pm} away={awayStats?.xga_home_pm} />
+              <StatRow label="xG/match (Tandang)" home={homeStats?.xg_away_pm} away={awayStats?.xg_away_pm} />
+              <StatRow label="xGA/match (Tandang)" home={homeStats?.xga_away_pm} away={awayStats?.xga_away_pm} />
             </>
           )}
 

@@ -363,99 +363,117 @@ def find_event_id(home_team: str, away_team: str, match_date: datetime) -> int |
 
 # ─── Batch match statistics discovery ────────────────────────────────────────
 
+async def _process_chunk(
+    p,
+    chunk: list[dict],
+    date_cache: dict,
+    delay_between: float,
+) -> list[dict]:
+    """
+    Proses satu chunk match dalam satu browser session baru.
+    date_cache di-share antar chunk untuk hindari fetch ulang scheduled-events.
+    """
+    from collections import defaultdict
+    from datetime import timedelta
+
+    results = []
+    browser, context = await _make_browser_context(p)
+    try:
+        by_date: dict[str, list] = defaultdict(list)
+        for m in chunk:
+            date_str = m["match_date"].strftime("%Y-%m-%d")
+            by_date[date_str].append(m)
+
+        for date_str, day_matches in sorted(by_date.items()):
+            # Fetch scheduled-events untuk tanggal ini + ±1 hari jika belum di-cache
+            for d_offset in [0, -1, 1]:
+                dt = datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=d_offset)
+                ds = dt.strftime("%Y-%m-%d")
+                if ds not in date_cache:
+                    data = await _api_get(context, f"/sport/football/scheduled-events/{ds}")
+                    date_cache[ds] = data.get("events", []) if data else []
+                    await asyncio.sleep(delay_between)
+
+            for match in day_matches:
+                match_id  = match["match_id"]
+                home_team = match["home_team"]
+                away_team = match["away_team"]
+
+                best_score = 0.0
+                best_id    = None
+                for d_offset in [0, -1, 1]:
+                    dt = datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=d_offset)
+                    ds = dt.strftime("%Y-%m-%d")
+                    for event in date_cache.get(ds, []):
+                        score = _match_score(home_team, away_team, event)
+                        if score > best_score:
+                            best_score = score
+                            best_id    = event.get("id")
+                    if best_score >= 0.65:
+                        break
+
+                if best_score < 0.65 or not best_id:
+                    logger.warning(
+                        f"[BatchStats] event_id tidak ditemukan untuk match_id={match_id} "
+                        f"({home_team} vs {away_team}, best_score={best_score:.2f})"
+                    )
+                    results.append({"match_id": match_id, "event_id": None,
+                                    "home_xg": None, "away_xg": None})
+                    continue
+
+                logger.info(
+                    f"[BatchStats] match_id={match_id} → event_id={best_id} "
+                    f"(score={best_score:.2f})"
+                )
+
+                # Fetch statistics — /statistics/0 deprecated (404), pakai /statistics
+                stat_data = await _api_get(context, f"/event/{best_id}/statistics")
+                parsed = _parse_statistics(stat_data or {})
+
+                results.append({
+                    "match_id":  match_id,
+                    "event_id":  best_id,
+                    "home_xg":   parsed.get("home_xg"),
+                    "away_xg":   parsed.get("away_xg"),
+                    "stats":     parsed,
+                })
+                await asyncio.sleep(delay_between)
+    finally:
+        await browser.close()
+
+    return results
+
+
 async def _batch_fetch_match_stats_async(
     matches: list[dict],
     delay_between: float = 4.0,
+    chunk_size: int = 20,
 ) -> list[dict]:
     """
-    Buka 1 browser context, lalu untuk setiap match:
-    1. Cari sofascore_event_id via /scheduled-events/{date} (cache per tanggal)
-    2. Fetch /event/{event_id}/statistics
-    3. Return list of {match_id, event_id, home_xg, away_xg}
+    Scrape match statistics dalam chunks — restart browser setiap chunk_size match
+    untuk hindari Firefox crash ("pipe closed by peer") pada batch besar.
 
     matches: list of {match_id, home_team, away_team, match_date (datetime)}
     """
-    from collections import defaultdict
+    date_cache: dict[str, list] = {}  # shared antar chunk
+    all_results = []
+
+    chunks = [matches[i:i + chunk_size] for i in range(0, len(matches), chunk_size)]
+    logger.info(f"[BatchStats] {len(matches)} matches → {len(chunks)} chunks (size={chunk_size})")
 
     async with async_playwright() as p:
-        browser, context = await _make_browser_context(p)
-        try:
-            # Cache scheduled-events per tanggal (hindari request duplikat)
-            date_cache: dict[str, list] = {}
+        for idx, chunk in enumerate(chunks):
+            logger.info(f"[BatchStats] Chunk {idx+1}/{len(chunks)} ({len(chunk)} matches)...")
+            try:
+                chunk_results = await _process_chunk(p, chunk, date_cache, delay_between)
+                all_results.extend(chunk_results)
+            except Exception as e:
+                logger.error(f"[BatchStats] Chunk {idx+1} error: {e} — skip dan lanjut")
+            # Jeda antar chunk agar browser bisa cleanup
+            if idx < len(chunks) - 1:
+                await asyncio.sleep(5)
 
-            # Group match by date untuk efisiensi
-            by_date: dict[str, list] = defaultdict(list)
-            for m in matches:
-                date_str = m["match_date"].strftime("%Y-%m-%d")
-                by_date[date_str].append(m)
-
-            results = []
-
-            for date_str, day_matches in sorted(by_date.items()):
-                # Fetch scheduled events untuk tanggal ini + ±1 hari
-                for d_offset in [0, -1, 1]:
-                    from datetime import timedelta
-                    dt = datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=d_offset)
-                    ds = dt.strftime("%Y-%m-%d")
-                    if ds not in date_cache:
-                        data = await _api_get(context, f"/sport/football/scheduled-events/{ds}")
-                        date_cache[ds] = data.get("events", []) if data else []
-                        await asyncio.sleep(delay_between)
-
-                for match in day_matches:
-                    match_id   = match["match_id"]
-                    home_team  = match["home_team"]
-                    away_team  = match["away_team"]
-
-                    # Cari event_id — coba tanggal utama dulu, lalu ±1
-                    best_score = 0.0
-                    best_id    = None
-                    for d_offset in [0, -1, 1]:
-                        from datetime import timedelta
-                        dt = datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=d_offset)
-                        ds = dt.strftime("%Y-%m-%d")
-                        for event in date_cache.get(ds, []):
-                            score = _match_score(home_team, away_team, event)
-                            if score > best_score:
-                                best_score = score
-                                best_id    = event.get("id")
-                        if best_score >= 0.65:
-                            break
-
-                    if best_score < 0.65 or not best_id:
-                        logger.warning(
-                            f"[BatchStats] event_id tidak ditemukan untuk match_id={match_id} "
-                            f"({home_team} vs {away_team}, best_score={best_score:.2f})"
-                        )
-                        results.append({"match_id": match_id, "event_id": None,
-                                        "home_xg": None, "away_xg": None})
-                        continue
-
-                    logger.info(
-                        f"[BatchStats] match_id={match_id} → event_id={best_id} "
-                        f"(score={best_score:.2f})"
-                    )
-
-                    # Fetch statistics
-                    stat_data = (
-                        await _api_get(context, f"/event/{best_id}/statistics/0")
-                        or await _api_get(context, f"/event/{best_id}/statistics")
-                    )
-                    parsed = _parse_statistics(stat_data or {})
-
-                    results.append({
-                        "match_id":  match_id,
-                        "event_id":  best_id,
-                        "home_xg":   parsed.get("home_xg"),
-                        "away_xg":   parsed.get("away_xg"),
-                        "stats":     parsed,
-                    })
-                    await asyncio.sleep(delay_between)
-
-        finally:
-            await browser.close()
-
-    return results
+    return all_results
 
 
 def batch_fetch_match_stats(matches: list[dict], delay_between: float = 4.0) -> list[dict]:
@@ -628,11 +646,9 @@ async def _find_and_scrape_async(
             # 3. API calls for lineups, stats, incidents (paralel dalam sesi yang sama)
             lineups_raw, stats_raw, incidents_raw = await asyncio.gather(
                 _api_get(context, f"/event/{event_id}/lineups"),
-                _api_get(context, f"/event/{event_id}/statistics/0"),
+                _api_get(context, f"/event/{event_id}/statistics"),
                 _api_get(context, f"/event/{event_id}/incidents"),
             )
-            if not stats_raw:
-                stats_raw = await _api_get(context, f"/event/{event_id}/statistics")
 
             # 4. Buka page untuk H2H DOM scraping + odds fetch (dalam sesi browser yang sama)
             h2h_agg         = None
@@ -1016,9 +1032,8 @@ async def _scrape_match_data_async(event_id: int) -> dict:
         browser, context = await _make_browser_context(p)
         try:
             lineups_raw   = await _api_get(context, f"/event/{event_id}/lineups")
-            # statistics: coba /0 (period ALL) dulu, fallback tanpa suffix
-            stats_raw     = (await _api_get(context, f"/event/{event_id}/statistics/0")
-                             or await _api_get(context, f"/event/{event_id}/statistics"))
+            # statistics: /statistics/0 deprecated (404), pakai /statistics
+            stats_raw     = await _api_get(context, f"/event/{event_id}/statistics")
             # h2h: aggregate summary + match events (events bisa 404 untuk match lama)
             h2h_agg       = await _api_get(context, f"/event/{event_id}/h2h")
             h2h_events    = await _api_get(context, f"/event/{event_id}/h2h/events")

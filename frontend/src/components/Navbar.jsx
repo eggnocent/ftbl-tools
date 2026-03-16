@@ -64,6 +64,16 @@ export default function Navbar() {
           >
             Backtest
           </Link>
+          <Link
+            to="/history"
+            className={`text-sm font-medium transition-colors ${
+              location.pathname === "/history"
+                ? "text-green-400"
+                : "text-gray-400 hover:text-white"
+            }`}
+          >
+            Riwayat
+          </Link>
 
           {/* Ollama status indicator */}
           <div className="flex items-center gap-1.5 text-xs">

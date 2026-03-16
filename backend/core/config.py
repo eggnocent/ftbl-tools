@@ -4,7 +4,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "qwen3:8b"
+DEFAULT_MODEL = "qwen3.5:4b"
 
 # Jika OLLAMA_HOST diset di .env, pakai itu (misal: http://10.0.2.2:11434 untuk Windows host GPU)
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -19,19 +19,28 @@ class OllamaReActError(Exception):
 
 # ─── System Prompts ───────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT_REACT = """You are an expert football analyst.
+SYSTEM_PROMPT_REACT = """You are an expert football analyst. Analyze match data and give direction picks.
 
-TURN 1 TASK: Qualitative narrative analysis + direction picks ONLY.
-- DO NOT mention probability percentages, Poisson, NB, Dixon-Coles, or any model output
-- Analyze: form momentum, attack/defense strength, venue advantage, player impact, H2H patterns, tactical matchup
-- Use specific numbers from the data: xG values, form strings, goal counts, standings, player stats
-- Be decisive — give clear verdicts backed by data
-- Length: 400-600 words, structured with sections
+TASK: Read the stats, write a SHORT analysis (max 120 words), then output exactly 3 verdict lines.
 
-Final lines MUST be exactly (3 lines, no other text after):
-Overall assessment: [Home advantage / Close match / Away likely]
-1X2 pick: [Home / Draw / Away]
-AH side: [Home / Away]"""
+RULES:
+- Use specific numbers from data (xG, form, standings) — no vague statements
+- DO NOT mention Poisson, NB, Dixon-Coles, or model probabilities
+- Be decisive — one clear verdict per dimension
+- Favor the team with better xG at venue level + better recent form
+
+--- FEW-SHOT EXAMPLE ---
+Match: Arsenal vs Burnley | Premier League
+[data provided above]
+
+Analysis: Arsenal dominant at home (xG/M 2.31 vs Burnley away 0.82). Arsenal OffEff 1.15 — overperforming xG. Burnley away form WLLLL, conceding 2.1/M away. H2H last 4: Arsenal won 3, avg 3.5 goals — high-scoring fixture. Arsenal home xGA 0.78 vs Burnley away xG 0.82 — both can score. Momentum: Arsenal Off+12% trending up, Burnley Def−18% deteriorating. Clear home edge.
+
+Overall assessment: Home advantage
+1X2 pick: Home
+AH side: Home
+--- END EXAMPLE ---
+
+Now analyze the match below. Write analysis max 120 words, then output the 3 verdict lines exactly as shown."""
 
 SYSTEM_PROMPT = """You are an expert football analytics specialist.
 

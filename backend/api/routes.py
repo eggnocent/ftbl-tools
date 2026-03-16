@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
@@ -56,7 +57,7 @@ from backend.core.config import DEFAULT_MODEL as _DEFAULT_MODEL
 
 _predict_tasks: dict[str, dict] = {}
 _predict_tasks_lock = threading.Lock()
-_predict_executor = ThreadPoolExecutor(max_workers=2)
+_predict_executor = ThreadPoolExecutor(max_workers=3)
 _TASK_TTL = 30 * 60  # 30 menit
 
 LEAGUES_BY_CONTINENT = {
@@ -190,8 +191,11 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
     db = SessionLocal()
 
+    with _predict_tasks_lock:
+        log_queue = _predict_tasks.get(task_id, {}).get("log_queue")
+
     def _do():
-        svc = PredictionService(db=db, model=model)
+        svc = PredictionService(db=db, model=model, log_queue=log_queue)
         return svc.predict_by_match_id(match_id, backtest=backtest)
 
     inner = _Inner(max_workers=1)
@@ -213,6 +217,8 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
         with _predict_tasks_lock:
             _predict_tasks[task_id].update({"status": "error", "error": str(e)})
     finally:
+        if log_queue:
+            log_queue.put(None)  # sentinel — tutup SSE stream
         db.close()
         inner.shutdown(wait=False)  # jangan tunggu thread stuck, biarkan daemon
 
@@ -566,6 +572,44 @@ def get_predict_task_status(task_id: str):
     return {"status": "error", "error": task["error"], "match_id": task["match_id"]}
 
 
+@router.get("/predict/task/{task_id}/logs")
+def stream_predict_logs(task_id: str):
+    """SSE endpoint — stream token Ollama secara realtime ke client."""
+    def generate():
+        with _predict_tasks_lock:
+            task = _predict_tasks.get(task_id)
+        if not task:
+            yield "data: __DONE__\n\n"
+            return
+
+        log_q = task.get("log_queue")
+        if not log_q:
+            yield "data: __DONE__\n\n"
+            return
+
+        while True:
+            try:
+                msg = log_q.get(timeout=1.0)
+                if msg is None:  # sentinel — LLM selesai
+                    yield "data: __DONE__\n\n"
+                    return
+                # Escape newlines agar valid SSE (multi-data lines)
+                safe = msg.replace("\n", "\\n")
+                yield f"data: {safe}\n\n"
+            except _queue_module.Empty:
+                with _predict_tasks_lock:
+                    t = _predict_tasks.get(task_id)
+                if not t or t["status"] in ("done", "error"):
+                    yield "data: __DONE__\n\n"
+                    return
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @router.post("/predict/{match_id}")
 def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False):
     """
@@ -583,6 +627,7 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False):
             "started_at": time.time(),
             "match_id": match_id,
             "backtest": backtest,
+            "log_queue": _queue_module.Queue(),
         }
     _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest)
     return {"task_id": task_id, "status": "processing", "backtest": backtest}
@@ -1069,6 +1114,76 @@ def _run_odds_scrape(match_id: int):
         db.close()
 
 
+@router.get("/predictions/history")
+def predictions_history(days: int = 14, db: Session = Depends(get_db)):
+    """History match yang sudah di-generate prediksinya, grouped by tanggal generate."""
+    import json
+    from collections import defaultdict
+
+    cutoff = datetime.utcnow() - timedelta(days=days)
+
+    # Ambil semua predictions dalam range (latest first)
+    preds = (
+        db.query(Prediction)
+        .filter(Prediction.created_at >= cutoff)
+        .order_by(Prediction.created_at.desc())
+        .all()
+    )
+
+    # Deduplicate per match_id — simpan prediction paling akhir
+    seen: dict = {}
+    pred_counts: dict = defaultdict(int)
+    for p in preds:
+        pred_counts[p.match_id] += 1
+        if p.match_id not in seen:
+            seen[p.match_id] = p
+
+    if not seen:
+        return []
+
+    # Bulk fetch matches
+    match_ids = list(seen.keys())
+    matches = {m.id: m for m in db.query(Match).filter(Match.id.in_(match_ids)).all()}
+
+    # Group by tanggal generate
+    by_date: dict = defaultdict(list)
+    for match_id, pred in seen.items():
+        match = matches.get(match_id)
+        if not match:
+            continue
+        date_key = pred.created_at.strftime("%Y-%m-%d")
+        best_bet = None
+        if match.best_bet:
+            try:
+                best_bet = json.loads(match.best_bet)
+            except Exception:
+                pass
+        by_date[date_key].append({
+            "id": match.id,
+            "home_team": match.home_team,
+            "away_team": match.away_team,
+            "match_date": match.match_date.isoformat() if match.match_date else None,
+            "league": match.league,
+            "status": match.status,
+            "home_score": match.home_score,
+            "away_score": match.away_score,
+            "best_bet": best_bet,
+            "generated_at": pred.created_at.isoformat(),
+            "model": pred.ollama_model,
+            "prediction_count": pred_counts[match_id],
+        })
+
+    result = []
+    for date_key in sorted(by_date.keys(), reverse=True):
+        matches_sorted = sorted(by_date[date_key], key=lambda x: x["match_date"] or "")
+        result.append({
+            "date": date_key,
+            "count": len(matches_sorted),
+            "matches": matches_sorted,
+        })
+    return result
+
+
 @router.get("/predict/backtest/summary")
 def backtest_summary(league: str | None = None, db: Session = Depends(get_db)):
     """Evaluasi semua finished matches yang punya predictions — batch backtest summary."""
@@ -1095,7 +1210,16 @@ def backtest_candidates(
         q = q.filter(~sa_exists().where(Prediction.match_id == Match.id))
     if league:
         q = q.filter(Match.league == league)
-    matches = q.order_by(Match.match_date.desc()).limit(limit).all()
+    matches_raw = q.order_by(Match.match_date.desc()).limit(limit * 3).all()
+
+    # Deduplikasi: keep entry terbaru (ID tertinggi) per (home_team, away_team, date)
+    _seen: dict[tuple, int] = {}
+    for m in matches_raw:
+        key = (m.home_team, m.away_team, str(m.match_date)[:10])
+        if key not in _seen or m.id > _seen[key]:
+            _seen[key] = m.id
+    _keep_ids = set(_seen.values())
+    matches = [m for m in matches_raw if m.id in _keep_ids][:limit]
 
     has_pred_ids = set()
     if include_done:
@@ -1431,7 +1555,7 @@ def get_whoscored_url(match_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/scrape/sofascore/batch-stats/{league}")
-def scrape_batch_match_stats(league: str, db: Session = Depends(get_db)):
+def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None, skip_fotmob: bool = False, db: Session = Depends(get_db)):
     """
     Batch scrape xG match statistics dari Sofascore untuk semua finished matches suatu liga.
     Flow:
@@ -1439,24 +1563,29 @@ def scrape_batch_match_stats(league: str, db: Session = Depends(get_db)):
     2. Discover sofascore_event_id via scheduled-events API (1 browser session)
     3. Fetch /event/{id}/statistics per match → simpan ke MatchStatistics
     4. Agregasi xg_home_pm / xg_away_pm per tim → update TeamStats
+
+    Params:
+    - limit: max matches to process (0 = no limit)
+    - since_date: hanya proses match sejak tanggal ini (format: YYYY-MM-DD)
     """
     from backend.scraper.sofascore import batch_fetch_match_stats
 
-    # Finished matches yang belum punya xG di MatchStatistics
+    # Finished matches yang sudah punya record di MatchStatistics (xG ada atau sudah dicoba → skip)
     already_done = {
         ms.match_id
-        for ms in db.query(MatchStatistics).filter(MatchStatistics.home_xg.isnot(None)).all()
+        for ms in db.query(MatchStatistics.match_id).all()
     }
-    matches_q = (
-        db.query(Match)
-        .filter(Match.league == league, Match.status == "finished", Match.match_date.isnot(None))
-        .order_by(Match.match_date)
-        .all()
-    )
+    q = db.query(Match).filter(Match.league == league, Match.status == "finished", Match.match_date.isnot(None))
+    if since_date:
+        q = q.filter(Match.match_date >= since_date)
+    matches_q = q.order_by(Match.match_date).all()
     pending = [m for m in matches_q if m.id not in already_done]
+    if limit > 0:
+        pending = pending[:limit]
 
     if not pending:
-        return {"message": f"Tidak ada match baru untuk di-scrape di {league}", "processed": 0}
+        updated_teams = _compute_venue_xg_from_stats(league, db)
+        return {"message": f"Tidak ada match baru untuk di-scrape di {league}", "processed": 0, "teams_updated": updated_teams}
 
     logger.info(f"[BatchStats] {league}: {len(pending)} matches pending xG stats")
 
@@ -1474,15 +1603,15 @@ def scrape_batch_match_stats(league: str, db: Session = Depends(get_db)):
 
     saved = 0
     for r in results:
-        if r.get("home_xg") is None and r.get("away_xg") is None:
-            continue
         match_id = r["match_id"]
         ms = db.query(MatchStatistics).filter(MatchStatistics.match_id == match_id).first()
         if not ms:
             ms = MatchStatistics(match_id=match_id)
             db.add(ms)
-        ms.home_xg = r.get("home_xg")
-        ms.away_xg = r.get("away_xg")
+        # Simpan xG jika ada, atau biarkan null sebagai sentinel "sudah dicoba"
+        if r.get("home_xg") is not None or r.get("away_xg") is not None:
+            ms.home_xg = r.get("home_xg")
+            ms.away_xg = r.get("away_xg")
         stats = r.get("stats", {})
         if stats.get("home_possession") is not None:
             ms.home_possession      = stats.get("home_possession")
@@ -1516,6 +1645,43 @@ def scrape_batch_match_stats(league: str, db: Session = Depends(get_db)):
     db.commit()
     logger.info(f"[BatchStats] {league}: {saved}/{len(results)} matches saved")
 
+    # FotMob fallback: isi formation untuk MatchLineup yang event_id-nya baru disimpan tapi formation masih null
+    if not skip_fotmob:
+        try:
+            from backend.scraper.fotmob import get_last_lineup as _fotmob_lineup
+            null_lineups = (
+                db.query(MatchLineup)
+                .join(Match, Match.id == MatchLineup.match_id)
+                .filter(Match.league == league, MatchLineup.sofascore_event_id.isnot(None), MatchLineup.home_formation.is_(None))
+                .all()
+            )
+            fotmob_filled = 0
+            for ml in null_lineups:
+                match = db.query(Match).filter(Match.id == ml.match_id).first()
+                if not match:
+                    continue
+                try:
+                    import json as _json
+                    fb_home, fb_away = _fotmob_lineup(match.home_team, match.away_team)
+                    changed = False
+                    if fb_home and fb_home.get("starting"):
+                        ml.home_formation = fb_home.get("formation")
+                        ml.home_starting  = _json.dumps(fb_home["starting"], ensure_ascii=False)
+                        changed = True
+                    if fb_away and fb_away.get("starting"):
+                        ml.away_formation = fb_away.get("formation")
+                        ml.away_starting  = _json.dumps(fb_away["starting"], ensure_ascii=False)
+                        changed = True
+                    if changed:
+                        fotmob_filled += 1
+                except Exception as _e:
+                    logger.warning(f"[BatchStats] FotMob fill gagal untuk {match.home_team} vs {match.away_team}: {_e}")
+            if fotmob_filled:
+                db.commit()
+                logger.info(f"[BatchStats] FotMob formation filled: {fotmob_filled}/{len(null_lineups)} lineups")
+        except Exception as _e:
+            logger.warning(f"[BatchStats] FotMob fill block error: {_e}")
+
     # Agregasi xg_home_pm / xg_away_pm dari MatchStatistics → update TeamStats
     updated_teams = _compute_venue_xg_from_stats(league, db)
 
@@ -1537,6 +1703,11 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
     """
     import statistics
     from collections import defaultdict
+
+    # ESPN match name → TeamStats name (untuk nama yang beda antara ESPN vs TeamStats)
+    _ESPN_TO_TEAMSTATS: dict[str, str] = {
+        "Barrow": "Barrow AFC",  # ESPN pakai "Barrow", TeamStats pakai "Barrow AFC"
+    }
 
     # ── 1. xG venue split dari MatchStatistics ────────────────────────────────
     ms_rows = (
@@ -1595,6 +1766,13 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
     for team_name in all_team_names:
         ts = ts_map.get(team_name)
         if not ts:
+            # Coba lookup via ESPN→TeamStats name map dulu
+            mapped = _ESPN_TO_TEAMSTATS.get(team_name)
+            if mapped:
+                ts = ts_map.get(mapped)
+                if ts:
+                    logger.info(f"[BatchStats] Name map: '{team_name}' → '{mapped}'")
+        if not ts:
             matched = _fuzzy_best(team_name, ts_names, threshold=0.60)
             if matched:
                 logger.info(f"[BatchStats] Fuzzy match: '{team_name}' → '{matched}'")
@@ -1632,6 +1810,7 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
         f"(xG venue split + var_goals)"
     )
     return updated
+
 
 
 @router.get("/players/match/{match_id}")
@@ -2021,6 +2200,8 @@ def _save_espn_standings(league: str, db: Session):
 _TEAM_NAME_MAP = {
     # Premier League
     "Bournemouth":           "AFC Bournemouth",
+    # League Two
+    "Barrow":                "Barrow AFC",
     "Brighton":              "Brighton & Hove Albion",
     "Tottenham":             "Tottenham Hotspur",
     "West Ham":              "West Ham United",
@@ -2227,13 +2408,36 @@ _TEAM_NAME_MAP = {
 def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> str | None:
     """Cari string terbaik dari candidates menggunakan fuzzy matching. Return None jika < threshold."""
     from difflib import SequenceMatcher
+
+    # Stopwords yang tidak boleh jadi basis match (suffix umum nama tim)
+    _STOPWORDS = {"fc", "afc", "city", "town", "united", "county", "rovers",
+                  "wanderers", "athletic", "albion", "north", "south", "east", "west"}
+
+    def _first_meaningful_word(s: str) -> str:
+        """Ambil kata pertama yang bukan stopword."""
+        for w in s.lower().split():
+            if w not in _STOPWORDS:
+                return w
+        return s.lower().split()[0]
+
     best, best_score = None, 0.0
     name_l = name.lower()
+    name_first = _first_meaningful_word(name)
+
     for c in candidates:
         score = SequenceMatcher(None, name_l, c.lower()).ratio()
         if score > best_score:
             best_score, best = score, c
-    return best if best_score >= threshold else None
+
+    if best_score < threshold:
+        return None
+
+    # Cek kata pertama bermakna harus ada di kandidat (hindari false match seperti
+    # "Notts County" → "Newport County" atau "Grimsby Town" → "Shrewsbury Town")
+    if best and name_first not in best.lower():
+        return None
+
+    return best
 
 
 def _save_sofascore_team_stats(league: str):

@@ -37,6 +37,7 @@ LEAGUES: dict[str, dict] = {
     # ── Other European top leagues ────────────────────────────────────────────
     "Primeira Liga":        {"id": "32",  "slug": "Primeira-Liga"},
     "Eredivisie":           {"id": "23",  "slug": "Eredivisie"},
+    "Eerste Divisie":       {"id": "131", "slug": "Eerste-Divisie"},
     "Süper Lig":            {"id": "26",  "slug": "Super-Lig"},
     "Belgian Pro League":   {"id": "37",  "slug": "Belgian-Pro-League"},
     "Scottish Premiership": {"id": "40",  "slug": "Scottish-Premiership"},

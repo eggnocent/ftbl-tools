@@ -28,9 +28,10 @@ _MIN_MATCHES_FOR_COMPETITION_STATS = 20
 
 
 class PredictionService:
-    def __init__(self, db: Session, model: str = "qwen3.5:4b"):
+    def __init__(self, db: Session, model: str = "qwen3.5:4b", log_queue=None):
         self.db = db
         self.model = model
+        self.log_queue = log_queue
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False) -> dict:
         """
@@ -342,6 +343,21 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Lineup xG blend failed (non-critical): {e}")
 
+        # 8d. Missing player → λ adjustment
+        try:
+            if lineup_row:
+                import json as _json2
+                _home_missing = _json2.loads(lineup_row.home_missing or "[]")
+                _away_missing = _json2.loads(lineup_row.away_missing or "[]")
+                if _home_missing or _away_missing:
+                    self._apply_missing_player_adjustment(
+                        home_stats, away_stats,
+                        _home_missing, _away_missing,
+                        match.home_team, match.away_team,
+                    )
+        except Exception as e:
+            logger.warning(f"       Missing player adjustment failed (non-critical): {e}")
+
         # 9. Call Ollama (dengan market odds + lineup + forebet + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
         result = predict_match(
@@ -363,6 +379,7 @@ class PredictionService:
             model=self.model,
             match_league=match.league,
             cup_context=cup_context,
+            log_queue=self.log_queue,
         )
 
         if "error" in result:
@@ -533,6 +550,108 @@ class PredictionService:
         }
 
     # ─── Private helpers ──────────────────────────────────────────────────────
+
+    def _apply_missing_player_adjustment(
+        self,
+        home_stats: dict,
+        away_stats: dict,
+        home_missing: list[dict],
+        away_missing: list[dict],
+        home_team: str,
+        away_team: str,
+    ) -> None:
+        """
+        Adjust adj_lambda berdasarkan pemain kunci yang absen.
+
+        Pakai embedded stats dari MatchLineup.home_missing/away_missing:
+        - goals: kontribusi gol musim ini
+        - rating: rata-rata rating Sofascore
+        - appearances: jumlah penampilan (proxy menit)
+
+        Karena tidak ada position data di missing dict, impact dibagi:
+        - 60% ke λ tim sendiri (offensive absence)
+        - 40% ke λ lawan (defensive absence / overall team strength)
+
+        Importance = f(goals, rating, appearances)
+        - Attacker proxy: goals tinggi → lebih banyak ke own λ
+        - Defender proxy: goals rendah, appearances banyak → lebih ke opp λ
+
+        Caps:
+        - Single player max impact: 8% λ
+        - Total per tim max: 18% λ
+        - Hanya aktif jika adj_lambda sudah ada di stats
+        """
+        def _importance_from_dict(p: dict) -> float:
+            """Importance score 0.0–1.0 dari embedded stats di missing player dict."""
+            app       = float(p.get("appearances") or 0)
+            goals     = float(p.get("goals") or 0)
+            rating    = float(p.get("rating") or 6.5)
+            app_sc    = min(1.0, app / 25)          # 25 appearances = full starter
+            goal_sc   = min(1.0, goals / 12)        # 12 goals = prolific scorer
+            rating_sc = max(0.0, (rating - 6.0) / 2.5)  # 6.0 baseline, 8.5 = max
+            return round(0.45 * app_sc + 0.35 * goal_sc + 0.20 * rating_sc, 3)
+
+        def _is_attacker_proxy(p: dict) -> bool:
+            """Proxy: jika goals/app ratio tinggi → likely offensive player."""
+            app   = float(p.get("appearances") or 1)
+            goals = float(p.get("goals") or 0)
+            return (goals / app) >= 0.3   # ≥0.3 goals/game = striker/attacking mid
+
+        def _calc_team_impact(missing_list: list[dict]) -> tuple[float, float, list[str]]:
+            """
+            Return (own_factor, opp_factor, log_lines).
+            own_factor < 0 = kurangi λ sendiri
+            opp_factor > 0 = naikkan λ lawan
+            """
+            own_total = 0.0
+            opp_total = 0.0
+            logs = []
+            for p in missing_list:
+                # Skip jika tidak ada embedded stats (data tidak cukup)
+                if not p.get("appearances") and not p.get("rating"):
+                    continue
+                imp = _importance_from_dict(p)
+                if imp < 0.05:
+                    continue   # too insignificant
+                base = min(0.08, imp * 0.12)  # max single player 8%
+                if _is_attacker_proxy(p):
+                    own_total -= base * 0.80
+                    opp_total += base * 0.20
+                else:
+                    own_total -= base * 0.35
+                    opp_total += base * 0.65
+                logs.append(
+                    f"{p.get('name','?')} imp={imp:.2f} base={base:.3f} "
+                    f"att={'Y' if _is_attacker_proxy(p) else 'N'}"
+                )
+            # Cap total ±18%
+            own_total = max(-0.18, min(0.18, own_total))
+            opp_total = max(-0.18, min(0.18, opp_total))
+            return own_total, opp_total, logs
+
+        h_own, h_opp, h_logs = _calc_team_impact(home_missing)
+        a_own, a_opp, a_logs = _calc_team_impact(away_missing)
+
+        # home λ: pengaruhi dari home_own (pemain home absen) + away_opp (defense away melemah)
+        # away λ: pengaruhi dari away_own (pemain away absen) + home_opp (defense home melemah)
+        for stats, own_pen, opp_pen, label in [
+            (home_stats, h_own, a_opp, home_team),
+            (away_stats, a_own, h_opp, away_team),
+        ]:
+            if "adj_lambda" not in stats:
+                continue
+            total_factor = 1.0 + own_pen + opp_pen
+            if abs(total_factor - 1.0) < 0.005:
+                continue
+            old_lam = stats["adj_lambda"]
+            new_lam = round(max(0.3, min(4.5, old_lam * total_factor)), 3)
+            stats["adj_lambda"] = new_lam
+            logger.info(
+                f"       MissingAdj → {label}: λ {old_lam}→{new_lam} "
+                f"(factor={total_factor:.3f}, own={own_pen:+.3f} opp={opp_pen:+.3f})"
+            )
+        if h_logs or a_logs:
+            logger.info(f"       MissingAdj players → home: {h_logs} | away: {a_logs}")
 
     def _compute_adjusted_lambdas(
         self,

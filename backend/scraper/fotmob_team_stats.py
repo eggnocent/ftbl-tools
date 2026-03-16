@@ -30,6 +30,7 @@ LEAGUES: dict[str, int] = {
     "Ligue 1":              53,
     "Championship":         48,
     "League One":           108,
+    "League Two":           109,
     "Primeira Liga":        61,
     "Eredivisie":           57,
     "Süper Lig":            71,
@@ -41,6 +42,7 @@ LEAGUES: dict[str, int] = {
     "Ligue 2":              110,
     "2. Bundesliga":        146,
     "La Liga 2":            140,
+    "Eerste Divisie":       111,
     # Belgian Pro League — xG not confirmed but goals data present
     "Pro League":           40,
     # Hungarian NB I — xG not available but goals data is present

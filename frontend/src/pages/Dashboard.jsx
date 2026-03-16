@@ -33,6 +33,7 @@ export default function Dashboard() {
   const [daysFrom, setDaysFrom] = useState(0)
   const [hourFilter, setHourFilter] = useState({ start: null, end: null })
   const [status, setStatus] = useState("scheduled")
+  const [teamSearch, setTeamSearch] = useState("")
   const [page, setPage] = useState(1)
   const [scrapeCountdown, setScrapeCountdown] = useState(null)
   const [statsMenuOpen, setStatsMenuOpen] = useState(false)
@@ -91,10 +92,17 @@ export default function Dashboard() {
   })
 
   // Reset ke halaman 1 saat filter berubah
-  useEffect(() => { setPage(1) }, [league, daysAhead, status])
+  useEffect(() => { setPage(1) }, [league, daysAhead, status, teamSearch])
 
-  const totalPages = Math.ceil(matches.length / PAGE_SIZE)
-  const pagedMatches = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const filteredMatches = teamSearch.trim()
+    ? matches.filter((m) => {
+        const q = teamSearch.toLowerCase()
+        return m.home_team.toLowerCase().includes(q) || m.away_team.toLowerCase().includes(q)
+      })
+    : matches
+
+  const totalPages = Math.ceil(filteredMatches.length / PAGE_SIZE)
+  const pagedMatches = filteredMatches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
   const scrapeAll = useMutation({
     mutationFn: scrapeEspnAll,
@@ -128,7 +136,8 @@ export default function Dashboard() {
         <div>
           <h1 className="text-2xl font-bold text-white">Dashboard</h1>
           <p className="text-gray-400 text-sm mt-1">
-            {matches.length} pertandingan ditemukan
+            {filteredMatches.length} pertandingan ditemukan
+            {teamSearch.trim() && <span className="text-gray-500"> (dari {matches.length})</span>}
           </p>
         </div>
         <div className="flex gap-2">
@@ -203,6 +212,28 @@ export default function Dashboard() {
       {/* Filters */}
       <div className="card mb-6">
         <div className="flex flex-wrap gap-4">
+          {/* Search tim */}
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-gray-400">Cari Tim</label>
+            <div className="relative">
+              <input
+                type="text"
+                value={teamSearch}
+                onChange={(e) => setTeamSearch(e.target.value)}
+                placeholder="Nama tim..."
+                className="bg-gray-800 border border-gray-700 rounded-lg pl-3 pr-8 py-1.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-green-600 w-44"
+              />
+              {teamSearch && (
+                <button
+                  onClick={() => setTeamSearch("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white text-xs"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Country + Competition filter */}
           <div className="flex gap-2">
             <div className="flex flex-col gap-1">
@@ -364,11 +395,17 @@ export default function Dashboard() {
           Gagal memuat data. Pastikan backend berjalan di port 8001.
         </div>
       )}
-      {!isLoading && matches.length === 0 && (
+      {!isLoading && filteredMatches.length === 0 && (
         <div className="text-center text-gray-500 py-16">
           <p className="text-4xl mb-3">📭</p>
-          <p>Tidak ada pertandingan ditemukan.</p>
-          <p className="text-sm mt-1">Coba klik "Scrape Data" untuk mengambil data terbaru.</p>
+          {teamSearch.trim() && matches.length > 0 ? (
+            <p>Tidak ada tim yang cocok dengan "<span className="text-white">{teamSearch}</span>".</p>
+          ) : (
+            <>
+              <p>Tidak ada pertandingan ditemukan.</p>
+              <p className="text-sm mt-1">Coba klik "Scrape Data" untuk mengambil data terbaru.</p>
+            </>
+          )}
         </div>
       )}
 

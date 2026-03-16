@@ -101,6 +101,12 @@ export const getForebetData = (id) =>
 export const scrapeForebetData = (id, url) =>
   api.post(`/scrape/forebet/${id}`, { url }).then((r) => r.data)
 
+export const scrapeForebetAuto = (daysAhead = 1) =>
+  api.post("/scrape/forebet/auto", null, { params: { days_ahead: daysAhead } }).then((r) => r.data)
+
+export const scrapeWhoScoredAuto = (daysAhead = 3) =>
+  api.post("/scrape/whoscored/auto", null, { params: { days_ahead: daysAhead } }).then((r) => r.data)
+
 // ─── Odds ─────────────────────────────────────────────────────────────────────
 
 export const getMatchOdds = (id) =>
@@ -136,6 +142,11 @@ export const getQueueStatus = () =>
 
 export const clearQueueApi = () =>
   api.delete("/queue/clear").then((r) => r.data)
+
+// ─── History ──────────────────────────────────────────────────────────────────
+
+export const getPredictionsHistory = (days = 14) =>
+  api.get("/predictions/history", { params: { days } }).then((r) => r.data)
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 
