@@ -60,6 +60,10 @@ _predict_tasks_lock = threading.Lock()
 _predict_executor = ThreadPoolExecutor(max_workers=3)
 _TASK_TTL = 30 * 60  # 30 menit
 
+# ─── Player stats task store ───────────────────────────────────────────────────
+
+_player_tasks: dict[str, dict] = {}
+
 LEAGUES_BY_CONTINENT = {
     "europe": [
         "Premier League", "Championship", "League One", "League Two",
@@ -1503,20 +1507,25 @@ def accuracy_calibration(db: Session = Depends(get_db)):
 @router.post("/scrape/players/match/{match_id}")
 def scrape_player_stats(match_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
-    Scrape stats per pemain untuk semua pemain di lineup match ini.
-    Jika whoscored_url tersimpan → gunakan match URL flow.
-    Fallback ke Sofascore per player.
+    Scrape stats per pemain via WhoScored (team show page, auto dari WHOSCORED_TEAMS).
+    Return task_id untuk polling GET /scrape/players/task/{task_id}.
     """
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match tidak ditemukan")
-    background_tasks.add_task(_run_player_stats_scrape, match_id)
-    return {
-        "status":        "started",
-        "match_id":      match_id,
-        "match":         f"{match.home_team} vs {match.away_team}",
-        "whoscored_url": match.whoscored_url,
-    }
+    task_id = str(uuid.uuid4())
+    _player_tasks[task_id] = {"status": "processing", "match_id": match_id, "started_at": time.time()}
+    background_tasks.add_task(_run_player_stats_scrape, match_id, task_id)
+    return {"task_id": task_id, "status": "processing", "match_id": match_id}
+
+
+@router.get("/scrape/players/task/{task_id}")
+def get_player_stats_task(task_id: str):
+    """Poll status scrape player stats."""
+    task = _player_tasks.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task tidak ditemukan")
+    return task
 
 
 @router.post("/scrape/whoscored/url/{match_id}")
@@ -1925,10 +1934,10 @@ def get_player_stats(match_id: int, db: Session = Depends(get_db)):
     }
 
 
-def _run_player_stats_scrape(match_id: int):
+def _run_player_stats_scrape(match_id: int, task_id: str | None = None):
     """
-    Background task: WhoScored per tim → filter pemain di lineup → upsert.
-    Fallback: Sofascore per player jika WhoScored return kosong.
+    Background task: WhoScored per tim (WHOSCORED_TEAMS auto-lookup) → upsert.
+    Jika whoscored_url tersimpan → gunakan match URL flow.
     """
     import json as _json
     from datetime import datetime as _dt
@@ -2056,8 +2065,13 @@ def _run_player_stats_scrape(match_id: int):
             else:
                 logger.warning(f"[PlayerStats] WhoScored kosong untuk {team_name} — tidak ada data disimpan")
 
+        if task_id and task_id in _player_tasks:
+            _player_tasks[task_id]["status"] = "done"
     except Exception as e:
         logger.error(f"[PlayerStats] Error match {match_id}: {e}", exc_info=True)
+        if task_id and task_id in _player_tasks:
+            _player_tasks[task_id]["status"] = "error"
+            _player_tasks[task_id]["error"] = str(e)
     finally:
         db.close()
 

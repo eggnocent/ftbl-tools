@@ -23,7 +23,7 @@ function ImpliedRow({ home, draw, away }) {
     </div>
   )
 }
-import { getMatchDetail, predictMatch, getPredictStatus, getStats, getStandings, getMatchOdds, scrapeMatchOdds, getLineup, scrapeLineup, getForebetData, scrapeForebetData, predictMatchBacktest, getPlayerStats, scrapePlayerStats, getWhoScoredUrl, saveWhoScoredUrl } from "../api/client"
+import { getMatchDetail, predictMatch, getPredictStatus, getStats, getStandings, getMatchOdds, scrapeMatchOdds, getLineup, scrapeLineup, getForebetData, scrapeForebetData, predictMatchBacktest, getPlayerStats, scrapePlayerStats, getPlayerStatsTask, getWhoScoredUrl, saveWhoScoredUrl } from "../api/client"
 import ConfidenceBar from "../components/ConfidenceBar"
 
 const PRED_TYPES = [
@@ -1031,35 +1031,27 @@ export default function MatchDetail() {
     ...(playerStatsData?.away ?? []),
   ]
 
-  // ── WhoScored URL ─────────────────────────────────────────────────────────
-  const [whoScoredUrl, setWhoScoredUrl] = useState("")
+  // ── WhoScored ─────────────────────────────────────────────────────────────
   const [whoScoredScraping, setWhoScoredScraping] = useState(false)
   const whoScoredPollRef = useRef(null)
 
-  const { data: whoScoredData } = useQuery({
-    queryKey: ["whoScoredUrl", id],
-    queryFn: () => getWhoScoredUrl(Number(id)),
-    retry: false,
-  })
-
-  const [whoScoredUrlInitialized, setWhoScoredUrlInitialized] = useState(false)
-  if (whoScoredData?.whoscored_url && !whoScoredUrlInitialized) {
-    setWhoScoredUrl(whoScoredData.whoscored_url)
-    setWhoScoredUrlInitialized(true)
-  }
-
-  const saveWhoScoredMutation = useMutation({
-    mutationFn: () => saveWhoScoredUrl(Number(id), whoScoredUrl),
-    onSuccess: () => {
+  const scrapeWhoScoredMutation = useMutation({
+    mutationFn: () => scrapePlayerStats(Number(id)),
+    onSuccess: (data) => {
       setWhoScoredScraping(true)
+      const taskId = data?.task_id
+      if (!taskId) { setWhoScoredScraping(false); return }
       let tries = 0
       whoScoredPollRef.current = setInterval(async () => {
         tries++
-        const res = await refetchPlayerStats()
-        if ((res?.data?.home?.length > 0 || res?.data?.away?.length > 0) || tries >= 60) {
-          clearInterval(whoScoredPollRef.current)
-          setWhoScoredScraping(false)
-        }
+        try {
+          const task = await getPlayerStatsTask(taskId)
+          if (task?.status === "done" || task?.status === "error" || tries >= 60) {
+            clearInterval(whoScoredPollRef.current)
+            setWhoScoredScraping(false)
+            refetchPlayerStats()
+          }
+        } catch { clearInterval(whoScoredPollRef.current); setWhoScoredScraping(false) }
       }, 5000)
     },
   })
@@ -1165,22 +1157,15 @@ export default function MatchDetail() {
                 </button>
               </div>
               {/* WhoScored — player season stats */}
-              <div className="flex gap-2 justify-center">
-                <input
-                  type="url"
-                  className="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-blue-500 w-80"
-                  placeholder="https://www.whoscored.com/matches/.../preview/..."
-                  value={whoScoredUrl}
-                  onChange={(e) => setWhoScoredUrl(e.target.value)}
-                />
+              <div className="flex justify-center">
                 <button
-                  className="btn-ghost text-sm px-4 shrink-0"
-                  onClick={() => saveWhoScoredMutation.mutate()}
-                  disabled={!whoScoredUrl || saveWhoScoredMutation.isPending || whoScoredScraping}
-                  title="Scrape statistik pemain dari WhoScored match preview page"
+                  className="btn-ghost text-sm px-4"
+                  onClick={() => scrapeWhoScoredMutation.mutate()}
+                  disabled={scrapeWhoScoredMutation.isPending || whoScoredScraping}
+                  title="Scrape statistik pemain dari WhoScored (auto dari nama tim)"
                 >
                   {whoScoredScraping
-                    ? "⏳ Scraping..."
+                    ? "⏳ Scraping WhoScored..."
                     : allPlayerStats.length > 0
                     ? "🔄 Update WhoScored"
                     : "📊 Scrape WhoScored"}
@@ -1225,25 +1210,18 @@ export default function MatchDetail() {
         ) : (
           /* Upcoming match — semua scraping + generate */
           <div className="mt-4 space-y-3">
-            {/* WhoScored URL */}
-            <div className="flex gap-2 justify-center">
-              <input
-                type="url"
-                className="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 placeholder-gray-600 focus:outline-none focus:border-blue-500 w-80"
-                placeholder="https://www.whoscored.com/matches/.../preview/..."
-                value={whoScoredUrl}
-                onChange={(e) => setWhoScoredUrl(e.target.value)}
-              />
+            {/* WhoScored — player season stats */}
+            <div className="flex justify-center">
               <button
-                className="btn-ghost text-sm px-4 shrink-0"
-                onClick={() => saveWhoScoredMutation.mutate()}
-                disabled={!whoScoredUrl || saveWhoScoredMutation.isPending || whoScoredScraping}
-                title="Scrape statistik pemain dari WhoScored match preview page"
+                className="btn-ghost text-sm px-4"
+                onClick={() => scrapeWhoScoredMutation.mutate()}
+                disabled={scrapeWhoScoredMutation.isPending || whoScoredScraping}
+                title="Scrape statistik pemain dari WhoScored (auto dari nama tim)"
               >
                 {whoScoredScraping
                   ? "⏳ Scraping WhoScored..."
                   : allPlayerStats.length > 0
-                  ? "🔄 Update Player Stats"
+                  ? "🔄 Update WhoScored"
                   : "📊 Scrape WhoScored"}
               </button>
             </div>

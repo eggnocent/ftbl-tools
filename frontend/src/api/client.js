@@ -126,6 +126,9 @@ export const getPlayerStats = (matchId) =>
 export const scrapePlayerStats = (matchId) =>
   api.post(`/scrape/players/match/${matchId}`).then((r) => r.data)
 
+export const getPlayerStatsTask = (taskId) =>
+  api.get(`/scrape/players/task/${taskId}`).then((r) => r.data)
+
 export const getWhoScoredUrl = (matchId) =>
   api.get(`/scrape/whoscored/url/${matchId}`).then((r) => r.data)
 
