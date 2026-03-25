@@ -11,6 +11,12 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 STANDINGS_URL = "https://site.api.espn.com/apis/v2/sports/soccer"
 
+# Normalisasi nama liga: alias → canonical name yang disimpan ke DB.
+# Gunakan saat ESPN API atau user mengirim nama yang berbeda dari canonical.
+_LEAGUE_CANONICAL = {
+    "Japanese J.League": "J1 League",
+}
+
 # ESPN league slugs
 LEAGUES = {
     # England
@@ -311,6 +317,37 @@ LEAGUES_BY_COUNTRY = {
     "Morocco":       ["Botola Pro", "Botola Pro 2", "Throne Cup"],
     "Indonesia":     ["Liga 1", "Liga 2"],
     "UEFA":          ["Champions League", "Europa League", "Conference League"],
+    # International
+    "International": [
+        "UEFA WC Qualifiers",
+        "CONMEBOL WC Qualifiers",
+        "CONCACAF WC Qualifiers",
+        "AFC WC Qualifiers",
+        "CAF WC Qualifiers",
+        "UEFA Nations League",
+        "CONCACAF Nations League",
+        "FIFA Friendlies",
+        "Copa America",
+        "EURO",
+        "Africa Cup of Nations",
+        "AFC Asian Cup",
+    ],
+}
+
+# Kompetisi timnas — dipakai untuk fixture scraping + stats computation
+NT_COMPETITIONS: dict[str, str] = {
+    "UEFA WC Qualifiers":       "fifa.worldq.uefa",
+    "CONMEBOL WC Qualifiers":   "fifa.worldq.conmebol",
+    "CONCACAF WC Qualifiers":   "fifa.worldq.concacaf",
+    "AFC WC Qualifiers":        "fifa.worldq.afc",
+    "CAF WC Qualifiers":        "fifa.worldq.caf",
+    "UEFA Nations League":      "uefa.nations",
+    "CONCACAF Nations League":  "concacaf.nations.league",
+    "FIFA Friendlies":          "fifa.friendly",
+    "Copa America":             "conmebol.america",
+    "EURO":                     "uefa.euro",
+    "Africa Cup of Nations":    "caf.nations",
+    "AFC Asian Cup":            "afc.asian.cup",
 }
 
 HEADERS = {
@@ -339,9 +376,9 @@ def _get(url: str, params: dict | None = None) -> dict | None:
 
 def scrape_fixtures(league_name: str, days_ahead: int = 14) -> list[dict]:
     """
-    Ambil upcoming fixtures dari ESPN untuk satu liga.
+    Ambil upcoming fixtures dari ESPN untuk satu liga atau kompetisi timnas.
     """
-    slug = LEAGUES.get(league_name)
+    slug = LEAGUES.get(league_name) or NT_COMPETITIONS.get(league_name)
     if not slug:
         logger.error(f"League '{league_name}' tidak ditemukan")
         return []
@@ -390,12 +427,101 @@ def scrape_past_results(league_name: str, days_back: int = 30) -> list[dict]:
     return results
 
 
+def scrape_nt_team_stats(competition_name: str, days_back: int = 365) -> dict[str, dict]:
+    """
+    Hitung rata-rata goals per match untuk semua timnas dalam satu kompetisi.
+    Dipakai sebagai pengganti xG (tidak tersedia untuk timnas).
+
+    Returns:
+        {team_display_name: {
+            "avg_goals_for": float, "avg_goals_against": float,
+            "gf_home_pm": float, "ga_home_pm": float,
+            "gf_away_pm": float, "ga_away_pm": float,
+            "matches_played": int, "form": str
+        }}
+    """
+    slug = NT_COMPETITIONS.get(competition_name)
+    if not slug:
+        logger.error(f"NT competition '{competition_name}' tidak ditemukan")
+        return {}
+
+    today = date.today()
+    start = today - timedelta(days=days_back)
+    date_range = f"{start.strftime('%Y%m%d')}-{today.strftime('%Y%m%d')}"
+
+    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range, "limit": 200})
+    if not data:
+        return {}
+
+    # Akumulasi hasil per tim
+    team_data: dict[str, list[dict]] = {}
+
+    for event in data.get("events", []):
+        comp = event.get("competitions", [{}])[0]
+        status_name = comp.get("status", {}).get("type", {}).get("name", "")
+        if "FINAL" not in status_name.upper() and "FULL_TIME" not in status_name.upper():
+            continue
+
+        teams = comp.get("competitors", [])
+        if len(teams) < 2:
+            continue
+
+        for t in teams:
+            team_name = t.get("team", {}).get("displayName", "")
+            if not team_name:
+                continue
+            try:
+                gf = int(t.get("score") or 0)
+            except (TypeError, ValueError):
+                continue
+            opp = next((x for x in teams if x != t), {})
+            try:
+                ga = int(opp.get("score") or 0)
+            except (TypeError, ValueError):
+                continue
+            is_home = t.get("homeAway") == "home"
+            result_char = "W" if gf > ga else ("D" if gf == ga else "L")
+
+            team_data.setdefault(team_name, []).append({
+                "gf": gf, "ga": ga,
+                "is_home": is_home,
+                "result": result_char,
+            })
+
+    stats: dict[str, dict] = {}
+    for team, matches in team_data.items():
+        if not matches:
+            continue
+        total = len(matches)
+        avg_gf = round(sum(m["gf"] for m in matches) / total, 2)
+        avg_ga = round(sum(m["ga"] for m in matches) / total, 2)
+        form = "".join(m["result"] for m in matches[-5:])
+
+        home_m = [m for m in matches if m["is_home"]]
+        away_m = [m for m in matches if not m["is_home"]]
+
+        stats[team] = {
+            "avg_goals_for":     avg_gf,
+            "avg_goals_against": avg_ga,
+            "matches_played":    total,
+            "form":              form,
+            "gf_home_pm": round(sum(m["gf"] for m in home_m) / len(home_m), 2) if home_m else avg_gf,
+            "ga_home_pm": round(sum(m["ga"] for m in home_m) / len(home_m), 2) if home_m else avg_ga,
+            "gf_away_pm": round(sum(m["gf"] for m in away_m) / len(away_m), 2) if away_m else avg_gf,
+            "ga_away_pm": round(sum(m["ga"] for m in away_m) / len(away_m), 2) if away_m else avg_ga,
+        }
+
+    logger.info(f"NT stats computed: {len(stats)} tim dari {competition_name} ({total} matches scanned)")
+    return stats
+
+
 # ─── Standings ────────────────────────────────────────────────────────────────
 
 def scrape_standings(league_name: str) -> list[dict]:
     """
     Ambil klasemen liga dari ESPN.
     """
+    league_name = _LEAGUE_CANONICAL.get(league_name, league_name)
     slug = LEAGUES.get(league_name)
     if not slug:
         return []
@@ -404,14 +530,21 @@ def scrape_standings(league_name: str) -> list[dict]:
     if not data:
         return []
 
-    entries = (
-        data.get("children", [{}])[0]
-        .get("standings", {})
-        .get("entries", [])
-    )
+    # Kumpulkan entries dari SEMUA children groups (beberapa liga punya 2+ grup)
+    # Tiap child bisa punya nama grup (e.g. "Group East"/"Group West" di J1 League)
+    grouped_entries: list[tuple[str | None, dict]] = []
+    children = data.get("children", [])
+    if children:
+        for child in children:
+            gname = child.get("name") or None
+            for entry in child.get("standings", {}).get("entries", []):
+                grouped_entries.append((gname, entry))
+    else:
+        for entry in data.get("standings", {}).get("entries", []):
+            grouped_entries.append((None, entry))
 
     results = []
-    for entry in entries:
+    for group_name, entry in grouped_entries:
         team = entry.get("team", {})
         stats = {s["name"]: s.get("value") for s in entry.get("stats", [])}
 
@@ -421,6 +554,7 @@ def scrape_standings(league_name: str) -> list[dict]:
             "season": _current_season(league_name),
             "team_name": team.get("displayName", ""),
             "espn_team_id": team.get("id"),
+            "group_name": group_name,
             "position": int(stats.get("rank") or 0),
             "matches_played": int(stats.get("gamesPlayed") or 0),
             "wins": int(stats.get("wins") or 0),
@@ -452,6 +586,7 @@ def scrape_team_recent(league_name: str, team_name: str, days_back: int = 60) ->
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
 def _parse_event(event: dict, league_name: str) -> dict | None:
+    league_name = _LEAGUE_CANONICAL.get(league_name, league_name)
     comp = event.get("competitions", [{}])[0]
     competitors = comp.get("competitors", [])
 

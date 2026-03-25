@@ -20,6 +20,7 @@ from backend.core.formatters.odds import _format_odds_section
 from backend.core.formatters.forebet import _format_forebet_section
 from backend.core.formatters.h2h import _format_h2h
 from backend.core.formatters.poisson import _format_poisson_section
+from backend.core.formatters.ah_form import _format_ah_form_section
 from backend.services.market_service import _python_select_markets
 
 import ollama
@@ -91,6 +92,8 @@ def _build_turn1_prompt(
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
     cup_context: dict | None = None,
+    home_ah_form: list[dict] | None = None,
+    away_ah_form: list[dict] | None = None,
 ) -> str:
     home_section   = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
     away_section   = _format_team_section(away_team, away_stats, away_record, away_streaks, "AWAY")
@@ -102,6 +105,7 @@ def _build_turn1_prompt(
         away_lineup_xg=away_stats.get("lineup_xg_projection"),
     )
     cup_section = _format_cup_context(cup_context, home_team, away_team)
+    ah_form_section = _format_ah_form_section(home_team, away_team, home_ah_form or [], away_ah_form or [])
 
     # [D] Data completeness warning — flag tim tanpa xG/xGA data agar LLM lebih konservatif
     _missing_xg_teams = []
@@ -129,7 +133,7 @@ def _build_turn1_prompt(
 {away_section}
 
 {lineup_section}{player_section}{h2h_section}
-
+{ah_form_section}
 ANALYSIS GUIDE (use numbers from data above):
 1. ATTACK/DEFENSE: Compare venue-level xG/M and xGA/M. Who is sharper / more vulnerable?
 2. MOMENTUM: Off/Def momentum % — who is trending up or down in last 5?
@@ -318,7 +322,12 @@ def _build_turn2_prompt(
     # ── Pre-computed AH/EU coverage values (prevent LLM hallucination) ──
     _ah_table = poisson_data.get("ah_table", {})
     _eu_table = poisson_data.get("eu_table", {})
-    _ah_ordered = [k for k in ["-1.75", "-1.25", "-0.75", "-0.25", "+0.25", "+0.75", "+1.25", "+1.75"] if k in _ah_table]
+    _ah_ordered = [k for k in [
+        "-2.75", "-2.50", "-2.25", "-2.00", "-1.75", "-1.50", "-1.25", "-1.00",
+        "-0.75", "-0.50", "-0.25", "+0.00",
+        "+0.25", "+0.50", "+0.75", "+1.00", "+1.25", "+1.50", "+1.75", "+2.00",
+        "+2.25", "+2.50", "+2.75",
+    ] if k in _ah_table]
     _eu_ordered = [k for k in ["-2.0", "-1.5", "-1.0", "-0.5", "+0.0", "+0.5", "+1.0", "+1.5", "+2.0"] if k in _eu_table]
     _ah_verified = (
         "\n   PYTHON-VERIFIED P(Home covers each AH line) — copy these values verbatim, do NOT invent different numbers:\n   "
@@ -363,16 +372,16 @@ RECONCILIATION (answer each with real numbers from the tables):
 4. EU HDP: Same direction — FAVORITE gets NEGATIVE whole number line (e.g., -1, -2), UNDERDOG gets POSITIVE (+1, +2).
    EU Handicap lines MUST be whole numbers only: -2, -1, 0, +1, +2. NEVER decimals.{_eu_verified}
    LINE SELECTION: PROBABILITY GATES (STRICT):
-   - Default line is 0 (outright win). ONLY escalate if:
-     - -1 line: P(win by 2+) ≥ 35%
-     - -2 line: P(win by 3+) ≥ 20%
-   - If thresholds not met, stay at line 0. Escalating to -1/-2 with low probability = near-guaranteed loss.
+   - Favorite (higher win prob) → default EU -1 (win by 2+). Escalate to -2 ONLY if P(win by 3+) ≥ 35%.
+   - Underdog → EU +1 (cover draw or lose by 1). Default: +1.
+   - EU 0 only when teams are very evenly matched (P(win) < 55% AND draw prob > 20%).
+   - If thresholds not met, stay at default. Escalating beyond default with low probability = near-guaranteed loss.
    MANDATORY: Your P(covers) MUST match a value from the PYTHON-VERIFIED table above. [{odds_note}]
 5. BTTS: Ensemble BTTS Yes={btts_yes}%.
 {_goals_calibration}   BTTS DECISION RULE (STRICT — follow exactly):
    • BTTS ≥ 65% → pick Yes (strong evidence both teams score)
-   • BTTS 55–64% → pick Yes ONLY if home xGA > 1.2 AND away xGA > 1.2 simultaneously
-   • BTTS < 55% → pick No. This is the default. Do NOT override without explicit justification.
+   • BTTS 50–64% → pick Yes ONLY if home xGA > 1.2 AND away xGA > 1.2 simultaneously
+   • BTTS < 50% → pick No. This is the default. Do NOT override without explicit justification.
    Cite: "Ensemble BTTS={btts_yes}%; home xGA=__ + away xGA=__ → [Yes/No]"{forebet_note}{btts_drought_note}
    Cross-reference with Step 1: if Step 1 explicitly noted a scoring drought, you MUST default to BTTS No
    unless you can show Ensemble BTTS > 65% AND both xGA > 1.2 simultaneously.
@@ -383,7 +392,7 @@ RECONCILIATION (answer each with real numbers from the tables):
    - asian_handicap [Side line]: model=__% vs implied=__% → edge=±__%
    - eu_handicap [Side line]: model=__% vs implied=__% → edge=±__%
    - btts [Yes/No]: model=__% vs implied=__% → edge=±__%
-   Select market with HIGHEST POSITIVE edge as best_bet. A market with negative edge CANNOT be best_bet.
+   Select market with HIGHEST POSITIVE edge as best_bet. Only asian_handicap, over_under, or btts may be best_bet — 1x2 and eu_handicap are EXCLUDED. Additionally, asian_handicap with line magnitude ≥ 1.00 (e.g. Home -1.00, Home -1.25, Home -1.50, Home -1.75 etc.) CANNOT be best_bet (historical win rate only 29%). A market with negative edge CANNOT be best_bet.
 7. LINEUP [{has_lineup_str}]: Do key absences shift λ up or down? Estimate impact.
 
 CONFIDENCE CALIBRATION (MANDATORY):
@@ -478,6 +487,8 @@ def _react_predict(
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
     cup_context: dict | None = None,
+    home_ah_form: list[dict] | None = None,
+    away_ah_form: list[dict] | None = None,
     log_queue=None,
 ) -> tuple[dict, dict]:
     """
@@ -549,6 +560,8 @@ def _react_predict(
         home_record, away_record, home_streaks, away_streaks, league,
         home_lineup, away_lineup, home_players, away_players,
         cup_context=cup_context,
+        home_ah_form=home_ah_form,
+        away_ah_form=away_ah_form,
     )
     if _momentum_prefix:
         t1_content = _momentum_prefix + t1_content
@@ -610,6 +623,20 @@ def _react_predict(
     _home_xga = float(home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or 0)
     _away_xga = float(away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or 0)
 
+    # Early-season: hitung total matches dari record musim ini (W+D+L)
+    _home_overall = (home_record.get("overall") or {}) if home_record else {}
+    _away_overall = (away_record.get("overall") or {}) if away_record else {}
+    _n_home = (
+        (_home_overall.get("wins", 0) or 0)
+        + (_home_overall.get("draws", 0) or 0)
+        + (_home_overall.get("losses", 0) or 0)
+    ) if home_record else None
+    _n_away = (
+        (_away_overall.get("wins", 0) or 0)
+        + (_away_overall.get("draws", 0) or 0)
+        + (_away_overall.get("losses", 0) or 0)
+    ) if away_record else None
+
     t_react_start = time.time()
     result = _python_select_markets(
         poisson_data=poisson_data,
@@ -632,6 +659,14 @@ def _react_predict(
         away_streaks=away_streaks,
         cup_context=cup_context,
         match_league=league,
+        home_lineup=home_lineup,
+        away_lineup=away_lineup,
+        home_ah_form=home_ah_form,
+        away_ah_form=away_ah_form,
+        n_home_matches=_n_home,
+        n_away_matches=_n_away,
+        home_form=home_stats.get("form"),
+        away_form=away_stats.get("form"),
     )
 
     # Inject p1x2 raw probs into 1x2 dict
@@ -641,7 +676,8 @@ def _react_predict(
     result["1x2"]["away_prob"] = round(_p1x2_r.get("away", 0) / 100, 3)
 
     # Ensure best_bet.confidence matches market confidence (clamping)
-    _bb_mkt = result.get("best_bet", {}).get("market")
+    _bb_result = result.get("best_bet") or {}
+    _bb_mkt = _bb_result.get("market")
     if _bb_mkt and _bb_mkt in result:
         result["best_bet"]["confidence"] = result[_bb_mkt].get("confidence", result["best_bet"]["confidence"])
 
@@ -653,7 +689,8 @@ def _react_predict(
     logger.info(f"  AH         : {result.get('asian_handicap', {}).get('side')} {result.get('asian_handicap', {}).get('line')} conf={result.get('asian_handicap', {}).get('confidence')}")
     logger.info(f"  EU         : {result.get('eu_handicap', {}).get('side')} {result.get('eu_handicap', {}).get('line')} conf={result.get('eu_handicap', {}).get('confidence')}")
     logger.info(f"  BTTS       : {result.get('btts', {}).get('prediction')} conf={result.get('btts', {}).get('confidence')}")
-    logger.info(f"  Best Bet   : {result.get('best_bet', {}).get('market')} | {result.get('best_bet', {}).get('selection')} conf={result.get('best_bet', {}).get('confidence')}")
+    _bb_log = result.get("best_bet") or {}
+    logger.info(f"  Best Bet   : {_bb_log.get('market') or '—'} | {_bb_log.get('selection') or '—'} conf={_bb_log.get('confidence') or '—'}")
     logger.info("=" * 60)
     return result, {"turn1": t1, "turn2": "python_computed"}
 
@@ -714,7 +751,7 @@ INSTRUKSI:
 1. Gunakan Poisson probabilities (tabel lengkap di atas) sebagai dasar confidence — panduan kalibrasi ada di system prompt
 2. Adjust confidence berdasarkan: momentum L5, venue split stats, efficiency ratio, H2H, odds pasar
 3. Pilih LINE OPTIMAL untuk tiap market (lihat tabel Poisson): O/U pilih line yang Poisson% paling jauh dari 50% → edge terbesar; AH/EU pilih yang edge vs pasar tertinggi
-4. best_bet = market+line dengan edge terbesar vs implied odds; jika no odds: pilih confidence tertinggi
+4. best_bet = market+line dengan edge terbesar vs implied odds; jika no odds: pilih confidence tertinggi. HANYA asian_handicap, over_under, atau btts yang boleh jadi best_bet — 1x2 dan eu_handicap DILARANG. asian_handicap dengan line ≥ 1.00 (misal -1.00, -1.25, -1.50, -1.75, dst.) juga DILARANG jadi best_bet (win rate historis hanya 29%).
 5. confidence di best_bet HARUS SAMA PERSIS dengan confidence market tersebut di predictions
 6. Sertakan angka spesifik (xG, Poisson %, venue split) dalam reasoning
 7. PENTING: Setiap market harus jadi KEY TERPISAH di level TERATAS JSON
@@ -1144,6 +1181,15 @@ def _parse_and_validate(raw: str, home_team: str | None = None, away_team: str |
         if "market_odds" in bb:
             bb["market_odds"] = _to_float(bb.get("market_odds"), 0.0) or None
 
+        # ── Fix 4a: Block 1x2 and eu_handicap as best_bet (akurasi historis rendah) ──
+        _bb_excluded = {"1x2", "eu_handicap"}
+        if bb.get("market") in _bb_excluded:
+            logger.warning(
+                f"[AutoFix] best_bet blocked — excluded market: {bb.get('market')}"
+            )
+            del data["best_bet"]
+            bb = {}  # prevent further processing on deleted key
+
         # ── Fix 4: Block best_bet with negative edge (LLM sometimes picks negative-EV bets) ──
         _bb_edge = bb.get("edge") or bb.get("edge_pct")
         # Also extract edge from reasoning text if no explicit edge field
@@ -1186,6 +1232,8 @@ def predict_match(
     model: str = DEFAULT_MODEL,
     match_league: str | None = None,
     cup_context: dict | None = None,
+    home_ah_form: list[dict] | None = None,
+    away_ah_form: list[dict] | None = None,
     log_queue=None,
 ) -> dict:
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
@@ -1220,6 +1268,36 @@ def predict_match(
         lam_home_raw = round(lam_home_raw * 0.93, 3)
         lam_away_raw = round(lam_away_raw * 0.90, 3)
         logger.info(f"[Cup-B/C] λ home×0.93 away×0.90 (domestic cup: {match_league})")
+
+    # ── Malikov & Kim (2024) Finishing Efficiency (OffEff) Correction ────────────
+    # Tim memiliki persistent finishing efficiency gap hingga ±15 gol/musim vs xG.
+    # Arsenal: OffEff=1.20 (+20%), Man Utd: OffEff=0.84 (-16%).
+    # Formula: λ_adj = λ_raw × (avg_goals_for / xg_per_match)
+    # Threshold: hanya diterapkan jika |OffEff - 1.0| > 0.05 (>5% gap, bukan noise).
+    # Cap: [0.82, 1.22] agar tidak melebih-lebihkan adjustment (sesuai paper).
+    # Skipped saat adj_lambda sudah ada (opponent-adjusted) — OffEff sudah tidak applicable.
+    _gf_h = home_stats.get("avg_goals_for")
+    _xg_h = home_stats.get("xg_per_match")
+    if _gf_h and _xg_h and float(_xg_h) > 0 and not home_stats.get("adj_lambda"):
+        _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
+        if abs(_off_eff_h - 1.0) > 0.05:
+            lam_home_raw = round(lam_home_raw * _off_eff_h, 3)
+            logger.info(
+                f"[OffEff] λ_home ×{_off_eff_h:.3f} "
+                f"(goals={_gf_h:.2f}/xG={_xg_h:.2f}, Malikov&Kim 2024)"
+            )
+
+    _gf_a = away_stats.get("avg_goals_for")
+    _xg_a = away_stats.get("xg_per_match")
+    if _gf_a and _xg_a and float(_xg_a) > 0 and not away_stats.get("adj_lambda"):
+        _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
+        if abs(_off_eff_a - 1.0) > 0.05:
+            lam_away_raw = round(lam_away_raw * _off_eff_a, 3)
+            logger.info(
+                f"[OffEff] λ_away ×{_off_eff_a:.3f} "
+                f"(goals={_gf_a:.2f}/xG={_xg_a:.2f}, Malikov&Kim 2024)"
+            )
+
     # Apply L5 momentum blend: 70% season + 30% L5-adjusted
     lam_home = _apply_l5_momentum(
         lam_home_raw, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm")
@@ -1239,6 +1317,59 @@ def predict_match(
     _is_cup_match = bool(cup_context)
     poisson_data = _compute_ensemble_markets(lam_home, lam_away, var_home, var_away, is_cup=_is_cup_match)
     league = home_stats.get("league", "Unknown")
+
+    # ── GAP Over/Under Signal (Wheatcroft 2020) ──
+    from backend.core.math.gap import (
+        compute_gap_score, predict_ou_gap, load_gap_coeffs,
+        compute_gap_btts_pressures, predict_btts_gap, load_gap_btts_coeffs,
+    )
+    try:
+        _gap = compute_gap_score(home_stats, away_stats)
+        if _gap is not None:
+            # ── GAP O/U ──
+            _bk_r = None
+            if market_odds:
+                if "totals_lines" in market_odds:
+                    for _t in market_odds["totals_lines"]:
+                        if abs(float(_t.get("line", 0)) - 2.5) < 0.01:
+                            _bk_r = _t.get("implied_over")
+                            break
+                if _bk_r is None and "totals" in market_odds:
+                    _t = market_odds["totals"]
+                    if abs(float(_t.get("line", 0)) - 2.5) < 0.01:
+                        _bk_r = _t.get("implied_over")
+            _gap_ou = predict_ou_gap(_gap["gap_combined"], _bk_r, load_gap_coeffs())
+            poisson_data["gap_ou_pct"] = _gap_ou
+            poisson_data["gap_scores"] = _gap
+            logger.info(
+                f"[GAP] shots_h={_gap['shots_home_atk']} def_h={_gap['shots_home_def']} "
+                f"shots_a={_gap['shots_away_atk']} def_a={_gap['shots_away_def']} "
+                f"corners={_gap['gap_corners']} GAP={_gap['gap_combined']} "
+                f"→ P(O2.5)={_gap_ou}%"
+            )
+
+            # ── GAP BTTS ──
+            _pressures = compute_gap_btts_pressures(_gap)
+            if _pressures is not None:
+                _bk_btts = None
+                if market_odds and "btts" in market_odds:
+                    _btts_odds = market_odds["btts"]
+                    _bk_btts = _btts_odds.get("implied_yes")
+                _gap_btts = predict_btts_gap(
+                    _pressures["home_pressure"],
+                    _pressures["away_pressure"],
+                    _bk_btts,
+                    load_gap_btts_coeffs(),
+                )
+                poisson_data["gap_btts_pct"]    = _gap_btts
+                poisson_data["gap_btts_pressures"] = _pressures
+                logger.info(
+                    f"[GAP-BTTS] home_pressure={_pressures['home_pressure']} "
+                    f"away_pressure={_pressures['away_pressure']} "
+                    f"→ P(BTTS Yes)={_gap_btts}%"
+                )
+    except Exception as _e:
+        logger.warning(f"[GAP] skipped: {_e}")
 
     p1x2 = poisson_data["p1x2"]
     logger.info(
@@ -1272,6 +1403,8 @@ def predict_match(
             home_players=home_players,
             away_players=away_players,
             cup_context=cup_context,
+            home_ah_form=home_ah_form,
+            away_ah_form=away_ah_form,
             log_queue=log_queue,
         )
         # Inject poisson probs into 1x2 if new format didn't include them
@@ -1288,10 +1421,10 @@ def predict_match(
             "react_reasoning": {"turn1": debug["turn1"], "turn2": debug.get("turn2", "")},
             "prediction_mode": "python_select",
         })
-        best = result.get("best_bet", {})
+        best = result.get("best_bet") or {}
         logger.info(
-            f"[ReAct] ✓ Pipeline complete | best_bet={best.get('market')} {best.get('selection')} "
-            f"conf={best.get('confidence')}"
+            f"[ReAct] ✓ Pipeline complete | best_bet={best.get('market') or '—'} {best.get('selection') or ''} "
+            f"conf={best.get('confidence') or '—'}"
         )
         return result
       except (OllamaReActError, ollama.ResponseError, Exception) as e:
@@ -1376,6 +1509,18 @@ def predict_match(
                 _ss_a_off, _ss_a_def = _calc_mom_ss(away_stats)
                 _ss_h_xga = float(home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or 0)
                 _ss_a_xga = float(away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or 0)
+                _ss_h_overall = (home_record.get("overall") or {}) if home_record else {}
+                _ss_a_overall = (away_record.get("overall") or {}) if away_record else {}
+                _ss_n_home = (
+                    (_ss_h_overall.get("wins", 0) or 0)
+                    + (_ss_h_overall.get("draws", 0) or 0)
+                    + (_ss_h_overall.get("losses", 0) or 0)
+                ) if home_record else None
+                _ss_n_away = (
+                    (_ss_a_overall.get("wins", 0) or 0)
+                    + (_ss_a_overall.get("draws", 0) or 0)
+                    + (_ss_a_overall.get("losses", 0) or 0)
+                ) if away_record else None
                 # Turn 1 direction tidak tersedia di single-shot → pakai "" (Python pakai stat_fav)
                 _ss_1x2 = result.get("1x2", {}).get("prediction", "")
                 _ss_py = _python_select_markets(
@@ -1399,12 +1544,23 @@ def predict_match(
                     away_streaks=away_streaks,
                     cup_context=cup_context,
                     match_league=match_league,
+                    home_lineup=home_lineup,
+                    away_lineup=away_lineup,
+                    home_ah_form=home_ah_form,
+                    away_ah_form=away_ah_form,
+                    n_home_matches=_ss_n_home,
+                    n_away_matches=_ss_n_away,
+                    home_form=home_stats.get("form"),
+                    away_form=away_stats.get("form"),
                 )
                 # Override hanya market yang dikontrol Python (O/U, AH, EU, BTTS)
                 for _mkt in ("over_under", "asian_handicap", "eu_handicap", "btts"):
                     if _mkt in _ss_py:
                         result[_mkt] = _ss_py[_mkt]
-                logger.info("[Single-shot] Python market selection applied (O/U, AH, EU, BTTS overridden)")
+                # Override best_bet dari Python (sudah exclude 1x2 dan eu_handicap)
+                if "best_bet" in _ss_py:
+                    result["best_bet"] = _ss_py["best_bet"]
+                logger.info("[Single-shot] Python market selection applied (O/U, AH, EU, BTTS, best_bet overridden)")
             except Exception as _ss_py_err:
                 logger.warning(f"[Single-shot] Python selection failed (non-critical): {_ss_py_err}")
 

@@ -1,0 +1,102 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap');
+
+@plugin 'tailwindcss-animate';
+
+@custom-variant dark (&:is(.dark *));
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Brand palette — new */
+    --yellow:  49 100% 63%;    /* #FFDE42 */
+    --cyan:    197 86% 64%;    /* #53CBF3 */
+    --blue:    226 100% 66%;   /* #5478FF */
+    --navy:    232 88% 35%;    /* #111FA2 */
+
+    /* shadcn-vue theme tokens (HSL) */
+    --background:          228 35% 91%;
+    --foreground:          232 88% 10%;
+    --card:                0 0% 100%;
+    --card-foreground:     232 60% 14%;
+    --popover:             0 0% 100%;
+    --popover-foreground:  232 60% 14%;
+    --primary:             226 100% 66%;   /* blue */
+    --primary-foreground:  0 0% 100%;
+    --secondary:           197 86% 64%;    /* cyan */
+    --secondary-foreground: 197 80% 15%;
+    --muted:               220 14% 93%;
+    --muted-foreground:    220 9% 52%;
+    --accent:              49 100% 63%;    /* yellow */
+    --accent-foreground:   232 88% 20%;
+    --destructive:         0 84% 60%;
+    --border:              220 14% 90%;
+    --input:               220 14% 90%;
+    --ring:                226 100% 66%;
+    --radius:              0.75rem;
+
+    /* Chart tokens */
+    --chart-1: 226 100% 66%;
+    --chart-2: 197 86% 64%;
+    --chart-3: 49 100% 63%;
+    --chart-4: 232 88% 35%;
+    --chart-5: 0 84% 60%;
+
+    /* Sidebar tokens */
+    --sidebar:                     0 0% 100%;
+    --sidebar-foreground:          232 60% 14%;
+    --sidebar-primary:             232 88% 35%;   /* navy */
+    --sidebar-primary-foreground:  0 0% 100%;
+    --sidebar-accent:              220 14% 95%;
+    --sidebar-accent-foreground:   232 60% 14%;
+    --sidebar-border:              220 14% 90%;
+    --sidebar-ring:                226 100% 66%;
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}
+
+@theme inline {
+  --radius-sm:    calc(var(--radius) - 4px);
+  --radius-md:    calc(var(--radius) - 2px);
+  --radius-lg:    var(--radius);
+  --radius-xl:    calc(var(--radius) + 4px);
+  --color-background:    hsl(var(--background));
+  --color-foreground:    hsl(var(--foreground));
+  --color-card:    hsl(var(--card));
+  --color-card-foreground:    hsl(var(--card-foreground));
+  --color-popover:    hsl(var(--popover));
+  --color-popover-foreground:    hsl(var(--popover-foreground));
+  --color-primary:    hsl(var(--primary));
+  --color-primary-foreground:    hsl(var(--primary-foreground));
+  --color-secondary:    hsl(var(--secondary));
+  --color-secondary-foreground:    hsl(var(--secondary-foreground));
+  --color-muted:    hsl(var(--muted));
+  --color-muted-foreground:    hsl(var(--muted-foreground));
+  --color-accent:    hsl(var(--accent));
+  --color-accent-foreground:    hsl(var(--accent-foreground));
+  --color-destructive:    hsl(var(--destructive));
+  --color-border:    hsl(var(--border));
+  --color-input:    hsl(var(--input));
+  --color-ring:    hsl(var(--ring));
+  --color-chart-1:    hsl(var(--chart-1));
+  --color-chart-2:    hsl(var(--chart-2));
+  --color-chart-3:    hsl(var(--chart-3));
+  --color-chart-4:    hsl(var(--chart-4));
+  --color-chart-5:    hsl(var(--chart-5));
+  --color-sidebar:    hsl(var(--sidebar));
+  --color-sidebar-foreground:    hsl(var(--sidebar-foreground));
+  --color-sidebar-primary:    hsl(var(--sidebar-primary));
+  --color-sidebar-primary-foreground:    hsl(var(--sidebar-primary-foreground));
+  --color-sidebar-accent:    hsl(var(--sidebar-accent));
+  --color-sidebar-accent-foreground:    hsl(var(--sidebar-accent-foreground));
+  --color-sidebar-border:    hsl(var(--sidebar-border));
+  --color-sidebar-ring:    hsl(var(--sidebar-ring));
+}

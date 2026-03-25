@@ -11,11 +11,13 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 LEAGUES = {
-    "Premier League": "EPL",
-    "La Liga":        "La_liga",
-    "Serie A":        "Serie_A",
-    "Bundesliga":     "Bundesliga",
-    "Ligue 1":        "Ligue_1",
+    "Premier League":        "EPL",
+    "La Liga":               "La_liga",
+    "Serie A":               "Serie_A",
+    "Bundesliga":            "Bundesliga",
+    "Ligue 1":               "Ligue_1",
+    "Russian Premier League": "RFPL",
+    "Eredivisie":            "Eredivisie",
 }
 
 GECKODRIVER = "/home/egnooc/.wdm/drivers/geckodriver/linux64/v0.36.0/geckodriver"
@@ -150,7 +152,7 @@ def scrape_team_stats(league_name: str) -> list[dict]:
         results.append({
             "team_name":        team["title"],
             "league":           league_name,
-            "season":           "2025/26",  # Understat hanya cover 5 liga Eropa
+            "season":           "2025/26",  # Understat cover Big 5 + Russian PL + Eredivisie
             "matches_played":   mp,
             "goals_for":        gf,
             "goals_against":    ga,

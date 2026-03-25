@@ -168,23 +168,39 @@ def _parse_markets(data: dict, event_id: int) -> list[dict]:
                 results.append(e)
 
         # ── Goals Over/Under (semua line) ──────────────────────────────────
-        elif ("goal" in grp_lo and ("over" in grp_lo or "under" in grp_lo or "total" in grp_lo)) \
-                or grp_lo == "over/under":
+        # marketGroup bisa "Match goals" (bet365 via Sofascore) ATAU "Over/Under"
+        elif grp == "Match goals" \
+                or grp_lo == "over/under" \
+                or ("goal" in grp_lo and ("over" in grp_lo or "under" in grp_lo or "total" in grp_lo)):
             if not is_ft:
                 continue
-            # Group choices per line (handle 1 market = banyak line)
+            # bet365 via Sofascore: 1 market entry = 1 line, line ada di choiceGroup
+            # choices hanya "Over" dan "Under" tanpa angka di name
+            # Fallback: parse angka dari choice name (format lama)
+            choice_group = market.get("choiceGroup")
+            lv_from_group: float | None = None
+            if choice_group is not None:
+                try:
+                    lv_from_group = float(str(choice_group).replace(",", "."))
+                except (ValueError, TypeError):
+                    pass
+
             lines_map: dict[float, dict] = {}
             for ch in choices:
                 dec  = _frac_to_dec(ch.get("fractionalValue", ""))
                 name = ch.get("name", "")
-                lv   = _parse_ou_line(name)
+                name_lo = name.lower()
+                # Coba ambil line dari name ("Over 2.5"), fallback ke choiceGroup
+                lv = _parse_ou_line(name)
+                if lv is None:
+                    lv = lv_from_group
                 if lv is None:
                     continue
                 if lv not in lines_map:
                     lines_map[lv] = {"over": None, "under": None}
-                if "over" in name.lower():
+                if "over" in name_lo:
                     lines_map[lv]["over"] = dec
-                elif "under" in name.lower():
+                elif "under" in name_lo:
                     lines_map[lv]["under"] = dec
             for lv, od in sorted(lines_map.items()):
                 if od["over"] is not None:

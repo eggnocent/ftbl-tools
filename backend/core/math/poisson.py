@@ -113,16 +113,30 @@ def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 
     # ── Asian Handicap quarter lines: P(Home eff win %) ──
     # Quarter ball = split antara (line-0.25) dan (line+0.25)
     ah_table = {}
-    for line in [-1.75, -1.25, -0.75, -0.25, 0.25, 0.75, 1.25, 1.75]:
-        lo, hi = line - 0.25, line + 0.25
-        # Efektif: hitung P(win) + 0.5*P(push) untuk tiap half, rata-ratakan
-        def _eff(l):
-            p_win  = sum(v for (h, a), v in matrix.items() if h + l > a)
-            if abs(l - round(l)) < 1e-9:  # whole number → push possible
-                p_push = sum(v for (h, a), v in matrix.items() if abs(h + l - a) < 1e-9)
-                return p_win + p_push * 0.5
-            return p_win
-        ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
+
+    # Efektif: hitung P(win) + 0.5*P(push); integer line computed directly, quarter-ball split
+    def _eff(l):
+        p_win  = sum(v for (h, a), v in matrix.items() if h + l > a)
+        if abs(l - round(l)) < 1e-9:  # whole number → push possible
+            p_push = sum(v for (h, a), v in matrix.items() if abs(h + l - a) < 1e-9)
+            return p_win + p_push * 0.5
+        return p_win
+
+    _AH_LINES = [
+        -2.75, -2.50, -2.25, -2.00, -1.75, -1.50, -1.25, -1.00,
+        -0.75, -0.50, -0.25,  0.00,
+         0.25,  0.50,  0.75,  1.00,  1.25,  1.50,  1.75,  2.00,
+         2.25,  2.50,  2.75,
+    ]
+    for line in _AH_LINES:
+        frac = round(abs(line) % 1, 2)
+        if frac == 0.0 or frac == 0.5:
+            # Integer (push-corrected) or half ball (no push possible)
+            ah_table[f"{line:+.2f}"] = round(_eff(line) * 100, 1)
+        else:
+            # Quarter ball (0.25/0.75): split between adjacent half-ball lines
+            lo, hi = line - 0.25, line + 0.25
+            ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
 
     return {
         "lambda_home": round(lam_home, 2),

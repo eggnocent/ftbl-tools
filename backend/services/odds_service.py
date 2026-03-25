@@ -8,6 +8,7 @@ Flow:
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
@@ -200,13 +201,11 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
             home_avg = _avg([r.home_odds for r in lrows if r.home_odds])
             away_avg = _avg([r.away_odds for r in lrows if r.away_odds])
             if home_avg and away_avg:
-                imp_h = 1 / home_avg
-                imp_a = 1 / away_avg
-                total = imp_h + imp_a
+                imp_h, imp_a = _ah_implied_prob(home_avg, away_avg, lv)
                 spreads_lines.append({
                     "line": lv, "home": home_avg, "away": away_avg,
-                    "implied_home": round(imp_h / total, 4),
-                    "implied_away": round(imp_a / total, 4),
+                    "implied_home": imp_h,
+                    "implied_away": imp_a,
                 })
         if spreads_lines:
             result["spreads"]       = spreads_lines[0]   # backward compat
@@ -335,9 +334,26 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
     return result
 
 
+def _parse_model_prob(pred) -> float | None:
+    """
+    Ekstrak model probability dari reasoning string.
+    Format: 'model=X.X%' — nilai ini adalah P(pick) yang dihitung PySelect,
+    bukan confidence (calibrated score).
+    Untuk BTTS No: reasoning berisi p_btts_yes, di-invert ke p_btts_no.
+    """
+    m = re.search(r'model=(\d+\.?\d*)%', pred.reasoning or '')
+    if not m:
+        return None
+    prob = float(m.group(1)) / 100.0
+    # BTTS: model_pct dalam reasoning = p_btts_yes; jika pick=No, invert
+    if pred.prediction_type == "btts" and "no" in (pred.prediction_value or "").lower():
+        prob = 1.0 - prob
+    return prob
+
+
 def detect_value_bets(match_id: int, db: Session) -> list[dict]:
     """
-    Bandingkan Ollama confidence vs market implied probability.
+    Bandingkan model probability vs market implied probability.
     Update kolom is_value_bet + value_bet_edge di tabel predictions.
     Return list value bets yang terdeteksi.
     """
@@ -349,7 +365,6 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
     value_bets  = []
 
     for pred in predictions:
-        confidence     = pred.confidence or 0.0
         implied_prob   = None
         pred_value     = (pred.prediction_value or "").lower()
 
@@ -362,12 +377,19 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             elif "away" in pred_value:
                 implied_prob = h2h["implied_away"]
 
-        elif pred.prediction_type == "over_under" and "totals" in summary:
-            totals = summary["totals"]
-            if "over" in pred_value:
-                implied_prob = totals["implied_over"]
-            elif "under" in pred_value:
-                implied_prob = totals["implied_under"]
+        elif pred.prediction_type == "over_under" and "totals_lines" in summary:
+            # Match ke predicted line (e.g. "Under 3.5" → line=3.5), bukan selalu pakai 2.5
+            _lm = re.search(r'(\d+\.?\d*)', pred_value)
+            _target_line = float(_lm.group(1)) if _lm else 2.5
+            _tl = next(
+                (t for t in summary["totals_lines"] if abs(t["line"] - _target_line) < 0.01),
+                summary.get("totals"),  # fallback ke 2.5 jika line tidak ada di DB
+            )
+            if _tl:
+                if "over" in pred_value:
+                    implied_prob = _tl["implied_over"]
+                elif "under" in pred_value:
+                    implied_prob = _tl["implied_under"]
 
         elif pred.prediction_type in ("asian_handicap", "eu_handicap") and "spreads" in summary:
             spreads = summary["spreads"]
@@ -384,7 +406,11 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                 implied_prob = btts["implied_no"]
 
         if implied_prob is not None:
-            edge = confidence - implied_prob
+            # Gunakan model probability (P(pick) dari PySelect), bukan confidence (calibrated score)
+            model_prob = _parse_model_prob(pred)
+            if model_prob is None:
+                model_prob = pred.confidence or 0.0  # fallback jika reasoning tidak ada
+            edge = model_prob - implied_prob
             is_value = edge >= VALUE_BET_THRESHOLD
 
             pred.market_implied_prob = round(implied_prob, 4)
@@ -395,7 +421,7 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                 value_bets.append({
                     "prediction_type": pred.prediction_type,
                     "prediction_value": pred.prediction_value,
-                    "confidence": confidence,
+                    "confidence": pred.confidence or 0.0,
                     "implied_prob": implied_prob,
                     "edge": round(edge * 100, 1),  # dalam %
                 })
@@ -428,3 +454,59 @@ def get_raw_odds(match_id: int, db: Session) -> list[dict]:
 def _avg(vals: list) -> float | None:
     clean = [v for v in vals if v is not None]
     return round(sum(clean) / len(clean), 3) if clean else None
+
+
+def _ah_implied_prob(home_avg: float, away_avg: float, line_value: float) -> tuple[float, float]:
+    """
+    Kalkulasi implied probability AH yang benar berdasarkan Hegarty & Whelan (2023/2024).
+
+    Formula standar (1/O normalisasi) hanya valid untuk .5-ball (no refund).
+    Untuk lines dengan refund, formula standard MELEBIH-ESTIMASI implied probability
+    dan MEREMEHKAN edge sebenarnya.
+
+    Refund rates dari data 84k+ pertandingan (Hegarty & Whelan 2024):
+      Integer  (.00): P_refund ≈ 0.28  (full refund jika skor tepat di line)
+      .25-ball (.25): P_partial ≈ 0.145 (half stake refund)
+      .75-ball (.75): P_partial ≈ 0.130 (half stake refund, sisi berlawanan)
+      .5-ball  (.50): P_refund = 0 (no refund — standard formula berlaku)
+
+    Effective probability memperhitungkan push sebagai 0.5x stake kembali:
+      eff_home = (1 - P_ref) × O_away/(O_home+O_away) + P_ref × 0.5
+      eff_away = (1 - P_ref) × O_home/(O_home+O_away) + P_ref × 0.5
+
+    Untuk equal odds (O_home=O_away), hasilnya identik dengan formula standard.
+    Perbedaan muncul untuk unequal odds (favourite side), di mana formula ini
+    menghasilkan implied probability lebih RENDAH (~1-1.5pp) → edge lebih TINGGI.
+    """
+    try:
+        frac = round(abs(float(line_value)) % 1, 2)
+    except (ValueError, TypeError):
+        frac = 0.5  # fallback ke standard
+
+    if frac == 0.5:
+        # .5-ball: standard formula (no refund)
+        imp_h = 1 / home_avg
+        imp_a = 1 / away_avg
+        total = imp_h + imp_a
+        return round(imp_h / total, 4), round(imp_a / total, 4)
+
+    # Tentukan probabilitas refund berdasarkan tipe line
+    if frac == 0.0:
+        p_ref = 0.28    # integer: full refund ~28%
+    elif frac == 0.25:
+        p_ref = 0.145   # .25-ball: half-stake partial refund ~14.5%
+    elif frac == 0.75:
+        p_ref = 0.130   # .75-ball: half-stake partial refund ~13%
+    else:
+        # Unknown fraction — fallback ke standard
+        imp_h = 1 / home_avg
+        imp_a = 1 / away_avg
+        total = imp_h + imp_a
+        return round(imp_h / total, 4), round(imp_a / total, 4)
+
+    # Hegarty-Whelan formula: eff_prob = P_win + P_refund × 0.5
+    denom = home_avg + away_avg
+    eff_h = (1 - p_ref) * away_avg / denom + p_ref * 0.5
+    eff_a = (1 - p_ref) * home_avg / denom + p_ref * 0.5
+    # eff_h + eff_a = (1-p_ref) + p_ref = 1 → already normalized
+    return round(eff_h, 4), round(eff_a, 4)

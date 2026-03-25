@@ -58,6 +58,9 @@ export const getSofascoreContinentsInfo = () =>
 export const scrapeSofascoreStats = (league) =>
   api.post(`/scrape/sofascore/stats/${encodeURIComponent(league)}`).then((r) => r.data)
 
+export const computeXgAll = () =>
+  api.post("/scrape/sofascore/compute-xg-all").then((r) => r.data)
+
 // ─── Predictions ──────────────────────────────────────────────────────────────
 
 // Submit predict → langsung return { task_id, status: "processing" }
@@ -156,6 +159,17 @@ export const clearQueueApi = () =>
 
 export const getPredictionsHistory = (days = 14) =>
   api.get("/predictions/history", { params: { days } }).then((r) => r.data)
+
+// ─── National Teams ───────────────────────────────────────────────────────────
+
+export const getNtCompetitions = () =>
+  api.get("/scrape/nt/competitions").then((r) => r.data)
+
+export const scrapeNtFixtures = (competition, daysAhead = 30) =>
+  api.post("/scrape/nt/fixtures", null, { params: { competition, days_ahead: daysAhead } }).then((r) => r.data)
+
+export const scrapeNtStats = (competition) =>
+  api.post("/scrape/nt/stats", null, { params: { competition } }).then((r) => r.data)
 
 // ─── Health ───────────────────────────────────────────────────────────────────
 

@@ -7,6 +7,7 @@ from backend.services.llm_service import predict_match
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
     calculate_venue_form, calculate_clean_sheet_pct, get_days_since_last_match,
+    get_team_ah_form,
 )
 from backend.services import odds_service
 
@@ -22,9 +23,89 @@ _CUP_LEAGUES = {
     "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
 }
 
+# Kompetisi timnas — diperlakukan seperti cup (neutral venue, no season stats)
+_NT_COMPETITIONS = {
+    "UEFA WC Qualifiers", "CONMEBOL WC Qualifiers", "CONCACAF WC Qualifiers",
+    "AFC WC Qualifiers", "CAF WC Qualifiers",
+    "UEFA Nations League", "CONCACAF Nations League",
+    "FIFA Friendlies",
+    "Copa America", "EURO", "Africa Cup of Nations", "AFC Asian Cup",
+}
+# NT masuk _CUP_LEAGUES agar venue split di-blend 50% → overall (neutral venue)
+_CUP_LEAGUES = _CUP_LEAGUES | _NT_COMPETITIONS
+
 # Minimum matches agar stats kompetisi dianggap reliable
 # UEFA group stage maks ~8 match — naikkan threshold agar tim UEFA fallback ke liga domestik
 _MIN_MATCHES_FOR_COMPETITION_STATS = 20
+
+# ESPN match name → TeamStats name untuk liga yang nama timnya beda antara ESPN vs Sofascore scraper.
+# None = skip (tim tidak ada di TeamStats, hindari false fuzzy match ke tim lain).
+# Dipakai di _get_enriched_stats() sebagai fallback sebelum fuzzy.
+# Harus sinkron dengan _ESPN_TO_TEAMSTATS di routes.py.
+_ESPN_TO_TS: dict[str, str | None] = {
+    # ── Eliteserien ──
+    "Tromso":               "Tromsø IL",
+    "Lillestrom":           "Lillestrøm SK",
+    "Hamarkameratene":      "HamKam",
+    "Aalesund":             "Aalesunds FK",
+    # ── Liga 1 (Indonesia) ──
+    "Persija":              "Persija Jakarta",
+    "Persib":               "Persib Bandung",
+    "Arema Indonesia":      "Arema FC",
+    "Bhayangkara Surabaya": "Bhayangkara Presisi Lampung FC",
+    # ── Russian Premier League ──
+    "Krylia Sovetov":       "Krylya Sovetov Samara",
+    "Dinamo Moscow":        "Dynamo Moscow",
+    "Dynamo Makhachkala":   "Dinamo Makhachkala",
+    "Nizhny Novgorod":      "Pari Nizhny Novgorod",
+    # ── Fortuna Liga (Czech) ──
+    "AC Sparta Praha":      "Sparta Prague",
+    "SK Sigma Olomouc":     "Sigma Olomouc",
+    # ── HNL (Croatia) ──
+    "HNK Rijeka":           "Rijeka",
+    # ── SuperLiga (Serbia) ──
+    "FK Crvena zvezda":     "Red Star Belgrade",
+    # ── Romanian Superliga ──
+    "Csíkszereda":          "FK Csíkszereda Miercurea Ciuc",
+    "Otelul Galati":        "SC Oțelul Galați",
+    # ── Colombian Primera A / Liga BetPlay ──
+    "Águilas Doradas":      "Rionegro Águilas Doradas",
+    "Atlético Junior":      "Junior Barranquilla",
+    # ── Malaysian Super League ──
+    "Kelantan United":      "Kelantan The Real Warriors FC",
+    # ── A-League Men ──
+    "Wellington Phoenix FC": "Wellington Phoenix",
+    "Melbourne City FC":     "Melbourne City",
+    # ── ISL (India) ──
+    "SC East Bengal":       "East Bengal FC",
+    "Kerala Blasters FC":   "Kerala Blasters",
+    "Sporting Club Delhi":  "Sporting Delhi",
+    "Inter Kashi":          "Inter Kashi FC",
+    # ── Pro League (Belgium) ──
+    "Royal Charleroi SC":   "RC Sporting Charleroi",
+    # ── League Two ──
+    "Barrow":               "Barrow AFC",
+    # ── Liga Profesional (Argentina) ──
+    "Belgrano (Córdoba)":                       "Club Atlético Belgrano",
+    "Central Córdoba (Santiago del Estero)":    "Central Córdoba",
+    "Talleres (Córdoba)":                       "CA Talleres",
+    "Unión (Santa Fe)":                         "Club Atlético Unión de Santa Fe",
+    # ── Primera Nacional (Argentina) ──
+    "Chacarita Juniors":            "Club Atlético Chacarita Juniors",
+    "Colón (Santa Fe)":             "Club Atletico Colón",
+    "Godoy Cruz Antonio Tomba":     "Godoy Cruz",
+    "Midland":                      "Ferrocarril Midland",
+    "Mitre (Santiago del Estero)":  "CA Mitre",
+    "Quilmes":                      "Quilmes Atlético Club",
+    # ── Uruguayan Primera ──
+    "Juventud":             "Juventud de Las Piedras",
+    "Wanderers":            "Montevideo Wanderers",
+    # ── Explicit skip — tidak ada di TeamStats, cegah false fuzzy match ──
+    "Melbourne Victory":    None,   # beda dari Melbourne City
+    "Al Raed":              None,   # beda dari Al Riyadh
+    "Deportivo Madryn":     None,   # beda dari Deportivo Morón
+    "Hapoel Hadera":        None,   # beda dari Hapoel Haifa
+}
 
 
 class PredictionService:
@@ -107,6 +188,10 @@ class PredictionService:
         home_stats["rest_last_competition"] = home_rest["competition"]
         away_stats["rest_days"] = away_rest["days"]
         away_stats["rest_last_competition"] = away_rest["competition"]
+
+        # AH form (cover history per venue)
+        home_ah_form = get_team_ah_form(match.home_team, match.league, self.db, venue="home")
+        away_ah_form = get_team_ah_form(match.away_team, match.league, self.db, venue="away")
 
         # Match statistics averages (dari MatchStatistics — Sofascore)
         home_stats.update(self._get_match_stats_avg(match.home_team, match.league))
@@ -379,6 +464,8 @@ class PredictionService:
             model=self.model,
             match_league=match.league,
             cup_context=cup_context,
+            home_ah_form=home_ah_form,
+            away_ah_form=away_ah_form,
             log_queue=self.log_queue,
         )
 
@@ -405,10 +492,47 @@ class PredictionService:
 
         # 10. Simpan best_bet ke kolom Match
         import json as _json
+        _BB_EXCLUDED = {"1x2", "eu_handicap"}
         best_bet = result.get("best_bet")
+
+        # Gate: cek apakah AH line ≥ 1.25 — tambahkan ke excluded set
+        # selection format: "Home -1.25" atau "Away +0.75"
+        if best_bet and isinstance(best_bet, dict) and best_bet.get("market") == "asian_handicap":
+            try:
+                _parts = (best_bet.get("selection") or "").split()
+                _ah_line_val = abs(float(_parts[-1])) if len(_parts) >= 2 else 0.0
+                if _ah_line_val >= 1.00:
+                    _BB_EXCLUDED.add("asian_handicap")
+                    logger.warning(
+                        f"[Gate] AH selection={best_bet.get('selection')} (|line|={_ah_line_val} ≥ 1.00) — "
+                        f"excluded from Best Bet (historical 29% win rate)"
+                    )
+            except (ValueError, TypeError):
+                pass
+
+        # Gate terakhir: paksa best_bet ke market terbaik yang eligible
+        if best_bet and isinstance(best_bet, dict) and best_bet.get("market") in _BB_EXCLUDED:
+            _orig_market = best_bet.get("market")
+            _eligible = {m: result.get(m, {}).get("confidence", 0) for m in ("asian_handicap", "over_under", "btts")}
+            # Jika AH sendiri di-exclude karena line besar, jangan pilih AH sebagai fallback
+            for _ex in _BB_EXCLUDED:
+                _eligible.pop(_ex, None)
+            _best_eligible = max(_eligible, key=_eligible.get) if _eligible else "over_under"
+            _mkt_data = result.get(_best_eligible, {})
+            best_bet = {
+                "market":     _best_eligible,
+                "selection":  _mkt_data.get("prediction") or _mkt_data.get("side", ""),
+                "confidence": _mkt_data.get("confidence", 0.55),
+                "reasoning":  f"Auto-redirected from {_orig_market} (excluded market)",
+            }
+            result["best_bet"] = best_bet
+            logger.warning(f"[Gate] best_bet redirected from {_orig_market} → {_best_eligible}")
         if best_bet and isinstance(best_bet, dict):
             match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
-            self.db.commit()
+        else:
+            # Explicit None: hapus best_bet lama agar UI tampil "No Best Bet"
+            match.best_bet = None
+        self.db.commit()
 
         best_bet_str = ""
         if best_bet and isinstance(best_bet, dict):
@@ -804,6 +928,40 @@ class PredictionService:
             .filter(TeamStats.team_name == team_name, TeamStats.league == league)
             .first()
         )
+
+        # Name-map + fuzzy fallback — handle ESPN vs Sofascore name mismatch
+        # (e.g. "Tromso" di Match vs "Tromsø IL" di TeamStats)
+        if not stats:
+            # 1. Cek explicit map — None = skip (hindari false fuzzy match)
+            if team_name in _ESPN_TO_TS:
+                mapped_name = _ESPN_TO_TS[team_name]
+                if mapped_name is None:
+                    pass  # explicit skip — langsung ke domestic fallback
+                else:
+                    stats = (
+                        self.db.query(TeamStats)
+                        .filter(TeamStats.team_name == mapped_name, TeamStats.league == league)
+                        .first()
+                    )
+                    if stats:
+                        logger.info(f"       Stats name map: '{team_name}' → '{mapped_name}' [{league}]")
+            # 2. Fuzzy fallback jika tidak ada di map
+            if not stats and team_name not in _ESPN_TO_TS:
+                from difflib import SequenceMatcher
+                league_rows = self.db.query(TeamStats).filter(TeamStats.league == league).all()
+                if league_rows:
+                    best_row, best_score = None, 0.0
+                    for row in league_rows:
+                        score = SequenceMatcher(None, team_name.lower(), row.team_name.lower()).ratio()
+                        if score > best_score:
+                            best_score = score
+                            best_row = row
+                    if best_score >= 0.75:
+                        logger.info(
+                            f"       Stats fuzzy match: '{team_name}' → '{best_row.team_name}' "
+                            f"[{league}] (score={best_score:.2f})"
+                        )
+                        stats = best_row
 
         # Fallback ke liga domestik jika:
         # 1. Tidak ada data untuk kompetisi ini, atau
@@ -1327,6 +1485,7 @@ class PredictionService:
 
                 if is_quarter:
                     # Quarter ball = half bet pada (line-0.25) dan (line+0.25)
+                    # Per Asian Handicap rules: stake split 50/50 antara dua leg adjacent
                     low, high = line - 0.25, line + 0.25
                     ad_low, ad_high = _adj(low), _adj(high)
                     is_whole_low  = abs(low  - round(low))  < 1e-9
@@ -1339,7 +1498,13 @@ class PredictionService:
                     if win_low  and win_high:  return True   # full win
                     if not win_low and not push_low and not win_high and not push_high:
                         return False  # full lose
-                    # Half win / half lose → tidak evaluable
+                    # Half win: satu leg menang, satu leg push/void → net profit = True
+                    if (win_low and push_high) or (push_low and win_high):
+                        return True
+                    # Half lose: satu leg kalah, satu leg push/void → net loss = False
+                    if (not win_low and not push_low and push_high) or (push_low and not win_high and not push_high):
+                        return False
+                    # Fallback: tidak bisa dievaluasi
                     return None
                 else:
                     # Half line (-0.5, -1.5) atau whole line (-1, -2)

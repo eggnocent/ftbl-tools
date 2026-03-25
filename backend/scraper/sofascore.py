@@ -168,8 +168,8 @@ LEAGUES = {
     "Thai League 3":        24333,
     "Thai League Cup":      23798,
     # Malaysia & Singapore
-    "Malaysian Super League":     357,
-    "Singaporean Premier League": 314,
+    "Malaysian Super League":     1000,
+    "Singaporean Premier League": 634,
     # South America — Colombia
     "Liga BetPlay":         11539,
     "Colombian Primera B":  1238,
@@ -198,7 +198,7 @@ LEAGUES = {
     "Botola Pro 2":         10554,
     "Throne Cup":           1434,
     # Indonesia
-    "Liga 1":           762,
+    "Liga 1":           1015,
     "Liga 2":           23229,
     # CONCACAF
     "Concacaf Champions Cup":   1282,

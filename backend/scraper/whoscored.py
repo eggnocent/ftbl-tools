@@ -170,6 +170,8 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     "Como":                              (  1290,  "italy-como"),
     "Cremonese":                         (  2731,  "italy-cremonese"),
     "Fiorentina":                        (    73,  "italy-fiorentina"),
+    "Padova":                            ( 19397,  "italy-calcio-padova"),
+    "Venezia":                           (    85,  "italy-venezia"),
     "Genoa":                             (   278,  "italy-genoa"),
     "Inter":                             (    75,  "italy-inter"),
     "Juventus":                          (    87,  "italy-juventus"),
@@ -205,6 +207,7 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     # Eredivisie
     "AZ Alkmaar":                        (   243,  "netherlands-az-alkmaar"),
     "Ajax":                              (   130,  "netherlands-ajax"),
+    "Almere City":                       (  1347,  "netherlands-almere-city-fc"),
     "Excelsior":                         (   867,  "netherlands-excelsior"),
     "FC Groningen":                      (   758,  "netherlands-fc-groningen"),
     "FC Utrecht":                        (   128,  "netherlands-fc-utrecht"),
@@ -218,6 +221,7 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     "PEC Zwolle":                        (   868,  "netherlands-pec-zwolle"),
     "PSV Eindhoven":                     (   129,  "netherlands-psv-eindhoven"),
     "SC Heerenveen":                     (   287,  "netherlands-sc-heerenveen"),
+    "RKC Waalwijk":                      (   114,  "netherlands-rkc-waalwijk"),
     "Sparta Rotterdam":                  (   303,  "netherlands-sparta-rotterdam"),
     "Telstar":                           (   876,  "netherlands-telstar"),
     "Twente":                            (   113,  "netherlands-twente"),
@@ -414,6 +418,27 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     "Urawa Red Diamonds":                (  2403,  "japan-urawa-red-diamonds"),
     "Vissel Kobe":                       (  2400,  "japan-vissel-kobe"),
     "Yokohama F.Marinos":                (  2402,  "japan-yokohama-f-marinos"),
+    # J2 League (Japan)
+    "Azul Claro Numazu":                 ( 20160,  "japan-azul-claro-numazu"),
+    "Blaublitz Akita":                   (  8685,  "japan-blaublitz-akita"),
+    "Ehime FC":                          (  6355,  "japan-ehime-fc"),
+    "Fagiano Okayama":                   (  6354,  "japan-fagiano-okayama-fc"),
+    "FC Gifu":                           (  6351,  "japan-fc-gifu"),
+    "Gainare Tottori":                   (  8681,  "japan-gainare-tottori"),
+    "Giravanz Kitakyushu":               (  8674,  "japan-giravanz-kitakyushu"),
+    "JEF United Ichihara-Chiba":         (  2401,  "japan-jef-united-chiba"),
+    "Kataller Toyama":                   (  6348,  "japan-kataller-toyama"),
+    "Mito HollyHock":                    (  6356,  "japan-mito-hollyhock"),
+    "Montedio Yamagata":                 (  6347,  "japan-montedio-yamagata"),
+    "Omiya Ardija":                      (  2913,  "japan-rb-omiya-ardija"),
+    "Renofa Yamaguchi":                  ( 20193,  "japan-renofa-yamaguchi"),
+    "Roasso Kumamoto":                   (  6352,  "japan-roasso-kumamoto"),
+    "Shimizu S-Pulse":                   (  2399,  "japan-shimizu-s-pulse"),
+    "Thespakusatsu Gunma":               (  6353,  "japan-thespakusatsu-gunma"),
+    "Tokushima Vortis":                  (  6349,  "japan-tokushima-vortis"),
+    "V-Varen Nagasaki":                  (  8687,  "japan-v-varen-nagasaki"),
+    "Ventforet Kofu":                    (  3612,  "japan-ventforet-kofu"),
+    "Zweigen Kanazawa":                  (  8680,  "japan-zweigen-kanazawa"),
     # K League 1
     "Daegu FC":                          (  7329,  "south-korea-daegu-fc"),
     "Daejeon Hana Citizen":              (  7325,  "south-korea-daejeon-hana-citizen"),
@@ -457,7 +482,10 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     "Sydney FC":                         (  3460,  "australia-sydney-fc"),
     "Wellington Phoenix":                (  4985,  "australia-wellington-phoenix"),
     "Western Sydney Wanderers FC":       ( 11607,  "australia-western-sydney-wanderers-fc"),
+    # Eliteserien (Norway)
+    "Bodø/Glimt":                        (   439,  "norway-bodoe-glimt"),
     # Aliases — ESPN display names / alternate spellings
+    "Bodo/Glimt":                        (   439,  "norway-bodoe-glimt"),
     "AFC Bournemouth":                   (   183,  "england-bournemouth"),
     "Accrington Stanley":                (  2157,  "england-accrington"),
     "Atlético de Madrid":                (    63,  "spain-atletico-madrid"),
@@ -585,8 +613,8 @@ async def _scrape_whoscored_async(team_id: int, team_slug: str) -> list[dict]:
         team_url = f"https://www.whoscored.com/teams/{team_id}/show/{team_slug}"
         try:
             logger.info(f"[WhoScored] Navigating to: {team_url}")
-            await page.goto(team_url, wait_until="load", timeout=60_000)
-            await asyncio.sleep(4)
+            await page.goto(team_url, wait_until="domcontentloaded", timeout=60_000)
+            await asyncio.sleep(5)
             title = await page.title()
             logger.info(f"[WhoScored] Page title: {title} | URL: {page.url}")
         except Exception as e:

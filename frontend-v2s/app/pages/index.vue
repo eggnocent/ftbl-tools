@@ -1,0 +1,907 @@
+<script setup lang="ts">
+import {
+  RefreshCw,
+  Search,
+  X,
+  ChevronDown,
+  ShoppingCart,
+  SlidersHorizontal,
+  Loader2,
+  Database,
+  Zap,
+  Globe,
+  TrendingUp,
+  CalendarClock,
+  CheckCircle2,
+  Flame,
+  Activity,
+  Trash2,
+  ExternalLink,
+  CircleDot,
+  XCircle,
+} from 'lucide-vue-next'
+import { useCartStore } from '~/stores/cart'
+import type { MatchParams } from '~/composables/useMatches'
+import { useFlatLeagues } from '~/composables/useLeagues'
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 16
+
+const DAY_RANGES = [
+  { label: 'Hari ini', daysAhead: 1, daysFrom: 0 },
+  { label: 'Besok',    daysAhead: 1, daysFrom: 1 },
+  { label: '3 Hari',  daysAhead: 3, daysFrom: 0 },
+  { label: '7 Hari',  daysAhead: 7, daysFrom: 0 },
+  { label: 'Semua',   daysAhead: 30, daysFrom: 0 },
+] as const
+
+const STATUS_OPTIONS = [
+  { label: 'Akan Datang', value: 'scheduled' },
+  { label: 'Selesai',     value: 'finished' },
+  { label: 'Semua',       value: '' },
+] as const
+
+const HOUR_OPTIONS = [
+  { label: 'Semua Jam', start: null, end: null },
+  { label: '00 – 03', start: 0,  end: 3  },
+  { label: '03 – 06', start: 3,  end: 6  },
+  { label: '06 – 09', start: 6,  end: 9  },
+  { label: '09 – 12', start: 9,  end: 12 },
+  { label: '12 – 15', start: 12, end: 15 },
+  { label: '15 – 18', start: 15, end: 18 },
+  { label: '18 – 21', start: 18, end: 21 },
+  { label: '21 – 24', start: 21, end: 24 },
+] as const
+
+const CONTINENTS = [
+  { label: 'Eropa',   value: 'europe'   },
+  { label: 'Asia',    value: 'asia'     },
+  { label: 'Amerika', value: 'americas' },
+  { label: 'Afrika',  value: 'africa'   },
+]
+
+// ─── Route + State ───────────────────────────────────────────────────────────
+
+const route  = useRoute()
+const router = useRouter()
+const config = useRuntimeConfig()
+const cartStore = useCartStore()
+const cartOpen   = ref(false)
+
+// tutup cart saat generate selesai
+watch(() => cartStore.isGenerating, (v) => { if (!v && cartStore.queue) cartOpen.value = true })
+
+function queueStatusForMatch(matchId: number) {
+  return cartStore.queue?.items.find(i => i.match_id === matchId)?.status ?? null
+}
+
+function formatMatchDate(d: string) {
+  try {
+    return new Date(d).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  } catch { return d }
+}
+
+const leagueFromQuery = computed(() => {
+  const q = route.query.league
+  return typeof q === 'string' ? q : undefined
+})
+
+const flatLeagues = useFlatLeagues()
+const activeLeagueName = computed(() => {
+  if (!leagueFromQuery.value) return null
+  return flatLeagues.value.find(l => l.id === leagueFromQuery.value)?.name ?? leagueFromQuery.value
+})
+
+function clearLeagueFilter() {
+  router.push({ query: { ...route.query, league: undefined } })
+}
+
+// Filter state
+const selectedDayIndex  = ref(3) // default "7 Hari"
+const status            = ref<string>('scheduled')
+const teamSearch        = ref('')
+const searchOpen        = ref(false)
+const hourMenuOpen      = ref(false)
+const selectedHourIndex = ref(0)
+const page              = ref(1)
+
+// Derived filter values
+const currentDayRange = computed(() => DAY_RANGES[selectedDayIndex.value])
+const currentHour     = computed(() => HOUR_OPTIONS[selectedHourIndex.value])
+const hourIsFiltered  = computed(() => selectedHourIndex.value > 0)
+
+// Reset page on filter change
+watch(
+  [selectedDayIndex, status, teamSearch, selectedHourIndex, leagueFromQuery, activeLeagueName],
+  () => { page.value = 1 }
+)
+
+// API params — kirim nama liga (bukan ID) ke backend
+const params = computed<MatchParams>(() => ({
+  league:     activeLeagueName.value ?? undefined,
+  status:     status.value || undefined,
+  days_ahead: currentDayRange.value.daysAhead,
+  days_from:  currentDayRange.value.daysFrom,
+  hour_from:  currentHour.value.start ?? undefined,
+  hour_to:    currentHour.value.end   ?? undefined,
+}))
+
+const { data: allMatches, pending, refresh } = useMatches(params)
+
+// ─── Stats summary ────────────────────────────────────────────────────────────
+
+const summaryStats = computed(() => {
+  const list = allMatches.value ?? []
+  const liveCount = list.filter(m => m.status === 'in_progress').length
+  const withPred  = list.filter(m => (m.predictions?.length ?? 0) > 0).length
+  const valueBets = list.filter(m => m.predictions?.some(p => p.is_value_bet)).length
+  return { total: list.length, live: liveCount, withPred, valueBets }
+})
+
+// ─── Client-side search + pagination ─────────────────────────────────────────
+
+const filteredMatches = computed(() => {
+  const list = allMatches.value ?? []
+  const q = teamSearch.value.trim().toLowerCase()
+  if (!q) return list
+  return list.filter(
+    m =>
+      m.home_team.toLowerCase().includes(q) ||
+      m.away_team.toLowerCase().includes(q)
+  )
+})
+
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(filteredMatches.value.length / PAGE_SIZE))
+)
+
+const paginatedMatches = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE
+  return filteredMatches.value.slice(start, start + PAGE_SIZE)
+})
+
+// Group by date
+function formatGroupLabel(dateStr: string): string {
+  const date = new Date(dateStr)
+  const now   = new Date()
+  const todayStart    = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const tomorrowStart = new Date(todayStart.getTime() + 86400000)
+  const matchDay = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  if (matchDay.getTime() === todayStart.getTime())    return 'Hari ini'
+  if (matchDay.getTime() === tomorrowStart.getTime()) return 'Besok'
+  const dayNames   = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Ags', 'Sep', 'Okt', 'Nov', 'Des']
+  return `${dayNames[date.getDay()]}, ${date.getDate()} ${monthNames[date.getMonth()]}`
+}
+
+const groupedMatches = computed(() => {
+  const groups: { label: string; matches: typeof paginatedMatches.value }[] = []
+  const seen = new Map<string, number>()
+  for (const match of paginatedMatches.value) {
+    const day = match.match_date.slice(0, 10)
+    if (!seen.has(day)) {
+      seen.set(day, groups.length)
+      groups.push({ label: formatGroupLabel(match.match_date), matches: [] })
+    }
+    groups[seen.get(day)!].matches.push(match)
+  }
+  return groups
+})
+
+// ─── Scraping ────────────────────────────────────────────────────────────────
+
+const scraping     = ref(false)
+const scrapeMessage = ref<string | null>(null)
+let scrapeTimer: ReturnType<typeof setTimeout> | null = null
+
+async function handleRefreshEspn() {
+  if (scraping.value) return
+  scraping.value = true
+  scrapeMessage.value = 'Scraping ESPN...'
+  try {
+    await $fetch('/scrape/espn/all', { baseURL: config.public.apiBase, method: 'POST' })
+    scrapeMessage.value = 'Selesai. Refresh data dalam 5 detik...'
+    scrapeTimer = setTimeout(() => {
+      refresh()
+      scrapeMessage.value = null
+      scraping.value = false
+    }, 5000)
+  } catch {
+    scrapeMessage.value = 'Gagal scrape ESPN'
+    scraping.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+  }
+}
+
+// ─── Stats scrape ─────────────────────────────────────────────────────────────
+
+const statsMenuOpen  = ref(false)
+const scrapingStats  = ref<string | null>(null)
+
+async function handleScrapeStats(continent: string) {
+  statsMenuOpen.value = false
+  scrapingStats.value = continent
+  const path = continent === 'all'
+    ? '/scrape/sofascore/stats/continents/all'
+    : `/scrape/sofascore/stats/continent/${continent}`
+  try {
+    await $fetch(path, { baseURL: config.public.apiBase, method: 'POST' })
+    scrapeMessage.value = `Stats ${continent === 'all' ? 'semua benua' : continent} berhasil di-queue`
+  } catch {
+    scrapeMessage.value = 'Gagal scrape stats'
+  } finally {
+    scrapingStats.value = null
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+  }
+}
+
+// ─── Forebet auto ─────────────────────────────────────────────────────────────
+
+const forebetLoading   = ref<'today' | 'tomorrow' | null>(null)
+const forebetProgress  = ref<{ total: number; matched: number; scraped: number } | null>(null)
+let forebetPollInterval: ReturnType<typeof setInterval> | null = null
+
+async function handleForebetAuto(daysFrom: 0 | 1) {
+  if (forebetLoading.value) return
+  forebetLoading.value = daysFrom === 0 ? 'today' : 'tomorrow'
+  forebetProgress.value = null
+  try {
+    const res = await $fetch<{ task_id: string }>(
+      '/scrape/forebet/auto',
+      { baseURL: config.public.apiBase, method: 'POST', query: { days_from: daysFrom, days_ahead: 0 } }
+    )
+    forebetPollInterval = setInterval(async () => {
+      try {
+        const st = await $fetch<{
+          status: string; total: number; matched: number; scraped: number
+        }>(`/scrape/forebet/auto/task/${res.task_id}`, { baseURL: config.public.apiBase })
+        forebetProgress.value = { total: st.total, matched: st.matched, scraped: st.scraped }
+        if (st.status === 'done' || st.status === 'error') {
+          clearInterval(forebetPollInterval!)
+          forebetPollInterval = null
+          forebetLoading.value = null
+          scrapeMessage.value = `Forebet: ${st.scraped}/${st.matched} berhasil`
+          scrapeTimer = setTimeout(() => { scrapeMessage.value = null; forebetProgress.value = null }, 5000)
+        }
+      } catch { /* continue */ }
+    }, 3000)
+  } catch {
+    scrapeMessage.value = 'Gagal forebet auto'
+    forebetLoading.value = null
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+  }
+}
+
+// ─── Hitung xG ────────────────────────────────────────────────────────────────
+
+const xgLoading = ref(false)
+
+async function handleHitungXg() {
+  if (xgLoading.value) return
+  xgLoading.value = true
+  statsMenuOpen.value = false
+  try {
+    const res = await $fetch<{ updated: number }>(
+      '/scrape/sofascore/compute-xg-all',
+      { baseURL: config.public.apiBase, method: 'POST' }
+    )
+    scrapeMessage.value = `xG dihitung: ${res.updated ?? '?'} match diupdate`
+  } catch {
+    scrapeMessage.value = 'Gagal hitung xG'
+  } finally {
+    xgLoading.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
+  }
+}
+
+// ─── Predict batch ────────────────────────────────────────────────────────────
+
+const predicting = ref(false)
+
+async function handlePredictBatch() {
+  if (predicting.value) return
+  predicting.value = true
+  scrapeMessage.value = 'Memulai batch predict...'
+  const range = currentDayRange.value
+  try {
+    await $fetch('/predict/batch', {
+      baseURL: config.public.apiBase,
+      method: 'POST',
+      query: { days_ahead: range.daysAhead, league: activeLeagueName.value ?? undefined },
+    })
+    scrapeMessage.value = 'Batch predict selesai di-queue'
+  } catch {
+    scrapeMessage.value = 'Gagal batch predict'
+  } finally {
+    predicting.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
+  }
+}
+
+onUnmounted(() => {
+  if (scrapeTimer)         clearTimeout(scrapeTimer)
+  if (forebetPollInterval) clearInterval(forebetPollInterval)
+})
+
+// ─── UI helpers ───────────────────────────────────────────────────────────────
+
+function toggleSearch() {
+  searchOpen.value = !searchOpen.value
+  if (!searchOpen.value) teamSearch.value = ''
+}
+
+function statusActiveClass(val: string) {
+  if (val === 'scheduled') return 'bg-[#5478FF] text-white border-[#5478FF] font-semibold'
+  if (val === 'finished')  return 'bg-[#111FA2] text-white border-[#111FA2] font-semibold'
+  return 'bg-[#53CBF3] text-[#0a3d52] border-[#53CBF3] font-semibold'
+}
+
+// Active filter count (for indicator dot on Tools button)
+const activeFilterCount = computed(() => {
+  let n = 0
+  if (hourIsFiltered.value) n++
+  return n
+})
+</script>
+
+<template>
+  <div class="min-h-screen flex flex-col">
+
+    <!-- ── Sticky Toolbar ─────────────────────────────────────────────────── -->
+    <div class="sticky top-0 z-30 bg-card/95 backdrop-blur border-b border-border">
+
+      <!-- Top row: title + actions -->
+      <div class="px-6 pt-5 pb-3 flex items-center gap-3">
+        <!-- Title -->
+        <div class="flex-1 min-w-0">
+          <h1 class="text-xl font-bold text-foreground leading-none">Dashboard</h1>
+          <p class="text-xs text-muted-foreground mt-0.5">
+            {{ activeLeagueName ?? 'Pertandingan mendatang & hasil terkini' }}
+          </p>
+        </div>
+
+        <!-- Cart dropdown -->
+        <div v-if="cartStore.count > 0 || cartStore.queue" class="relative">
+          <!-- Toggle button -->
+          <button
+            :class="[
+              'relative flex items-center gap-2 h-9 px-4 rounded-xl text-sm font-bold transition-all shadow-sm',
+              cartOpen
+                ? 'bg-[#FFDE42]/80 text-[#111FA2]'
+                : 'bg-[#FFDE42] text-[#111FA2] hover:bg-[#f5d100]',
+            ]"
+            @click="cartOpen = !cartOpen"
+          >
+            <Loader2 v-if="cartStore.isGenerating" class="w-4 h-4 animate-spin" />
+            <ShoppingCart v-else class="w-4 h-4" />
+            <span>
+              {{ cartStore.isGenerating
+                ? `${cartStore.progress.done}/${cartStore.progress.total}`
+                : `Predict (${cartStore.count})`
+              }}
+            </span>
+            <ChevronDown :class="['w-3.5 h-3.5 transition-transform', cartOpen ? 'rotate-180' : '']" />
+          </button>
+
+          <!-- Panel -->
+          <Transition
+            enter-active-class="transition-all duration-150 origin-top-right"
+            enter-from-class="opacity-0 scale-95"
+            enter-to-class="opacity-100 scale-100"
+            leave-active-class="transition-all duration-100 origin-top-right"
+            leave-from-class="opacity-100 scale-100"
+            leave-to-class="opacity-0 scale-95"
+          >
+            <div
+              v-if="cartOpen"
+              class="absolute right-0 top-full mt-2 w-80 bg-card border border-border rounded-2xl shadow-xl z-50 overflow-hidden"
+            >
+              <!-- Header -->
+              <div class="px-4 py-3 border-b border-border flex items-center justify-between bg-muted/30">
+                <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Queue Predict ({{ cartStore.count }})
+                </p>
+                <button
+                  v-if="!cartStore.isGenerating"
+                  class="text-xs text-muted-foreground hover:text-rose-500 transition-colors"
+                  @click="cartStore.clear(); cartOpen = false"
+                >
+                  Kosongkan
+                </button>
+              </div>
+
+              <!-- Match list -->
+              <div class="max-h-72 overflow-y-auto divide-y divide-border">
+                <div
+                  v-for="item in cartStore.items"
+                  :key="item.id"
+                  class="flex items-center gap-2 px-4 py-2.5"
+                >
+                  <!-- Status icon saat generating -->
+                  <div class="shrink-0 w-4">
+                    <Loader2
+                      v-if="queueStatusForMatch(item.id) === 'processing'"
+                      class="w-4 h-4 text-[#5478FF] animate-spin"
+                    />
+                    <CheckCircle2
+                      v-else-if="queueStatusForMatch(item.id) === 'done'"
+                      class="w-4 h-4 text-emerald-500"
+                    />
+                    <XCircle
+                      v-else-if="queueStatusForMatch(item.id) === 'error'"
+                      class="w-4 h-4 text-rose-400"
+                    />
+                    <CircleDot
+                      v-else-if="cartStore.isGenerating"
+                      class="w-4 h-4 text-muted-foreground/40"
+                    />
+                  </div>
+
+                  <!-- Match info -->
+                  <div class="flex-1 min-w-0">
+                    <p class="text-xs font-semibold text-foreground truncate leading-tight">
+                      {{ item.home_team }} vs {{ item.away_team }}
+                    </p>
+                    <p class="text-[10px] text-muted-foreground/70 truncate">
+                      {{ item.league }} · {{ formatMatchDate(item.match_date) }}
+                    </p>
+                  </div>
+
+                  <!-- Actions -->
+                  <div class="flex items-center gap-1 shrink-0">
+                    <NuxtLink
+                      :to="`/matches/${item.id}`"
+                      class="p-1 rounded-lg text-muted-foreground hover:text-[#5478FF] hover:bg-[#5478FF]/10 transition-colors"
+                      title="Detail match"
+                    >
+                      <ExternalLink class="w-3.5 h-3.5" />
+                    </NuxtLink>
+                    <button
+                      v-if="!cartStore.isGenerating"
+                      class="p-1 rounded-lg text-muted-foreground hover:text-rose-500 hover:bg-rose-50 transition-colors"
+                      title="Hapus dari queue"
+                      @click="cartStore.remove(item.id)"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Footer: Generate button -->
+              <div class="px-4 py-3 border-t border-border bg-muted/20">
+                <button
+                  class="w-full flex items-center justify-center gap-2 h-9 rounded-xl text-sm font-bold bg-[#111FA2] text-white hover:bg-[#0d1880] transition-colors disabled:opacity-50"
+                  :disabled="cartStore.isGenerating"
+                  @click="cartStore.generate()"
+                >
+                  <Loader2 v-if="cartStore.isGenerating" class="w-4 h-4 animate-spin" />
+                  <Zap v-else class="w-4 h-4" />
+                  {{ cartStore.isGenerating
+                    ? `Generating ${cartStore.progress.done}/${cartStore.progress.total}…`
+                    : `Generate ${cartStore.count} Prediksi`
+                  }}
+                </button>
+              </div>
+            </div>
+          </Transition>
+        </div>
+
+        <!-- Search -->
+        <div class="flex items-center">
+          <Transition
+            enter-active-class="transition-all duration-200"
+            enter-from-class="opacity-0 w-0"
+            enter-to-class="opacity-100 w-44"
+            leave-active-class="transition-all duration-200"
+            leave-from-class="opacity-100 w-44"
+            leave-to-class="opacity-0 w-0"
+          >
+            <input
+              v-if="searchOpen"
+              v-model="teamSearch"
+              type="text"
+              placeholder="Cari tim..."
+              class="h-9 rounded-l-xl border border-r-0 border-border bg-background text-sm px-3 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#53CBF3] w-44"
+              autofocus
+            />
+          </Transition>
+          <button
+            :class="[
+              'h-9 px-3 border border-border transition-colors',
+              searchOpen
+                ? 'rounded-r-xl bg-[#53CBF3]/20 text-[#0a5f80] border-[#53CBF3]'
+                : 'rounded-xl bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+            ]"
+            @click="toggleSearch"
+          >
+            <X v-if="searchOpen" class="w-4 h-4" />
+            <Search v-else class="w-4 h-4" />
+          </button>
+        </div>
+
+        <!-- Tools dropdown -->
+        <div class="relative">
+          <button
+            :class="[
+              'relative flex items-center gap-1.5 h-9 px-4 rounded-xl text-sm font-medium border transition-all',
+              statsMenuOpen
+                ? 'bg-muted text-foreground border-border'
+                : 'border-border text-muted-foreground hover:text-foreground hover:bg-muted',
+            ]"
+            @click="statsMenuOpen = !statsMenuOpen"
+          >
+            <SlidersHorizontal class="w-4 h-4" />
+            <span class="hidden sm:inline">Tools</span>
+            <ChevronDown :class="['w-3.5 h-3.5 transition-transform', statsMenuOpen ? 'rotate-180' : '']" />
+            <!-- Active filter indicator -->
+            <span
+              v-if="activeFilterCount > 0"
+              class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#5478FF] text-white text-[9px] font-bold flex items-center justify-center"
+            >
+              {{ activeFilterCount }}
+            </span>
+          </button>
+
+          <Transition
+            enter-active-class="transition-all duration-150 origin-top-right"
+            enter-from-class="opacity-0 scale-95"
+            enter-to-class="opacity-100 scale-100"
+            leave-active-class="transition-all duration-100 origin-top-right"
+            leave-from-class="opacity-100 scale-100"
+            leave-to-class="opacity-0 scale-95"
+          >
+            <div
+              v-if="statsMenuOpen"
+              class="absolute right-0 top-full mt-2 w-56 bg-card border border-border rounded-2xl shadow-xl z-50 overflow-hidden"
+            >
+              <!-- Data -->
+              <div class="px-3 pt-3 pb-1">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 px-1 mb-1">Data</p>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-red-50 hover:text-red-700 transition-colors disabled:opacity-40"
+                  :disabled="scraping"
+                  @click="statsMenuOpen = false; handleRefreshEspn()"
+                >
+                  <RefreshCw :class="['w-4 h-4 text-[#5478FF]', scraping ? 'animate-spin' : '']" />
+                  <span>Refresh ESPN</span>
+                  <span v-if="scraping" class="ml-auto text-xs text-red-400">...</span>
+                </button>
+                <!-- Forebet Hari Ini -->
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-sky-50 hover:text-sky-700 transition-colors disabled:opacity-40"
+                  :disabled="!!forebetLoading"
+                  @click="statsMenuOpen = false; handleForebetAuto(0)"
+                >
+                  <Zap :class="['w-4 h-4 text-sky-400', forebetLoading === 'today' ? 'animate-pulse' : '']" />
+                  <span>Forebet Hari Ini</span>
+                  <span v-if="forebetLoading === 'today' && forebetProgress" class="ml-auto text-xs text-sky-600">
+                    {{ forebetProgress.scraped }}/{{ forebetProgress.matched }}
+                  </span>
+                  <Loader2 v-else-if="forebetLoading === 'today'" class="w-3 h-3 animate-spin ml-auto" />
+                </button>
+                <!-- Forebet Besok -->
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-sky-50 hover:text-sky-700 transition-colors disabled:opacity-40"
+                  :disabled="!!forebetLoading"
+                  @click="statsMenuOpen = false; handleForebetAuto(1)"
+                >
+                  <Zap :class="['w-4 h-4 text-sky-300', forebetLoading === 'tomorrow' ? 'animate-pulse' : '']" />
+                  <span>Forebet Besok</span>
+                  <span v-if="forebetLoading === 'tomorrow' && forebetProgress" class="ml-auto text-xs text-sky-600">
+                    {{ forebetProgress.scraped }}/{{ forebetProgress.matched }}
+                  </span>
+                  <Loader2 v-else-if="forebetLoading === 'tomorrow'" class="w-3 h-3 animate-spin ml-auto" />
+                </button>
+                <!-- Hitung xG -->
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-orange-50 hover:text-orange-700 transition-colors disabled:opacity-40"
+                  :disabled="xgLoading"
+                  @click="handleHitungXg"
+                >
+                  <Activity :class="['w-4 h-4 text-orange-400', xgLoading ? 'animate-pulse' : '']" />
+                  <span>Hitung xG</span>
+                  <Loader2 v-if="xgLoading" class="w-3.5 h-3.5 animate-spin ml-auto" />
+                </button>
+              </div>
+
+              <div class="mx-3 border-t border-border my-1" />
+
+              <!-- Stats per continent -->
+              <div class="px-3 pb-1">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 px-1 mb-1 pt-1">Stats</p>
+                <button
+                  v-for="c in CONTINENTS"
+                  :key="c.value"
+                  class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm text-muted-foreground hover:bg-violet-50 hover:text-violet-800 transition-colors disabled:opacity-40"
+                  :disabled="!!scrapingStats"
+                  @click="handleScrapeStats(c.value)"
+                >
+                  <Database :class="['w-3.5 h-3.5 text-violet-400', scrapingStats === c.value ? 'animate-pulse' : '']" />
+                  {{ c.label }}
+                </button>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-violet-800 hover:bg-violet-50 transition-colors disabled:opacity-40"
+                  :disabled="!!scrapingStats"
+                  @click="handleScrapeStats('all')"
+                >
+                  <Globe :class="['w-3.5 h-3.5 text-violet-400', scrapingStats === 'all' ? 'animate-pulse' : '']" />
+                  Semua Benua
+                </button>
+              </div>
+
+              <div class="mx-3 border-t border-border my-1" />
+
+              <!-- Predict -->
+              <div class="px-3 pb-3">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 px-1 mb-1 pt-1">Predict</p>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-amber-50 hover:text-amber-800 transition-colors disabled:opacity-40"
+                  :disabled="predicting"
+                  @click="statsMenuOpen = false; handlePredictBatch()"
+                >
+                  <Loader2 :class="['w-4 h-4 text-amber-400', predicting ? 'animate-spin' : '']" />
+                  <span>Batch Predict</span>
+                </button>
+              </div>
+            </div>
+          </Transition>
+        </div>
+      </div>
+
+      <!-- Filter row -->
+      <div class="px-6 pb-3 flex items-center gap-2 flex-wrap">
+
+        <!-- Primary: Day range tabs -->
+        <div class="flex items-center gap-0.5 bg-muted/50 rounded-xl p-1">
+          <button
+            v-for="(range, i) in DAY_RANGES"
+            :key="range.label"
+            :class="[
+              'px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap',
+              selectedDayIndex === i
+                ? 'bg-[#111FA2] text-white shadow-sm'
+                : 'text-muted-foreground hover:text-foreground hover:bg-background/80',
+            ]"
+            @click="selectedDayIndex = i"
+          >
+            {{ range.label }}
+          </button>
+        </div>
+
+        <div class="w-px h-5 bg-border" />
+
+        <!-- Primary: Status pills -->
+        <div class="flex items-center gap-1">
+          <button
+            v-for="opt in STATUS_OPTIONS"
+            :key="opt.value"
+            :class="[
+              'px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all border',
+              status === opt.value
+                ? statusActiveClass(opt.value)
+                : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/60',
+            ]"
+            @click="status = opt.value"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+
+        <!-- Active league badge -->
+        <div
+          v-if="activeLeagueName"
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5478FF]/10 border border-[#5478FF]/30 text-[#111FA2] text-xs font-semibold"
+        >
+          <span class="truncate max-w-[130px]">{{ activeLeagueName }}</span>
+          <button
+            class="p-0.5 rounded hover:bg-[#5478FF]/20 transition-colors shrink-0"
+            @click="clearLeagueFilter"
+          >
+            <X class="w-3 h-3" />
+          </button>
+        </div>
+
+        <div class="flex-1" />
+
+        <!-- Secondary: Hour filter -->
+        <div class="relative">
+          <button
+            :class="[
+              'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition-all',
+              hourIsFiltered
+                ? 'bg-[#FFDE42]/20 border-[#FFDE42]/50 text-[#111FA2]'
+                : hourMenuOpen
+                  ? 'bg-muted/60 border-border text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/60',
+            ]"
+            @click="hourMenuOpen = !hourMenuOpen"
+          >
+            <CalendarClock class="w-3.5 h-3.5" />
+            <span>{{ hourIsFiltered ? currentHour.label : 'Jam' }}</span>
+            <ChevronDown :class="['w-3 h-3 transition-transform', hourMenuOpen ? 'rotate-180' : '']" />
+          </button>
+
+          <Transition
+            enter-active-class="transition-all duration-150 origin-top-right"
+            enter-from-class="opacity-0 scale-95"
+            enter-to-class="opacity-100 scale-100"
+            leave-active-class="transition-all duration-100 origin-top-right"
+            leave-from-class="opacity-100 scale-100"
+            leave-to-class="opacity-0 scale-95"
+          >
+            <div
+              v-if="hourMenuOpen"
+              class="absolute right-0 top-full mt-2 w-36 bg-card border border-border rounded-2xl shadow-xl z-50 py-1.5 overflow-hidden"
+            >
+              <button
+                v-for="(opt, i) in HOUR_OPTIONS"
+                :key="i"
+                :class="[
+                  'w-full text-left px-4 py-2 text-sm transition-colors',
+                  selectedHourIndex === i
+                    ? 'bg-[#FFDE42]/20 text-[#111FA2] font-semibold'
+                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                ]"
+                @click="selectedHourIndex = i; hourMenuOpen = false"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </Transition>
+        </div>
+      </div>
+
+      <!-- Status toast -->
+      <Transition
+        enter-active-class="transition-all duration-200"
+        enter-from-class="opacity-0 max-h-0"
+        enter-to-class="opacity-100 max-h-10"
+        leave-active-class="transition-all duration-200"
+        leave-from-class="opacity-100 max-h-10"
+        leave-to-class="opacity-0 max-h-0"
+      >
+        <div v-if="scrapeMessage" class="overflow-hidden border-t border-[#5478FF]/20 bg-[#5478FF]/5 px-6 py-2">
+          <p class="text-xs font-medium text-[#111FA2]">{{ scrapeMessage }}</p>
+        </div>
+      </Transition>
+    </div>
+
+    <!-- ── Content ─────────────────────────────────────────────────────────── -->
+    <div class="flex-1 p-6">
+
+      <!-- Summary strip -->
+      <div v-if="!pending && summaryStats.total > 0" class="flex items-center gap-3 mb-5 flex-wrap">
+        <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-card border border-border text-xs font-medium text-muted-foreground">
+          <TrendingUp class="w-3.5 h-3.5 text-[#5478FF]" />
+          <span class="tabular-nums font-bold text-foreground">{{ summaryStats.total }}</span>
+          pertandingan
+        </div>
+
+        <div
+          v-if="summaryStats.live > 0"
+          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#FFDE42]/15 border border-[#FFDE42]/40 text-xs font-medium text-[#111FA2]"
+        >
+          <span class="relative flex h-2 w-2">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#111FA2] opacity-60" />
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-[#111FA2]" />
+          </span>
+          <span class="font-bold tabular-nums">{{ summaryStats.live }}</span> Live
+        </div>
+
+        <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-card border border-border text-xs font-medium text-muted-foreground">
+          <CheckCircle2 class="w-3.5 h-3.5 text-[#53CBF3]" />
+          <span class="tabular-nums font-bold text-foreground">{{ summaryStats.withPred }}</span>
+          ada prediksi
+        </div>
+
+        <div
+          v-if="summaryStats.valueBets > 0"
+          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800"
+        >
+          <Flame class="w-3.5 h-3.5 text-emerald-500" />
+          <span class="tabular-nums font-bold">{{ summaryStats.valueBets }}</span>
+          value bet
+        </div>
+
+        <!-- Team search result indicator -->
+        <div
+          v-if="teamSearch && filteredMatches.length !== summaryStats.total"
+          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#53CBF3]/10 border border-[#53CBF3]/30 text-xs font-medium text-[#0a5f80]"
+        >
+          <Search class="w-3.5 h-3.5" />
+          <span class="tabular-nums font-bold">{{ filteredMatches.length }}</span>
+          hasil "<span class="italic">{{ teamSearch }}</span>"
+        </div>
+      </div>
+
+      <!-- Loading skeleton — 8 cards (2 rows of 4) -->
+      <div v-if="pending" class="space-y-6">
+        <!-- Skeleton date header -->
+        <div>
+          <div class="flex items-center gap-3 mb-3">
+            <div class="h-3.5 w-20 rounded-full bg-muted animate-pulse" />
+            <div class="h-2.5 w-24 rounded-full bg-muted/60 animate-pulse" />
+            <div class="flex-1 h-px bg-border" />
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div
+              v-for="i in 8"
+              :key="i"
+              class="bg-card rounded-2xl border border-border border-l-[3px] border-l-muted p-4 space-y-3 animate-pulse"
+            >
+              <div class="flex items-center justify-between">
+                <div class="space-y-1.5">
+                  <div class="h-2.5 w-24 rounded-full bg-muted" />
+                  <div class="h-2 w-16 rounded-full bg-muted/60" />
+                </div>
+                <div class="h-5 w-16 rounded-md bg-muted" />
+              </div>
+              <div class="flex items-center justify-between gap-2 py-0.5">
+                <div class="h-3.5 w-20 rounded-full bg-muted" />
+                <div class="h-4 w-8 rounded bg-muted" />
+                <div class="h-3.5 w-20 rounded-full bg-muted" />
+              </div>
+              <div class="h-7 w-full rounded-lg bg-muted/60" />
+              <div class="border-t border-border pt-3 flex gap-1.5">
+                <div class="h-5 w-12 rounded-lg bg-muted" />
+                <div class="h-5 w-10 rounded-lg bg-muted" />
+                <div class="h-5 w-14 rounded-lg bg-muted" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty state -->
+      <div
+        v-else-if="filteredMatches.length === 0"
+        class="flex flex-col items-center justify-center py-32 gap-5"
+      >
+        <div class="w-20 h-20 rounded-3xl bg-[#FFDE42]/20 border border-[#FFDE42]/40 flex items-center justify-center">
+          <span class="text-3xl">⚽</span>
+        </div>
+        <div class="text-center">
+          <p class="font-semibold text-foreground">Tidak ada pertandingan</p>
+          <p class="text-sm text-muted-foreground mt-1">Coba ubah filter atau refresh data ESPN</p>
+        </div>
+        <button
+          class="flex items-center gap-2 h-10 px-5 rounded-xl text-sm font-semibold bg-[#111FA2] text-white hover:bg-[#0d1880] transition-all shadow-sm disabled:opacity-50"
+          :disabled="scraping"
+          @click="handleRefreshEspn"
+        >
+          <RefreshCw :class="['w-4 h-4', scraping ? 'animate-spin' : '']" />
+          Refresh ESPN
+        </button>
+      </div>
+
+      <!-- Match grid grouped by date -->
+      <div v-else class="space-y-6">
+        <div v-for="group in groupedMatches" :key="group.label">
+          <div class="flex items-center gap-3 mb-3">
+            <span class="text-sm font-bold text-foreground">{{ group.label }}</span>
+            <span class="text-xs text-muted-foreground/60 font-medium">{{ group.matches.length }} pertandingan</span>
+            <div class="flex-1 h-px bg-border" />
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            <MatchCard
+              v-for="match in group.matches"
+              :key="match.id"
+              :match="match"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Pagination -->
+      <div v-if="!pending && filteredMatches.length > PAGE_SIZE" class="mt-10 flex justify-center">
+        <AppPagination
+          :page="page"
+          :total-pages="totalPages"
+          @update:page="page = $event"
+        />
+      </div>
+    </div>
+  </div>
+</template>

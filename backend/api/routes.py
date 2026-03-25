@@ -27,6 +27,14 @@ from backend.services.odds_service import (
     fetch_and_save_odds, save_odds_from_markets, get_raw_odds, get_odds_summary, detect_value_bets
 )
 from backend.scraper.fbref import scrape_fixtures, scrape_team_stats, LEAGUES
+from backend.scraper.understat import (
+    scrape_team_stats as scrape_understat_stats,
+    LEAGUES as UNDERSTAT_LEAGUES,
+)
+from backend.scraper.thestatsdontlie import (
+    scrape_xg_stats as scrape_tsdl_xg,
+    LEAGUE_URL_MAP as TSDL_LEAGUES,
+)
 from backend.scraper.fotmob_team_stats import (
     scrape_fotmob_team_stats,
     LEAGUES as FOTMOB_LEAGUES,
@@ -40,8 +48,10 @@ from backend.scraper.espn import (
     scrape_fixtures as espn_scrape_fixtures,
     scrape_past_results as espn_scrape_past,
     scrape_standings as espn_scrape_standings,
+    scrape_nt_team_stats as espn_scrape_nt_stats,
     LEAGUES as ESPN_LEAGUES,
     CUP_LEAGUES as ESPN_CUP_LEAGUES,
+    NT_COMPETITIONS as ESPN_NT_COMPETITIONS,
     LEAGUES_BY_COUNTRY,
 )
 from backend.services.llm_service import check_ollama_connection
@@ -414,7 +424,7 @@ def trigger_espn_fixtures(
             status_code=400,
             detail=f"League '{league}' tidak tersedia. Pilihan: {list(ESPN_LEAGUES.keys())}",
         )
-    background_tasks.add_task(_save_espn_fixtures, league, db)
+    background_tasks.add_task(_save_espn_upcoming_only, league, db)
     return {"message": f"ESPN fixture scraping untuk {league} dimulai"}
 
 
@@ -432,6 +442,21 @@ def trigger_espn_standings(
         )
     background_tasks.add_task(_save_espn_standings, league, db)
     return {"message": f"ESPN standings scraping untuk {league} dimulai"}
+
+
+@router.post("/scrape/espn/standings/all")
+def trigger_espn_standings_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Scrape klasemen semua liga (bukan cup) dari ESPN secara sequential di background."""
+    leagues = [lg for lg in ESPN_LEAGUES if lg not in ESPN_CUP_LEAGUES]
+    def _run():
+        for league in leagues:
+            try:
+                _save_espn_standings(league, db)
+                logger.info(f"[Standings/All] ✓ {league}")
+            except Exception as e:
+                logger.warning(f"[Standings/All] ✗ {league}: {e}")
+    background_tasks.add_task(_run)
+    return {"message": f"Scraping standings {len(leagues)} liga dimulai", "leagues": leagues}
 
 
 @router.post("/scrape/sofascore/fixtures")
@@ -463,6 +488,116 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
         svc.check_accuracy()
     background_tasks.add_task(_run_all)
     return {"message": f"ESPN scraping semua {len(ESPN_LEAGUES)} liga dimulai"}
+
+
+@router.post("/scrape/nt/fixtures")
+def trigger_nt_fixtures(
+    competition: str,
+    days_ahead: int = 14,
+    background_tasks: BackgroundTasks = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Scrape upcoming fixtures timnas dari ESPN untuk satu kompetisi.
+    competition: salah satu dari ESPN_NT_COMPETITIONS keys.
+    """
+    if competition not in ESPN_NT_COMPETITIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Kompetisi '{competition}' tidak tersedia. Pilihan: {list(ESPN_NT_COMPETITIONS.keys())}",
+        )
+    def _run():
+        _save_espn_upcoming_only(competition, db)
+        logger.info(f"[NT Fixtures] {competition}: selesai")
+    background_tasks.add_task(_run)
+    return {"message": f"NT fixture scraping untuk {competition} dimulai"}
+
+
+@router.post("/scrape/nt/stats")
+def trigger_nt_stats(
+    competition: str,
+    background_tasks: BackgroundTasks = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Scrape team stats timnas dari Sofascore (via curl_cffi) dan simpan ke TeamStats.
+    Otomatis ambil semua tim yang ada di fixtures kompetisi ini di DB.
+    competition: salah satu dari ESPN_NT_COMPETITIONS keys.
+    """
+    if competition not in ESPN_NT_COMPETITIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Kompetisi '{competition}' tidak tersedia. Pilihan: {list(ESPN_NT_COMPETITIONS.keys())}",
+        )
+
+    def _save_nt_stats():
+        from backend.scraper.sofascore_nt_stats import scrape_nt_stats_for_competition
+
+        # Ambil semua tim yang ada di fixtures kompetisi ini
+        matches = db.query(Match).filter(Match.league == competition).all()
+        team_names: list[str] = list({
+            name
+            for m in matches
+            for name in (m.home_team, m.away_team)
+        })
+        if not team_names:
+            logger.warning(f"[NT Stats] Tidak ada fixtures untuk {competition} — scrape fixtures dulu")
+            return
+
+        logger.info(f"[NT Stats] Scraping {len(team_names)} tim untuk {competition}")
+        team_stats = scrape_nt_stats_for_competition(competition, team_names)
+
+        if not team_stats:
+            logger.warning(f"[NT Stats] Tidak ada data Sofascore untuk {competition}")
+            return
+
+        # Kolom SC yang bisa langsung di-set ke TeamStats
+        _SC_COLS = [
+            "avg_goals_for", "avg_goals_against", "matches_played",
+            "avg_shots_on_target", "avg_possession",
+            "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
+            "sc_own_half_passes_pct", "sc_opp_half_passes_pct",
+            "sc_long_balls_pct", "sc_crosses_pm", "sc_crosses_pct",
+            "sc_duels_won_pct", "sc_aerial_duels_won_pct", "sc_ground_duels_won_pct",
+            "sc_saves_pm", "sc_ball_recovery_pm", "sc_possession_lost_pm", "sc_offsides_pm",
+            "sc_errors_leading_to_goal", "sc_errors_leading_to_shot",
+            "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals",
+            "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
+            "sc_goals_inside_box", "sc_goals_outside_box",
+            "sc_shots_inside_box", "sc_shots_outside_box",
+            "sc_headed_goals", "sc_left_foot_goals", "sc_right_foot_goals",
+            "sc_avg_rating",
+        ]
+
+        saved = updated = 0
+        for team_name, stats in team_stats.items():
+            existing = db.query(TeamStats).filter(
+                TeamStats.team_name == team_name,
+                TeamStats.league == competition,
+            ).first()
+            if existing:
+                for col in _SC_COLS:
+                    if stats.get(col) is not None:
+                        setattr(existing, col, stats[col])
+                updated += 1
+            else:
+                kwargs = {col: stats.get(col) for col in _SC_COLS if stats.get(col) is not None}
+                kwargs["team_name"] = team_name
+                kwargs["league"]    = competition
+                db.add(TeamStats(**kwargs))
+                saved += 1
+
+        db.commit()
+        logger.info(f"[NT Stats] {competition}: {saved} baru, {updated} diperbarui dari Sofascore")
+
+    background_tasks.add_task(_save_nt_stats)
+    return {"message": f"NT Sofascore stats scraping untuk {competition} dimulai"}
+
+
+@router.get("/scrape/nt/competitions")
+def get_nt_competitions():
+    """Daftar kompetisi timnas yang tersedia."""
+    return {"competitions": list(ESPN_NT_COMPETITIONS.keys())}
 
 
 @router.post("/scrape/espn/backfill")
@@ -538,10 +673,11 @@ def get_standings(
     query = db.query(Standing)
     if league:
         query = query.filter(Standing.league == league)
-    standings = query.order_by(Standing.league, Standing.position).all()
+    standings = query.order_by(Standing.league, Standing.group_name, Standing.position).all()
     return [
         {
             "league": s.league,
+            "group_name": getattr(s, "group_name", None),
             "position": s.position,
             "team_name": s.team_name,
             "matches_played": s.matches_played,
@@ -671,6 +807,57 @@ def get_match_odds(match_id: int, db: Session = Depends(get_db)):
     }
 
 
+@router.get("/value-bets")
+def get_value_bets(
+    status: str = "all",
+    min_edge: float = 0.0,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+):
+    """Return semua value bets dengan konteks match."""
+    from datetime import timedelta
+
+    q = (
+        db.query(Prediction, Match)
+        .join(Match, Prediction.match_id == Match.id)
+        .filter(
+            Prediction.is_value_bet == True,  # noqa: E712
+            Prediction.value_bet_edge >= min_edge,
+        )
+    )
+    if status == "scheduled":
+        q = q.filter(Match.status == "scheduled")
+    elif status == "finished":
+        q = q.filter(Match.status == "finished")
+
+    rows = (
+        q.order_by(Prediction.value_bet_edge.desc())
+        .limit(limit)
+        .all()
+    )
+
+    result = []
+    for p, m in rows:
+        result.append({
+            "match_id":    m.id,
+            "home_team":   m.home_team,
+            "away_team":   m.away_team,
+            "league":      m.league,
+            "match_date":  m.match_date.isoformat() if m.match_date else None,
+            "status":      m.status,
+            "home_score":  m.home_score,
+            "away_score":  m.away_score,
+            "type":        p.prediction_type,
+            "value":       p.prediction_value,
+            "confidence":  p.confidence,
+            "implied_prob":p.market_implied_prob,
+            "edge_pct":    round(p.value_bet_edge * 100, 1) if p.value_bet_edge else None,
+            "model_prob":  round((p.confidence or 0) * 100, 1),
+        })
+
+    return {"total": len(result), "items": result}
+
+
 @router.post("/scrape/odds/all")
 def scrape_odds_all(
     days_ahead: int = 7,
@@ -759,6 +946,35 @@ def trigger_sofascore_team_stats(
         )
     background_tasks.add_task(_save_sofascore_team_stats, league)
     return {"message": f"Sofascore team stats scraping untuk {league} dimulai"}
+
+
+@router.post("/scrape/sofascore/compute-xg-all")
+def compute_xg_all_leagues(db: Session = Depends(get_db)):
+    """
+    Aggregate xG venue split + var_goals dari MatchStatistics → TeamStats
+    untuk semua liga yang sudah punya data di MatchStatistics.
+    Tidak scrape apapun — hanya recompute dari data yang sudah ada.
+    """
+    leagues = [
+        row[0] for row in
+        db.query(Match.league)
+        .join(MatchStatistics, Match.id == MatchStatistics.match_id)
+        .filter(MatchStatistics.home_xg.isnot(None))
+        .distinct()
+        .all()
+    ]
+    if not leagues:
+        return {"message": "Tidak ada MatchStatistics dengan xG di DB", "leagues": [], "teams_updated": 0}
+
+    total = 0
+    results = {}
+    for league in sorted(leagues):
+        n = _compute_venue_xg_from_stats(league, db)
+        results[league] = n
+        total += n
+        logger.info(f"[ComputeXG] {league}: {n} teams updated")
+
+    return {"leagues_processed": len(leagues), "teams_updated": total, "detail": results}
 
 
 @router.post("/scrape/sofascore/{match_id}")
@@ -1931,20 +2147,71 @@ def health_ollama(model: str = _DEFAULT_MODEL):
 
 @router.get("/leagues")
 def get_leagues():
-    """Daftar liga tersedia, dikelompokkan per negara."""
-    slug_map = ESPN_LEAGUES  # name → espn slug
-    countries = []
-    for country, league_names in LEAGUES_BY_COUNTRY.items():
-        competitions = [
-            {
-                "name": name,
-                "id": slug_map.get(name, name),
-                "is_cup": name in ESPN_CUP_LEAGUES,
-            }
-            for name in league_names
-        ]
-        countries.append({"country": country, "competitions": competitions})
-    return countries
+    """Daftar liga tersedia, dikelompokkan per benua → negara → liga."""
+    slug_map = ESPN_LEAGUES
+    cup_set = ESPN_CUP_LEAGUES
+    continent_labels = {
+        "europe":        "Eropa",
+        "asia":          "Asia",
+        "americas":      "Amerika",
+        "africa":        "Afrika",
+        "international": "Internasional",
+    }
+    # Build reverse map: league_name → country
+    league_to_country: dict[str, str] = {}
+    for country, names in LEAGUES_BY_COUNTRY.items():
+        for name in names:
+            league_to_country[name] = country
+
+    result = []
+    seen: set[str] = set()
+    for continent_key, league_names in LEAGUES_BY_CONTINENT.items():
+        country_map: dict[str, list[dict]] = {}
+        for name in league_names:
+            if name in slug_map and name not in seen:
+                seen.add(name)
+                country = league_to_country.get(name, "Lainnya")
+                country_map.setdefault(country, []).append({
+                    "name": name,
+                    "id": slug_map[name],
+                    "is_cup": name in cup_set,
+                })
+        if country_map:
+            countries = [
+                {"country": c, "competitions": comps}
+                for c, comps in country_map.items()
+            ]
+            result.append({
+                "continent": continent_labels.get(continent_key, continent_key.title()),
+                "countries": countries,
+            })
+
+    # Liga yang tidak masuk LEAGUES_BY_CONTINENT
+    others: dict[str, list[dict]] = {}
+    for name, slug in slug_map.items():
+        if name not in seen:
+            country = league_to_country.get(name, "Lainnya")
+            others.setdefault(country, []).append({
+                "name": name, "id": slug, "is_cup": name in cup_set,
+            })
+    if others:
+        result.append({
+            "continent": "Lainnya",
+            "countries": [{"country": c, "competitions": comps} for c, comps in others.items()],
+        })
+
+    # NT competitions sebagai benua "Internasional"
+    nt_comps = [
+        {"name": name, "id": slug, "is_cup": True}
+        for name, slug in ESPN_NT_COMPETITIONS.items()
+    ]
+    if nt_comps:
+        result.append({
+            "continent": "Internasional",
+            "countries": [{"country": "Timnas", "competitions": nt_comps}],
+        })
+
+    return result
 
 
 # ─── Accuracy Stats ───────────────────────────────────────────────────────────
@@ -2105,6 +2372,46 @@ def accuracy_calibration(db: Session = Depends(get_db)):
         "per_market_league": per_market_league,
         "total_evaluated": len(rows),
     }
+
+
+@router.get("/accuracy/trend")
+def accuracy_trend(db: Session = Depends(get_db), weeks: int = 16):
+    """Trend akurasi per minggu (rolling, last N weeks)."""
+    from collections import defaultdict
+
+    rows = (
+        db.query(AccuracyLog.was_correct, AccuracyLog.checked_at)
+        .filter(
+            AccuracyLog.was_correct.isnot(None),
+            AccuracyLog.checked_at.isnot(None),
+        )
+        .order_by(AccuracyLog.checked_at)
+        .all()
+    )
+
+    if not rows:
+        return {"weeks": []}
+
+    weekly: dict = defaultdict(lambda: {"total": 0, "correct": 0})
+    for was_correct, checked_at in rows:
+        key = checked_at.strftime("%Y-W%W")
+        weekly[key]["total"] += 1
+        if was_correct:
+            weekly[key]["correct"] += 1
+
+    result = []
+    for week, data in sorted(weekly.items())[-weeks:]:
+        total = data["total"]
+        correct = data["correct"]
+        result.append({
+            "week": week,
+            "total": total,
+            "correct": correct,
+            "accuracy": round(correct / total * 100, 1) if total > 0 else None,
+        })
+
+    return {"weeks": result}
+
 
 # ─── Player Stats ─────────────────────────────────────────────────────────────
 
@@ -2318,8 +2625,71 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
     from collections import defaultdict
 
     # ESPN match name → TeamStats name (untuk nama yang beda antara ESPN vs TeamStats)
-    _ESPN_TO_TEAMSTATS: dict[str, str] = {
-        "Barrow": "Barrow AFC",  # ESPN pakai "Barrow", TeamStats pakai "Barrow AFC"
+    # None = skip tim ini (bukan ada di DB tapi fuzzy bisa salah match ke tim lain)
+    _ESPN_TO_TEAMSTATS: dict[str, str | None] = {
+        "Barrow": "Barrow AFC",
+        # ── Russian Premier League ──
+        "Krylia Sovetov":       "Krylya Sovetov Samara",
+        "Dinamo Moscow":        "Dynamo Moscow",
+        "Dynamo Makhachkala":   "Dinamo Makhachkala",
+        # ── Eliteserien (Norway) ──
+        "Hamarkameratene":      "HamKam",
+        "Tromso":               "Tromsø IL",
+        "Lillestrom":           "Lillestrøm SK",
+        # Bodo/Glimt & Sarpsborg FK tidak ada di TeamStats — skip
+        "Bodo/Glimt":           None,
+        "Sarpsborg FK":         None,
+        # ── Liga 1 (Indonesia) ──
+        "Persija":              "Persija Jakarta",
+        "Persib":               "Persib Bandung",
+        "Arema Indonesia":      "Arema FC",
+        "Bhayangkara Surabaya": "Bhayangkara Presisi Lampung FC",
+        # ── Saudi Pro League ──
+        # Tim-tim yang sudah terdegradasi / tidak ada di TeamStats — skip
+        "Al Orobah":            None,
+        "Al Raed":              None,
+        "Al Wehda":             None,
+        # ── Chilean Primera ──
+        "Deportes Iquique":     None,   # berbeda dengan Deportes Limache di TeamStats
+        "Unión Española":       None,
+        "La Serena":            None,
+        # ── Malaysian Super League ──
+        "Kelantan United":      "Kelantan The Real Warriors FC",
+        # ── J1 League (Japan) ──
+        "Albirex Niigata":      None,   # tim Singapore, bukan Niigata di J1
+        "Yokohama FC":          None,   # beda dengan Yokohama F. Marinos
+        "Shonan Bellmare":      None,
+        # ── Brasileirão Série A ──
+        # Tim-tim yang sudah terdegradasi / tidak ada di TeamStats — skip
+        "Ceará":                None,
+        "Fortaleza":            None,
+        "Juventude":            None,
+        "Sport":                None,
+        # ── Indian Super League (ISL) ──
+        "SC East Bengal":       "East Bengal FC",
+        "Kerala Blasters FC":   "Kerala Blasters",
+        "Sporting Club Delhi":  "Sporting Delhi",
+        "Inter Kashi":          "Inter Kashi FC",
+        # ── A-League Men (Australian) ──
+        "Wellington Phoenix FC": "Wellington Phoenix",
+        "Melbourne City FC":    "Melbourne City",
+        "Melbourne Victory":    None,   # tidak ada di TeamStats — skip, hindari false match ke Melbourne City
+        # ── Fortuna Liga (Czech) ──
+        "AC Sparta Praha":      "Sparta Prague",
+        "SK Sigma Olomouc":     "Sigma Olomouc",
+        # ── HNL (Croatia) ──
+        "HNK Rijeka":           "Rijeka",
+        # ── SuperLiga (Serbia) ──
+        "FK Crvena zvezda":     "Red Star Belgrade",
+        # ── Romanian Superliga ──
+        "Csíkszereda":          "FK Csíkszereda Miercurea Ciuc",
+        "Otelul Galati":        "SC Oțelul Galați",
+        # ── Colombian Primera A / Liga BetPlay ──
+        "Águilas Doradas":      "Rionegro Águilas Doradas",
+        "Atlético Junior":      "Junior Barranquilla",
+        "Alianza FC":           None,   # beda tim dari Alianza Valledupar FC
+        "Bucaramanga":          None,
+        "Independiente Santa Fe": None,
     }
 
     # ── 1. xG venue split dari MatchStatistics ────────────────────────────────
@@ -2363,7 +2733,17 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
         team_goals[m.away_team]["away"].append(m.away_score)
 
     # ── 3. Update TeamStats ───────────────────────────────────────────────────
-    all_ts = db.query(TeamStats).filter(TeamStats.league == league).all()
+    # ESPN league name (dari Match.league) → TeamStats league name (dari Sofascore scraper)
+    _ESPN_TO_TS_LEAGUE: dict[str, str] = {
+        "Australian A-League Men":    "A-League Men",
+        "Indian Super League":        "ISL",
+        "Colombian Primera A":        "Liga BetPlay",
+        "Argentine Liga Profesional": "Liga Profesional",
+        "Argentine Nacional B":       "Primera Nacional",
+        "Brazilian Serie B":          "Brasileirão Série B",
+    }
+    ts_league = _ESPN_TO_TS_LEAGUE.get(league, league)
+    all_ts = db.query(TeamStats).filter(TeamStats.league == ts_league).all()
     ts_map = {t.team_name: t for t in all_ts}
     ts_names = list(ts_map.keys())
 
@@ -2380,13 +2760,17 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
         ts = ts_map.get(team_name)
         if not ts:
             # Coba lookup via ESPN→TeamStats name map dulu
-            mapped = _ESPN_TO_TEAMSTATS.get(team_name)
-            if mapped:
+            if team_name in _ESPN_TO_TEAMSTATS:
+                mapped = _ESPN_TO_TEAMSTATS[team_name]
+                if mapped is None:
+                    # Explicit skip — hindari false fuzzy match ke tim lain
+                    logger.debug(f"[BatchStats] Skip (explicit): '{team_name}'")
+                    continue
                 ts = ts_map.get(mapped)
                 if ts:
                     logger.info(f"[BatchStats] Name map: '{team_name}' → '{mapped}'")
         if not ts:
-            matched = _fuzzy_best(team_name, ts_names, threshold=0.60)
+            matched = _fuzzy_best(team_name, ts_names, threshold=0.75)
             if matched:
                 logger.info(f"[BatchStats] Fuzzy match: '{team_name}' → '{matched}'")
                 ts = ts_map[matched]
@@ -2731,6 +3115,36 @@ def _save_sofascore_fixtures(league: str, db: Session):
     logger.info(f"[Sofascore Fixtures] {league}: {saved} baru, {updated} diperbarui")
 
 
+def _save_espn_upcoming_only(league: str, db: Session):
+    """Simpan upcoming fixtures saja dari ESPN ke DB (tanpa past results)."""
+    ahead = 30 if league in ESPN_CUP_LEAGUES else 14
+    upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
+    for f in upcoming:
+        espn_id = f["espn_id"]
+        existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
+        if not existing:
+            by_teams = db.query(Match).filter(
+                Match.home_team == f["home_team"],
+                Match.away_team == f["away_team"],
+                Match.league == f["league"],
+                Match.match_date == f.get("match_date"),
+            ).first()
+            if by_teams:
+                by_teams.sofascore_id = espn_id
+            else:
+                db.add(Match(
+                    sofascore_id=espn_id,
+                    home_team=f["home_team"],
+                    away_team=f["away_team"],
+                    match_date=f.get("match_date"),
+                    league=f["league"],
+                    league_id=f.get("league_id"),
+                    season=f.get("season"),
+                    status=f["status"],
+                ))
+    db.commit()
+
+
 def _save_espn_fixtures(league: str, db: Session):
     """Simpan upcoming fixtures + past results dari ESPN ke DB."""
     # Cup/knockout: jadwal lebih jarang, pakai window lebih lebar
@@ -2786,6 +3200,7 @@ def _save_espn_standings(league: str, db: Session):
         if existing:
             existing.league_id = s.get("league_id")
             existing.season = s.get("season")
+            existing.group_name = s.get("group_name")
             existing.position = s.get("position")
             existing.matches_played = s.get("matches_played", 0)
             existing.wins = s.get("wins", 0)
@@ -2801,6 +3216,7 @@ def _save_espn_standings(league: str, db: Session):
                 league_id=s.get("league_id"),
                 season=s.get("season"),
                 team_name=s["team_name"],
+                group_name=s.get("group_name"),
                 position=s.get("position"),
                 matches_played=s.get("matches_played", 0),
                 wins=s.get("wins", 0),
@@ -2876,18 +3292,398 @@ _TEAM_NAME_MAP = {
     "Aris Thessaloniki":     "Aris",
     "GFS Panetolikos":       "Panetolikos",
     "Asteras Aktor":         "Asteras Tripoli",
-    # Eredivisie (Sofascore → ESPN)
+    # Eredivisie (Sofascore + Understat + TSDL → ESPN)
     "Ajax":                  "Ajax Amsterdam",
     "Feyenoord":             "Feyenoord Rotterdam",
     "PSV":                   "PSV Eindhoven",
     "AZ":                    "AZ Alkmaar",
+    "Alkmaar":               "AZ Alkmaar",
+    "Volendam":              "FC Volendam",
+    "NEC":                   "NEC Nijmegen",
+    "Nijmegen":              "NEC Nijmegen",
+    "Heracles":              "Heracles Almelo",
+    "Utrecht":               "FC Utrecht",
+    "Twente":                "FC Twente",
+    "Groningen":             "FC Groningen",
+    "G.A. Eagles":           "Go Ahead Eagles",
+    "Sittard":               "Fortuna Sittard",
+    "Zwolle":                "PEC Zwolle",
+    # Russian Premier League (Understat → ESPN)
+    "Zenit":                 "Zenit St Petersburg",
+    "CSKA":                  "CSKA Moscow",
+    "Lokomotiv":             "Lokomotiv Moscow",
+    "Dinamo":                "Dinamo Moscow",
+    "Rubin":                 "Rubin Kazan",
+    "Akhmat":                "Akhmat Grozny",
+    "Krylya Sovetov":        "Krylia Sovetov",
+    "Baltika":               "FC Baltika Kaliningrad",
+    "Fakel":                 "Fakel Voronezh",
     # Scottish Premiership
     "Hearts":                "Heart of Midlothian",
+    # Eliteserien (TSDL → ESPN)
+    "Viking":                "Viking FK",
+    "Sarpsborg 08":          "Sarpsborg FK",
+    "Aalesund":              "Aalesunds FK",
+    "Brann":                 "SK Brann",
+    "Tromso":                "Tromsø IL",
+    "Start":                 "IK Start",
+    "Kristiansund":          "Kristiansund BK",
+    "Lillestrom":            "Lillestrøm SK",
+    "Bodo/Glimt":            "Bodo/Glimt",
+    "Valerenga":             "Vålerenga",
     # Süper Lig
     "Beşiktaş":              "Besiktas",
     "Fenerbahçe":            "Fenerbahce",
     "Başakşehir":            "Istanbul Basaksehir",
+    "Basaksehir":            "Istanbul Basaksehir",
     "Fatih Karagümrük":      "Fatih Karagümrük",
+    "Gaziantep":             "Gaziantep FK",
+    # 2. Bundesliga (TSDL → ESPN)
+    "Hertha":                "Hertha Berlin",
+    "Hannover":              "Hannover 96",
+    "Schalke":               "Schalke 04",
+    "Dresden":               "Dynamo Dresden",
+    "Karlsruher":            "Karlsruher SC",
+    # MLS (TSDL → ESPN)
+    "Charlotte":             "Charlotte FC",
+    "Los Angeles Galaxy":    "LA Galaxy",
+    # J1 League (TSDL → ESPN)
+    "C-Osaka":               "Cerezo Osaka",
+    "G-Osaka":               "Gamba Osaka",
+    "Tokyo Verdy":           "Tokyo Verdy 1969",
+    "Yokohama M.":           "Yokohama F. Marinos",
+    "Nagoya":                "Nagoya Grampus",
+    "Kawasaki":              "Kawasaki Frontale",
+    "Tokyo":                 "FC Tokyo",
+    "Kobe":                  "Vissel Kobe",
+    "Kashima":               "Kashima Antlers",
+    "Kashiwa":               "Kashiwa Reysol",
+    "Hiroshima":             "Sanfrecce Hiroshima",
+    "Shimizu":               "Shimizu S-Pulse",
+    "Urawa":                 "Urawa Red Diamonds",
+    "JEF United Chiba":      "JEF United Ichihara-Chiba",
+    # ── TSDL abbreviated names → ESPN display names ──────────────────────────
+    # 2. Bundesliga
+    "Bielefeld":             "Arminia Bielefeld",
+    "Munster":               "Preußen Münster",
+    "Kiel":                  "Holstein Kiel",
+    "Dusseldorf":            "Fortuna Düsseldorf",
+    "Nurnberg":              "1. FC Nürnberg",
+    "Furth":                 "SpVgg Greuther Fürth",
+    "Braunschweig":          "TSV Eintracht Braunschweig",
+    # A-League Men
+    "WS Wanderers":          "Western Sydney Wanderers",
+    "Melbourne City":        "Melbourne City FC",
+    # Austrian Bundesliga
+    "Tirol":                 "WSG Swarovski Tirol",
+    "Ried":                  "SV Josko Ried",
+    "Hartberg":              "TSV Hartberg",
+    "BW Linz":               "FC Blau-Weiß Linz",
+    "SK Rapid":              "Rapid Vienna",
+    "Altach":                "SC Rheindorf Altach",
+    # Brasileirão Série A
+    "Gremio":                "Grêmio",
+    "Bragantino":            "Red Bull Bragantino",
+    "Botafogo RJ":           "Botafogo",
+    "Chapecoense-SC":        "Chapecoense",
+    "Sao Paulo":             "São Paulo",
+    "Atletico-MG":           "Atlético-MG",
+    "Vitoria":               "Vitória",
+    "Vasco":                 "Vasco da Gama",
+    # Championship
+    "Blackburn":             "Blackburn Rovers",
+    "Norwich":               "Norwich City",
+    "Sheff Utd":             "Sheffield United",
+    "West Brom":             "West Bromwich Albion",
+    "Swansea":               "Swansea City",
+    "Preston":               "Preston North End",
+    "Leicester":             "Leicester City",
+    "Coventry":              "Coventry City",
+    "Sheff Wed":             "Sheffield Wednesday",
+    "Charlton":              "Charlton Athletic",
+    "Ipswich":               "Ipswich Town",
+    "Hull":                  "Hull City",
+    "QPR":                   "Queens Park Rangers",
+    "Oxford Utd":            "Oxford United",
+    "Stoke":                 "Stoke City",
+    "Derby":                 "Derby County",
+    "Birmingham":            "Birmingham City",
+    # Chilean Primera División
+    "Coquimbo":              "Coquimbo Unido",
+    "Dep. Concepcion":       "Deportes Concepcion",
+    "Nublense":              "Ñublense",
+    "U. De Chile":           "Universidad de Chile",
+    "A. Italiano":           "Audax Italiano",
+    "U. Catolica":           "Universidad Católica",
+    "U. De Concepcion":      "Universidad de Concepción",
+    "Limache":               "Deportes Limache",
+    "Everton":               "Everton CD",
+    "U. Calera":             "Unión La Calera",
+    # Chinese Super League
+    "Shenzhen Peng City":    "Shenzhen Xinpengcheng",
+    "Chongqing Tongliang":   "Chongqing Tonglianglong",
+    "Zhejiang FC":           "Zhejiang Professional FC",
+    "Henan FC":              "Henan Songshan Longmen",
+    # Danish Superliga
+    "Silkeborg":             "Silkeborg IF",
+    "Nordsjaelland":         "FC Nordsjælland",
+    "Midtjylland":           "FC Midtjylland",
+    "Brondby":               "Brøndby IF",
+    "Fredericia":            "FC Fredericia",
+    "Viborg":                "Viborg FF",
+    "FC Copenhagen":         "F.C. København",
+    "Aarhus":                "AGF",
+    "Sonderjyske":           "Sønderjyske Fodbold",
+    "Vejle":                 "Vejle Boldklub",
+    "Randers":               "Randers FC",
+    "Odense":                "Odense Boldklub",
+    # Eerste Divisie (Dutch second division)
+    "Dordrecht":             "FC Dordrecht",
+    "Helmond":               "Helmond Sport",
+    "Cambuur":               "SC Cambuur",
+    "Eindhoven":             "FC Eindhoven",
+    "Maastricht":            "MVV Maastricht",
+    "Waalwijk":              "RKC Waalwijk",
+    "Jong Utrecht":          "Jong FC Utrecht",
+    "Oss":                   "TOP Oss",
+    "Den Bosch":             "FC Den Bosch",
+    "Roda":                  "Roda JC Kerkrade",
+    "Den Haag":              "ADO Den Haag",
+    "Venlo":                 "VVV-Venlo",
+    # Ekstraklasa (Poland)
+    "Legia":                 "Legia Warszawa",
+    "Wisla Plock":           "Wisła Płock",
+    "Rakow":                 "Raków Częstochowa",
+    "Lechia":                "KS Lechia Gdańsk",
+    "Pogon Szczecin":        "Pogoń Szczecin",
+    "Arka":                  "MZKS Arka Gdynia",
+    "Lech":                  "Lech Poznan",
+    "Gornik Zabrze":         "Górnik Zabrze",
+    "Katowice":              "GKS Katowice",
+    "Zaglebie":              "Zagłębie Lubin",
+    "Korona":                "MKS Korona Kielce",
+    "Piast":                 "Piast Gliwice",
+    "Widzew Lodz":           "Widzew Łódź",
+    "Termalica B-B.":        "Bruk-Bet Termalica Nieciecza",
+    "Jagiellonia":           "Jagiellonia Bialystok",
+    # Fortuna Liga (Czech)
+    "Mlada Boleslav":        "Mladá Boleslav",
+    "Pardubice":             "FK Pardubice",
+    "Liberec":               "FC Slovan Liberec",
+    "Karvina":               "MFK Karviná",
+    "Plzen":                 "FC Viktoria Plzeň",
+    "Jablonec":              "FK Jablonec",
+    "Slovacko":              "1. FC Slovácko",
+    "Ostrava":               "Baník Ostrava",
+    "Bohemians":             "Bohemians Praha 1905",
+    "Dukla Prague":          "Dukla Praha",
+    "Zlin":                  "FC Zlín",
+    "Hradec Kralove":        "FC Hradec Králové",
+    "Slavia Prague":         "SK Slavia Praha",
+    "Teplice":               "FK Teplice",
+    # ISL (India)
+    "East Bengal":           "East Bengal FC",
+    "Jamshedpur":            "Jamshedpur FC",
+    "Mohammedan":            "Mohammedan SC",
+    "North East Utd":        "NorthEast United FC",
+    "SC Delhi":              "Sporting Delhi",
+    "Mohun Bagan":           "Mohun Bagan Super Giant",
+    "Inter Kashi":           "Inter Kashi FC",
+    "Punjab":                "Punjab FC",
+    "Mumbai City":           "Mumbai City FC",
+    "Goa":                   "FC Goa",
+    "Chennaiyin":            "Chennaiyin FC",
+    # La Liga 2
+    "Andorra":               "FC Andorra",
+    "Gijon":                 "Sporting Gijón",
+    "Mirandes":              "Mirandés",
+    "Zaragoza":              "Real Zaragoza",
+    "La Coruna":             "Deportivo La Coruña",
+    # League One
+    "Lincoln":               "Lincoln City",
+    "Wigan":                 "Wigan Athletic",
+    "Huddersfield":          "Huddersfield Town",
+    "Cardiff":               "Cardiff City",
+    "Northampton":           "Northampton Town",
+    "Exeter":                "Exeter City",
+    "Rotherham":             "Rotherham United",
+    "Doncaster":             "Doncaster Rovers",
+    "Plymouth":              "Plymouth Argyle",
+    "Mansfield":             "Mansfield Town",
+    "Luton":                 "Luton Town",
+    "Wycombe":               "Wycombe Wanderers",
+    "Bolton":                "Bolton Wanderers",
+    "Burton":                "Burton Albion",
+    "Stockport":             "Stockport County",
+    "Peterborough":          "Peterborough United",
+    # League Two
+    "Grimsby":               "Grimsby Town",
+    "Colchester":            "Colchester United",
+    "Swindon":               "Swindon Town",
+    "Cambridge Utd":         "Cambridge United",
+    "MK Dons":               "Milton Keynes Dons",
+    "Cheltenham":            "Cheltenham Town",
+    "Shrewsbury":            "Shrewsbury Town",
+    "Newport":               "Newport County",
+    "Tranmere":              "Tranmere Rovers",
+    "Notts Co":              "Notts County",
+    "Salford":               "Salford City",
+    "Harrogate":             "Harrogate Town",
+    "Crawley":               "Crawley Town",
+    "Oldham":                "Oldham Athletic",
+    "Crewe":                 "Crewe Alexandra",
+    "Accrington":            "Accrington Stanley",
+    "Fleetwood":             "Fleetwood Town",
+    # Liga 1 Peru
+    "U. de Deportes":        "Universitario de Deportes",
+    "Alianza Atl.":          "Alianza Atlético de Sullana",
+    "Moquegua":              "CD Moquegua",
+    "Cajamarca":             "FC Cajamarca",
+    "Sporting Cristal":      "Club Sporting Cristal",
+    "AD Tarma":              "Asociación Deportiva Tarma",
+    "Cusco":                 "Cusco FC",
+    "Los Chankas":           "Los Chankas CYC",
+    "Grau":                  "Club Atlético Grau",
+    "Huancayo":              "Sport Huancayo",
+    "Juan Pablo II":         "ADC Juan Pablo II",
+    # Liga BetPlay (Colombia)
+    "Aguilas":               "Rionegro Águilas Doradas",
+    "Cucuta":                "Cúcuta Deportivo",
+    "Tolima":                "Deportes Tolima",
+    "Inter Bogota":          "Internacional de Bogotá",
+    "Dep. Cali":             "Deportivo Cali",
+    "Ind. Medellin":         "Independiente Medellín",
+    "Pereira":               "Deportivo Pereira",
+    "Junior":                "Atlético Junior",
+    "Pasto":                 "Deportivo Pasto",
+    "Chico":                 "Boyacá Chicó",
+    "Fortaleza":             "Fortaleza CEIF",
+    "Atl. Nacional":         "Atlético Nacional",
+    "Alianza":               "Alianza Valledupar FC",
+    "America De Cali":       "América de Cali",
+    "Jaguares":              "Jaguares de Córdoba",
+    # Liga Profesional (Argentina)
+    "Independiente":         "CA Independiente",
+    "Lanus":                 "CA Lanús",
+    "Atl. Tucuman":          "Atlético Tucumán",
+    "Estudiantes":           "Estudiantes de La Plata",
+    "Talleres Cordoba":      "CA Talleres",
+    "Sarmiento Junin":       "Sarmiento (Junín)",
+    "Belgrano":              "Club Atlético Belgrano",
+    "Rosario":               "Rosario Central",
+    "Velez Sarsfield":       "Vélez Sarsfield",
+    "Instituto":             "Instituto (Córdoba)",
+    "Estudiantes Rio Cuarto":"Estudiantes de Río Cuarto",
+    "Union Santa Fe":        "Club Atlético Unión de Santa Fe",
+    "Ind. Rivadavia":        "Independiente Rivadavia",
+    "Newells Old Boys":      "Newell's Old Boys",
+    "Argentinos Jrs":        "Argentinos Juniors",
+    "Gimnasia L.P.":         "Gimnasia La Plata",
+    "Central Cordoba":       "Central Córdoba",
+    "Dep. Riestra":          "Deportivo Riestra",
+    "Huracan":               "Huracán",
+    "Gimnasia Mendoza":      "Gimnasia (Mendoza)",
+    # LigaPro Ecuador
+    "Tecnico U.":            "Técnico Universitario",
+    "LDU Quito":             "Liga de Quito",
+    "Guayaquil City":        "Guayaquil City FC",
+    "Libertad":              "Libertad (Ecuador)",
+    "Manta":                 "Manta F.C.",
+    "Ind. del Valle":        "Independiente del Valle",
+    "Macara":                "Macará",
+    "Delfin":                "Delfín",
+    "Leones del Norte":      "Leones",
+    "Dep. Cuenca":           "Deportivo Cuenca",
+    # Ligue 2
+    "Clermont":              "Clermont Foot",
+    "Pau FC":                "Pau",
+    "St. Etienne":           "Saint-Étienne",
+    # MLS
+    "NE Revolution":         "New England Revolution",
+    "Houston Dynamo":        "Houston Dynamo FC",
+    "Seattle Sounders":      "Seattle Sounders FC",
+    "Orlando City":          "Orlando City SC",
+    "Cincinnati":            "FC Cincinnati",
+    "CF Montreal":           "CF Montréal",
+    "Minnesota":             "Minnesota United FC",
+    "Atlanta Utd":           "Atlanta United FC",
+    "New York City":         "New York City FC",
+    "St. Louis City":        "St. Louis CITY SC",
+    "Chicago Fire":          "Chicago Fire FC",
+    "Inter Miami":           "Inter Miami CF",
+    # Primeira Liga
+    "Nacional":              "C.D. Nacional",
+    "Guimaraes":             "Vitória de Guimaraes",
+    "Sporting":              "Sporting CP",
+    # Pro League (Belgium)
+    "St. Liege":             "Standard Liege",
+    "Union SG":              "Union St.-Gilloise",
+    "Charleroi":             "Royal Charleroi SC",
+    "Waregem":               "Zulte-Waregem",
+    "Leuven":                "OH Leuven",
+    "St. Truiden":           "Sint-Truidense",
+    # Qatar Stars League
+    "Al Sailiya":            "Al-Sailiya",
+    "Shamal":                "Al Shamal SC",
+    "Al Arabi":              "Al-Arabi SC",
+    "Umm-Salal":             "Umm-Salal SC",
+    "Al Ahli Doha":          "Al-Ahli Doha",
+    "Al-Wakra":              "Al-Wakrah",
+    "Al-Duhail":             "Al Duhail",
+    # Romanian Superliga
+    "Farul Constanta":       "FC Farul Constanta",
+    "CFR Cluj":              "CFR Cluj-Napoca",
+    "U. Cluj":               "Universitatea Cluj",
+    "FC Hermannstadt":       "Hermannstadt",
+    "FC Rapid Bucuresti":    "Rapid Bucuresti",
+    "Otelul":                "SC Oțelul Galați",
+    "Petrolul":              "Petrolul Ploiesti",
+    "Botosani":              "FC Botosani",
+    "Univ. Craiova":         "CSU Craiova",
+    "Csikszereda M. Ciuc":   "FK Csíkszereda Miercurea Ciuc",
+    # Saudi Pro League
+    "Al-Taawon":             "Al Taawoun",
+    "Neom FC":               "Neom SC",
+    # Serie B
+    "Entella":               "Virtus Entella",
+    # Super League (Greece)
+    "AEL Larissa":           "Larissa FC",
+    "AEK":                   "AEK Athens",
+    "Asteras T.":            "Asteras Tripoli",
+    "Panserraikos":          "Panserraikos FC",
+    "Volos":                 "Volos NFC",
+    # Swiss Super League
+    "Lugano":                "FC Lugano",
+    "Lausanne":              "Lausanne Sports",
+    "Luzern":                "FC Luzern",
+    "Zurich":                "FC Zürich",
+    "Sion":                  "FC Sion",
+    "Thun":                  "FC Thun",
+    # Thai League 1
+    "Port MTI FC":           "Port",
+    "Pathum United":         "BG Pathum United",
+    "Kanchanaburi":          "Kanchanaburi Power FC",
+    "Ayutthaya Utd":         "Ayutthaya United",
+    "Lamphun Warrior":       "Lamphun Warriors",
+    "Prachuap":              "PT Prachuap",
+    "Chiangrai":             "Chiangrai United",
+    "Sukhothai":             "Sukhothai FC",
+    "Bangkok Utd":           "True Bangkok United",
+    "Ratchaburi":            "Ratchaburi Mitrphol",
+    "Buriram":               "Buriram United",
+    "Muangthong":            "Muangthong United",
+    # Uruguayan Primera
+    "Cerro CA":              "Cerro",
+    "Maldonado":             "Deportivo Maldonado",
+    "Juventud":              "Juventud de Las Piedras",
+    "Defensor Sp.":          "Defensor Sporting",
+    "Central Esp.":          "Central Español Fútbol Club",
+    "Albion":                "Albion FC",
+    "Liverpool M.":          "Liverpool",
+    "Penarol":               "Peñarol",
+    "Wanderers":             "Montevideo Wanderers",
+    "Montevideo City":       "Montevideo City Torque",
+    "Racing Montevideo":     "Racing (Montevideo)",
     # ── Abbreviated / alternate names → ESPN display names ────────────────────
     # Premier League
     "Newcastle Utd":         "Newcastle United",
@@ -3279,6 +4075,46 @@ def _save_uefa_feeder_stats(leagues: list[str]):
         except Exception as e:
             logger.error(f"[SofaStats UEFA] Error untuk {league}: {e}")
 
+    # Setelah semua Sofascore selesai, merge xG dari Understat/TSDL
+    from backend.models.database import SessionLocal
+    db = SessionLocal()
+    try:
+        for league in leagues:
+            try:
+                if league in UNDERSTAT_LEAGUES:
+                    xg_list = scrape_understat_stats(league)
+                    source = "understat"
+                elif league in TSDL_LEAGUES:
+                    xg_list = scrape_tsdl_xg(league)
+                    source = "tsdl"
+                else:
+                    continue
+
+                if not xg_list:
+                    logger.warning("[xG merge] Tidak ada data untuk %s", league)
+                    continue
+
+                fields = _XG_FIELDS | {"matches_played"} if source == "tsdl" else _XG_FIELDS
+                updated = 0
+                for s in xg_list:
+                    s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+                    existing = db.query(TeamStats).filter(
+                        TeamStats.team_name == s["team_name"],
+                        TeamStats.league == league,
+                    ).first()
+                    if existing:
+                        for key in fields:
+                            val = s.get(key)
+                            if val is not None:
+                                setattr(existing, key, val)
+                        updated += 1
+                db.commit()
+                logger.info("[xG merge] %s: %d updated (%s)", league, updated, source)
+            except Exception as e:
+                logger.error("[xG merge] Error untuk %s: %s", league, e)
+    finally:
+        db.close()
+
 
 def _save_fixtures(league: str, db: Session):
     fixtures = scrape_fixtures(league)
@@ -3300,9 +4136,19 @@ def _save_fixtures(league: str, db: Session):
     db.commit()
 
 
+_XG_FIELDS = {
+    "xg", "xga", "xg_per_match", "xga_per_match",
+    "xg_last5", "xga_last5",
+    "xg_home_pm", "xga_home_pm", "xg_away_pm", "xga_away_pm",
+    "xg_home_last5", "xga_home_last5", "xg_away_last5", "xga_away_last5",
+    "ppda",
+}
+
+
 def _save_team_stats(league: str, db: Session):
-    # FotMob = primary source (HTTP, no CF blocking)
+    # FotMob = primary source (HTTP, no CF blocking) — goals/form/wins, but NO xG
     # FBref  = fallback (often blocked by CF in headless environments)
+    # Understat = xG-specific source for Big 5 + Russian PL + Eredivisie
     stats_list = scrape_fotmob_team_stats(league)
     if not stats_list:
         logger.info("FotMob returned no data for %s, falling back to FBref", league)
@@ -3332,6 +4178,60 @@ def _save_team_stats(league: str, db: Session):
             db.add(TeamStats(**s))
 
     db.commit()
+
+    # ── Understat xG layer: merge xG fields untuk liga yang dicovernya ────────
+    # FotMob tidak provide xG; Understat cover Big 5 + Russian PL + Eredivisie
+    if league in UNDERSTAT_LEAGUES:
+        logger.info("Fetching Understat xG for %s", league)
+        xg_list = scrape_understat_stats(league)
+        if not xg_list:
+            logger.warning("Understat returned no data for %s", league)
+            return
+
+        for s in xg_list:
+            s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+            existing = db.query(TeamStats).filter(
+                TeamStats.team_name == s["team_name"],
+                TeamStats.league == league,
+            ).first()
+            if existing:
+                # Update hanya xG fields — jangan overwrite goals/form dari FotMob
+                for key in _XG_FIELDS:
+                    val = s.get(key)
+                    if val is not None:
+                        setattr(existing, key, val)
+                logger.debug("Understat xG updated: %s [%s]", s["team_name"], league)
+            else:
+                logger.debug("Understat: tim tidak ada di DB — skip '%s' [%s]", s["team_name"], league)
+
+        db.commit()
+        logger.info("Understat xG merge done for %s", league)
+
+    # ── thestatsdontlie xG layer: untuk liga yang tidak ada di Understat ──────
+    elif league in TSDL_LEAGUES:
+        logger.info("Fetching thestatsdontlie xG for %s", league)
+        xg_list = scrape_tsdl_xg(league)
+        if not xg_list:
+            logger.warning("thestatsdontlie returned no data for %s", league)
+            return
+
+        for s in xg_list:
+            s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+            existing = db.query(TeamStats).filter(
+                TeamStats.team_name == s["team_name"],
+                TeamStats.league == league,
+            ).first()
+            if existing:
+                for key in _XG_FIELDS | {"matches_played"}:
+                    val = s.get(key)
+                    if val is not None:
+                        setattr(existing, key, val)
+                logger.debug("TSDL xG updated: %s [%s]", s["team_name"], league)
+            else:
+                logger.debug("TSDL: tim tidak ada di DB — skip '%s' [%s]", s["team_name"], league)
+
+        db.commit()
+        logger.info("TSDL xG merge done for %s", league)
 
 
 def _get_team_stats_dict(team_name: str, league: str, db: Session) -> dict:
@@ -3396,6 +4296,12 @@ def _match_to_dict(m: Match) -> dict:
             best_bet = _json.loads(m.best_bet)
         except Exception:
             pass
+    forebet_data = None
+    if getattr(m, "forebet_data", None):
+        try:
+            forebet_data = _json.loads(m.forebet_data)
+        except Exception:
+            pass
     return {
         "id": m.id,
         "home_team": m.home_team,
@@ -3408,14 +4314,26 @@ def _match_to_dict(m: Match) -> dict:
         "home_score": m.home_score,
         "away_score": m.away_score,
         "best_bet": best_bet,
+        "forebet_url": getattr(m, "forebet_url", None),
+        "forebet_data": forebet_data,
     }
 
 
 def _prediction_to_dict(p: Prediction) -> dict:
+    # Parse prediction_value → direction + numeric line
+    # e.g. "Away -0.25" → ("Away", -0.25), "Over 2.5" → ("Over", 2.5), "Yes" → ("Yes", None)
+    parts = (p.prediction_value or "").split(None, 1)
+    direction = parts[0] if parts else ""
+    try:
+        line = float(parts[1]) if len(parts) > 1 else None
+    except (ValueError, IndexError):
+        line = None
     return {
         "id": p.id,
         "type": p.prediction_type,
         "value": p.prediction_value,
+        "prediction": direction,
+        "line": line,
         "confidence": p.confidence,
         "reasoning": p.reasoning,
         "model": p.ollama_model,
@@ -3445,6 +4363,10 @@ def _stats_to_dict(s: TeamStats) -> dict:
         "xga_last5":           getattr(s, "xga_last5", None),
         "goals_for_last5":     getattr(s, "goals_for_last5", None),
         "goals_against_last5": getattr(s, "goals_against_last5", None),
+        "xg_home_pm":          getattr(s, "xg_home_pm",  None),
+        "xga_home_pm":         getattr(s, "xga_home_pm", None),
+        "xg_away_pm":          getattr(s, "xg_away_pm",  None),
+        "xga_away_pm":         getattr(s, "xga_away_pm", None),
         "avg_possession": s.avg_possession,
         "avg_shots": s.avg_shots,
         "avg_shots_on_target": s.avg_shots_on_target,
@@ -3551,3 +4473,137 @@ def _accuracy_query(
         "accuracy": accuracy,
         "accuracy_pct": f"{accuracy * 100:.1f}%" if accuracy is not None else "N/A",
     }
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# GAP (Generalised Attacking Performance) — Wheatcroft 2020
+# ──────────────────────────────────────────────────────────────────────────────
+
+@router.post("/gap/fit")
+def fit_gap_coefficients(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Fit GAP logistic regression coefficients dari historical match data."""
+    def _fit():
+        from backend.core.math.gap import fit_gap_model
+        result = fit_gap_model(db)
+        logger.info(f"[GAP] Fit complete: {result}")
+    background_tasks.add_task(_fit)
+    return {"message": "GAP model fitting started in background"}
+
+
+@router.get("/scrape/tsdl/preview")
+def preview_tsdl_xg(league: str, db: Session = Depends(get_db)):
+    """
+    Dry-run TSDL xG scrape: scrape tanpa save ke DB.
+    Return per tim: nama dari TSDL, nama setelah mapping, apakah ada di TeamStats, xG/xGA.
+    Berguna untuk debug name mismatch sebelum scrape sungguhan.
+    """
+    if league not in TSDL_LEAGUES:
+        raise HTTPException(status_code=400, detail=f"League '{league}' tidak ada di TSDL_LEAGUES")
+
+    xg_list = scrape_tsdl_xg(league)
+    if not xg_list:
+        return {"league": league, "count": 0, "teams": [], "warning": "Tidak ada data dari TSDL"}
+
+    from backend.scraper.thestatsdontlie import LEAGUE_URL_MAP
+    _ESPN_TO_TS_LEAGUE: dict[str, str] = {
+        "Australian A-League Men":    "A-League Men",
+        "Indian Super League":        "ISL",
+        "Colombian Primera A":        "Liga BetPlay",
+        "Argentine Liga Profesional": "Liga Profesional",
+        "Argentine Nacional B":       "Primera Nacional",
+        "Brazilian Serie B":          "Brasileirão Série B",
+    }
+    ts_league = _ESPN_TO_TS_LEAGUE.get(league, league)
+
+    results = []
+    matched = 0
+    for s in xg_list:
+        tsdl_name = s["team_name"]
+        mapped_name = _TEAM_NAME_MAP.get(tsdl_name, tsdl_name)
+        existing = db.query(TeamStats).filter(
+            TeamStats.team_name == mapped_name,
+            TeamStats.league == ts_league,
+        ).first()
+        results.append({
+            "tsdl_name":    tsdl_name,
+            "mapped_name":  mapped_name,
+            "name_changed": tsdl_name != mapped_name,
+            "found_in_db":  existing is not None,
+            "xg_per_match":  s.get("xg_per_match"),
+            "xga_per_match": s.get("xga_per_match"),
+            "matches_played": s.get("matches_played"),
+        })
+        if existing:
+            matched += 1
+
+    not_found = [r["tsdl_name"] for r in results if not r["found_in_db"]]
+    return {
+        "league":      league,
+        "count":       len(results),
+        "matched":     matched,
+        "not_found":   not_found,
+        "teams":       results,
+    }
+
+
+@router.post("/scrape/xg")
+def scrape_xg_only(league: str, db: Session = Depends(get_db)):
+    """
+    Scrape xG stats untuk satu liga dan update TeamStats — tanpa FotMob/goals.
+    Priority: Understat (Big 5 + RusPL + Eredivisie) → TSDL fallback.
+    Update hanya _XG_FIELDS (+ matches_played untuk TSDL).
+    """
+    if league in UNDERSTAT_LEAGUES:
+        source = "understat"
+        xg_list = scrape_understat_stats(league)
+    elif league in TSDL_LEAGUES:
+        source = "tsdl"
+        xg_list = scrape_tsdl_xg(league)
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"League '{league}' tidak didukung Understat maupun TSDL"
+        )
+
+    if not xg_list:
+        return {"league": league, "source": source, "updated": 0, "not_found": [], "warning": "Tidak ada data"}
+
+    fields = _XG_FIELDS | {"matches_played"} if source == "tsdl" else _XG_FIELDS
+
+    updated, not_found = 0, []
+    for s in xg_list:
+        s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+        existing = db.query(TeamStats).filter(
+            TeamStats.team_name == s["team_name"],
+            TeamStats.league == league,
+        ).first()
+        if not existing:
+            not_found.append(s["team_name"])
+            continue
+        for key in fields:
+            val = s.get(key)
+            if val is not None:
+                setattr(existing, key, val)
+        updated += 1
+
+    db.commit()
+    logger.info("scrape/xg: %s — %d updated, %d not found (%s)", league, updated, len(not_found), source)
+    return {"league": league, "source": source, "updated": updated, "not_found": not_found}
+
+
+@router.get("/gap/coefficients")
+def get_gap_coefficients():
+    """Lihat koefisien GAP logistic regression saat ini."""
+    from backend.core.math.gap import load_gap_coeffs, load_gap_btts_coeffs
+    return {"ou": load_gap_coeffs(), "btts": load_gap_btts_coeffs()}
+
+
+@router.post("/gap/fit/btts")
+def fit_gap_btts_coefficients(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Fit GAP BTTS logistic regression coefficients dari historical match data."""
+    def _fit():
+        from backend.core.math.gap import fit_gap_btts_model
+        result = fit_gap_btts_model(db)
+        logger.info(f"[GAP-BTTS] Fit complete: {result}")
+    background_tasks.add_task(_fit)
+    return {"message": "GAP BTTS model fitting started in background"}

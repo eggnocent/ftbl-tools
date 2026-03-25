@@ -35,4 +35,20 @@ def _format_poisson_section(p: dict, home_team: str, away_team: str) -> str:
         f"  EU HDP  : {_eu_str(p['eu_table'])}  ← P(Home win setelah HDP)",
         f"  AH Eff% : {_ah_str(p['ah_table'])}  ← P(Home eff win, quarter ball)",
     ]
+
+    gap_ou = p.get("gap_ou_pct")
+    gap_scores = p.get("gap_scores", {})
+    if gap_ou is not None:
+        gap_line = (
+            f"  GAP O/U : P(Over 2.5) = {gap_ou}%  "
+            f"[shots_h={gap_scores.get('shots_home_atk','?')} "
+            f"def_h={gap_scores.get('shots_home_def','?')} "
+            f"shots_a={gap_scores.get('shots_away_atk','?')} "
+            f"def_a={gap_scores.get('shots_away_def','?')} "
+            f"corners={gap_scores.get('gap_corners','?')} "
+            f"GAP={gap_scores.get('gap_combined','?')}]"
+            f"  ← Wheatcroft 2020 (shots+corners)"
+        )
+        lines.insert(3, gap_line)  # after BTTS line
+
     return "\n".join(lines)

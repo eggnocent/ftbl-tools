@@ -1,6 +1,6 @@
 from datetime import datetime
 from sqlalchemy.orm import Session
-from backend.models.database import Match
+from backend.models.database import Match, Prediction
 
 
 def calculate_form(team_name: str, league: str, db: Session, last_n: int = 5) -> str:
@@ -221,6 +221,124 @@ def calculate_clean_sheet_pct(team_name: str, league: str, db: Session) -> dict:
         "home":    _pct(home_matches),
         "away":    _pct(away_matches),
     }
+
+
+def _compute_ah_cover(gf: int, ga: int, line: float) -> bool | None:
+    """
+    Hitung apakah tim cover AH dari perspektif tim itu sendiri.
+    gf/ga = goals for/against.
+    line = handicap dari perspektif tim ini (negatif = tim ini kasih voor).
+    Return True (cover), False (tidak cover), None (push / half result).
+    """
+    frac = abs(abs(line) % 1)
+    is_quarter = abs(frac - 0.25) < 0.01 or abs(frac - 0.75) < 0.01
+
+    def adj(l):
+        return gf + l - ga
+
+    if is_quarter:
+        low, high = line - 0.25, line + 0.25
+        ad_low, ad_high = adj(low), adj(high)
+        is_whole_low  = abs(low  - round(low))  < 1e-9
+        is_whole_high = abs(high - round(high)) < 1e-9
+        push_low  = is_whole_low  and abs(ad_low)  < 1e-9
+        push_high = is_whole_high and abs(ad_high) < 1e-9
+        win_low   = ad_low  > 1e-9
+        win_high  = ad_high > 1e-9
+        if win_low and win_high:
+            return True
+        if not win_low and not push_low and not win_high and not push_high:
+            return False
+        return None  # half win / half lose
+    else:
+        ad = adj(line)
+        if abs(ad) < 1e-9:
+            return None  # push
+        return ad > 0
+
+
+def get_team_ah_form(
+    team_name: str,
+    league: str,
+    db: Session,
+    venue: str = "home",
+    n: int = 6,
+) -> list[dict]:
+    """
+    Ambil n pertandingan terakhir tim di venue tersebut beserta AH cover result
+    berdasarkan prediksi kita (proxy untuk bookmaker line).
+
+    venue: "home" | "away"
+    Return: list[dict] ordered newest first, setiap dict:
+      {opponent, date, gf, ga, goal_diff, ah_line, ah_covered: True/False/None}
+    Hanya match yang punya prediksi AH yang dimasukkan.
+    """
+    venue_filter = Match.home_team == team_name if venue == "home" else Match.away_team == team_name
+
+    matches = (
+        db.query(Match)
+        .filter(
+            Match.league == league,
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
+            venue_filter,
+        )
+        .order_by(Match.match_date.desc())
+        .limit(n * 3)  # fetch lebih banyak karena banyak yang tidak punya AH pred
+        .all()
+    )
+
+    results = []
+    for match in matches:
+        if len(results) >= n:
+            break
+
+        pred = (
+            db.query(Prediction)
+            .filter(
+                Prediction.match_id == match.id,
+                Prediction.prediction_type == "asian_handicap",
+            )
+            .first()
+        )
+        if not pred:
+            continue
+
+        parts = pred.prediction_value.split()
+        if len(parts) != 2:
+            continue
+        pred_side, pred_line_str = parts[0], parts[1]
+        try:
+            pred_line = float(pred_line_str)
+        except ValueError:
+            continue
+
+        # Derive AH line dari perspektif tim yang sedang kita track
+        # "Home X" → home_line=X, away_line=-X
+        # "Away Y" → home_line=-Y, away_line=Y
+        if pred_side == "Home":
+            home_line = pred_line
+        else:
+            home_line = -pred_line
+
+        team_line = home_line if venue == "home" else -home_line
+
+        gf = match.home_score if venue == "home" else match.away_score
+        ga = match.away_score if venue == "home" else match.home_score
+        opponent = match.away_team if venue == "home" else match.home_team
+
+        results.append({
+            "opponent": opponent,
+            "date": match.match_date.strftime("%d/%m/%y") if match.match_date else "?",
+            "gf": gf,
+            "ga": ga,
+            "goal_diff": gf - ga,
+            "ah_line": team_line,
+            "ah_covered": _compute_ah_cover(gf, ga, team_line),
+        })
+
+    return results
 
 
 def get_days_since_last_match(team_name: str, league: str, db: Session) -> dict:

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsContinent, scrapeSofascoreStatsAllContinents, predictBatch, scrapeForebetAuto, getForebetAutoTask, scrapeWhoScoredAuto } from "../api/client"
+import { getMatches, getLeagues, scrapeEspnAll, scrapeSofascoreStatsContinent, scrapeSofascoreStatsAllContinents, predictBatch, scrapeForebetAuto, getForebetAutoTask, scrapeWhoScoredAuto, computeXgAll, getNtCompetitions, scrapeNtFixtures, scrapeNtStats } from "../api/client"
 import MatchCard from "../components/MatchCard"
 import Pagination from "../components/Pagination"
 import { useCart } from "../contexts/CartContext"
@@ -122,6 +122,11 @@ export default function Dashboard() {
     onSettled: () => { setScrapingContinent(null); setStatsMenuOpen(false); startCountdown(300) },
   })
 
+  const computeXg = useMutation({
+    mutationFn: computeXgAll,
+    onSettled: () => setStatsMenuOpen(false),
+  })
+
   const CONTINENT_OPTIONS = [
     { key: "europe",   label: "🌍 Eropa" },
     { key: "asia",     label: "🌏 Asia" },
@@ -168,6 +173,27 @@ export default function Dashboard() {
 
   const whoScoredAuto = useMutation({ mutationFn: () => scrapeWhoScoredAuto(3) })
 
+  const [ntMenuOpen, setNtMenuOpen] = useState(false)
+  const [ntAction, setNtAction] = useState(null) // "fixtures" | "stats"
+  useEffect(() => {
+    if (!ntMenuOpen) return
+    const close = () => setNtMenuOpen(false)
+    const timer = setTimeout(() => document.addEventListener("click", close, { once: true }), 0)
+    return () => { clearTimeout(timer); document.removeEventListener("click", close) }
+  }, [ntMenuOpen])
+
+  const { data: ntData } = useQuery({ queryKey: ["nt-competitions"], queryFn: getNtCompetitions })
+  const NT_COMPS = ntData?.competitions ?? []
+
+  const scrapeNtFix = useMutation({
+    mutationFn: (comp) => scrapeNtFixtures(comp, 60),
+    onSuccess: () => { setNtAction(null); startCountdown(30) },
+  })
+  const scrapeNtSt = useMutation({
+    mutationFn: (comp) => scrapeNtStats(comp),
+    onSuccess: () => { setNtAction(null); startCountdown(10) },
+  })
+
   return (
     <div>
       {/* Header */}
@@ -190,6 +216,57 @@ export default function Dashboard() {
           <div className="relative">
             <button
               className="btn-ghost"
+              onClick={() => setNtMenuOpen((v) => !v)}
+              disabled={scrapeNtFix.isPending || scrapeNtSt.isPending}
+            >
+              {scrapeNtFix.isPending ? "Scraping NT..." : scrapeNtSt.isPending ? "Stats NT..." : "🌍 Timnas ▾"}
+            </button>
+            {ntMenuOpen && (
+              <div className="absolute left-0 mt-1 w-64 bg-gray-800 border border-gray-700 rounded shadow-lg z-50 max-h-96 overflow-y-auto">
+                {ntAction === null ? (
+                  <>
+                    <div className="px-4 py-2 text-xs text-gray-400 border-b border-gray-700">Pilih aksi:</div>
+                    <button
+                      className="w-full text-left px-4 py-2 text-sm text-cyan-300 hover:bg-gray-700 border-b border-gray-700"
+                      onClick={(e) => { e.stopPropagation(); setNtAction("fixtures") }}
+                    >
+                      📅 Scrape Fixtures
+                    </button>
+                    <button
+                      className="w-full text-left px-4 py-2 text-sm text-yellow-300 hover:bg-gray-700"
+                      onClick={(e) => { e.stopPropagation(); setNtAction("stats") }}
+                    >
+                      📊 Scrape Stats (Sofascore)
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="px-4 py-2 text-xs text-gray-400 border-b border-gray-700 flex justify-between">
+                      <span>Pilih kompetisi:</span>
+                      <button className="text-gray-500 hover:text-white" onClick={(e) => { e.stopPropagation(); setNtAction(null) }}>← Kembali</button>
+                    </div>
+                    {NT_COMPS.map((comp) => (
+                      <button
+                        key={comp}
+                        className="w-full text-left px-4 py-2 text-sm text-gray-200 hover:bg-gray-700"
+                        onClick={() => {
+                          setNtMenuOpen(false)
+                          if (ntAction === "fixtures") scrapeNtFix.mutate(comp)
+                          else scrapeNtSt.mutate(comp)
+                          setNtAction(null)
+                        }}
+                      >
+                        {comp}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <button
+              className="btn-ghost"
               onClick={() => setStatsMenuOpen((v) => !v)}
               disabled={scrapeAll.isPending || scrapeStats.isPending || scrapeAllContinents.isPending}
             >
@@ -200,11 +277,19 @@ export default function Dashboard() {
                 : "📊 Scrape Statistik ▾"}
             </button>
             {statsMenuOpen && (
-              <div className="absolute right-0 mt-1 w-44 bg-gray-800 border border-gray-700 rounded shadow-lg z-50">
+              <div className="absolute right-0 mt-1 w-48 bg-gray-800 border border-gray-700 rounded shadow-lg z-50">
+                <button
+                  className="w-full text-left px-4 py-2 text-sm text-cyan-300 hover:bg-gray-700 border-b border-gray-700 font-medium"
+                  onClick={() => computeXg.mutate()}
+                  disabled={computeXg.isPending || scrapeStats.isPending || scrapeAllContinents.isPending}
+                  title="Hitung ulang xG venue split + var_goals dari MatchStatistics yang sudah ada"
+                >
+                  {computeXg.isPending ? "Menghitung..." : "🧮 Hitung xG (dari Match Stats)"}
+                </button>
                 <button
                   className="w-full text-left px-4 py-2 text-sm text-yellow-300 hover:bg-gray-700 border-b border-gray-700 font-medium"
                   onClick={() => scrapeAllContinents.mutate()}
-                  disabled={scrapeStats.isPending || scrapeAllContinents.isPending}
+                  disabled={scrapeStats.isPending || scrapeAllContinents.isPending || computeXg.isPending}
                 >
                   🌐 Semua Benua
                 </button>
@@ -428,6 +513,16 @@ export default function Dashboard() {
             ✗ Gagal scrape statistik: {scrapeStats.error?.response?.data?.detail ?? scrapeStats.error?.message ?? "Unknown error"}
           </p>
         )}
+        {computeXg.isSuccess && (
+          <p className="text-cyan-400 text-xs mt-3">
+            ✓ xG dihitung: {computeXg.data?.teams_updated ?? 0} tim diperbarui ({computeXg.data?.leagues_processed ?? 0} liga)
+          </p>
+        )}
+        {computeXg.isError && (
+          <p className="text-red-400 text-xs mt-3">
+            ✗ Gagal hitung xG: {computeXg.error?.response?.data?.detail ?? computeXg.error?.message ?? "Unknown error"}
+          </p>
+        )}
 
         {forebetProgress?.status === "processing" && (
           <p className="text-blue-400 text-xs mt-3">
@@ -452,6 +547,18 @@ export default function Dashboard() {
         )}
         {whoScoredAuto.isError && (
           <p className="text-red-400 text-xs mt-3">✗ WhoScored auto gagal: {whoScoredAuto.error?.message}</p>
+        )}
+        {scrapeNtFix.isSuccess && (
+          <p className="text-green-400 text-xs mt-3">✓ NT fixtures scraping dimulai (background)</p>
+        )}
+        {scrapeNtFix.isError && (
+          <p className="text-red-400 text-xs mt-3">✗ NT fixtures gagal: {scrapeNtFix.error?.message}</p>
+        )}
+        {scrapeNtSt.isSuccess && (
+          <p className="text-green-400 text-xs mt-3">✓ NT stats scraping dimulai (background)</p>
+        )}
+        {scrapeNtSt.isError && (
+          <p className="text-red-400 text-xs mt-3">✗ NT stats gagal: {scrapeNtSt.error?.message}</p>
         )}
 
         {batchPredict.isSuccess && (

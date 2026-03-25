@@ -289,6 +289,7 @@ class Standing(Base):
     league_id = Column(String, nullable=True)
     season = Column(String, nullable=True)
     team_name = Column(String, nullable=False)
+    group_name = Column(String, nullable=True)
     sofascore_team_id = Column(Integer, nullable=True)
     position = Column(Integer, nullable=True)
     matches_played = Column(Integer, default=0)
@@ -583,6 +584,7 @@ def init_db():
             ("player_stats", "xg_rating",                 "REAL"),
             ("match_statistics", "home_xg",               "REAL"),
             ("match_statistics", "away_xg",               "REAL"),
+            ("standings",        "group_name",             "TEXT"),
         ]:
             try:
                 conn.execute(

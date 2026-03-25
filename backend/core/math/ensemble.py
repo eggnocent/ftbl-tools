@@ -95,6 +95,21 @@ def _compute_ensemble_markets(
         p_over = sum(v for (h, a), v in matrix.items() if h + a > line)
         ou_table[str(line)] = round(p_over * 100, 1)
 
+    # ── Divos (2020) Intensity Smile Correction ─────────────────────────────────
+    # Dari 25.464 pertandingan: distribusi skor sepakbola memiliki heavy tail vs
+    # Poisson murni. Implied intensity market meningkat dengan strike K:
+    #   K=0: λ_impl=0.0285 (baseline) → K=3: 0.0302 (+6%) → K=5: 0.0309 (+8.4%)
+    #   K=7+: 0.0318 (+11.6%). Artinya Poisson underestimate P(Over) untuk high lines.
+    # Saat NB digunakan (sudah menangani sebagian overdispersion), koreksi dikurangi 40%.
+    # Hanya diterapkan untuk lines ≥ 2.5; lines lebih rendah tidak terpengaruh.
+    _SMILE_OU = {2.5: 1.030, 3.0: 1.042, 3.5: 1.055, 4.0: 1.068, 4.5: 1.084, 5.0: 1.098, 5.5: 1.116}
+    _smile_attenuation = 0.60 if use_nb else 1.0  # NB sudah menangani sebagian heavy tail
+    for _ls, _cf in _SMILE_OU.items():
+        _key = str(float(_ls))
+        if _key in ou_table:
+            _factor = 1.0 + (_cf - 1.0) * _smile_attenuation
+            ou_table[_key] = round(min(99.0, ou_table[_key] * _factor), 1)
+
     at_table = {}
     for line in [0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25]:
         lo, hi = line - 0.25, line + 0.25
@@ -102,23 +117,43 @@ def _compute_ensemble_markets(
         p_hi = sum(v for (h, a), v in matrix.items() if h + a > hi)
         at_table[str(line)] = round((p_lo + p_hi) / 2 * 100, 1)
 
+    # Asian Total quarter lines juga di-correct untuk lines ≥ 2.75
+    _SMILE_AT = {2.75: 1.024, 3.25: 1.047, 3.75: 1.062, 4.25: 1.076}
+    for _ls, _cf in _SMILE_AT.items():
+        _key = str(float(_ls))
+        if _key in at_table:
+            _factor = 1.0 + (_cf - 1.0) * _smile_attenuation
+            at_table[_key] = round(min(99.0, at_table[_key] * _factor), 1)
+
     eu_table = {}
     for line in [-2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]:
         p = sum(v for (h, a), v in matrix.items() if h + line > a)
         eu_table[f"{line:+.1f}"] = round(p * 100, 1)
 
     ah_table = {}
-    for line in [-1.75, -1.25, -0.75, -0.25, 0.25, 0.75, 1.25, 1.75]:
-        lo, hi = line - 0.25, line + 0.25
 
-        def _eff(l, m=matrix):
-            p_win = sum(v for (h, a), v in m.items() if h + l > a)
-            if abs(l - round(l)) < 1e-9:
-                p_push = sum(v for (h, a), v in m.items() if abs(h + l - a) < 1e-9)
-                return p_win + p_push * 0.5
-            return p_win
+    def _eff(l, m=matrix):
+        p_win = sum(v for (h, a), v in m.items() if h + l > a)
+        if abs(l - round(l)) < 1e-9:
+            p_push = sum(v for (h, a), v in m.items() if abs(h + l - a) < 1e-9)
+            return p_win + p_push * 0.5
+        return p_win
 
-        ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
+    _AH_LINES = [
+        -2.75, -2.50, -2.25, -2.00, -1.75, -1.50, -1.25, -1.00,
+        -0.75, -0.50, -0.25,  0.00,
+         0.25,  0.50,  0.75,  1.00,  1.25,  1.50,  1.75,  2.00,
+         2.25,  2.50,  2.75,
+    ]
+    for line in _AH_LINES:
+        frac = round(abs(line) % 1, 2)
+        if frac == 0.0 or frac == 0.5:
+            # Integer (push-corrected) or half ball (no push possible)
+            ah_table[f"{line:+.2f}"] = round(_eff(line) * 100, 1)
+        else:
+            # Quarter ball (0.25/0.75): split between adjacent half-ball lines
+            lo, hi = line - 0.25, line + 0.25
+            ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
 
     return {
         "lambda_home": round(lam_home, 2),

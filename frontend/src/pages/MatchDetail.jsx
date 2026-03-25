@@ -1765,6 +1765,15 @@ export default function MatchDetail() {
       ) : null}
 
       {/* Best Bet Box */}
+      {!match.best_bet && match.predictions?.length > 0 && (
+        <div className="rounded-xl border border-gray-700 bg-gray-900/40 p-4 flex items-center gap-3">
+          <span className="text-lg">🚫</span>
+          <div>
+            <p className="text-sm font-semibold text-gray-400">Tidak Ada Best Bet</p>
+            <p className="text-xs text-gray-600">Model tidak punya conviction cukup untuk merekomendasikan bet (conf &lt; 0.67 &amp;&amp; edge &lt; 10%)</p>
+          </div>
+        </div>
+      )}
       {match.best_bet && (
         <div className="rounded-xl border-2 border-green-600 bg-green-950/20 p-5">
           <div className="flex items-center gap-2 mb-3">

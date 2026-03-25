@@ -1,0 +1,186 @@
+# Football Predictor
+
+Aplikasi prediksi pertandingan sepakbola berbasis statistik + LLM. Menggabungkan model matematis (Poisson, Negative Binomial, Dixon-Coles, GAP) dengan analisis LLM via Ollama untuk menghasilkan prediksi pasar: 1X2, Asian Handicap, Over/Under, BTTS, dan EU Handicap.
+
+## Stack
+
+| Layer | Teknologi |
+|-------|-----------|
+| Backend | Python 3.12 + FastAPI |
+| Database | SQLite + SQLAlchemy ORM |
+| AI/LLM | Ollama (`qwen3.5:4b` default) |
+| Scraping | Playwright Firefox + requests + BeautifulSoup |
+| Frontend | Nuxt 3 + Vue 3 + Tailwind CSS (`frontend-v2s/`) |
+
+## Fitur Utama
+
+- **Multi-market prediction** — 1X2, Asian Handicap (quarter-ball), Over/Under, BTTS, EU Handicap
+- **Ensemble model** — Negative Binomial (65%) + Poisson (35%) + Dixon-Coles correction
+- **GAP model** — Generalised Attacking Performance (Wheatcroft 2020) untuk O/U dan BTTS
+- **Venue split stats** — lambda home/away terpisah; prioritas: venue L5 → venue season → overall
+- **Bad-form override gate** — override otomatis jika home team L5 ≤1 menang + lambda gap < 1.0
+- **Value bet detection** — edge ≥7% vs implied probability pasar
+- **Background predictions** — polling task ID, timeout 25 menit
+- **Backtest** — re-run prediksi pada match selesai dengan 3 confidence bucket
+
+## Instalasi
+
+### Requirements
+
+- Python 3.12+
+- Node.js 18+
+- Ollama (bisa di host lain, atur `OLLAMA_HOST`)
+- Firefox (untuk Playwright)
+
+### Backend
+
+```bash
+python -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+venv/bin/playwright install firefox
+```
+
+### Frontend
+
+```bash
+cd frontend-v2s
+npm install
+```
+
+### Environment Variables
+
+Buat file `.env` di root project:
+
+```env
+OLLAMA_HOST=http://localhost:11434   # atau IP Windows host jika Ollama di VM host
+ODDS_API_KEY=                        # The Odds API (legacy, opsional)
+RAPIDAPI_KEY=                        # RapidAPI / API-Football (legacy, opsional)
+```
+
+> **Catatan VM:** Jika backend jalan di Linux VM dan Ollama di Windows host, set `OLLAMA_HOST=http://192.168.0.162:11434` (bridged) atau `http://10.0.2.2:11434` (NAT). Windows harus set `OLLAMA_HOST=0.0.0.0:11434`.
+
+## Menjalankan
+
+```bash
+# Backend
+venv/bin/uvicorn backend.main:app --reload --port 8001
+
+# Frontend (terminal terpisah)
+cd frontend-v2s
+npm run dev   # http://localhost:3000
+```
+
+## Struktur Project
+
+```
+footballTools/
+├── backend/
+│   ├── main.py                    # FastAPI entry point
+│   ├── api/routes.py              # Semua API endpoints
+│   ├── models/database.py         # SQLAlchemy ORM + init_db()
+│   ├── core/
+│   │   ├── config.py              # Ollama client, model default, system prompts
+│   │   ├── math/
+│   │   │   ├── poisson.py         # Poisson + Negative Binomial + Dixon-Coles
+│   │   │   ├── ensemble.py        # Ensemble NB+Poisson+DC
+│   │   │   └── gap.py             # GAP model (Wheatcroft 2020)
+│   │   └── formatters/            # Prompt section builders (team, lineup, odds, h2h, ...)
+│   ├── scraper/
+│   │   ├── espn.py                # Fixtures + standings (primary source)
+│   │   ├── understat.py           # xG, xGA, PPDA (Playwright)
+│   │   ├── sofascore.py           # Lineups, H2H, match stats (Playwright)
+│   │   ├── sofascore_odds.py      # Odds bet365 via Sofascore (Playwright)
+│   │   ├── sofascore_team_stats.py# Season team stats dari Sofascore
+│   │   ├── whoscored.py           # Player stats (Playwright)
+│   │   ├── forebet.py             # Poisson probs Forebet (Playwright)
+│   │   ├── fotmob.py              # Last lineup fallback (English lower leagues)
+│   │   └── thestatsdontlie.py     # xG fallback untuk liga non-Understat
+│   └── services/
+│       ├── prediction_service.py  # Pipeline prediksi utama
+│       ├── llm_service.py         # Ollama ReAct pipeline + single-shot fallback
+│       ├── market_service.py      # Python-driven line + confidence selection
+│       ├── form_calculator.py     # Form, record, streaks, clean sheet dari DB
+│       └── odds_service.py        # Fetch + save odds + value bet detection
+├── frontend-v2s/                  # Nuxt 3 frontend (aktif)
+├── frontend/                      # React frontend (legacy)
+├── gap_coefficients.json          # Koefisien GAP O/U (di-refit via API)
+├── gap_btts_coefficients.json     # Koefisien GAP BTTS
+├── backtest_25.py                 # Script backtest
+├── bulk_scrape_odds.py            # Bulk scrape odds Sofascore
+└── football.db                    # SQLite database
+```
+
+## Alur Prediksi
+
+1. Scrape fixtures dari ESPN → simpan ke DB
+2. Scrape xG stats dari Understat (atau thestatsdontlie.com sebagai fallback)
+3. Scrape lineup dari Sofascore (~1 jam sebelum kickoff)
+4. Scrape odds dari Sofascore/bet365 (butuh `sofascore_event_id` dari lineup)
+5. Trigger prediksi via `POST /api/predict/{id}` → dapat `task_id`
+6. Poll `GET /api/predict/task/{task_id}` hingga selesai
+
+**Di dalam pipeline prediksi:**
+- Python pre-compute ensemble matrix (NB + Poisson + Dixon-Coles) + GAP score
+- LLM Turn 1 (ReAct): analisis singkat + arah pick (1X2, AH side)
+- Python `_python_select_markets()`: pilih line optimal + kalkulasi edge + kalibrasi confidence
+- Bad-form override gate: cek form L5 home team sebelum finalisasi pick
+- Simpan prediksi ke DB + evaluasi akurasi jika match sudah selesai
+
+## API Endpoints Utama
+
+| Method | Endpoint | Deskripsi |
+|--------|----------|-----------|
+| `GET` | `/api/matches` | Daftar pertandingan |
+| `GET` | `/api/matches/{id}` | Detail match + prediksi |
+| `POST` | `/api/predict/{id}` | Jalankan prediksi (background) |
+| `GET` | `/api/predict/task/{task_id}` | Poll status prediksi |
+| `POST` | `/api/scrape/espn/all` | Scrape fixtures semua liga |
+| `POST` | `/api/scrape/xg?league=X` | Scrape xG satu liga |
+| `POST` | `/api/scrape/sofascore/{id}` | Scrape lineup + H2H |
+| `POST` | `/api/scrape/odds/{id}` | Scrape odds |
+| `GET` | `/api/standings/{league}` | Klasemen liga |
+| `GET` | `/api/accuracy` | Statistik akurasi prediksi |
+| `POST` | `/api/gap/fit` | Refit koefisien GAP O/U |
+| `POST` | `/api/gap/fit/btts` | Refit koefisien GAP BTTS |
+
+## Liga yang Didukung
+
+**Top 5 + Liga Indonesia:**
+Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Liga 1, Liga 2
+
+**Second divisions:**
+Championship, League One, League Two, La Liga 2, Serie B, 2. Bundesliga, Ligue 2
+
+**Cups:**
+FA Cup, Carabao Cup, Champions League, Europa League, Conference League, Copa del Rey, Coppa Italia, DFB-Pokal, Coupe de France
+
+## Model & Kalibrasi Confidence
+
+| Kondisi | Confidence |
+|---------|-----------|
+| P ≥ 70% + edge ≥ 8pp | 0.76 |
+| P ≥ 70% | 0.73 |
+| P ≥ 62% + edge ≥ 6pp | 0.70 |
+| P ≥ 60% | 0.67 |
+| P ≥ 55% + edge ≥ 5pp | 0.65 |
+| P ≥ 50% + edge ≥ 4pp | 0.62 |
+| Lainnya | 0.55 |
+
+## Script Utility
+
+```bash
+# Backtest pada match selesai
+python -u backtest_25.py
+
+# Bulk scrape odds Sofascore
+venv/bin/python bulk_scrape_odds.py [--limit 100] [--delay 5] [--all]
+```
+
+## Catatan Penting
+
+- **ESPN ID di kolom `sofascore_id`** — legacy naming, jangan di-rename tanpa migrasi
+- **Lineup dulu, baru odds** — `sofascore_event_id` dari lineup diperlukan untuk scrape odds
+- **Ollama model default** — `qwen3.5:4b` (3.4GB, cukup untuk GPU 4GB VRAM); override via param `model`
+- **Quarter-ball AH** — evaluasi hanya full win/lose; half win/half lose = `None` (tidak dievaluasi)
+- **xG tidak tersedia** untuk English lower leagues, Liga 1/2 Indonesia, dan second divisions Eropa
