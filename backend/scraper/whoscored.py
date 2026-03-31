@@ -541,6 +541,74 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     "Wolverhampton":                     (   161,  "england-wolves"),
     "Wolverhampton Wanderers":           (   161,  "england-wolves"),
     "Wycombe Wanderers":                 (   196,  "england-wycombe"),
+
+    # ── National Teams (World Cup 2026) ───────────────────────────────────────
+    # Europe
+    "England":                  (  345, "england-england"),
+    "Germany":                  (  336, "germany-germany"),
+    "France":                   (  341, "france-france"),
+    "Spain":                    (  338, "spain-spain"),
+    "Portugal":                 (  340, "portugal-portugal"),
+    "Netherlands":              (  335, "netherlands-netherlands"),
+    "Belgium":                  (  339, "belgium-belgium"),
+    "Croatia":                  (  337, "croatia-croatia"),
+    "Austria":                  (  324, "austria-austria"),
+    "Scotland":                 (  424, "scotland-scotland"),
+    "Norway":                   (  334, "norway-norway"),
+    "Switzerland":              (  423, "switzerland-switzerland"),
+    "Romania":                  (  412, "international-romania"),
+    # UEFA WC Qualifiers
+    "Italy":                    (  343, "international-italy"),
+    "Denmark":                  (  425, "international-denmark"),
+    "Poland":                   (  342, "international-poland"),
+    "Sweden":                   (  344, "international-sweden"),
+    "Ukraine":                  (  462, "international-ukraine"),
+    "Wales":                    (  421, "international-wales"),
+    "Czechia":                  (  332, "international-czechia"),
+    "Czech Republic":           (  332, "international-czechia"),
+    "Slovakia":                 (  484, "international-slovakia"),
+    "Albania":                  (  814, "international-albania"),
+    "Northern Ireland":         (  330, "international-northern-ireland"),
+    "North Macedonia":          (  827, "international-north-macedonia"),
+    "Kosovo":                   (15171, "international-kosovo"),
+    "Bosnia and Herzegovina":   (  768, "international-bosnia-and-herzegovina"),
+    "Bosnia & Herzegovina":     (  768, "international-bosnia-and-herzegovina"),
+    "Republic of Ireland":      (  331, "international-ireland"),
+    "Ireland":                  (  331, "international-ireland"),
+    # South America
+    "Brazil":           (  409, "brazil-brazil"),
+    "Argentina":        (  346, "argentina-argentina"),
+    "Colombia":         (  408, "colombia-colombia"),
+    "Uruguay":          (  967, "uruguay-uruguay"),
+    "Ecuador":          (  419, "ecuador-ecuador"),
+    "Paraguay":         (  417, "paraguay-paraguay"),
+    # CONCACAF
+    "Mexico":           (  972, "mexico-mexico"),
+    "United States":    (  968, "usa-usa"),
+    "Canada":           ( 1160, "canada-canada"),
+    "Panama":           ( 2694, "panama-panama"),
+    # Africa
+    "Morocco":          (  495, "morocco-morocco"),
+    "South Africa":     (  485, "south-africa-south-africa"),
+    "Senegal":          (  957, "senegal-senegal"),
+    "Egypt":            (  944, "egypt-egypt"),
+    "Ghana":            (  965, "ghana-ghana"),
+    "Tunisia":          (  959, "tunisia-tunisia"),
+    "Algeria":          (  966, "algeria-algeria"),
+    "Cape Verde":       ( 2555, "cape-verde-cape-verde"),
+    "Ivory Coast":      (  973, "ivory-coast-ivory-coast"),
+    # Asia
+    "Japan":            (  986, "japan-japan"),
+    "South Korea":      ( 1159, "south-korea-south-korea"),
+    "Australia":        (  328, "australia-australia"),
+    "New Zealand":      ( 1918, "new-zealand-new-zealand"),
+    "Saudi Arabia":     (  494, "saudi-arabia-saudi-arabia"),
+    "Qatar":            ( 2379, "qatar-qatar"),
+    "Uzbekistan":       ( 1563, "uzbekistan-uzbekistan"),
+    "Jordan":           ( 1489, "jordan-jordan"),
+    # Türkiye — slug resmi WhoScored
+    "Turkey":           (  333, "international-turkiye"),
+    "Türkiye":          (  333, "international-turkiye"),
 }
 
 # Backward compat: dict of id only (used by routes)
@@ -548,13 +616,17 @@ WHOSCORED_TEAM_IDS: dict[str, int] = {k: v[0] for k, v in WHOSCORED_TEAMS.items(
 
 
 def get_team_info(team_name: str) -> tuple[int, str] | None:
-    """Lookup WhoScored (id, slug). Exact match dulu, lalu fuzzy."""
+    """Lookup WhoScored (id, slug). Exact match dulu, lalu fuzzy dengan ratio check."""
     if team_name in WHOSCORED_TEAMS:
         return WHOSCORED_TEAMS[team_name]
     tl = team_name.lower()
     for k, v in WHOSCORED_TEAMS.items():
-        if tl in k.lower() or k.lower() in tl:
-            return v
+        kl = k.lower()
+        if tl in kl or kl in tl:
+            # Cegah false match seperti "Roma" → "Romania": ratio harus ≥ 0.75
+            ratio = min(len(tl), len(kl)) / max(len(tl), len(kl))
+            if ratio >= 0.75:
+                return v
     return None
 
 

@@ -8,6 +8,8 @@ import {
   ShoppingCart,
   ChevronDown,
   TrendingUp,
+  BookOpen,
+  Globe,
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
 import { useLeagues } from '~/composables/useLeagues'
@@ -41,6 +43,7 @@ const navItems = [
   { label: 'Akurasi', to: '/accuracy', icon: BarChart2 },
   { label: 'Backtest', to: '/backtest', icon: FlaskConical },
   { label: 'Riwayat', to: '/history', icon: History },
+  { label: 'Manual Book', to: '/manual', icon: BookOpen },
 ]
 
 // Continent icons
@@ -115,11 +118,12 @@ watch([activeLeague, leaguesData], ([id]) => {
     </div>
 
     <!-- Navigation -->
-    <nav class="px-3 py-4 space-y-0.5 shrink-0">
+    <nav data-tour="sidebar-nav" class="px-3 py-4 space-y-0.5 shrink-0">
       <NuxtLink
         v-for="item in navItems"
         :key="item.to"
         :to="item.to"
+        :data-tour="item.to === '/value-bets' ? 'value-bets-link' : item.to === '/accuracy' ? 'accuracy-link' : undefined"
         class="flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-accent/30 hover:text-foreground transition-colors relative"
         exact-active-class="bg-[#5478FF]/10 text-[#111FA2] font-semibold active-nav"
         active-class=""
@@ -131,8 +135,24 @@ watch([activeLeague, leaguesData], ([id]) => {
 
     <div class="mx-3 border-t border-border" />
 
+    <!-- World Cup shortcut -->
+    <div class="px-3 pb-2 shrink-0">
+      <NuxtLink
+        to="/world-cup"
+        class="flex items-center gap-2.5 w-full px-3 py-2 rounded-xl text-sm font-semibold border transition-all text-[#111FA2] bg-[#FFDE42]/20 border-[#FFDE42]/50 hover:bg-[#FFDE42]/40"
+        exact-active-class="bg-[#FFDE42]/60 border-[#FFDE42] text-[#111FA2]"
+        active-class=""
+      >
+        <Globe class="w-4 h-4 shrink-0 text-[#111FA2]" />
+        <span>FIFA World Cup 2026</span>
+        <span class="ml-auto text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-[#111FA2] text-white">New</span>
+      </NuxtLink>
+    </div>
+
+    <div class="mx-3 border-t border-border" />
+
     <!-- Liga Filter: Benua → Negara → Liga -->
-    <div class="flex flex-col flex-1 min-h-0 px-3 py-3">
+    <div data-tour="league-filter" class="flex flex-col flex-1 min-h-0 px-3 py-3">
       <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 mb-2 px-1">
         Liga
       </p>

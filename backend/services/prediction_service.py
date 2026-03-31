@@ -25,6 +25,7 @@ _CUP_LEAGUES = {
 
 # Kompetisi timnas — diperlakukan seperti cup (neutral venue, no season stats)
 _NT_COMPETITIONS = {
+    "FIFA World Cup",
     "UEFA WC Qualifiers", "CONMEBOL WC Qualifiers", "CONCACAF WC Qualifiers",
     "AFC WC Qualifiers", "CAF WC Qualifiers",
     "UEFA Nations League", "CONCACAF Nations League",
@@ -113,8 +114,10 @@ class PredictionService:
         self.db = db
         self.model = model
         self.log_queue = log_queue
+        self._ha_ratio_cache: dict[str, float | None] = {}
+        self._xg_eff_cache: dict[str, float | None] = {}
 
-    def predict_by_match_id(self, match_id: int, backtest: bool = False) -> dict:
+    def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True) -> dict:
         """
         Full pipeline: ambil data → hitung form → call Ollama → simpan prediksi.
         backtest=True: izinkan predict finished match, langsung evaluate vs hasil aktual.
@@ -139,9 +142,30 @@ class PredictionService:
         logger.info(f"       xG/M → {match.home_team}: {h_xg} | {match.away_team}: {a_xg}")
 
         # [Cup-C] Home advantage damp — blend venue stats toward overall for cup/knockout
-        # Reduces home venue gap yang tidak relevan di format eliminasi
+        # Fully neutral tournaments (WC Finals, continental cups, friendlies): blend=1.0
+        # Qualifiers/Nations League: blend=0.50 (some home advantage remains)
+        # UEFA club league phase: 0.20 (home advantage is real — 51% home wins in UCL)
+        # UEFA club knockout: 0.40 (still some home advantage in 1st/2nd leg)
         if match.league in _CUP_LEAGUES:
-            _CUP_VENUE_BLEND = 0.50
+            _FULLY_NEUTRAL = {
+                "FIFA World Cup", "Copa America", "EURO",
+                "Africa Cup of Nations", "AFC Asian Cup",
+                "FIFA Friendlies",
+            }
+            _UEFA_CLUB_COMPS = {"Champions League", "Europa League", "Conference League"}
+            if match.league in _FULLY_NEUTRAL:
+                _CUP_VENUE_BLEND = 1.0
+            elif match.league in _UEFA_CLUB_COMPS:
+                # Detect phase: league/group (Sep-Jan) vs knockout (Feb+)
+                _month = (match.match_date.month
+                          if hasattr(match.match_date, 'month')
+                          else int(str(match.match_date)[5:7]))
+                if _month >= 9 or _month <= 1:
+                    _CUP_VENUE_BLEND = 0.20  # League phase — real home advantage
+                else:
+                    _CUP_VENUE_BLEND = 0.40  # Knockout — reduced but still exists
+            else:
+                _CUP_VENUE_BLEND = 0.50
             for _s in (home_stats, away_stats):
                 _ovr_xg = _s.get("xg_per_match") or 0
                 if _ovr_xg:
@@ -153,7 +177,59 @@ class PredictionService:
                     for _k in ("xga_home_pm", "xga_away_pm"):
                         if _s.get(_k) is not None:
                             _s[_k] = round(_s[_k] * (1 - _CUP_VENUE_BLEND) + _ovr_xga * _CUP_VENUE_BLEND, 3)
-            logger.info(f"  [Cup-C] Venue gap dampened 50% → cup/knockout ({match.league})")
+            logger.info(
+                f"  [Cup-C] Venue blend={_CUP_VENUE_BLEND:.0%} ({match.league})"
+            )
+
+        # [HA-Cal] Domestic league: blend venue stats toward overall when HA is weak
+        # Research: PL ha_ratio=1.006 (zero HA) but stats encode HA +0.527 → λ_home overinflated.
+        # Reuses identical pattern as cup venue blend above.
+        _league_ha_ratio = None
+        if match.league not in _CUP_LEAGUES:
+            _ha_ratio = self._compute_league_ha_ratio(match.league)
+            _league_ha_ratio = _ha_ratio
+            if _ha_ratio is not None:
+                if _ha_ratio < 1.05:
+                    _LEAGUE_HA_BLEND = 0.40   # Near-zero HA (PL 2025/26 = 1.006)
+                elif _ha_ratio < 1.15:
+                    _LEAGUE_HA_BLEND = 0.25   # Weak HA
+                elif _ha_ratio < 1.25:
+                    _LEAGUE_HA_BLEND = 0.10   # Moderate HA
+                else:
+                    _LEAGUE_HA_BLEND = 0.0    # Strong HA — trust venue splits
+
+                if _LEAGUE_HA_BLEND > 0:
+                    for _s in (home_stats, away_stats):
+                        _ovr_xg = _s.get("xg_per_match") or 0
+                        if _ovr_xg:
+                            for _k in ("xg_home_pm", "xg_away_pm", "xg_home_last5", "xg_away_last5"):
+                                if _s.get(_k) is not None:
+                                    _s[_k] = round(_s[_k] * (1 - _LEAGUE_HA_BLEND) + _ovr_xg * _LEAGUE_HA_BLEND, 3)
+                        _ovr_xga = _s.get("xga_per_match") or 0
+                        if _ovr_xga:
+                            for _k in ("xga_home_pm", "xga_away_pm"):
+                                if _s.get(_k) is not None:
+                                    _s[_k] = round(_s[_k] * (1 - _LEAGUE_HA_BLEND) + _ovr_xga * _LEAGUE_HA_BLEND, 3)
+                    logger.info(
+                        f"  [HA-Cal] {match.league}: ha_ratio={_ha_ratio:.3f} → venue blend={_LEAGUE_HA_BLEND:.0%}"
+                    )
+
+        # [LeagueEff] Scale xG by league-wide efficiency — ONLY when HA is also weak.
+        # PL: eff=0.911 + ha=1.006 → apply. La Liga: eff=0.886 + ha=1.526 → skip.
+        # xG overestimation is only problematic when combined with broken home advantage.
+        if (match.league not in _CUP_LEAGUES
+                and _league_ha_ratio is not None and _league_ha_ratio < 1.10):
+            _lg_eff = self._compute_league_xg_efficiency(match.league)
+            if _lg_eff is not None:
+                for _s in (home_stats, away_stats):
+                    for _k in ("xg_per_match", "xg_home_pm", "xg_away_pm",
+                                "xg_home_last5", "xg_away_last5", "xg_last5"):
+                        if _s.get(_k) is not None:
+                            _s[_k] = round(float(_s[_k]) * _lg_eff, 3)
+                logger.info(
+                    f"  [LeagueEff] {match.league}: xG ×{_lg_eff:.3f} "
+                    f"(ha_ratio={_league_ha_ratio:.3f}<1.10 → eff scaling enabled)"
+                )
 
         # 2. Hitung record & streaks dari match history di DB
         logger.info(f"  [2/8] Calculating form & records...")
@@ -266,8 +342,10 @@ class PredictionService:
                     "away_agg_leg1": _away_agg1,
                     "leader": "home" if _home_agg1 > _away_agg1 else ("away" if _away_agg1 > _home_agg1 else "level"),
                 }
+            from backend.core.config import _SINGLE_MATCH_COMPETITIONS
             cup_context = {
                 "competition_type": "uefa" if match.league in _UEFA_CUPS else "domestic",
+                "single_match": match.league in _SINGLE_MATCH_COMPETITIONS,
                 "first_leg": {
                     "home_team": _first_leg.home_team,
                     "away_team": _first_leg.away_team,
@@ -286,11 +364,14 @@ class PredictionService:
             else:
                 logger.info(f"  [Cup-D] No first leg found — likely leg 1 or domestic single-match cup")
 
-        # 6. Pakai odds yang sudah ada di DB; fetch hanya jika belum ada
+        # 6. Pakai odds yang sudah ada di DB; fetch hanya jika belum ada (skip saat backtest)
         existing_odds = self.db.query(MatchOdds).filter(MatchOdds.match_id == match_id).first()
         if existing_odds:
             logger.info(f"  [5/8] Odds sudah ada di DB, skip fetch")
             market_odds = odds_service.get_odds_summary(match_id, self.db)
+        elif backtest:
+            logger.info(f"  [5/8] Backtest mode — skip odds fetch")
+            market_odds = None
         else:
             logger.info(f"  [5/8] Fetching odds...")
             try:
@@ -331,6 +412,7 @@ class PredictionService:
         logger.info(f"  [7/8] Loading Forebet data...")
         forebet_data = None
         try:
+            import json as _json  # noqa: ensure _json tersedia meski lineup_row=None
             if match.forebet_data:
                 forebet_data = _json.loads(match.forebet_data)
                 logger.info(
@@ -467,6 +549,8 @@ class PredictionService:
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
             log_queue=self.log_queue,
+            use_llm_turn1=use_llm_turn1,
+            league_ha_ratio=_league_ha_ratio,
         )
 
         if "error" in result:
@@ -491,46 +575,13 @@ class PredictionService:
         saved_types = self._save_predictions(match_id, result)
 
         # 10. Simpan best_bet ke kolom Match
+        # BB selection is now handled by score system in market_service.py.
+        # prediction_service only saves the result — no redundant gate logic.
         import json as _json
-        _BB_EXCLUDED = {"1x2", "eu_handicap"}
         best_bet = result.get("best_bet")
-
-        # Gate: cek apakah AH line ≥ 1.25 — tambahkan ke excluded set
-        # selection format: "Home -1.25" atau "Away +0.75"
-        if best_bet and isinstance(best_bet, dict) and best_bet.get("market") == "asian_handicap":
-            try:
-                _parts = (best_bet.get("selection") or "").split()
-                _ah_line_val = abs(float(_parts[-1])) if len(_parts) >= 2 else 0.0
-                if _ah_line_val >= 1.00:
-                    _BB_EXCLUDED.add("asian_handicap")
-                    logger.warning(
-                        f"[Gate] AH selection={best_bet.get('selection')} (|line|={_ah_line_val} ≥ 1.00) — "
-                        f"excluded from Best Bet (historical 29% win rate)"
-                    )
-            except (ValueError, TypeError):
-                pass
-
-        # Gate terakhir: paksa best_bet ke market terbaik yang eligible
-        if best_bet and isinstance(best_bet, dict) and best_bet.get("market") in _BB_EXCLUDED:
-            _orig_market = best_bet.get("market")
-            _eligible = {m: result.get(m, {}).get("confidence", 0) for m in ("asian_handicap", "over_under", "btts")}
-            # Jika AH sendiri di-exclude karena line besar, jangan pilih AH sebagai fallback
-            for _ex in _BB_EXCLUDED:
-                _eligible.pop(_ex, None)
-            _best_eligible = max(_eligible, key=_eligible.get) if _eligible else "over_under"
-            _mkt_data = result.get(_best_eligible, {})
-            best_bet = {
-                "market":     _best_eligible,
-                "selection":  _mkt_data.get("prediction") or _mkt_data.get("side", ""),
-                "confidence": _mkt_data.get("confidence", 0.55),
-                "reasoning":  f"Auto-redirected from {_orig_market} (excluded market)",
-            }
-            result["best_bet"] = best_bet
-            logger.warning(f"[Gate] best_bet redirected from {_orig_market} → {_best_eligible}")
         if best_bet and isinstance(best_bet, dict):
             match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
         else:
-            # Explicit None: hapus best_bet lama agar UI tampil "No Best Bet"
             match.best_bet = None
         self.db.commit()
 
@@ -852,6 +903,54 @@ class PredictionService:
         final_away = round(max(0.3, min(4.5, blended_away)), 3)
 
         return final_home, final_away
+
+    def _compute_league_ha_ratio(self, league: str) -> float | None:
+        """Compute actual home_goals / away_goals ratio dari finished matches musim ini."""
+        if league in self._ha_ratio_cache:
+            return self._ha_ratio_cache[league]
+
+        matches = (
+            self.db.query(Match.home_score, Match.away_score)
+            .filter(Match.league == league, Match.status == "finished",
+                    Match.home_score.isnot(None), Match.away_score.isnot(None))
+            .all()
+        )
+        if len(matches) < 30:
+            self._ha_ratio_cache[league] = None
+            return None
+
+        sum_home = sum(m.home_score for m in matches)
+        sum_away = sum(m.away_score for m in matches)
+        ratio = round(sum_home / sum_away, 3) if sum_away > 0 else None
+        self._ha_ratio_cache[league] = ratio
+        return ratio
+
+    def _compute_league_xg_efficiency(self, league: str) -> float | None:
+        """Compute league-wide goals/xG ratio. PL = 0.911, Bundesliga = 0.994."""
+        if league in self._xg_eff_cache:
+            return self._xg_eff_cache[league]
+
+        rows = (
+            self.db.query(TeamStats.avg_goals_for, TeamStats.xg_per_match)
+            .filter(TeamStats.league == league,
+                    TeamStats.xg_per_match.isnot(None), TeamStats.xg_per_match > 0,
+                    TeamStats.avg_goals_for.isnot(None))
+            .all()
+        )
+        if len(rows) < 8:
+            self._xg_eff_cache[league] = None
+            return None
+
+        total_goals = sum(r.avg_goals_for for r in rows)
+        total_xg = sum(r.xg_per_match for r in rows)
+        eff = round(total_goals / total_xg, 3) if total_xg > 0 else None
+
+        # Only meaningful if > 3% deviation
+        if eff is not None and abs(eff - 1.0) <= 0.03:
+            eff = None
+
+        self._xg_eff_cache[league] = eff
+        return eff
 
     def _blend_euro_stats(self, d: dict, team_name: str, match_league: str) -> dict:
         """

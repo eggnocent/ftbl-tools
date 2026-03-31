@@ -36,6 +36,7 @@ _TIMEOUT       = 15    # timeout per request
 # Keyword untuk mencocokkan nama tournament Sofascore ke competition kita.
 # Sofascore memakai nama seperti "World Cup Qual. UEFA", "UEFA Nations League", dll.
 _COMPETITION_KEYWORDS: dict[str, list[str]] = {
+    "FIFA World Cup":           ["fifa world cup", "world cup 2026", "world cup"],
     "UEFA WC Qualifiers":       ["world cup qual", "wc qual. uefa", "world cup qualification, uefa"],
     "CONMEBOL WC Qualifiers":   ["world cup qual", "south american", "conmebol"],
     "CONCACAF WC Qualifiers":   ["world cup qual", "concacaf"],
@@ -86,9 +87,13 @@ def search_team_id(session: Session, team_name: str) -> int | None:
     if not candidates:
         return None
 
-    # Prioritas: national team
+    import re
+    _YOUTH = re.compile(r'\bU\d{2}\b|\bU-\d{2}\b|under.?\d{2}', re.IGNORECASE)
+
+    # Prioritas: national team senior (bukan youth)
     nt_candidates = [c for c in candidates if c.get("national") is True]
-    pool = nt_candidates if nt_candidates else candidates
+    senior = [c for c in nt_candidates if not _YOUTH.search(c.get("name", ""))]
+    pool = senior if senior else (nt_candidates if nt_candidates else candidates)
 
     # Pilih yang namanya paling mirip (case-insensitive)
     name_lower = team_name.lower()
@@ -98,10 +103,11 @@ def search_team_id(session: Session, team_name: str) -> int | None:
 
     # Fallback: partial match
     for c in pool:
-        if name_lower in c.get("name", "").lower() or c.get("name", "").lower() in name_lower:
+        cname = c.get("name", "").lower()
+        if name_lower in cname or cname in name_lower:
             return c["id"]
 
-    # Fallback: return pertama dari national pool
+    # Fallback: return pertama dari senior pool
     return pool[0]["id"]
 
 
@@ -111,8 +117,9 @@ def get_team_tournament_season(
     competition_name: str,
 ) -> tuple[int, int] | None:
     """
-    Temukan (tournament_id, season_id) untuk kompetisi yang diminta
-    dari last events tim.
+    Temukan (tournament_id, season_id) untuk kompetisi yang diminta.
+    Cek last events (2 halaman) + next events (1 halaman).
+    Untuk FIFA World Cup yang belum mulai, fallback ke WC Qualifiers tim tersebut.
     Returns None jika tidak ditemukan.
     """
     keywords = _COMPETITION_KEYWORDS.get(competition_name, [])
@@ -120,23 +127,37 @@ def get_team_tournament_season(
         logger.warning(f"No keywords for competition: {competition_name}")
         return None
 
-    # Coba last events page 0, 1 (max 60 events)
+    # Kumpulkan events: last (2 halaman) + next (1 halaman)
+    all_events: list[dict] = []
     for page in range(2):
         resp = _get(session, f"team/{team_id}/events/last/{page}")
-        if not resp:
-            break
-        events = resp.get("events", [])
-        if not events:
-            break
+        if resp:
+            all_events.extend(resp.get("events", []))
+    resp = _get(session, f"team/{team_id}/events/next/0")
+    if resp:
+        all_events.extend(resp.get("events", []))
 
-        for event in events:
+    for event in all_events:
+        ut = event.get("tournament", {}).get("uniqueTournament", {})
+        tname = (ut.get("name") or "").lower()
+        tid = ut.get("id")
+        sid = event.get("season", {}).get("id")
+        if tid and sid and any(kw in tname for kw in keywords):
+            return (tid, sid)
+
+    # Fallback: FIFA World Cup belum mulai → pakai stats WC Qualifiers
+    if competition_name == "FIFA World Cup":
+        fallback_keywords = ["world cup qual", "wc qual"]
+        for event in all_events:
             ut = event.get("tournament", {}).get("uniqueTournament", {})
             tname = (ut.get("name") or "").lower()
-            season = event.get("season", {})
             tid = ut.get("id")
-            sid = season.get("id")
-
-            if tid and sid and any(kw in tname for kw in keywords):
+            sid = event.get("season", {}).get("id")
+            if tid and sid and any(kw in tname for kw in fallback_keywords):
+                logger.info(
+                    f"[NT Stats] FIFA WC belum mulai — pakai WC Qualifiers stats "
+                    f"(TID={tid} SID={sid})"
+                )
                 return (tid, sid)
 
     return None
@@ -209,22 +230,35 @@ def scrape_nt_stats_for_competition(
                 matches = raw.get("matches", 0) or 1  # hindari div/0
 
                 # 4. Normalisasi ke format yang dipakai kolom TeamStats
+                avg_gf = round(raw.get("goalsScored",   0) / matches, 3)
+                avg_ga = round(raw.get("goalsConceded", 0) / matches, 3)
                 results[team_name] = {
                     # Core — dipakai _apply_goals_fallback() sebagai proxy xG
-                    "avg_goals_for":        round(raw.get("goalsScored", 0)   / matches, 3),
-                    "avg_goals_against":    round(raw.get("goalsConceded", 0) / matches, 3),
+                    "avg_goals_for":        avg_gf,
+                    "avg_goals_against":    avg_ga,
                     "matches_played":       matches,
+                    # xG proxy — pakai avg gol karena Sofascore NT tidak expose xG
+                    "xg_per_match":         avg_gf,
+                    "xga_per_match":        avg_ga,
                     # Shooting
                     "avg_shots_on_target":  round(raw.get("shotsOnTarget", 0) / matches, 2),
                     "sc_big_chances_pm":    round(raw.get("bigChances", 0)    / matches, 2),
                     "sc_shots_off_target_pm": round(raw.get("shotsOffTarget", 0) / matches, 2),
                     "sc_blocked_shots_pm":  round(raw.get("blockedScoringAttempt", 0) / matches, 2),
+                    # avg_shots = on_target + off_target + blocked — dipakai GAP model
+                    # (tanpa ini GAP fallback ke xg*11 yang terlalu inflasi untuk NT)
+                    "avg_shots": round(
+                        (raw.get("shotsOnTarget", 0) + raw.get("shotsOffTarget", 0) + raw.get("blockedScoringAttempt", 0)) / matches, 2
+                    ),
                     # Possession + passes
                     "avg_possession":       round(raw.get("averageBallPossession", 0), 1),
+                    "sc_own_half_passes_pm":   round(raw.get("accurateOwnHalfPasses", 0)          / matches, 2),
                     "sc_own_half_passes_pct":  round(raw.get("accurateOwnHalfPassesPercentage", 0), 1),
+                    "sc_opp_half_passes_pm":   round(raw.get("accurateOppositionHalfPasses", 0)   / matches, 2),
                     "sc_opp_half_passes_pct":  round(raw.get("accurateOppositionHalfPassesPercentage", 0), 1),
+                    "sc_long_balls_pm":        round(raw.get("accurateLongBalls", 0)              / matches, 2),
                     "sc_long_balls_pct":       round(raw.get("accurateLongBallsPercentage", 0), 1),
-                    "sc_crosses_pm":           round(raw.get("accurateCrosses", 0)  / matches, 2),
+                    "sc_crosses_pm":           round(raw.get("accurateCrosses", 0)                / matches, 2),
                     "sc_crosses_pct":          round(raw.get("accurateCrossesPercentage", 0), 1),
                     # Duels
                     "sc_duels_won_pct":        round(raw.get("duelsWonPercentage", 0), 1),

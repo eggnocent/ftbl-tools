@@ -121,8 +121,14 @@ def compute_gap_score(home_stats: dict, away_stats: dict) -> dict | None:
         sh_away_def = round(ga * 5.0, 2) if ga else round(sh_home_atk, 2)
 
     # ── Corners ──
+    # avg_corners = None untuk NT teams (Sofascore tidak expose corners per season untuk NT).
+    # Fallback ke 0.0 → gap_combined = gap_shots only.
+    # Efek: slightly underestimates gap_combined vs training distribution (league avg ~10 corners/match).
+    # GAP koefisien di-fit dari league data WITH corners → NT gap_combined sedikit conservative.
     c_home = _pick(home_stats, "avg_corners") or 0.0
     c_away = _pick(away_stats, "avg_corners") or 0.0
+    if not c_home and not c_away and home_stats.get("avg_corners") is None:
+        logger.debug("[GAP] avg_corners missing for both teams — corners excluded from gap_combined")
 
     # ── GAP score (paper eq. 3): H^a + H^d + A^a + A^d ──
     # = shots_home_creates + shots_home_concedes + shots_away_creates + shots_away_concedes
@@ -162,11 +168,14 @@ def predict_ou_gap(
     return round(_sigmoid(y_hat) * 100, 1)
 
 
-def fit_gap_model(db) -> dict:
+def fit_gap_model(db, cutoff_date=None) -> dict:
     """
     Fit logistic regression coefficients from historical DB data.
     Requires: scipy, numpy.
     Uses Match(finished) + MatchOdds(over_under Over 2.5) + TeamStats.
+
+    cutoff_date: if provided, only use matches BEFORE this date (train set).
+                 Omit for full-data fit.
     """
     try:
         import numpy as np
@@ -196,14 +205,19 @@ def fit_gap_model(db) -> dict:
         .subquery()
     )
 
+    match_filter = [
+        Match.status == "finished",
+        Match.home_score.isnot(None),
+        Match.away_score.isnot(None),
+    ]
+    if cutoff_date is not None:
+        match_filter.append(Match.match_date < cutoff_date)
+        logger.info(f"[GAP fit] Using train-only data: matches before {cutoff_date.date()}")
+
     rows = (
         db.query(Match, subq.c.avg_over_odds)
         .join(subq, subq.c.match_id == Match.id)
-        .filter(
-            Match.status == "finished",
-            Match.home_score.isnot(None),
-            Match.away_score.isnot(None),
-        )
+        .filter(*match_filter)
         .all()
     )
 
@@ -342,11 +356,13 @@ def predict_btts_gap(
     return round(_sigmoid(y_hat) * 100, 1)
 
 
-def fit_gap_btts_model(db) -> dict:
+def fit_gap_btts_model(db, cutoff_date=None) -> dict:
     """
     Fit logistic regression BTTS dari data historis DB.
     Requires: scipy, numpy.
     Uses Match(finished) + MatchOdds(btts Yes) + TeamStats.
+
+    cutoff_date: if provided, only use matches BEFORE this date (train set).
     """
     try:
         import numpy as np
@@ -373,14 +389,19 @@ def fit_gap_btts_model(db) -> dict:
         .subquery()
     )
 
+    match_filter = [
+        Match.status == "finished",
+        Match.home_score.isnot(None),
+        Match.away_score.isnot(None),
+    ]
+    if cutoff_date is not None:
+        match_filter.append(Match.match_date < cutoff_date)
+        logger.info(f"[GAP-BTTS fit] Using train-only data: matches before {cutoff_date.date()}")
+
     rows = (
         db.query(Match, subq.c.avg_btts_yes_odds)
         .join(subq, subq.c.match_id == Match.id)
-        .filter(
-            Match.status == "finished",
-            Match.home_score.isnot(None),
-            Match.away_score.isnot(None),
-        )
+        .filter(*match_filter)
         .all()
     )
 

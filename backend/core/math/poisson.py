@@ -46,11 +46,17 @@ def _apply_l5_momentum(base_lam: float, xg_l5, xg_pm, cap: float = 0.20) -> floa
 
 # ─── Dixon-Coles Correction ───────────────────────────────────────────────────
 
-def _dixon_coles_tau(h: int, a: int, lam_h: float, lam_a: float, rho: float = 0.08) -> float:
+def _dixon_coles_tau(h: int, a: int, lam_h: float, lam_a: float, rho: float | None = None) -> float:
     """
     Koreksi Dixon-Coles untuk low-scoring results (0-0, 1-0, 0-1, 1-1).
-    rho=0.08 adalah nilai empiris standard untuk liga top Eropa.
+    rho: jika None, dimuat dari dc_rho.json (via load_dc_rho). Default fallback 0.08.
     """
+    if rho is None:
+        try:
+            from backend.core.math.dc_fit import load_dc_rho as _load
+            rho, _ = _load()
+        except Exception:
+            rho = 0.08
     if h == 0 and a == 0:
         return 1 - lam_h * lam_a * rho
     elif h == 1 and a == 0:

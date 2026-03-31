@@ -6,6 +6,8 @@
         <slot />
       </Transition>
     </main>
+    <!-- Tour overlay — mounted once at layout level, Teleport to body -->
+    <TourOverlay />
   </div>
 </template>
 

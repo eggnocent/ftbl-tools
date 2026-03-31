@@ -67,7 +67,7 @@ from backend.core.config import DEFAULT_MODEL as _DEFAULT_MODEL
 
 _predict_tasks: dict[str, dict] = {}
 _predict_tasks_lock = threading.Lock()
-_predict_executor = ThreadPoolExecutor(max_workers=3)
+_predict_executor = ThreadPoolExecutor(max_workers=8)
 _TASK_TTL = 30 * 60  # 30 menit
 
 # ─── Player stats task store ───────────────────────────────────────────────────
@@ -202,7 +202,7 @@ _seq_worker_thread = threading.Thread(target=_seq_worker, daemon=True, name="seq
 _seq_worker_thread.start()
 
 
-def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False):
+def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False, use_llm_turn1: bool = False):
     """Runs in background thread. Creates own DB session."""
     from backend.models.database import SessionLocal
     from concurrent.futures import ThreadPoolExecutor as _Inner, TimeoutError as _Timeout
@@ -214,7 +214,7 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
     def _do():
         svc = PredictionService(db=db, model=model, log_queue=log_queue)
-        return svc.predict_by_match_id(match_id, backtest=backtest)
+        return svc.predict_by_match_id(match_id, backtest=backtest, use_llm_turn1=use_llm_turn1)
 
     inner = _Inner(max_workers=1)
     try:
@@ -507,7 +507,7 @@ def trigger_nt_fixtures(
             detail=f"Kompetisi '{competition}' tidak tersedia. Pilihan: {list(ESPN_NT_COMPETITIONS.keys())}",
         )
     def _run():
-        _save_espn_upcoming_only(competition, db)
+        _save_espn_upcoming_only(competition, db, days_ahead=days_ahead)
         logger.info(f"[NT Fixtures] {competition}: selesai")
     background_tasks.add_task(_run)
     return {"message": f"NT fixture scraping untuk {competition} dimulai"}
@@ -533,19 +533,40 @@ def trigger_nt_stats(
     def _save_nt_stats():
         from backend.scraper.sofascore_nt_stats import scrape_nt_stats_for_competition
 
+        import re
+        _PLACEHOLDER = re.compile(
+            r"(winner|place|playoff|round of|group [a-z] |third place|intercontinental|path [a-z]|finalist)",
+            re.IGNORECASE,
+        )
+        # ESPN → Sofascore name overrides for NT teams
+        _NT_NAME_MAP: dict[str, str] = {
+            "Republic of Ireland":    "Ireland",
+            "Bosnia and Herzegovina": "Bosnia & Herzegovina",
+            "Ivory Coast":            "Côte d'Ivoire",
+            "United States":          "USA",
+        }
+
         # Ambil semua tim yang ada di fixtures kompetisi ini
         matches = db.query(Match).filter(Match.league == competition).all()
         team_names: list[str] = list({
             name
             for m in matches
             for name in (m.home_team, m.away_team)
+            if not _PLACEHOLDER.search(name)
         })
         if not team_names:
             logger.warning(f"[NT Stats] Tidak ada fixtures untuk {competition} — scrape fixtures dulu")
             return
 
-        logger.info(f"[NT Stats] Scraping {len(team_names)} tim untuk {competition}")
-        team_stats = scrape_nt_stats_for_competition(competition, team_names)
+        # Terapkan name mapping ESPN → Sofascore
+        search_names = [_NT_NAME_MAP.get(n, n) for n in team_names]
+        # Simpan mapping balik agar hasil bisa disimpan dengan nama ESPN asli
+        name_reverse: dict[str, str] = {_NT_NAME_MAP.get(n, n): n for n in team_names}
+
+        logger.info(f"[NT Stats] Scraping {len(search_names)} tim untuk {competition}")
+        raw_stats = scrape_nt_stats_for_competition(competition, search_names)
+        # Kembalikan key ke nama ESPN asli
+        team_stats = {name_reverse.get(k, k): v for k, v in raw_stats.items()}
 
         if not team_stats:
             logger.warning(f"[NT Stats] Tidak ada data Sofascore untuk {competition}")
@@ -554,6 +575,7 @@ def trigger_nt_stats(
         # Kolom SC yang bisa langsung di-set ke TeamStats
         _SC_COLS = [
             "avg_goals_for", "avg_goals_against", "matches_played",
+            "xg_per_match", "xga_per_match",
             "avg_shots_on_target", "avg_possession",
             "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
             "sc_own_half_passes_pct", "sc_opp_half_passes_pct",
@@ -755,12 +777,17 @@ def stream_predict_logs(task_id: str):
 
 
 @router.post("/predict/{match_id}")
-def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False):
+def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False, use_llm_turn1: bool | None = None):
     """
     Submit prediksi sebagai background task.
     backtest=true: izinkan predict finished match, hasil evaluasi disertakan saat done.
+    use_llm_turn1: default ikut backtest flag — backtest=True → LLM off, backtest=False → LLM on.
+                   Override eksplisit dengan use_llm_turn1=true/false.
     Langsung return task_id, client polling GET /predict/task/{task_id}.
     """
+    # Default: LLM on untuk generate normal, off untuk backtest (kecepatan)
+    if use_llm_turn1 is None:
+        use_llm_turn1 = not backtest
     _cleanup_old_tasks()
     task_id = str(uuid.uuid4())
     with _predict_tasks_lock:
@@ -773,8 +800,8 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False):
             "backtest": backtest,
             "log_queue": _queue_module.Queue(),
         }
-    _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest)
-    return {"task_id": task_id, "status": "processing", "backtest": backtest}
+    _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest, use_llm_turn1)
+    return {"task_id": task_id, "status": "processing", "backtest": backtest, "use_llm_turn1": use_llm_turn1}
 
 
 @router.get("/odds/{match_id}")
@@ -2439,6 +2466,54 @@ def get_player_stats_task(task_id: str):
     return task
 
 
+@router.post("/scrape/players/league")
+def scrape_player_stats_by_league(
+    league: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """
+    Scrape player stats WhoScored untuk semua tim unik di suatu league.
+    Iterasi match per match agar re-use _run_player_stats_scrape yang sudah ada.
+    """
+    matches = (
+        db.query(Match)
+        .filter(Match.league == league, Match.status == "scheduled")
+        .order_by(Match.match_date)
+        .all()
+    )
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"Tidak ada match untuk league '{league}'")
+
+    # Deduplicate: satu match per tim (ambil match pertama yang melibatkan tim tsb)
+    seen_teams: set[str] = set()
+    target_matches: list[int] = []
+    for m in matches:
+        added = False
+        if m.home_team not in seen_teams:
+            seen_teams.add(m.home_team)
+            added = True
+        if m.away_team not in seen_teams:
+            seen_teams.add(m.away_team)
+            added = True
+        if added:
+            target_matches.append(m.id)
+
+    def _run_all():
+        for mid in target_matches:
+            try:
+                _run_player_stats_scrape(mid)
+            except Exception as e:
+                logger.warning(f"[PlayerStats/League] match {mid}: {e}")
+
+    background_tasks.add_task(_run_all)
+    return {
+        "message": f"Scraping player stats untuk {len(seen_teams)} tim di '{league}' dimulai",
+        "teams": len(seen_teams),
+        "matches_queued": len(target_matches),
+    }
+
+
 @router.post("/scrape/whoscored/url/{match_id}")
 def save_whoscored_url(
     match_id: int,
@@ -3115,9 +3190,9 @@ def _save_sofascore_fixtures(league: str, db: Session):
     logger.info(f"[Sofascore Fixtures] {league}: {saved} baru, {updated} diperbarui")
 
 
-def _save_espn_upcoming_only(league: str, db: Session):
+def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = None):
     """Simpan upcoming fixtures saja dari ESPN ke DB (tanpa past results)."""
-    ahead = 30 if league in ESPN_CUP_LEAGUES else 14
+    ahead = days_ahead if days_ahead is not None else (30 if league in ESPN_CUP_LEAGUES else 14)
     upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
     for f in upcoming:
         espn_id = f["espn_id"]
@@ -4480,14 +4555,23 @@ def _accuracy_query(
 # ──────────────────────────────────────────────────────────────────────────────
 
 @router.post("/gap/fit")
-def fit_gap_coefficients(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """Fit GAP logistic regression coefficients dari historical match data."""
+def fit_gap_coefficients(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    train_only: bool = False,
+):
+    """
+    Fit GAP logistic regression coefficients dari historical match data.
+    train_only=true: hanya pakai data sebelum 6 bulan lalu (train set).
+    """
     def _fit():
         from backend.core.math.gap import fit_gap_model
-        result = fit_gap_model(db)
-        logger.info(f"[GAP] Fit complete: {result}")
+        from backend.core.eval.split import get_cutoff_date
+        cutoff = get_cutoff_date() if train_only else None
+        result = fit_gap_model(db, cutoff_date=cutoff)
+        logger.info(f"[GAP] Fit complete (train_only={train_only}): {result}")
     background_tasks.add_task(_fit)
-    return {"message": "GAP model fitting started in background"}
+    return {"message": "GAP model fitting started in background", "train_only": train_only}
 
 
 @router.get("/scrape/tsdl/preview")
@@ -4598,12 +4682,179 @@ def get_gap_coefficients():
     return {"ou": load_gap_coeffs(), "btts": load_gap_btts_coeffs()}
 
 
+# ─── Dixon-Coles Rho Fitting ───────────────────────────────────────────────────
+
+@router.post("/dc/fit")
+def fit_dc_rho_endpoint(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    train_only: bool = False,
+):
+    """
+    Fit Dixon-Coles rho parameter dari historical match data via MLE.
+    Hasil disimpan ke dc_rho.json dan langsung dipakai oleh ensemble model.
+    train_only=true: hanya pakai data sebelum 6 bulan lalu (train set).
+    """
+    def _fit():
+        from backend.core.math.dc_fit import fit_dc_rho
+        from backend.core.eval.split import get_cutoff_date
+        cutoff = get_cutoff_date() if train_only else None
+        result = fit_dc_rho(db, cutoff_date=cutoff)
+        logger.info(f"[DC fit] Complete: {result}")
+    background_tasks.add_task(_fit)
+    return {"message": "DC rho fitting started in background", "train_only": train_only}
+
+
+@router.get("/dc/rho")
+def get_dc_rho():
+    """Lihat DC rho parameter saat ini (dari dc_rho.json atau default)."""
+    from backend.core.math.dc_fit import load_dc_rho
+    rho_l, rho_c = load_dc_rho()
+    from backend.core.config import DC_RHO_DEFAULT, DC_RHO_CUP_DEFAULT
+    return {
+        "rho_league": rho_l,
+        "rho_cup": rho_c,
+        "defaults": {"league": DC_RHO_DEFAULT, "cup": DC_RHO_CUP_DEFAULT},
+    }
+
+
 @router.post("/gap/fit/btts")
-def fit_gap_btts_coefficients(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """Fit GAP BTTS logistic regression coefficients dari historical match data."""
+def fit_gap_btts_coefficients(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    train_only: bool = False,
+):
+    """
+    Fit GAP BTTS logistic regression coefficients dari historical match data.
+    train_only=true: hanya pakai data sebelum 6 bulan lalu (train set).
+    """
     def _fit():
         from backend.core.math.gap import fit_gap_btts_model
-        result = fit_gap_btts_model(db)
-        logger.info(f"[GAP-BTTS] Fit complete: {result}")
+        from backend.core.eval.split import get_cutoff_date
+        cutoff = get_cutoff_date() if train_only else None
+        result = fit_gap_btts_model(db, cutoff_date=cutoff)
+        logger.info(f"[GAP-BTTS] Fit complete (train_only={train_only}): {result}")
     background_tasks.add_task(_fit)
-    return {"message": "GAP BTTS model fitting started in background"}
+    return {"message": "GAP BTTS model fitting started in background", "train_only": train_only}
+
+
+# ─── Eval: Train/Test Split Accuracy ──────────────────────────────────────────
+
+@router.get("/eval/accuracy")
+def eval_accuracy_split(
+    split: str = "test",
+    prediction_type: str | None = None,
+    league: str | None = None,
+    lookback_days: int = 180,
+    db: Session = Depends(get_db),
+):
+    """
+    Accuracy per market, split by train/test boundary.
+
+    split: "test"  → last {lookback_days} days (default 180)
+           "train" → everything before that
+           "all"   → no split, semua data
+
+    Berguna untuk deteksi in-sample overfitting:
+    jika train accuracy >> test accuracy, model/gate overfit.
+    """
+    from backend.core.eval.split import get_train_test_split, get_accuracy_from_rows, get_cutoff_date
+
+    cutoff = get_cutoff_date(lookback_days)
+    train_rows, test_rows = get_train_test_split(
+        db,
+        cutoff_date=cutoff,
+        prediction_type=prediction_type,
+        league=league,
+    )
+
+    if split == "train":
+        rows = train_rows
+    elif split == "test":
+        rows = test_rows
+    else:  # "all"
+        rows = train_rows + test_rows
+
+    accuracy = get_accuracy_from_rows(rows)
+
+    return {
+        "split":         split,
+        "cutoff_date":   cutoff.date().isoformat(),
+        "lookback_days": lookback_days,
+        "n_train":       len(train_rows),
+        "n_test":        len(test_rows),
+        "filter":        {"prediction_type": prediction_type, "league": league},
+        "accuracy":      accuracy,
+    }
+
+
+@router.get("/eval/gate-audit")
+def eval_gate_audit(
+    split: str = "test",
+    lookback_days: int = 180,
+    db: Session = Depends(get_db),
+):
+    """
+    Gate audit report: train/test accuracy gap per market + known gate risk labels.
+    Overfit signal: jika train accuracy >> test accuracy (gap > 5%), ada gate overfitting.
+    """
+    from backend.core.eval.gate_audit import audit_from_accuracy_log
+    return audit_from_accuracy_log(db, split=split, lookback_days=lookback_days)
+
+
+@router.post("/calibration/fit")
+def fit_platt_calibration(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    train_only: bool = True,
+):
+    """
+    Fit Platt scaling coefficients per market dari AccuracyLog data.
+    train_only=true (default): hanya pakai data sebelum 6 bulan lalu.
+    Hasil disimpan ke platt_coefficients.json.
+    """
+    def _fit():
+        from backend.core.eval.calibration import fit_platt_scaling
+        from backend.core.eval.split import get_cutoff_date
+        cutoff = get_cutoff_date() if train_only else None
+        result = fit_platt_scaling(db, cutoff_date=cutoff)
+        logger.info(f"[Platt] Fit complete: {list(result.keys())}")
+    background_tasks.add_task(_fit)
+    return {"message": "Platt scaling calibration started in background", "train_only": train_only}
+
+
+@router.get("/calibration/diagram")
+def get_reliability_diagram(
+    db: Session = Depends(get_db),
+    n_bins: int = 10,
+):
+    """
+    Reliability diagram: predicted confidence vs actual win rate per market per bin.
+    Ideal calibration: bin_center ≈ actual_rate (diagonal line).
+    """
+    from backend.core.eval.calibration import reliability_diagram
+    return reliability_diagram(db, n_bins=n_bins)
+
+
+@router.get("/calibration/coefficients")
+def get_platt_coefficients():
+    """Lihat Platt scaling coefficients saat ini (dari platt_coefficients.json)."""
+    from backend.core.eval.calibration import load_platt_coeffs
+    coeffs = load_platt_coeffs()
+    if not coeffs:
+        return {"message": "Belum di-fit. Jalankan POST /api/calibration/fit terlebih dahulu."}
+    return coeffs
+
+
+@router.get("/eval/nb-sweep")
+def eval_nb_sweep(
+    lookback_days: int = 180,
+    db: Session = Depends(get_db),
+):
+    """
+    Instruksi untuk NB weight sweep + current test accuracy baseline.
+    Untuk menjalankan sweep: restart backend dengan NB_WEIGHT_LEAGUE=0.50
+    lalu jalankan backtest_25.py, bandingkan hasilnya.
+    """
+    from backend.core.eval.gate_audit import nb_weight_sweep
+    return nb_weight_sweep(db, lookback_days=lookback_days)

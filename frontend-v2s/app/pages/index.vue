@@ -19,6 +19,8 @@ import {
   ExternalLink,
   CircleDot,
   XCircle,
+  Users,
+  BarChart2,
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
 import type { MatchParams } from '~/composables/useMatches'
@@ -96,6 +98,14 @@ const activeLeagueName = computed(() => {
 function clearLeagueFilter() {
   router.push({ query: { ...route.query, league: undefined } })
 }
+
+// NT competitions — show Scrape xG/xA button when one of these is active
+const NT_SLUGS = new Set([
+  'fifa.world', 'fifa.worldq.uefa', 'fifa.worldq.conmebol', 'fifa.worldq.concacaf',
+  'fifa.worldq.afc', 'fifa.worldq.caf', 'uefa.nations', 'concacaf.nations.league',
+  'fifa.friendly', 'conmebol.america', 'uefa.euro', 'caf.nations', 'afc.asian.cup',
+])
+const isNTLeague = computed(() => !!leagueFromQuery.value && NT_SLUGS.has(leagueFromQuery.value))
 
 // Filter state
 const selectedDayIndex  = ref(3) // default "7 Hari"
@@ -214,6 +224,51 @@ async function handleRefreshEspn() {
   }
 }
 
+// ─── Scrape NT stats (team stats for NT competitions) ─────────────────────────
+
+const scrapingNTStats = ref(false)
+
+async function handleScrapeNTStats() {
+  if (scrapingNTStats.value || !activeLeagueName.value) return
+  scrapingNTStats.value = true
+  scrapeMessage.value = `Scraping stats tim (${activeLeagueName.value})...`
+  try {
+    await $fetch('/scrape/nt/stats', {
+      baseURL: config.public.apiBase,
+      method: 'POST',
+      query: { competition: activeLeagueName.value },
+    })
+    scrapeMessage.value = `Stats ${activeLeagueName.value} berhasil di-queue`
+  } catch {
+    scrapeMessage.value = 'Gagal scrape NT stats'
+  } finally {
+    scrapingNTStats.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+  }
+}
+
+// ─── Scrape xG/xA players (NT leagues) ───────────────────────────────────────
+
+const scrapingPlayers = ref(false)
+
+async function handleScrapePlayers() {
+  if (scrapingPlayers.value || !activeLeagueName.value) return
+  scrapingPlayers.value = true
+  scrapeMessage.value = `Scraping xG/xA pemain (${activeLeagueName.value})...`
+  try {
+    const res = await $fetch<{ message: string; teams: number }>(
+      '/scrape/players/league',
+      { baseURL: config.public.apiBase, method: 'POST', query: { league: activeLeagueName.value } }
+    )
+    scrapeMessage.value = res.message
+  } catch {
+    scrapeMessage.value = 'Gagal scrape player stats'
+  } finally {
+    scrapingPlayers.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 6000)
+  }
+}
+
 // ─── Stats scrape ─────────────────────────────────────────────────────────────
 
 const statsMenuOpen  = ref(false)
@@ -319,9 +374,20 @@ async function handlePredictBatch() {
   }
 }
 
+// ─── Tour event listeners ──────────────────────────────────────────────────────
+function onTourOpenTools() { statsMenuOpen.value = true }
+function onTourCloseTools() { statsMenuOpen.value = false }
+
+onMounted(() => {
+  window.addEventListener('tour:open-tools', onTourOpenTools)
+  window.addEventListener('tour:close-tools', onTourCloseTools)
+})
+
 onUnmounted(() => {
   if (scrapeTimer)         clearTimeout(scrapeTimer)
   if (forebetPollInterval) clearInterval(forebetPollInterval)
+  window.removeEventListener('tour:open-tools', onTourOpenTools)
+  window.removeEventListener('tour:close-tools', onTourCloseTools)
 })
 
 // ─── UI helpers ───────────────────────────────────────────────────────────────
@@ -524,6 +590,7 @@ const activeFilterCount = computed(() => {
         <!-- Tools dropdown -->
         <div class="relative">
           <button
+            data-tour="tools-btn"
             :class="[
               'relative flex items-center gap-1.5 h-9 px-4 rounded-xl text-sm font-medium border transition-all',
               statsMenuOpen
@@ -560,6 +627,7 @@ const activeFilterCount = computed(() => {
               <div class="px-3 pt-3 pb-1">
                 <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 px-1 mb-1">Data</p>
                 <button
+                  data-tour="tool-refresh-espn"
                   class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-red-50 hover:text-red-700 transition-colors disabled:opacity-40"
                   :disabled="scraping"
                   @click="statsMenuOpen = false; handleRefreshEspn()"
@@ -570,6 +638,7 @@ const activeFilterCount = computed(() => {
                 </button>
                 <!-- Forebet Hari Ini -->
                 <button
+                  data-tour="tool-forebet"
                   class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-sky-50 hover:text-sky-700 transition-colors disabled:opacity-40"
                   :disabled="!!forebetLoading"
                   @click="statsMenuOpen = false; handleForebetAuto(0)"
@@ -596,6 +665,7 @@ const activeFilterCount = computed(() => {
                 </button>
                 <!-- Hitung xG -->
                 <button
+                  data-tour="tool-hitung-xg"
                   class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-orange-50 hover:text-orange-700 transition-colors disabled:opacity-40"
                   :disabled="xgLoading"
                   @click="handleHitungXg"
@@ -622,6 +692,7 @@ const activeFilterCount = computed(() => {
                   {{ c.label }}
                 </button>
                 <button
+                  data-tour="tool-stats-all"
                   class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-violet-800 hover:bg-violet-50 transition-colors disabled:opacity-40"
                   :disabled="!!scrapingStats"
                   @click="handleScrapeStats('all')"
@@ -651,7 +722,7 @@ const activeFilterCount = computed(() => {
       </div>
 
       <!-- Filter row -->
-      <div class="px-6 pb-3 flex items-center gap-2 flex-wrap">
+      <div data-tour="filter-bar" class="px-6 pb-3 flex items-center gap-2 flex-wrap">
 
         <!-- Primary: Day range tabs -->
         <div class="flex items-center gap-0.5 bg-muted/50 rounded-xl p-1">
@@ -702,6 +773,26 @@ const activeFilterCount = computed(() => {
             <X class="w-3 h-3" />
           </button>
         </div>
+
+        <!-- NT competition buttons — only visible when NT league is active -->
+        <template v-if="isNTLeague">
+          <button
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white hover:bg-violet-700 transition-colors disabled:opacity-50"
+            :disabled="scrapingNTStats"
+            @click="handleScrapeNTStats"
+          >
+            <BarChart2 :class="['w-3.5 h-3.5', scrapingNTStats ? 'animate-pulse' : '']" />
+            Scrape Stats
+          </button>
+          <button
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors disabled:opacity-50"
+            :disabled="scrapingPlayers"
+            @click="handleScrapePlayers"
+          >
+            <Users :class="['w-3.5 h-3.5', scrapingPlayers ? 'animate-pulse' : '']" />
+            Scrape Players
+          </button>
+        </template>
 
         <div class="flex-1" />
 
@@ -885,11 +976,13 @@ const activeFilterCount = computed(() => {
             <div class="flex-1 h-px bg-border" />
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-            <MatchCard
-              v-for="match in group.matches"
+            <div
+              v-for="(match, mIdx) in group.matches"
               :key="match.id"
-              :match="match"
-            />
+              :data-tour="mIdx === 0 && group === groupedMatches[0] ? 'match-card' : undefined"
+            >
+              <MatchCard :match="match" />
+            </div>
           </div>
         </div>
       </div>

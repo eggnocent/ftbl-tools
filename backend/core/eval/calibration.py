@@ -1,0 +1,190 @@
+"""
+Platt Scaling untuk confidence calibration per market.
+
+Platt scaling: fit logistic regression P(correct) = sigmoid(a × raw_conf + b)
+on AccuracyLog data. Returns calibrated probability given raw model confidence.
+
+Usage:
+  fit_platt_scaling(db) → saves platt_coefficients.json
+  apply_platt(raw_conf, market) → calibrated probability (0.0–1.0)
+
+Requires: ≥30 evaluated predictions per market.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+_PLATT_PATH = Path(__file__).resolve().parents[4] / "platt_coefficients.json"
+_MIN_SAMPLES = 30
+
+
+def _sigmoid(x: float) -> float:
+    x = max(-20.0, min(20.0, x))
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def load_platt_coeffs() -> dict:
+    """Load Platt coefficients per market. Returns {} if not fitted yet."""
+    if _PLATT_PATH.exists():
+        try:
+            return json.loads(_PLATT_PATH.read_text())
+        except Exception as e:
+            logger.warning(f"[Platt] Could not load {_PLATT_PATH}: {e}")
+    return {}
+
+
+def apply_platt(raw_conf: float, market: str) -> float:
+    """
+    Transform raw model confidence to calibrated probability via Platt scaling.
+    Falls back to raw_conf if coefficients not available for this market.
+    """
+    coeffs = load_platt_coeffs()
+    if market not in coeffs:
+        return raw_conf
+    a = coeffs[market].get("a", 1.0)
+    b = coeffs[market].get("b", 0.0)
+    return round(_sigmoid(a * raw_conf + b), 3)
+
+
+def fit_platt_scaling(db, cutoff_date=None) -> dict:
+    """
+    Fit Platt scaling coefficients from AccuracyLog data.
+
+    cutoff_date: if provided, only use predictions BEFORE this date (train set).
+    Returns dict of {market: {a, b, n_samples, accuracy_before, accuracy_after}}.
+    """
+    try:
+        from scipy.optimize import minimize
+        import numpy as np
+    except ImportError:
+        logger.error("[Platt] scipy/numpy not installed")
+        return {"error": "scipy/numpy not installed"}
+
+    from backend.models.database import AccuracyLog, Prediction, Match
+
+    query = (
+        db.query(Prediction.prediction_type, Prediction.confidence, AccuracyLog.was_correct, Match.match_date)
+        .join(AccuracyLog, AccuracyLog.prediction_id == Prediction.id)
+        .join(Match, Prediction.match_id == Match.id)
+        .filter(
+            AccuracyLog.was_correct.isnot(None),
+            Prediction.confidence.isnot(None),
+            Match.match_date.isnot(None),
+        )
+    )
+    if cutoff_date is not None:
+        query = query.filter(Match.match_date < cutoff_date)
+
+    rows = query.all()
+    logger.info(f"[Platt] {len(rows)} evaluated predictions found")
+
+    # Group by market
+    by_market: dict[str, list] = {}
+    for ptype, conf, correct, _ in rows:
+        by_market.setdefault(ptype, []).append((float(conf), int(correct)))
+
+    result = {}
+    for market, samples in by_market.items():
+        if len(samples) < _MIN_SAMPLES:
+            logger.warning(f"[Platt] {market}: only {len(samples)} samples (< {_MIN_SAMPLES}), skipping")
+            continue
+
+        X = np.array([s[0] for s in samples])
+        y = np.array([s[1] for s in samples], dtype=float)
+
+        # Accuracy before calibration (using 0.5 threshold on raw conf)
+        acc_before = float(np.mean((X >= 0.5) == y.astype(bool)))
+
+        def _nll(params):
+            a, b = params
+            z = a * X + b
+            z = np.clip(z, -20, 20)
+            p = 1.0 / (1.0 + np.exp(-z))
+            eps = 1e-10
+            return -np.mean(y * np.log(p + eps) + (1 - y) * np.log(1 - p + eps))
+
+        res = minimize(_nll, x0=[1.0, 0.0], method="Nelder-Mead",
+                       options={"maxiter": 5000, "xatol": 1e-6, "fatol": 1e-6})
+        a_fit, b_fit = float(res.x[0]), float(res.x[1])
+
+        # Accuracy after calibration
+        z_fit = a_fit * X + b_fit
+        p_fit = 1.0 / (1.0 + np.exp(-np.clip(z_fit, -20, 20)))
+        acc_after = float(np.mean((p_fit >= 0.5) == y.astype(bool)))
+
+        result[market] = {
+            "a": round(a_fit, 4),
+            "b": round(b_fit, 4),
+            "n_samples": len(samples),
+            "accuracy_before": round(acc_before, 3),
+            "accuracy_after": round(acc_after, 3),
+        }
+        logger.info(
+            f"[Platt] {market}: a={a_fit:.4f} b={b_fit:.4f} "
+            f"acc {acc_before:.1%} → {acc_after:.1%} (n={len(samples)})"
+        )
+
+    if result:
+        _PLATT_PATH.write_text(json.dumps(result, indent=2))
+        logger.info(f"[Platt] Saved to {_PLATT_PATH}")
+    else:
+        logger.warning("[Platt] No markets had sufficient data for calibration")
+
+    return result
+
+
+def reliability_diagram(db, cutoff_date=None, n_bins: int = 10) -> dict:
+    """
+    Compute reliability diagram data (binned confidence vs actual win rate).
+    Useful for quick visual validation without full Platt scaling.
+
+    Returns per-market list of {bin_center, predicted_rate, actual_rate, count}.
+    """
+    from backend.models.database import AccuracyLog, Prediction, Match
+
+    query = (
+        db.query(Prediction.prediction_type, Prediction.confidence, AccuracyLog.was_correct)
+        .join(AccuracyLog, AccuracyLog.prediction_id == Prediction.id)
+        .join(Match, Prediction.match_id == Match.id)
+        .filter(
+            AccuracyLog.was_correct.isnot(None),
+            Prediction.confidence.isnot(None),
+            Match.match_date.isnot(None),
+        )
+    )
+    if cutoff_date is not None:
+        query = query.filter(Match.match_date < cutoff_date)
+
+    rows = query.all()
+
+    by_market: dict[str, list] = {}
+    for ptype, conf, correct in rows:
+        by_market.setdefault(ptype, []).append((float(conf), int(correct)))
+
+    diagram = {}
+    for market, samples in by_market.items():
+        bins = [[] for _ in range(n_bins)]
+        for conf, correct in samples:
+            idx = min(int(conf * n_bins), n_bins - 1)
+            bins[idx].append(correct)
+
+        market_bins = []
+        for i, bucket in enumerate(bins):
+            if not bucket:
+                continue
+            bin_center = (i + 0.5) / n_bins
+            actual_rate = sum(bucket) / len(bucket)
+            market_bins.append({
+                "bin_center":   round(bin_center, 2),
+                "predicted_rate": round(bin_center, 2),
+                "actual_rate":  round(actual_rate, 3),
+                "count":        len(bucket),
+            })
+        diagram[market] = market_bins
+
+    return diagram

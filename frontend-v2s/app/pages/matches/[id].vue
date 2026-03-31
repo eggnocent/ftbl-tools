@@ -802,6 +802,12 @@ async function runBacktest() {
   }
 }
 
+// ─── Tour: auto switch tab via reactive state ──────────────────────────────────
+const { requestedTab } = useTour()
+watch(requestedTab, (tab) => {
+  if (tab) activeTab.value = tab
+}, { immediate: true })
+
 onUnmounted(() => {
   if (forebetManualPoll) clearInterval(forebetManualPoll)
   if (playerStatsPoll)   clearInterval(playerStatsPoll)
@@ -975,7 +981,7 @@ function forebetFormColor(char: string): string {
         <!-- ┌─────────────────────────────────────┐
              │  TAB 1: PREDIKSI                    │
              └─────────────────────────────────────┘ -->
-        <div v-if="activeTab === 'prediksi'" class="space-y-6">
+        <div v-if="activeTab === 'prediksi'" data-tour="prediksi-section" class="space-y-6">
 
           <!-- State: loading prediksi -->
           <div
@@ -1024,6 +1030,7 @@ function forebetFormColor(char: string): string {
                 </p>
               </div>
               <button
+                data-tour="predict-btn"
                 class="px-6 py-3 rounded-xl font-semibold text-white transition-opacity hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 :class="backtestLoading ? 'bg-[#111FA2]/70' : 'bg-[#111FA2] hover:bg-[#0d1880]'"
                 :disabled="backtestLoading"
@@ -1603,17 +1610,17 @@ function forebetFormColor(char: string): string {
                     hv: homeStats?.accurate_passes_pct != null ? `${homeStats.accurate_passes_pct}%` : null,
                     av: awayStats?.accurate_passes_pct != null ? `${awayStats.accurate_passes_pct}%` : null },
                   { label: 'Umpan area sendiri',
-                    hv: homeStats?.sc_own_half_passes_pct != null ? `${homeStats.sc_own_half_passes_pm} (${homeStats.sc_own_half_passes_pct}%)` : null,
-                    av: awayStats?.sc_own_half_passes_pct != null ? `${awayStats.sc_own_half_passes_pm} (${awayStats.sc_own_half_passes_pct}%)` : null },
+                    hv: homeStats?.sc_own_half_passes_pct != null ? (homeStats.sc_own_half_passes_pm != null ? `${homeStats.sc_own_half_passes_pm} (${homeStats.sc_own_half_passes_pct}%)` : `${homeStats.sc_own_half_passes_pct}%`) : null,
+                    av: awayStats?.sc_own_half_passes_pct != null ? (awayStats.sc_own_half_passes_pm != null ? `${awayStats.sc_own_half_passes_pm} (${awayStats.sc_own_half_passes_pct}%)` : `${awayStats.sc_own_half_passes_pct}%`) : null },
                   { label: 'Umpan area lawan',
-                    hv: homeStats?.sc_opp_half_passes_pct != null ? `${homeStats.sc_opp_half_passes_pm} (${homeStats.sc_opp_half_passes_pct}%)` : null,
-                    av: awayStats?.sc_opp_half_passes_pct != null ? `${awayStats.sc_opp_half_passes_pm} (${awayStats.sc_opp_half_passes_pct}%)` : null },
+                    hv: homeStats?.sc_opp_half_passes_pct != null ? (homeStats.sc_opp_half_passes_pm != null ? `${homeStats.sc_opp_half_passes_pm} (${homeStats.sc_opp_half_passes_pct}%)` : `${homeStats.sc_opp_half_passes_pct}%`) : null,
+                    av: awayStats?.sc_opp_half_passes_pct != null ? (awayStats.sc_opp_half_passes_pm != null ? `${awayStats.sc_opp_half_passes_pm} (${awayStats.sc_opp_half_passes_pct}%)` : `${awayStats.sc_opp_half_passes_pct}%`) : null },
                   { label: 'Umpan panjang',
-                    hv: homeStats?.sc_long_balls_pct != null ? `${homeStats.sc_long_balls_pm} (${homeStats.sc_long_balls_pct}%)` : null,
-                    av: awayStats?.sc_long_balls_pct != null ? `${awayStats.sc_long_balls_pm} (${awayStats.sc_long_balls_pct}%)` : null },
+                    hv: homeStats?.sc_long_balls_pct != null ? (homeStats.sc_long_balls_pm != null ? `${homeStats.sc_long_balls_pm} (${homeStats.sc_long_balls_pct}%)` : `${homeStats.sc_long_balls_pct}%`) : null,
+                    av: awayStats?.sc_long_balls_pct != null ? (awayStats.sc_long_balls_pm != null ? `${awayStats.sc_long_balls_pm} (${awayStats.sc_long_balls_pct}%)` : `${awayStats.sc_long_balls_pct}%`) : null },
                   { label: 'Umpan silang',
-                    hv: homeStats?.sc_crosses_pct != null ? `${homeStats.sc_crosses_pm} (${homeStats.sc_crosses_pct}%)` : null,
-                    av: awayStats?.sc_crosses_pct != null ? `${awayStats.sc_crosses_pm} (${awayStats.sc_crosses_pct}%)` : null },
+                    hv: homeStats?.sc_crosses_pct != null ? (homeStats.sc_crosses_pm != null ? `${homeStats.sc_crosses_pm} (${homeStats.sc_crosses_pct}%)` : `${homeStats.sc_crosses_pct}%`) : null,
+                    av: awayStats?.sc_crosses_pct != null ? (awayStats.sc_crosses_pm != null ? `${awayStats.sc_crosses_pm} (${awayStats.sc_crosses_pct}%)` : `${awayStats.sc_crosses_pct}%`) : null },
                 ].filter(r => r.hv != null || r.av != null)" :key="row.label">
                   <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
                     <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv ?? '—' }}</p>
@@ -1695,7 +1702,7 @@ function forebetFormColor(char: string): string {
         <!-- ┌─────────────────────────────────────┐
              │  TAB 3: ODDS                        │
              └─────────────────────────────────────┘ -->
-        <div v-else-if="activeTab === 'odds'" class="space-y-6">
+        <div v-else-if="activeTab === 'odds'" data-tour="odds-section" class="space-y-6">
           <!-- Loading -->
           <template v-if="oddsPending">
             <div class="bg-card rounded-2xl border border-border p-6 space-y-4">
@@ -1714,6 +1721,7 @@ function forebetFormColor(char: string): string {
                 </p>
               </div>
               <button
+                data-tour="scrape-odds"
                 :disabled="oddsScraping"
                 class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all"
                 :class="oddsScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#53CBF3]/20 text-[#0a5f80] hover:bg-[#53CBF3]/30'"
@@ -1993,7 +2001,7 @@ function forebetFormColor(char: string): string {
         <!-- ┌─────────────────────────────────────┐
              │  TAB 4: LINEUP                      │
              └─────────────────────────────────────┘ -->
-        <div v-else-if="activeTab === 'lineup'" class="space-y-6">
+        <div v-else-if="activeTab === 'lineup'" data-tour="lineup-section" class="space-y-6">
           <!-- Loading -->
           <template v-if="lineupPending">
             <div class="grid grid-cols-2 gap-6">
@@ -2019,6 +2027,7 @@ function forebetFormColor(char: string): string {
                 </p>
               </div>
               <button
+                data-tour="scrape-lineup"
                 :disabled="lineupScraping"
                 class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all"
                 :class="lineupScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#53CBF3]/20 text-[#0a5f80] hover:bg-[#53CBF3]/30'"

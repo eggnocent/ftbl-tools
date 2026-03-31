@@ -75,3 +75,56 @@ _DOMESTIC_CUPS = {
     "DFB-Pokal", "Coupe de France", "U.S. Open Cup",
     "Copa do Brasil", "Supercopa de España",
 }
+
+# Kompetisi national team — tidak ada two-leg, xG = goals proxy, sample kecil.
+# Dipakai untuk: skip Cup-BTTS Leg 1 penalty, terapkan NT confidence cap.
+_NT_COMPETITIONS = {
+    "FIFA World Cup",
+    "UEFA WC Qualifiers", "CONMEBOL WC Qualifiers", "CONCACAF WC Qualifiers",
+    "AFC WC Qualifiers", "CAF WC Qualifiers",
+    "UEFA Nations League", "CONCACAF Nations League",
+    "FIFA Friendlies",
+    "Copa America", "EURO", "Africa Cup of Nations", "AFC Asian Cup",
+}
+
+# Kompetisi single-match (bukan two-leg) — Cup-BTTS Leg 1 penalty tidak berlaku.
+# Mencakup semua NT competitions + piala yang pakai format replay/neutral venue.
+_SINGLE_MATCH_COMPETITIONS = _NT_COMPETITIONS | {
+    "FIFA Club World Cup",
+}
+
+# ─── Model Blend Weights ───────────────────────────────────────────────────────
+# GAP (Wheatcroft 2020) weight untuk O/U blend di market_service.py.
+# Default 0.70: GAP lebih theoretically grounded daripada Poisson untuk O/U.
+# Validasi dengan GET /api/eval/accuracy?split=test sebelum mengubah nilai ini.
+# Range yang masuk akal: 0.40 (conservative) – 0.80 (full GAP trust).
+GAP_WEIGHT_OU: float = float(os.getenv("GAP_WEIGHT_OU", "0.70"))
+
+# Negative Binomial weight dalam ensemble (league matches).
+# Default 0.65 — belum divalidasi secara empiris; ubah via NB_WEIGHT_LEAGUE env var.
+# Cup weight selalu = 1.0 - NB_WEIGHT_LEAGUE - 0.10 (10pp lebih rendah untuk cup ketidakpastian).
+# Validasi: GET /api/eval/nb-sweep?split=test
+NB_WEIGHT_LEAGUE: float = float(os.getenv("NB_WEIGHT_LEAGUE", "0.65"))
+NB_WEIGHT_CUP: float    = float(os.getenv("NB_WEIGHT_CUP", "0.45"))
+# NT weight: between league (0.65) and cup (0.45) — WC group stage is more attacking
+# than knockouts but less predictable than domestic leagues.
+NB_WEIGHT_NT: float      = float(os.getenv("NB_WEIGHT_NT", "0.55"))
+
+# Smile correction (Divos 2020 heavy-tail O/U multipliers).
+# True = aktif (default). Set SMILE_CORRECTION=0 untuk disable saat validasi.
+SMILE_CORRECTION: bool = os.getenv("SMILE_CORRECTION", "1") != "0"
+
+# Dixon-Coles rho default (dipakai jika dc_rho.json belum di-fit).
+# Di-fit via POST /api/dc/fit.
+DC_RHO_DEFAULT: float = 0.08
+DC_RHO_CUP_DEFAULT: float = 0.14
+# NT rho: between league (0.08) and cup (0.14) — compromise for mixed group/knockout format.
+DC_RHO_NT_DEFAULT: float = 0.11
+# UEFA club rho per-competition (from 1,106 matches).
+# Higher rho = stronger DC correction = FEWER draws (correction reduces low-score cells).
+# UCL draw% 16.2% → high rho to push draws down. UEL 21.1% ≈ cup default. UECL 19.3%.
+DC_RHO_UEFA_CLUB: dict = {
+    "Champions League":  0.22,   # Very low draw rate → strong correction
+    "Europa League":     0.14,   # Same as cup default
+    "Conference League": 0.16,   # Between UCL and UEL
+}

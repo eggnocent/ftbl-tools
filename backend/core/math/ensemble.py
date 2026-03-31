@@ -1,4 +1,8 @@
+import logging as _logging
+
 from .poisson import _poisson_prob, _nb_prob, _nb_params, _dixon_coles_tau
+
+_logger = _logging.getLogger(__name__)
 
 
 def _compute_ensemble_markets(
@@ -8,6 +12,9 @@ def _compute_ensemble_markets(
     var_away: float | None = None,
     max_goals: int = 7,
     is_cup: bool = False,
+    n_matches: int | None = None,
+    is_nt: bool = False,
+    match_league: str | None = None,
 ) -> dict:
     """
     Ensemble NegBinomial + Dixon-Coles (fallback ke Poisson+Dixon-Coles jika variance tidak ada).
@@ -15,7 +22,12 @@ def _compute_ensemble_markets(
     Weights:
     - League: 65% NB + 35% Poisson jika variance tersedia, 100% Poisson jika tidak.
     - Cup:    45% NB + 55% Poisson — variance dari liga domestik kurang relevan untuk knockout.
+    - NT:     55% NB + 45% Poisson — compromise between league and cup (mixed group/knockout).
     Dixon-Coles correction diterapkan setelah ensemble untuk adjust low-scoring cells.
+
+    n_matches: minimum matches kedua tim — jika < 10, NB dinonaktifkan (Marttinen 2001:
+               variance estimate dari < 10 match tidak stabil, SE(var) ≈ var × √(2/(n-1))).
+    is_nt: True untuk national team matches — uses intermediate NB weight and DC rho.
     """
     # 1. Build Poisson matrix
     poisson_matrix = {}
@@ -28,6 +40,12 @@ def _compute_ensemble_markets(
     nb_params_away = _nb_params(lam_away, var_away) if var_away else None
 
     use_nb = nb_params_home is not None and nb_params_away is not None
+    if use_nb and n_matches is not None and n_matches < 10:
+        use_nb = False
+        _logger.debug(
+            f"[Ensemble] NB disabled: n_matches={n_matches} < 10 "
+            f"(variance estimate tidak stabil, Marttinen 2001)"
+        )
     if use_nb:
         r_h, p_h = nb_params_home
         r_a, p_a = nb_params_away
@@ -41,8 +59,19 @@ def _compute_ensemble_markets(
         model_used = "Poisson+DixonColes"
 
     # 3. Ensemble matrix
-    # [F] Cup: variance dari liga domestik kurang reliable untuk format knockout → turunkan NB weight
-    _nb_weight = (0.45 if is_cup else 0.65) if use_nb else 1.0
+    # NB weight dikontrol oleh NB_WEIGHT_LEAGUE/NB_WEIGHT_CUP/NB_WEIGHT_NT di config.py.
+    from backend.core.config import (
+        NB_WEIGHT_LEAGUE as _NB_LEAGUE, NB_WEIGHT_CUP as _NB_CUP,
+        NB_WEIGHT_NT as _NB_NT,
+    )
+    if not use_nb:
+        _nb_weight = 1.0
+    elif is_nt:
+        _nb_weight = _NB_NT
+    elif is_cup:
+        _nb_weight = _NB_CUP
+    else:
+        _nb_weight = _NB_LEAGUE
     w_nb = _nb_weight
     w_po = 1.0 - w_nb
     ensemble = {}
@@ -50,8 +79,30 @@ def _compute_ensemble_markets(
         ensemble[key] = w_po * poisson_matrix[key] + w_nb * nb_matrix[key]
 
     # 4. Apply Dixon-Coles correction ke low-scoring cells
-    # [5] Cup: rho lebih tinggi — skor rendah (0-0, 1-0, 0-1, 1-1) lebih sering di knockout
-    _dc_rho = 0.14 if is_cup else 0.08
+    # Rho di-load dari dc_rho.json (di-fit via POST /api/dc/fit).
+    # Fallback ke default dari config.py jika belum di-fit.
+    try:
+        from backend.core.math.dc_fit import load_dc_rho as _load_rho
+        _rho_league, _rho_cup = _load_rho()
+    except Exception:
+        from backend.core.config import DC_RHO_DEFAULT, DC_RHO_CUP_DEFAULT
+        _rho_league, _rho_cup = DC_RHO_DEFAULT, DC_RHO_CUP_DEFAULT
+    if is_nt:
+        from backend.core.config import DC_RHO_NT_DEFAULT
+        _dc_rho = DC_RHO_NT_DEFAULT
+    elif match_league:
+        # Per-competition rho for UEFA club comps (UCL 16% draws → low rho)
+        from backend.core.config import DC_RHO_UEFA_CLUB
+        if match_league in DC_RHO_UEFA_CLUB:
+            _dc_rho = DC_RHO_UEFA_CLUB[match_league]
+        elif is_cup:
+            _dc_rho = _rho_cup
+        else:
+            _dc_rho = _rho_league
+    elif is_cup:
+        _dc_rho = _rho_cup
+    else:
+        _dc_rho = _rho_league
     for (h, a) in list(ensemble.keys()):
         ensemble[(h, a)] *= _dixon_coles_tau(h, a, lam_home, lam_away, rho=_dc_rho)
 
@@ -102,12 +153,14 @@ def _compute_ensemble_markets(
     #   K=7+: 0.0318 (+11.6%). Artinya Poisson underestimate P(Over) untuk high lines.
     # Saat NB digunakan (sudah menangani sebagian overdispersion), koreksi dikurangi 40%.
     # Hanya diterapkan untuk lines ≥ 2.5; lines lebih rendah tidak terpengaruh.
+    # Toggle via SMILE_CORRECTION env var (default=1/True). Set 0 untuk disable saat validasi.
+    from backend.core.config import SMILE_CORRECTION as _SMILE_ON
     _SMILE_OU = {2.5: 1.030, 3.0: 1.042, 3.5: 1.055, 4.0: 1.068, 4.5: 1.084, 5.0: 1.098, 5.5: 1.116}
     _smile_attenuation = 0.60 if use_nb else 1.0  # NB sudah menangani sebagian heavy tail
     for _ls, _cf in _SMILE_OU.items():
         _key = str(float(_ls))
         if _key in ou_table:
-            _factor = 1.0 + (_cf - 1.0) * _smile_attenuation
+            _factor = (1.0 + (_cf - 1.0) * _smile_attenuation) if _SMILE_ON else 1.0
             ou_table[_key] = round(min(99.0, ou_table[_key] * _factor), 1)
 
     at_table = {}

@@ -11,6 +11,7 @@ from backend.core.config import (
     DEFAULT_MODEL,
     _UEFA_COMPETITIONS,
     _DOMESTIC_CUPS,
+    _NT_COMPETITIONS,
 )
 from backend.core.math.ensemble import _compute_ensemble_markets
 from backend.core.math.poisson import _apply_l5_momentum
@@ -490,6 +491,9 @@ def _react_predict(
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
     log_queue=None,
+    use_llm_turn1: bool = True,
+    match_league: str | None = None,
+    league_ha_ratio: float | None = None,
 ) -> tuple[dict, dict]:
     """
     ReAct pipeline: Turn 1 (qualitative + direction picks) → Python market selection.
@@ -554,53 +558,61 @@ def _react_predict(
             f"   → LEAN HOME for 1X2 and AH side.\n\n"
         )
 
-    # ── Turn 1: Qualitative analysis ──
-    t1_content = _build_turn1_prompt(
-        home_team, away_team, home_stats, away_stats, h2h,
-        home_record, away_record, home_streaks, away_streaks, league,
-        home_lineup, away_lineup, home_players, away_players,
-        cup_context=cup_context,
-        home_ah_form=home_ah_form,
-        away_ah_form=away_ah_form,
-    )
-    if _momentum_prefix:
-        t1_content = _momentum_prefix + t1_content
-        logger.info(f"[ReAct] Momentum alert injected into Turn 1 prompt")
-    messages.append({"role": "user", "content": t1_content})
-    logger.info("[ReAct] Turn 1/1 — qualitative analysis + direction picks...")
-    if log_queue:
-        log_queue.put(f"[ReAct] Menganalisis {home_team} vs {away_team}...\\n")
-    t1_start = time.time()
-    t1_raw = ""
-    for _chunk in _ollama_client.chat(
-        model=model,
-        messages=messages,
-        think=False,
-        stream=True,
-        options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
-    ):
-        _tok = _chunk["message"]["content"]
-        t1_raw += _tok
+    # ── Turn 1: Qualitative analysis (skipped when use_llm_turn1=False) ──
+    if use_llm_turn1:
+        t1_content = _build_turn1_prompt(
+            home_team, away_team, home_stats, away_stats, h2h,
+            home_record, away_record, home_streaks, away_streaks, league,
+            home_lineup, away_lineup, home_players, away_players,
+            cup_context=cup_context,
+            home_ah_form=home_ah_form,
+            away_ah_form=away_ah_form,
+        )
+        if _momentum_prefix:
+            t1_content = _momentum_prefix + t1_content
+            logger.info(f"[ReAct] Momentum alert injected into Turn 1 prompt")
+        messages.append({"role": "user", "content": t1_content})
+        logger.info("[ReAct] Turn 1/1 — qualitative analysis + direction picks...")
         if log_queue:
-            log_queue.put(_tok.replace("\n", "\\n"))
-    t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
-    if not t1:
-        raise OllamaReActError("Turn 1 empty after stripping think block")
-    messages.append({"role": "assistant", "content": t1})
+            log_queue.put(f"[ReAct] Menganalisis {home_team} vs {away_team}...\\n")
+        t1_start = time.time()
+        t1_raw = ""
+        for _chunk in _ollama_client.chat(
+            model=model,
+            messages=messages,
+            think=False,
+            stream=True,
+            options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+        ):
+            _tok = _chunk["message"]["content"]
+            t1_raw += _tok
+            if log_queue:
+                log_queue.put(_tok.replace("\n", "\\n"))
+        t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
+        if not t1:
+            raise OllamaReActError("Turn 1 empty after stripping think block")
+        messages.append({"role": "assistant", "content": t1})
 
-    t1_elapsed = time.time() - t1_start
-    logger.info(f"[ReAct] Turn 1 ✓ {t1_elapsed:.1f}s | {len(t1)} chars")
-    logger.info("=" * 60)
-    logger.info("[ReAct] ── TURN 1 OUTPUT (qualitative) ──")
-    for line in t1.split("\n"):
-        logger.info(f"  {line}")
-    logger.info("=" * 60)
+        t1_elapsed = time.time() - t1_start
+        logger.info(f"[ReAct] Turn 1 ✓ {t1_elapsed:.1f}s | {len(t1)} chars")
+        logger.info("=" * 60)
+        logger.info("[ReAct] ── TURN 1 OUTPUT (qualitative) ──")
+        for line in t1.split("\n"):
+            logger.info(f"  {line}")
+        logger.info("=" * 60)
 
-    # Extract Turn 1 direction picks
-    t1_verdict  = _extract_turn1_verdict(t1)
-    t1_1x2      = _extract_turn1_1x2(t1)
-    t1_ou       = _extract_turn1_ou(t1)
-    t1_ah_side  = _extract_turn1_ah(t1)
+        # Extract Turn 1 direction picks
+        t1_verdict  = _extract_turn1_verdict(t1)
+        t1_1x2      = _extract_turn1_1x2(t1)
+        t1_ou       = _extract_turn1_ou(t1)
+        t1_ah_side  = _extract_turn1_ah(t1)
+    else:
+        # Bypass LLM — Python pipeline runs standalone (no direction override)
+        logger.info("[ReAct] Turn 1 SKIPPED (use_llm_turn1=False) — Python-only mode")
+        if log_queue:
+            log_queue.put(f"[Python] Mode Python-only: {home_team} vs {away_team}...\\n")
+        t1 = "llm_skipped"
+        t1_verdict = t1_1x2 = t1_ou = t1_ah_side = ""
     logger.info(
         f"[ReAct] Turn 1 extracts: verdict='{t1_verdict}' "
         f"1x2='{t1_1x2}' ou='{t1_ou}' ah='{t1_ah_side}'"
@@ -624,6 +636,7 @@ def _react_predict(
     _away_xga = float(away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or 0)
 
     # Early-season: hitung total matches dari record musim ini (W+D+L)
+    # Fallback ke matches_played dari TeamStats jika record kosong (mis. national team)
     _home_overall = (home_record.get("overall") or {}) if home_record else {}
     _away_overall = (away_record.get("overall") or {}) if away_record else {}
     _n_home = (
@@ -631,11 +644,25 @@ def _react_predict(
         + (_home_overall.get("draws", 0) or 0)
         + (_home_overall.get("losses", 0) or 0)
     ) if home_record else None
+    if not _n_home:
+        _n_home = home_stats.get("matches_played") or None
     _n_away = (
         (_away_overall.get("wins", 0) or 0)
         + (_away_overall.get("draws", 0) or 0)
         + (_away_overall.get("losses", 0) or 0)
     ) if away_record else None
+    if not _n_away:
+        _n_away = away_stats.get("matches_played") or None
+    # NT: record only covers one competition, but stats aggregate all NT comps.
+    # Use max(record, stats.matches_played) so confidence cap reflects real data volume.
+    _is_nt_local = bool(match_league and match_league in _NT_COMPETITIONS)
+    if _is_nt_local:
+        _mp_h = home_stats.get("matches_played") or 0
+        _mp_a = away_stats.get("matches_played") or 0
+        if _mp_h > (_n_home or 0):
+            _n_home = _mp_h
+        if _mp_a > (_n_away or 0):
+            _n_away = _mp_a
 
     t_react_start = time.time()
     result = _python_select_markets(
@@ -658,7 +685,7 @@ def _react_predict(
         home_streaks=home_streaks,
         away_streaks=away_streaks,
         cup_context=cup_context,
-        match_league=league,
+        match_league=match_league or league,  # Bug A fix: use original match.league
         home_lineup=home_lineup,
         away_lineup=away_lineup,
         home_ah_form=home_ah_form,
@@ -667,6 +694,9 @@ def _react_predict(
         n_away_matches=_n_away,
         home_form=home_stats.get("form"),
         away_form=away_stats.get("form"),
+        home_avg_shots=home_stats.get("avg_shots"),
+        away_avg_shots=away_stats.get("avg_shots"),
+        league_ha_ratio=league_ha_ratio,
     )
 
     # Inject p1x2 raw probs into 1x2 dict
@@ -692,7 +722,8 @@ def _react_predict(
     _bb_log = result.get("best_bet") or {}
     logger.info(f"  Best Bet   : {_bb_log.get('market') or '—'} | {_bb_log.get('selection') or '—'} conf={_bb_log.get('confidence') or '—'}")
     logger.info("=" * 60)
-    return result, {"turn1": t1, "turn2": "python_computed"}
+    mode_str = "python_only" if not use_llm_turn1 else "python_select"
+    return result, {"turn1": t1, "turn2": mode_str}
 
 
 # ─── Prompt Builder (single-shot fallback) ────────────────────────────────────
@@ -1235,6 +1266,8 @@ def predict_match(
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
     log_queue=None,
+    use_llm_turn1: bool = True,
+    league_ha_ratio: float | None = None,
 ) -> dict:
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
     # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
@@ -1248,26 +1281,53 @@ def predict_match(
         away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
         away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
     )
-    # [Cup-B] Dampen lambda untuk cup/knockout — tim lebih defensif di format eliminasi
+    # [Cup-B] Dampen lambda untuk cup/knockout — per-competition calibration.
+    # UCL avg 3.26 goals/match → minimal dampening. UEL 2.95, UECL 2.91 → mild.
+    # Old flat ×0.88/×0.82 was too aggressive for high-scoring UEFA comps.
+    _UEFA_DAMPEN = {
+        "Champions League":  (0.97, 0.94),  # Almost no dampen — UCL is attacking
+        "Europa League":     (0.95, 0.90),  # Mild dampen
+        "Conference League": (0.93, 0.88),  # More dampen — lower quality, defensive
+    }
     if match_league in _UEFA_COMPETITIONS:
         h_src = home_stats.get("stats_source", home_stats.get("league", ""))
         a_src = away_stats.get("stats_source", away_stats.get("league", ""))
-        # [C] Away team dampen lebih kuat: away team bermain lebih defensif di format knockout
-        # Home: ×0.88 (sedikit lebih longgar — home advantage tetap ada)
-        # Away: ×0.82 (lebih ketat — away team prioritaskan tidak kebobolan)
-        _factor_home = 0.88
-        _factor_away = 0.82
+        _factor_home, _factor_away = _UEFA_DAMPEN.get(match_league, (0.93, 0.88))
         if h_src != match_league:
             lam_home_raw = round(lam_home_raw * _factor_home, 3)
-            logger.info(f"[Cup-B/C] λ_home ×{_factor_home} (UEFA knockout home, stats from [{h_src}])")
+            logger.info(f"[Cup-B/C] λ_home ×{_factor_home} ({match_league}, stats from [{h_src}])")
         if a_src != match_league:
             lam_away_raw = round(lam_away_raw * _factor_away, 3)
-            logger.info(f"[Cup-B/C] λ_away ×{_factor_away} (UEFA knockout away, stats from [{a_src}])")
+            logger.info(f"[Cup-B/C] λ_away ×{_factor_away} ({match_league}, stats from [{a_src}])")
     elif match_league in _DOMESTIC_CUPS:
         # [C] Domestic cup: away team juga lebih defensif
         lam_home_raw = round(lam_home_raw * 0.93, 3)
         lam_away_raw = round(lam_away_raw * 0.90, 3)
         logger.info(f"[Cup-B/C] λ home×0.93 away×0.90 (domestic cup: {match_league})")
+
+    # ── NT Lambda Shrinkage (Gelman & Hill 2006) ────────────────────────────────
+    # Goals-as-xG proxy produces extreme lambdas (Japan 2.84, Morocco GA 0.48).
+    # Shrink toward global NT mean to regularize — stronger without shots data.
+    # Less shrinkage if real shots data available (better parameter quality).
+    if match_league and match_league in _NT_COMPETITIONS:
+        _NT_MEAN_ATK = 1.35   # Global NT average goals/match
+        _NT_MEAN_DEF = 1.35   # Symmetric: avg goals conceded ≈ avg goals scored globally
+
+        _h_has_shots = bool(home_stats.get("avg_shots"))
+        _a_has_shots = bool(away_stats.get("avg_shots"))
+        _shrink_h = 0.10 if _h_has_shots else 0.18
+        _shrink_a = 0.10 if _a_has_shots else 0.18
+
+        _lam_h_pre = lam_home_raw
+        _lam_a_pre = lam_away_raw
+        lam_home_raw = round(lam_home_raw * (1 - _shrink_h) + _NT_MEAN_ATK * _shrink_h, 3)
+        lam_away_raw = round(lam_away_raw * (1 - _shrink_a) + _NT_MEAN_DEF * _shrink_a, 3)
+        logger.info(
+            f"[NT-Shrink] λ_home {_lam_h_pre:.2f}→{lam_home_raw:.2f} "
+            f"(shrink={_shrink_h:.0%}{'✓shots' if _h_has_shots else ''}), "
+            f"λ_away {_lam_a_pre:.2f}→{lam_away_raw:.2f} "
+            f"(shrink={_shrink_a:.0%}{'✓shots' if _a_has_shots else ''})"
+        )
 
     # ── Malikov & Kim (2024) Finishing Efficiency (OffEff) Correction ────────────
     # Tim memiliki persistent finishing efficiency gap hingga ±15 gol/musim vs xG.
@@ -1314,8 +1374,22 @@ def predict_match(
     var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")
     var_away = away_stats.get("var_goals_away") or away_stats.get("var_goals_overall")
 
+    # n_matches: minimum matches kedua tim → gate NB jika < 10 (variance tidak stabil)
+    _n_mp_home = home_stats.get("matches_played") or None
+    _n_mp_away = away_stats.get("matches_played") or None
+    _n_min_matches = (
+        min(x for x in [_n_mp_home, _n_mp_away] if x is not None)
+        if any([_n_mp_home, _n_mp_away]) else None
+    )
+
     _is_cup_match = bool(cup_context)
-    poisson_data = _compute_ensemble_markets(lam_home, lam_away, var_home, var_away, is_cup=_is_cup_match)
+    _is_nt_match = bool(match_league and match_league in _NT_COMPETITIONS)
+    poisson_data = _compute_ensemble_markets(
+        lam_home, lam_away, var_home, var_away,
+        is_cup=_is_cup_match, n_matches=_n_min_matches,
+        is_nt=_is_nt_match,
+        match_league=match_league,
+    )
     league = home_stats.get("league", "Unknown")
 
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──
@@ -1406,6 +1480,9 @@ def predict_match(
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
             log_queue=log_queue,
+            use_llm_turn1=use_llm_turn1,
+            match_league=match_league,
+            league_ha_ratio=league_ha_ratio,
         )
         # Inject poisson probs into 1x2 if new format didn't include them
         if "1x2" in result and result["1x2"].get("home_prob") is None:
@@ -1419,7 +1496,7 @@ def predict_match(
             "away_team":       away_team,
             "poisson_probs":   poisson_data,
             "react_reasoning": {"turn1": debug["turn1"], "turn2": debug.get("turn2", "")},
-            "prediction_mode": "python_select",
+            "prediction_mode": "python_only" if not use_llm_turn1 else "python_select",
         })
         best = result.get("best_bet") or {}
         logger.info(
@@ -1516,11 +1593,23 @@ def predict_match(
                     + (_ss_h_overall.get("draws", 0) or 0)
                     + (_ss_h_overall.get("losses", 0) or 0)
                 ) if home_record else None
+                if not _ss_n_home:
+                    _ss_n_home = home_stats.get("matches_played") or None
                 _ss_n_away = (
                     (_ss_a_overall.get("wins", 0) or 0)
                     + (_ss_a_overall.get("draws", 0) or 0)
                     + (_ss_a_overall.get("losses", 0) or 0)
                 ) if away_record else None
+                if not _ss_n_away:
+                    _ss_n_away = away_stats.get("matches_played") or None
+                # NT: use aggregate matches_played if larger than record count
+                if match_league and match_league in _NT_COMPETITIONS:
+                    _mp_h_ss = home_stats.get("matches_played") or 0
+                    _mp_a_ss = away_stats.get("matches_played") or 0
+                    if _mp_h_ss > (_ss_n_home or 0):
+                        _ss_n_home = _mp_h_ss
+                    if _mp_a_ss > (_ss_n_away or 0):
+                        _ss_n_away = _mp_a_ss
                 # Turn 1 direction tidak tersedia di single-shot → pakai "" (Python pakai stat_fav)
                 _ss_1x2 = result.get("1x2", {}).get("prediction", "")
                 _ss_py = _python_select_markets(
@@ -1552,6 +1641,9 @@ def predict_match(
                     n_away_matches=_ss_n_away,
                     home_form=home_stats.get("form"),
                     away_form=away_stats.get("form"),
+                    home_avg_shots=home_stats.get("avg_shots"),
+                    away_avg_shots=away_stats.get("avg_shots"),
+                    league_ha_ratio=league_ha_ratio,
                 )
                 # Override hanya market yang dikontrol Python (O/U, AH, EU, BTTS)
                 for _mkt in ("over_under", "asian_handicap", "eu_handicap", "btts"):

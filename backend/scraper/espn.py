@@ -319,6 +319,7 @@ LEAGUES_BY_COUNTRY = {
     "UEFA":          ["Champions League", "Europa League", "Conference League"],
     # International
     "International": [
+        "FIFA World Cup",
         "UEFA WC Qualifiers",
         "CONMEBOL WC Qualifiers",
         "CONCACAF WC Qualifiers",
@@ -336,6 +337,7 @@ LEAGUES_BY_COUNTRY = {
 
 # Kompetisi timnas — dipakai untuk fixture scraping + stats computation
 NT_COMPETITIONS: dict[str, str] = {
+    "FIFA World Cup":           "fifa.world",
     "UEFA WC Qualifiers":       "fifa.worldq.uefa",
     "CONMEBOL WC Qualifiers":   "fifa.worldq.conmebol",
     "CONCACAF WC Qualifiers":   "fifa.worldq.concacaf",
@@ -405,7 +407,7 @@ def scrape_past_results(league_name: str, days_back: int = 30) -> list[dict]:
     """
     Ambil hasil pertandingan yang sudah selesai.
     """
-    slug = LEAGUES.get(league_name)
+    slug = LEAGUES.get(league_name) or NT_COMPETITIONS.get(league_name)
     if not slug:
         return []
 
