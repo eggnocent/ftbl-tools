@@ -72,13 +72,6 @@ KNOWN_GATES = [
         "risk": "LOW",  # applied conservatively
     },
     {
-        "id": "forebet_override",
-        "description": "1X2: Forebet override when Forebet prob >= 40% (37% for Draw)",
-        "market": "1x2",
-        "reference": "market_service.py:219-244",
-        "risk": "MEDIUM",
-    },
-    {
         "id": "btts_xga_rescue",
         "description": "BTTS: flip No→Yes in gray zone if both xGA > 1.3",
         "market": "btts",

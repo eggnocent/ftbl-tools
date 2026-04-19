@@ -143,24 +143,6 @@ const steps = [
     warning: 'Cloudflare memblokir request langsung — fetch odds dijalankan dalam browser context Playwright.',
   },
   {
-    id: 6,
-    icon: Ticket,
-    color: 'text-pink-500',
-    bg: 'bg-pink-500/10',
-    border: 'border-pink-500/20',
-    title: 'Scrape Forebet (Opsional)',
-    description: 'Ambil probabilitas Poisson dari Forebet sebagai referensi tambahan.',
-    endpoints: [
-      { method: 'POST', path: '/api/scrape/forebet/{match_id}', desc: 'Body: {"url": "https://www.forebet.com/..."}' },
-      { method: 'GET', path: '/api/scrape/forebet/{match_id}', desc: 'Ambil data Forebet yang sudah tersimpan' },
-    ],
-    notes: [
-      'URL harus diisi manual — paste URL dari forebet.com.',
-      'Data: prob 1X2, predicted score, O/U%, BTTS%, form, H2H.',
-      'Di-inject ke prompt LLM sebagai referensi algoritmik independen.',
-    ],
-  },
-  {
     id: 7,
     icon: Brain,
     color: 'text-cyan-500',

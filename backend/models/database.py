@@ -321,6 +321,10 @@ class Prediction(Base):
     value_bet_edge = Column(Float, nullable=True)   # selisih confidence vs implied prob
     market_implied_prob = Column(Float, nullable=True)  # implied prob dari bookmaker
 
+    # CLV tracking — odds snapshot saat prediksi dibuat vs closing (kickoff)
+    odds_at_prediction = Column(Text, nullable=True)  # JSON: {h2h:{}, spreads:{}, totals:{}, btts:{}}
+    odds_at_close = Column(Text, nullable=True)        # JSON: same structure, fetched near kickoff
+
     created_at = Column(DateTime, default=datetime.utcnow)
 
     match = relationship("Match", back_populates="predictions")
@@ -481,6 +485,8 @@ def init_db():
             ("predictions",  "is_value_bet",          "BOOLEAN"),
             ("predictions",  "value_bet_edge",         "REAL"),
             ("predictions",  "market_implied_prob",    "REAL"),
+            ("predictions",  "odds_at_prediction",    "TEXT"),
+            ("predictions",  "odds_at_close",         "TEXT"),
             ("matches",      "best_bet",               "TEXT"),
             ("matches",      "forebet_url",            "TEXT"),
             ("matches",      "forebet_data",           "TEXT"),

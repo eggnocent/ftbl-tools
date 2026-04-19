@@ -208,9 +208,14 @@ def _compute_ensemble_markets(
             lo, hi = line - 0.25, line + 0.25
             ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
 
+    # Expected margin = E[Home goals] - E[Away goals] from joint matrix
+    # Positive → Home stronger, negative → Away stronger.
+    _exp_margin = sum((h - a) * p for (h, a), p in matrix.items())
+
     return {
         "lambda_home": round(lam_home, 2),
         "lambda_away": round(lam_away, 2),
+        "expected_margin": round(_exp_margin, 3),
         "model_used":  model_used,
         "var_home":    var_home,
         "var_away":    var_away,

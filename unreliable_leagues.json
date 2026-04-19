@@ -1,0 +1,281 @@
+{
+  "_description": "Auto-generated from AccuracyLog. BLOCK = upper Wilson 95% CI < random baseline (confirmed anti-predictive). WARN = point accuracy below baseline but CI still straddles.",
+  "_generated_at": "2026-04-19",
+  "_min_n": 15,
+  "_random_baselines": {
+    "1x2": 0.333,
+    "asian_handicap": 0.5,
+    "btts": 0.5,
+    "over_under": 0.5,
+    "eu_handicap": 0.333
+  },
+  "block": {
+    "Argentine Nacional B": {
+      "asian_handicap": {
+        "n": 33,
+        "acc": 0.212,
+        "ci_lo": 0.107,
+        "ci_hi": 0.378,
+        "baseline": 0.5
+      }
+    },
+    "LigaPro Ecuador": {
+      "asian_handicap": {
+        "n": 24,
+        "acc": 0.292,
+        "ci_lo": 0.149,
+        "ci_hi": 0.492,
+        "baseline": 0.5
+      }
+    },
+    "Primera Nacional": {
+      "1x2": {
+        "n": 18,
+        "acc": 0.111,
+        "ci_lo": 0.031,
+        "ci_hi": 0.328,
+        "baseline": 0.333
+      },
+      "asian_handicap": {
+        "n": 18,
+        "acc": 0.222,
+        "ci_lo": 0.09,
+        "ci_hi": 0.452,
+        "baseline": 0.5
+      }
+    },
+    "U.S. Open Cup": {
+      "asian_handicap": {
+        "n": 31,
+        "acc": 0.323,
+        "ci_lo": 0.186,
+        "ci_hi": 0.499,
+        "baseline": 0.5
+      }
+    }
+  },
+  "warn": {
+    "2. Bundesliga": {
+      "btts": {
+        "n": 203,
+        "acc": 0.443,
+        "ci_lo": 0.377,
+        "ci_hi": 0.512,
+        "baseline": 0.5
+      }
+    },
+    "Argentine Nacional B": {
+      "1x2": {
+        "n": 33,
+        "acc": 0.182,
+        "ci_lo": 0.086,
+        "ci_hi": 0.344,
+        "baseline": 0.333
+      },
+      "eu_handicap": {
+        "n": 33,
+        "acc": 0.242,
+        "ci_lo": 0.128,
+        "ci_hi": 0.41,
+        "baseline": 0.333
+      }
+    },
+    "Chinese Super League": {
+      "1x2": {
+        "n": 19,
+        "acc": 0.316,
+        "ci_lo": 0.154,
+        "ci_hi": 0.54,
+        "baseline": 0.333
+      },
+      "asian_handicap": {
+        "n": 19,
+        "acc": 0.368,
+        "ci_lo": 0.191,
+        "ci_hi": 0.59,
+        "baseline": 0.5
+      }
+    },
+    "Colombian Primera B": {
+      "1x2": {
+        "n": 17,
+        "acc": 0.176,
+        "ci_lo": 0.062,
+        "ci_hi": 0.41,
+        "baseline": 0.333
+      },
+      "btts": {
+        "n": 17,
+        "acc": 0.353,
+        "ci_lo": 0.173,
+        "ci_hi": 0.587,
+        "baseline": 0.5
+      }
+    },
+    "Coupe de France": {
+      "btts": {
+        "n": 17,
+        "acc": 0.471,
+        "ci_lo": 0.262,
+        "ci_hi": 0.69,
+        "baseline": 0.5
+      }
+    },
+    "Europa League": {
+      "asian_handicap": {
+        "n": 68,
+        "acc": 0.456,
+        "ci_lo": 0.343,
+        "ci_hi": 0.573,
+        "baseline": 0.5
+      }
+    },
+    "League One": {
+      "btts": {
+        "n": 147,
+        "acc": 0.456,
+        "ci_lo": 0.377,
+        "ci_hi": 0.536,
+        "baseline": 0.5
+      }
+    },
+    "League Two": {
+      "btts": {
+        "n": 134,
+        "acc": 0.493,
+        "ci_lo": 0.409,
+        "ci_hi": 0.576,
+        "baseline": 0.5
+      }
+    },
+    "MLS": {
+      "btts": {
+        "n": 37,
+        "acc": 0.486,
+        "ci_lo": 0.334,
+        "ci_hi": 0.641,
+        "baseline": 0.5
+      }
+    },
+    "Mexican Liga BBVA MX": {
+      "1x2": {
+        "n": 23,
+        "acc": 0.261,
+        "ci_lo": 0.125,
+        "ci_hi": 0.465,
+        "baseline": 0.333
+      },
+      "btts": {
+        "n": 23,
+        "acc": 0.478,
+        "ci_lo": 0.292,
+        "ci_hi": 0.67,
+        "baseline": 0.5
+      }
+    },
+    "Paraguayan Primera Divisi\u00f3n": {
+      "1x2": {
+        "n": 20,
+        "acc": 0.2,
+        "ci_lo": 0.081,
+        "ci_hi": 0.416,
+        "baseline": 0.333
+      }
+    },
+    "Peruvian Liga 1": {
+      "over_under": {
+        "n": 22,
+        "acc": 0.455,
+        "ci_lo": 0.269,
+        "ci_hi": 0.653,
+        "baseline": 0.5
+      }
+    },
+    "Primera Nacional": {
+      "eu_handicap": {
+        "n": 18,
+        "acc": 0.167,
+        "ci_lo": 0.058,
+        "ci_hi": 0.392,
+        "baseline": 0.333
+      }
+    },
+    "Russian Premier League": {
+      "over_under": {
+        "n": 19,
+        "acc": 0.474,
+        "ci_lo": 0.273,
+        "ci_hi": 0.683,
+        "baseline": 0.5
+      }
+    },
+    "Salvadoran Primera Division": {
+      "1x2": {
+        "n": 21,
+        "acc": 0.238,
+        "ci_lo": 0.106,
+        "ci_hi": 0.451,
+        "baseline": 0.333
+      },
+      "asian_handicap": {
+        "n": 21,
+        "acc": 0.429,
+        "ci_lo": 0.245,
+        "ci_hi": 0.635,
+        "baseline": 0.5
+      }
+    },
+    "Scottish Premiership": {
+      "btts": {
+        "n": 50,
+        "acc": 0.44,
+        "ci_lo": 0.312,
+        "ci_hi": 0.577,
+        "baseline": 0.5
+      }
+    },
+    "Serie B": {
+      "btts": {
+        "n": 218,
+        "acc": 0.472,
+        "ci_lo": 0.407,
+        "ci_hi": 0.539,
+        "baseline": 0.5
+      }
+    },
+    "S\u00fcper Lig": {
+      "btts": {
+        "n": 97,
+        "acc": 0.495,
+        "ci_lo": 0.397,
+        "ci_hi": 0.593,
+        "baseline": 0.5
+      }
+    },
+    "Thai League 1": {
+      "btts": {
+        "n": 18,
+        "acc": 0.444,
+        "ci_lo": 0.246,
+        "ci_hi": 0.663,
+        "baseline": 0.5
+      }
+    },
+    "U.S. Open Cup": {
+      "1x2": {
+        "n": 31,
+        "acc": 0.323,
+        "ci_lo": 0.186,
+        "ci_hi": 0.499,
+        "baseline": 0.333
+      },
+      "eu_handicap": {
+        "n": 31,
+        "acc": 0.323,
+        "ci_lo": 0.186,
+        "ci_hi": 0.499,
+        "baseline": 0.333
+      }
+    }
+  }
+}

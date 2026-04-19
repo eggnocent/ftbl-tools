@@ -144,9 +144,13 @@ def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 
             lo, hi = line - 0.25, line + 0.25
             ah_table[f"{line:+.2f}"] = round((_eff(lo) + _eff(hi)) / 2 * 100, 1)
 
+    # Expected margin from Poisson matrix
+    _exp_margin = sum((h - a) * p for (h, a), p in matrix.items())
+
     return {
         "lambda_home": round(lam_home, 2),
         "lambda_away": round(lam_away, 2),
+        "expected_margin": round(_exp_margin, 3),
         "p1x2": {
             "home": round(p_home * 100, 1),
             "draw": round(p_draw * 100, 1),

@@ -7,7 +7,7 @@ from backend.services.llm_service import predict_match
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
     calculate_venue_form, calculate_clean_sheet_pct, get_days_since_last_match,
-    get_team_ah_form,
+    get_team_ah_form, get_team_btts_rate,
 )
 from backend.services import odds_service
 
@@ -38,6 +38,20 @@ _CUP_LEAGUES = _CUP_LEAGUES | _NT_COMPETITIONS
 # Minimum matches agar stats kompetisi dianggap reliable
 # UEFA group stage maks ~8 match — naikkan threshold agar tim UEFA fallback ke liga domestik
 _MIN_MATCHES_FOR_COMPETITION_STATS = 20
+
+# Liga yang skip LLM Turn 1 — Poisson lebih akurat dari LLM untuk liga ini.
+# Backtest J1: LLM solo 33% vs Poisson 42%, LLM DIVERGE 11% (9 kasus).
+# Tambahkan liga non-Eropa lain di sini jika backtest menunjukkan pola serupa.
+_SKIP_LLM_LEAGUES: set[str] = {
+    "J1 League",
+    "J2 League",
+    "Liga 1",       # Indonesia
+    "Liga 2",       # Indonesia
+    "K League 1",
+    "K League 2",
+    "Chinese Super League",
+    "A-League",
+}
 
 # ESPN match name → TeamStats name untuk liga yang nama timnya beda antara ESPN vs Sofascore scraper.
 # None = skip (tim tidak ada di TeamStats, hindari false fuzzy match ke tim lain).
@@ -132,6 +146,11 @@ class PredictionService:
         tag = f"[{match.home_team} vs {match.away_team}]"
         logger.info(f"{'─'*60}")
         logger.info(f"▶ PREDICT {tag} [{match.league}] (match_id={match_id})")
+
+        # Override LLM untuk liga yang backtest-nya menunjukkan LLM kalah dari Poisson
+        if use_llm_turn1 and match.league in _SKIP_LLM_LEAGUES:
+            use_llm_turn1 = False
+            logger.info(f"  [LLM-SKIP] Liga '{match.league}' masuk _SKIP_LLM_LEAGUES → LLM Turn 1 dimatikan")
 
         # 1. Ambil & enrich stats
         logger.info(f"  [1/8] Loading team stats...")
@@ -408,22 +427,6 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Lineup load failed (non-critical): {e}")
 
-        # 8. Load Forebet data (jika sudah discrape)
-        logger.info(f"  [7/8] Loading Forebet data...")
-        forebet_data = None
-        try:
-            import json as _json  # noqa: ensure _json tersedia meski lineup_row=None
-            if match.forebet_data:
-                forebet_data = _json.loads(match.forebet_data)
-                logger.info(
-                    f"       Forebet → 1X2={forebet_data.get('prob_home')}/{forebet_data.get('prob_draw')}/{forebet_data.get('prob_away')} "
-                    f"pred={forebet_data.get('prediction_1x2')} score={forebet_data.get('predicted_score')}"
-                )
-            else:
-                logger.info(f"       Forebet → not available")
-        except Exception as e:
-            logger.warning(f"       Forebet load failed (non-critical): {e}")
-
         # 8b. Load player stats + mark is_starting
         home_players, away_players = None, None
         home_starting_pids: set = set()
@@ -525,7 +528,11 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Missing player adjustment failed (non-critical): {e}")
 
-        # 9. Call Ollama (dengan market odds + lineup + forebet + player stats jika tersedia)
+        # 8b. Team BTTS venue rates for refined baseline
+        _home_btts_rate = get_team_btts_rate(match.home_team, match.league, self.db, venue="home")
+        _away_btts_rate = get_team_btts_rate(match.away_team, match.league, self.db, venue="away")
+
+        # 9. Call Ollama (dengan market odds + lineup + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
         result = predict_match(
             home_team=match.home_team,
@@ -540,7 +547,6 @@ class PredictionService:
             market_odds=market_odds,
             home_lineup=home_lineup,
             away_lineup=away_lineup,
-            forebet_data=forebet_data,
             home_players=home_players,
             away_players=away_players,
             model=self.model,
@@ -551,6 +557,8 @@ class PredictionService:
             log_queue=self.log_queue,
             use_llm_turn1=use_llm_turn1,
             league_ha_ratio=_league_ha_ratio,
+            home_btts_rate=_home_btts_rate,
+            away_btts_rate=_away_btts_rate,
         )
 
         if "error" in result:
@@ -573,6 +581,35 @@ class PredictionService:
 
         # 9. Simpan prediksi baru
         saved_types = self._save_predictions(match_id, result)
+
+        # 9b. CLV: snapshot odds saat prediksi dibuat
+        if market_odds:
+            try:
+                import json as _json_clv
+                _odds_snap = {}
+                for _mkt_key in ("h2h", "spreads", "totals", "btts"):
+                    _mkt_data = market_odds.get(_mkt_key)
+                    if _mkt_data and isinstance(_mkt_data, dict):
+                        _snap = {}
+                        for k, v in _mkt_data.items():
+                            if k.startswith("implied_") or k in ("line", "vig_pct"):
+                                _snap[k] = v
+                        if _snap:
+                            _odds_snap[_mkt_key] = _snap
+                if _odds_snap:
+                    _odds_snap["fetched_at"] = market_odds.get("fetched_at")
+                    _snap_json = _json_clv.dumps(_odds_snap, ensure_ascii=False)
+                    # Set pada semua prediction rows yang baru disimpan
+                    self.db.query(Prediction).filter(
+                        Prediction.match_id == match_id,
+                        Prediction.prediction_type.in_(saved_types),
+                    ).update(
+                        {Prediction.odds_at_prediction: _snap_json},
+                        synchronize_session="fetch",
+                    )
+                    logger.info(f"       CLV snapshot → {len(_odds_snap) - 1} markets")
+            except Exception as e:
+                logger.warning(f"       CLV snapshot failed (non-critical): {e}")
 
         # 10. Simpan best_bet ke kolom Match
         # BB selection is now handled by score system in market_service.py.

@@ -113,22 +113,42 @@ def get_accuracy_from_rows(rows: list[dict]) -> dict:
         total   = counts["total"]
         correct = counts["correct"]
         acc     = round(correct / total, 3) if total > 0 else None
+        # Brier score per market
+        brier_samples = [
+            (float(r["confidence"]), 1 if r["was_correct"] else 0)
+            for r in rows
+            if r["prediction_type"] == ptype and r.get("confidence") is not None
+        ]
+        brier_val = (
+            round(sum((c - a) ** 2 for c, a in brier_samples) / len(brier_samples), 4)
+            if brier_samples else None
+        )
         result[ptype] = {
             "total":        total,
             "correct":      correct,
             "accuracy":     acc,
             "accuracy_pct": f"{acc * 100:.1f}%" if acc is not None else "N/A",
+            "brier":        brier_val,
         }
 
     # Overall
     all_total   = sum(v["total"]   for v in buckets.values())
     all_correct = sum(v["correct"] for v in buckets.values())
     all_acc     = round(all_correct / all_total, 3) if all_total > 0 else None
+    all_brier_samples = [
+        (float(r["confidence"]), 1 if r["was_correct"] else 0)
+        for r in rows if r.get("confidence") is not None
+    ]
+    all_brier = (
+        round(sum((c - a) ** 2 for c, a in all_brier_samples) / len(all_brier_samples), 4)
+        if all_brier_samples else None
+    )
     result["_overall"] = {
         "total":        all_total,
         "correct":      all_correct,
         "accuracy":     all_acc,
         "accuracy_pct": f"{all_acc * 100:.1f}%" if all_acc is not None else "N/A",
+        "brier":        all_brier,
     }
 
     return result

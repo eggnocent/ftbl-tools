@@ -359,7 +359,7 @@ const progressPct = computed(() =>
               <button
                 class="shrink-0 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors opacity-0 group-hover:opacity-100"
                 :title="`Lihat detail ${match.home_team} vs ${match.away_team}`"
-                @click="navigateTo(`/matches/${match.id}`)"
+                @click="navigateTo(`/matches/${match.id}`, { open: { target: '_blank' } })"
               >
                 <ExternalLink class="w-4 h-4" />
               </button>

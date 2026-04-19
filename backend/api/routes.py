@@ -74,10 +74,6 @@ _TASK_TTL = 30 * 60  # 30 menit
 
 _player_tasks: dict[str, dict] = {}
 
-# ─── Forebet auto task store ───────────────────────────────────────────────────
-
-_forebet_auto_tasks: dict[str, dict] = {}
-
 LEAGUES_BY_CONTINENT = {
     "europe": [
         "Premier League", "Championship", "League One", "League Two",
@@ -885,6 +881,31 @@ def get_value_bets(
     return {"total": len(result), "items": result}
 
 
+# ── CLV (Closing Line Value) ─────────────────────────────────────────────────
+
+@router.post("/odds/close/{match_id}")
+def fetch_closing_odds_endpoint(match_id: int, db: Session = Depends(get_db)):
+    """Re-fetch odds sebagai closing snapshot (menjelang/saat kickoff)."""
+    from backend.services.odds_service import fetch_closing_odds
+    updated = fetch_closing_odds(match_id, db)
+    return {"match_id": match_id, "predictions_updated": updated}
+
+
+@router.get("/clv/{match_id}")
+def get_match_clv(match_id: int, db: Session = Depends(get_db)):
+    """Hitung CLV per market untuk satu match."""
+    from backend.services.odds_service import compute_clv
+    clv = compute_clv(match_id, db)
+    return {"match_id": match_id, "clv": clv}
+
+
+@router.get("/clv/summary")
+def get_clv_summary(lookback_days: int = 90, db: Session = Depends(get_db)):
+    """Aggregate CLV stats across all matches."""
+    from backend.services.odds_service import compute_clv_summary
+    return compute_clv_summary(db, lookback_days)
+
+
 @router.post("/scrape/odds/all")
 def scrape_odds_all(
     days_ahead: int = 7,
@@ -1269,671 +1290,10 @@ def _run_sofascore_scrape(match_id: int):
         db.close()
 
 
-# ─── Forebet Scraper ──────────────────────────────────────────────────────────
-
 from pydantic import BaseModel
-
-class ForebetUrlBody(BaseModel):
-    url: str
 
 class WhoScoredUrlBody(BaseModel):
     url: str
-
-
-@router.post("/scrape/forebet/auto")
-def scrape_forebet_auto(
-    days_ahead: int = 0,
-    days_from: int = 0,
-    background_tasks: BackgroundTasks = None,
-    db: Session = Depends(get_db),
-):
-    """
-    Auto-discover Forebet URLs untuk upcoming matches dan langsung scrape datanya.
-    Scrape halaman tanggal Forebet, fuzzy-match ke fixtures ESPN di DB,
-    simpan forebet_url + forebet_data per match yang cocok.
-    days_from=0 → hari ini, days_from=1 → besok.
-    """
-    today = _now_wib().date()
-    dates = [str(today + timedelta(days=days_from + i)) for i in range(days_ahead + 1)]
-
-    task_id = str(uuid.uuid4())
-    _forebet_auto_tasks[task_id] = {
-        "status":     "processing",
-        "started_at": time.time(),
-        "dates":      dates,
-        "total":      0,
-        "matched":    0,
-        "scraped":    0,
-        "failed":     0,
-        "details":    [],
-    }
-    background_tasks.add_task(_run_forebet_auto, task_id, dates)
-    return {"task_id": task_id, "status": "processing", "dates": dates}
-
-
-@router.get("/scrape/forebet/auto/task/{task_id}")
-def get_forebet_auto_task(task_id: str):
-    """Poll status forebet auto-scrape."""
-    task = _forebet_auto_tasks.get(task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail="Task tidak ditemukan")
-    return task
-
-
-@router.post("/scrape/forebet/{match_id}")
-def scrape_forebet_match(
-    match_id: int,
-    body: ForebetUrlBody,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-):
-    """Scrape prediksi Forebet untuk satu match (background task)."""
-    match = db.query(Match).filter(Match.id == match_id).first()
-    if not match:
-        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
-
-    # Simpan URL ke DB langsung
-    match.forebet_url = body.url
-    db.commit()
-
-    background_tasks.add_task(_run_forebet_scrape, match_id, body.url)
-    return {
-        "status":   "started",
-        "match_id": match_id,
-        "match":    f"{match.home_team} vs {match.away_team}",
-        "url":      body.url,
-    }
-
-
-@router.get("/scrape/forebet/{match_id}")
-def get_forebet_data(match_id: int, db: Session = Depends(get_db)):
-    """Ambil data Forebet yang sudah discrape untuk satu match."""
-    import json as _json
-    match = db.query(Match).filter(Match.id == match_id).first()
-    if not match:
-        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
-    return {
-        "match_id":     match_id,
-        "forebet_url":  match.forebet_url,
-        "forebet_data": _json.loads(match.forebet_data) if match.forebet_data else None,
-    }
-
-
-def _run_forebet_scrape(match_id: int, url: str):
-    """Background task: scrape Forebet → simpan ke Match.forebet_data."""
-    import json as _json
-    from backend.models.database import SessionLocal
-    from backend.scraper.forebet import scrape_forebet
-
-    db = SessionLocal()
-    try:
-        logger.info(f"[Forebet] Scraping match {match_id}: {url}")
-        data = scrape_forebet(url)
-
-        if "error" in data:
-            logger.error(f"[Forebet] Scrape error match {match_id}: {data['error']}")
-            return
-
-        match = db.query(Match).filter(Match.id == match_id).first()
-        if match:
-            match.forebet_url  = url
-            match.forebet_data = _json.dumps(data, ensure_ascii=False)
-            db.commit()
-            logger.info(f"[Forebet] Saved match {match_id}: prob={data.get('prob_home')}/{data.get('prob_draw')}/{data.get('prob_away')}")
-    except Exception as e:
-        logger.error(f"[Forebet] Error match {match_id}: {e}", exc_info=True)
-    finally:
-        db.close()
-
-
-def _run_forebet_auto(task_id: str, dates: list[str]):
-    """
-    Background task: single browser session — discover + scrape semua match sekaligus.
-    """
-    import json as _json
-    import asyncio
-    from rapidfuzz import fuzz
-    from backend.models.database import SessionLocal
-    from backend.scraper.forebet import _auto_scrape_async
-
-    # Nama lama/alternatif di Forebet → nama ESPN di DB
-    _FOREBET_ALIASES: dict[str, str] = {
-        # ── India (ISL) ────────────────────────────────────────────────────────
-        "minerva punjab":      "punjab fc",
-        "minerva punjab fc":   "punjab fc",
-        "goa":                 "fc goa",
-        "mumbai":              "mumbai city fc",
-        "chennaiyin":          "chennaiyin fc",
-        "bengaluru":           "bengaluru fc",
-        "kerala blasters":     "kerala blasters fc",
-        "east bengal":         "sc east bengal",
-        "neufc":               "northeast united fc",
-        "northeast united":    "northeast united fc",
-        "mohammedan":          "mohammedan sc",
-        "jamshedpur":          "jamshedpur fc",
-        # ── Bundesliga ─────────────────────────────────────────────────────────
-        "union berlin":        "1. fc union berlin",
-        "hamburger sv":        "hamburg sv",
-        "borussia m'gladbach": "borussia mönchengladbach",
-        "köln":                "köln",
-        "st pauli":            "st. pauli",
-        "heidenheim":          "1. fc heidenheim 1846",
-        "hoffenheim":          "tsg hoffenheim",
-        "stuttgart":           "vfb stuttgart",
-        "freiburg":            "sc freiburg",
-        "wolfsburg":           "vfl wolfsburg",
-        "augsburg":            "fc augsburg",
-        # ── Premier League ─────────────────────────────────────────────────────
-        "man utd":             "manchester united",
-        "man city":            "manchester city",
-        "tottenham":           "tottenham hotspur",
-        "wolves":              "wolverhampton wanderers",
-        "newcastle":           "newcastle united",
-        "west ham":            "west ham united",
-        "nottm forest":        "nottingham forest",
-        "sheffield utd":       "sheffield united",
-        "afc bournemouth":     "bournemouth",
-        "brighton":            "brighton & hove albion",
-        "leicester":           "leicester city",
-        "luton":               "luton town",
-        # ── La Liga ────────────────────────────────────────────────────────────
-        "atletico madrid":     "atlético madrid",
-        "alaves":              "alavés",
-        "betis":               "real betis",
-        "celta vigo":          "celta vigo",
-        "sociedad":            "real sociedad",
-        "athletic bilbao":     "athletic club",
-        # ── Serie A ────────────────────────────────────────────────────────────
-        "inter":               "internazionale",
-        "inter milan":         "internazionale",
-        "roma":                "as roma",
-        "verona":              "hellas verona",
-        "parma":               "parma",
-        # ── Ligue 1 ────────────────────────────────────────────────────────────
-        "paris sg":            "paris saint-germain",
-        "psg":                 "paris saint-germain",
-        "paris saint germain": "paris saint-germain",
-        "marseille":           "marseille",
-        "lyon":                "lyon",
-        "rennes":              "stade rennais",
-        "monaco":              "as monaco",
-        "le havre":            "le havre ac",
-        # ── Eredivisie ─────────────────────────────────────────────────────────
-        "ajax":                "ajax amsterdam",
-        "psv":                 "psv eindhoven",
-        "feyenoord":           "feyenoord rotterdam",
-        "az":                  "az alkmaar",
-        # ── Argentina ──────────────────────────────────────────────────────────
-        "ca aldosivi":         "aldosivi",
-        "ca huracán":          "huracán",
-        "ca huracan":          "huracán",
-        "ca independiente":    "independiente",
-        "ca tigre":            "tigre",
-        "ca san lorenzo":      "san lorenzo",
-        "ca river plate":      "river plate",
-        "ca boca juniors":     "boca juniors",
-        "ca racing club":      "racing club",
-        "ca lanus":            "lanús",
-        "ca rosario central":  "rosario central",
-        "ca talleres":         "talleres (córdoba)",
-        # ── Austrian Bundesliga ────────────────────────────────────────────────
-        "sturm graz":          "sk sturm graz",
-        "rapid wien":          "rapid vienna",
-        "austria wien":        "austria vienna",
-        "hartberg":            "tsv hartberg",
-        "scr altach":          "sc rheindorf altach",
-        "wsg tirol":           "wsg swarovski tirol",
-        "sv ried":             "sv josko ried",
-        "wolfsberger ac":      "wolfsberger",
-        "blau weiss linz":     "fc blau-weiß linz",
-        # ── 2. Bundesliga ──────────────────────────────────────────────────────
-        "darmstadt":           "sv darmstadt 98",
-        "paderborn":           "sc paderborn 07",
-        "hertha":              "hertha berlin",
-        "bochum":              "vfl bochum",
-        "nürnberg":            "1. fc nürnberg",
-        "braunschweig":        "tsv eintracht braunschweig",
-        "greuther fürth":      "spvgg greuther fürth",
-        "magdeburg":           "1. fc magdeburg",
-        "sv elversberg":       "sv 07 elversberg",
-        # ── Brazilian Serie A ──────────────────────────────────────────────────
-        "rb bragantino":       "red bull bragantino",
-        "atlético pr":         "athletico-pr",
-        "atletico pr":         "athletico-pr",
-        "atlético mineiro":    "atlético-mg",
-        "atletico mineiro":    "atlético-mg",
-        "mirassol sp":         "mirassol",
-        "chapecoense sc":      "chapecoense",
-        "remo pa":             "remo",
-        # ── MLS ───────────────────────────────────────────────────────────────
-        "los angeles fc":      "lafc",
-        "los angeles galaxy":  "la galaxy",
-        "saint louis city":    "st. louis city sc",
-        "new york red bulls":  "red bull new york",
-        "montreal impact":     "cf montréal",
-        "san diego":           "san diego fc",
-        "dc united":           "d.c. united",
-        "chicago fire":        "chicago fire fc",
-        "seattle sounders":    "seattle sounders fc",
-        "houston dynamo":      "houston dynamo fc",
-        "atlanta united":      "atlanta united fc",
-        # ── Championship ──────────────────────────────────────────────────────
-        "qpr":                 "queens park rangers",
-        "west bromwich":       "west bromwich albion",
-        "wrexham fc":          "wrexham",
-        # ── Süper Lig ──────────────────────────────────────────────────────────
-        "basaksehir":          "istanbul basaksehir",
-        "kasımpasa sk":        "kasimpasa",
-        "kasimpasa sk":        "kasimpasa",
-        "fenerbahçe":          "fenerbahce",
-        "beşiktaş":            "besiktas",
-        "gaziantep":           "gaziantep fk",
-        # ── Serie B ───────────────────────────────────────────────────────────
-        "fc südtirol":         "suditrol",
-        "fc sudtirol":         "suditrol",
-        "padova calcio":       "padova",
-        "carrarese calcio":    "carrarese",
-        "mantova fc":          "mantova",
-        "as bari":             "bari",
-        # ── La Liga 2 ─────────────────────────────────────────────────────────
-        "cd castellon":        "castellón",
-        "albacete balompie":   "albacete",
-        "real sociedad b":     "real sociedad ii",
-        "málaga cf":           "málaga",
-        "ud almería":          "almería",
-        "cadiz":               "cádiz",
-        "leganes":             "leganés",
-        # ── Danish Superliga ───────────────────────────────────────────────────
-        "agf aarhus":          "agf",
-        "sonderjyske":         "sønderjyske fodbold",
-        "midtjylland":         "fc midtjylland",
-        "brøndby":             "brøndby if",
-        "odense bk":           "odense boldklub",
-        "silkeborg":           "silkeborg if",
-        "vejle bk":            "vejle boldklub",
-        "københavn":           "f.c. københavn",
-        "kobenhavn":           "f.c. københavn",
-        "fc copenhagen":       "f.c. københavn",
-        # ── Scottish Premiership ───────────────────────────────────────────────
-        "hearts":              "heart of midlothian",
-        "falkirk fc":          "falkirk",
-        # ── Pro League (Belgium) ───────────────────────────────────────────────
-        "union saint-gilloise":"union st.-gilloise",
-        "sint-truiden":        "sint-truidense",
-        "gent":                "kaa gent",
-        "standard liège":      "standard liege",
-        "standard liege":      "standard liege",
-        "westerlo":            "kvc westerlo",
-        "royal antwerp":       "antwerp",
-        "sporting charleroi":  "royal charleroi sc",
-        "cercle brugge":       "cercle brugge ksv",
-        "zulte waregem":       "zulte-waregem",
-        # ── J League (Japan) ───────────────────────────────────────────────────
-        "tokyo verdy":         "tokyo verdy 1969",
-        "yokohama marinos":    "yokohama f. marinos",
-        "jef united chiba":    "jef united ichihara-chiba",
-        "sanfrecce":           "sanfrecce hiroshima",
-        "mito hollyhock":      "mito hollyhock",
-        # ── Primeira Liga (Portugal) ───────────────────────────────────────────
-        "porto":               "fc porto",
-        "sl benfica":          "benfica",
-        "sporting braga":      "braga",
-        "gd estoril":          "estoril",
-        "vitória":             "vitória de guimaraes",
-        "vitoria":             "vitória de guimaraes",
-        "fc alverca":          "alverca",
-        "estrela amadora":     "estrela",
-        "nacional madeira":    "c.d. nacional",
-        "moreirense fc":       "moreirense",
-        "casa pia ac":         "casa pia",
-        "cd tondela":          "tondela",
-        "fc famalicão":        "fc famalicao",
-        # ── Russian Premier League ─────────────────────────────────────────────
-        "fk krasnodar":        "krasnodar",
-        "zenit":               "zenit st petersburg",
-        "dynamo moscow":       "dinamo moscow",
-        "fk rostov":           "rostov",
-        "fk orenburg":         "gazovik orenburg",
-        "fk nizhny novgorod":  "nizhny novgorod",
-        "pfc sochi":           "sochi",
-        "fc dynamo makhachkala":"dynamo makhachkala",
-        "akron togliatti":     "akron tolyatti",
-        # ── Ligue 2 ────────────────────────────────────────────────────────────
-        "red star":            "red star fc 93",
-        "reims":               "stade de reims",
-        "clermont":            "clermont foot",
-        "as nancy":            "as nancy lorraine",
-        "saint-etienne":       "saint-étienne",
-        "sc bastia":           "bastia",
-        "amiens":              "sc amiens",
-        "le mans fc":          "le mans",
-        # ── Eliteserien (Norway) ───────────────────────────────────────────────
-        "valerenga":           "vålerenga",
-        "sarpsborg 08":        "sarpsborg fk",
-        "brann":               "sk brann",
-        "rosenborg bk":        "rosenborg",
-        "aalesund fk":         "aalesund",
-        # ── Super League (Greece) ──────────────────────────────────────────────
-        "paok":                "paok salonika",
-        "olympiacos fc":       "olympiacos",
-        "aek":                 "aek athens",
-        "aris salonica":       "aris",
-        "atromitos fc":        "atromitos",
-        "ofi creta":           "ofi crete",
-        "ae larisa":           "larissa fc",
-        "panserraikos":        "panserraikos fc",
-        # ── Brazilian Serie B ──────────────────────────────────────────────────
-        "novorizontino sp":    "novorizontino",
-        "crb al":              "crb",
-        "avai fc":             "avaí",
-        "atlético go":         "atlético goianiense",
-        "atletico go":         "atlético goianiense",
-        "vila nova fc":        "vila nova",
-        "athletic club mg":    "athletic",
-        "botafogo sp":         "botafogo-sp",
-        # ── Chinese Super League ───────────────────────────────────────────────
-        "chengdu qianbao":     "chengdu rongcheng",
-        "shandong luneng":     "shandong taishan",
-        "henan jianye":        "henan songshan longmen",
-        "shenyang city":       "liaoning tieren",
-        "dalian zhixing":      "dalian yingbo",
-        "zhejiang fc":         "zhejiang professional fc",
-        "shanghai sipg":       "shanghai port",
-        "qingdao jonoon":      "qingdao hainiu",
-        "tianjin teda":        "tianjin jinmen tiger",
-        "chongqing tongliang": "chongqing tonglianglong",
-        # ── Colombian Primera A ────────────────────────────────────────────────
-        "junior barranquilla": "atlético junior",
-        "atlético bucaramanga":"bucaramanga",
-        "atletico bucaramanga":"bucaramanga",
-        "rionegro águilas":    "águilas doradas",
-        "rionegro aguilas":    "águilas doradas",
-        "llaneros fc (col)":   "llaneros",
-        "fortaleza (col)":     "fortaleza ceif",
-        "ind santa fe":        "independiente santa fe",
-        "ind medellin":        "independiente medellín",
-        "independiente medellin": "independiente medellín",
-        # ── Chilean Primera División ───────────────────────────────────────────
-        "o higgins":           "o'higgins",
-        # ── Uruguayan Primera ──────────────────────────────────────────────────
-        "racing club (uru)":   "racing (montevideo)",
-        "cd maldonado":        "deportivo maldonado",
-        "ca torque":           "montevideo city torque",
-        "montevideo wanderers":"wanderers",
-        "danubio fc":          "danubio",
-        "ca progreso":         "progreso",
-        "albion fc (uru)":     "albion fc",
-        "liverpool (uru)":     "liverpool",
-        "nacional (uru)":      "nacional",
-        "juventud lp":         "juventud",
-        "ca cerro":            "cerro",
-        # ── Paraguayan Primera División ────────────────────────────────────────
-        "olimpia asunción":    "club olimpia",
-        "olimpia asuncion":    "club olimpia",
-        "nacional asunción":   "nacional",
-        "nacional asuncion":   "nacional",
-        "club rubio ñu":       "rubio ñú",
-        "sportivo trinidense": "trinidense",
-        "cs san lorenzo":      "sportivo san lorenzo",
-        "club guaraní":        "guarani",
-        "club guarani":        "guarani",
-        # ── Venezuelan Primera División ────────────────────────────────────────
-        "ucv fc":              "universidad central",
-        "puerto cabello":      "academia puerto cabello",
-        "rayo zuliano":        "deportivo rayo zuliano",
-        "estudiantes fc":      "estudiantes de mérida",
-        "caracas":             "caracas fc",
-        "deportivo tachira":   "deportivo táchira",
-        "metropolitanos":      "metropolitanos fc",
-        "trujillanos fc":      "trujillanos",
-        # ── Costa Rican Primera División ───────────────────────────────────────
-        "cs cartaginés":       "cartagines",
-        "cs cartaginês":       "cartagines",
-        "cs herediano":        "herediano",
-        "ld alajuelense":      "alajuelense",
-        "sporting (crc)":      "sporting san josé",
-        "guadalupe fc":        "guadalupe",
-        "pérez zeledón":       "perez zeledon",
-        "perez zeledon":       "perez zeledon",
-        # ── Salvadoran Primera División ────────────────────────────────────────
-        "inter f.a":           "internacional formando atletas",
-        "cd águila":           "aguila",
-        "cd aguila":           "aguila",
-        "isidro metapán":      "metapan",
-        "isidro metapan":      "metapan",
-        "platense (slv)":      "c.d. platense",
-        # ── Colombian Primera B ────────────────────────────────────────────────
-        "envigado fc":         "envigado",
-        "patriotas boyacá":    "patriotas",
-        "patriotas boyaca":    "patriotas",
-        "tigres fc (col)":     "tigres",
-        "boca juniors cali":   "boca juniors de cali",
-        # ── Argentine Primera Nacional ─────────────────────────────────────────
-        "ca acassuso":         "acassuso",
-        "colon santa fe":      "colón (santa fe)",
-        "racing de cordoba":   "racing (córdoba)",
-        "godoy cruz":          "godoy cruz antonio tomba",
-        "mitre sde":           "mitre (santiago del estero)",
-        "ciudad bolivar":      "ciudad de bolívar",
-        "central norte salta": "central norte",
-        "estudiantes bsas":    "estudiantes (buenos aires)",
-        "gimnasia jujuy":      "gimnasia y esgrima (jujuy)",
-        "san martin san juan":  "san martín (san juan)",
-        "ca atlanta":          "atlanta",
-        "ca güemes":           "güemes",
-        "ca guemes":           "güemes",
-        "quilmes ac":          "quilmes",
-        "club almagro":        "almagro",
-        "patronato paraná":    "patronato",
-        "patronato parana":    "patronato",
-        # ── Peruvian Liga 1 ────────────────────────────────────────────────────
-        "cienciano":           "cienciano del cusco",
-        "utc cajamarca":       "utc",
-        "fbc melgar":          "melgar",
-        "cd comerciantes":     "comerciantes unidos",
-        "ucv moquegua":        "deportivo moquegua",
-        # ── Ecuador LigaPro ────────────────────────────────────────────────────
-        "ind del valle":       "independiente del valle",
-        "libertad fc (ecu)":   "libertad (ecuador)",
-        "univ católica quito": "universidad católica (quito)",
-        "univ catolica quito": "universidad católica (quito)",
-        "tecnico":             "técnico universitario",
-        "ldu":                 "liga de quito",
-        "sd aucas":            "aucas",
-        "cs emelec":           "emelec",
-        "guayaquil city":      "guayaquil city fc",
-        "leones del norte":    "leones",
-        # ── Thai League 1 ──────────────────────────────────────────────────────
-        "port fc":             "port",
-        "bangkok glass":       "bg pathum united",
-        "prachuap":            "pt prachuap",
-        "kanchanaburi fc":     "kanchanaburi power fc",
-        "nakhonratchasima":    "nakhon ratchasima",
-        "ratchaburi fc":       "ratchaburi mitrphol",
-        # ── Mexican Liga Expansión ─────────────────────────────────────────────
-        "monarcas morelia":    "atlético morelia",
-        "tepatitlán de morelos": "tepatitlán fc",
-        "tepatitlan de morelos": "tepatitlán fc",
-        "atletico la paz":     "ca la paz",
-        "cancun":              "cancún fc",
-        "cd tapatio":          "tapatío",
-        "zacatecas":           "mineros de zacatecas",
-        "venados yucatán":     "venados fc",
-        "venados yucatan":     "venados fc",
-        # ── Malaysian Super League ─────────────────────────────────────────────
-        "darul takzim":        "johor darul ta'zim",
-        "pdrm fa":             "pdrm",
-        # ── A-League ──────────────────────────────────────────────────────────
-        "cc mariners":         "central coast mariners",
-        "ws wanderers":        "western sydney wanderers",
-        "auckland":            "auckland fc",
-        "wellington phoenix":  "wellington phoenix fc",
-        "melbourne city":      "melbourne city fc",
-    }
-
-    def _normalize(name: str) -> str:
-        n = name.lower().strip()
-        return _FOREBET_ALIASES.get(n, n)
-
-    def _fuzzy_match(fb_home: str, fb_away: str, candidates: list) -> tuple | None:
-        best_score, best = 0, None
-        fh, fa = _normalize(fb_home), _normalize(fb_away)
-        for m in candidates:
-            sh = fuzz.WRatio(fh, _normalize(m.home_team))
-            sa = fuzz.WRatio(fa, _normalize(m.away_team))
-            if sh < 50 or sa < 50:
-                continue
-            score = (sh + sa) / 2
-            if score < 80:
-                continue
-            # Tambahan: token_sort_ratio untuk reject false positive berbagi kata kunci
-            # (e.g. "Minerva Punjab" vs "Punjab FC" — WRatio tinggi tapi TSR rendah)
-            tsr_h = fuzz.token_sort_ratio(fh, _normalize(m.home_team))
-            tsr_a = fuzz.token_sort_ratio(fa, _normalize(m.away_team))
-            if (tsr_h + tsr_a) / 2 < 65:
-                continue
-            if score > best_score:
-                best_score, best = score, m
-        return (best, best_score) if best_score >= 80 else None
-
-    db = SessionLocal()
-    task = _forebet_auto_tasks[task_id]
-    total_discovered = 0
-    matched = 0
-    scraped = 0
-    failed  = 0
-    details = []
-
-    # Cache DB matches per tanggal (query sekali di awal)
-    db_by_date: dict[str, list] = {}
-    for date_str in dates:
-        dt_start = datetime.strptime(date_str, "%Y-%m-%d")
-        dt_end   = dt_start + timedelta(days=1)
-        rows = db.query(Match).filter(
-            Match.match_date >= dt_start,
-            Match.match_date < dt_end,
-            Match.status == "scheduled",
-        ).all()
-        db_by_date[date_str] = rows
-        logger.info(f"[ForebetAuto] {date_str}: {len(rows)} scheduled matches in DB")
-
-    def get_db_matches(date_str):
-        return db_by_date.get(date_str, [])
-
-    def on_match_found(fb, db_match, score):
-        nonlocal matched
-        matched += 1
-        logger.info(
-            f"[ForebetAuto] Matched [{score:.0f}%] "
-            f"'{fb['home']} vs {fb['away']}' → '{db_match.home_team} vs {db_match.away_team}'"
-        )
-        task["matched"] = matched
-        if db_match.forebet_data:
-            details.append({"match_id": db_match.id, "status": "skipped",
-                            "match": f"{db_match.home_team} vs {db_match.away_team}"})
-            task["details"] = details
-            return False  # skip scrape
-        db_match.forebet_url = fb["href"]
-        db.commit()
-        return True  # proceed to scrape
-
-    def on_scraped(db_match, data, fb, score):
-        nonlocal scraped
-        scraped += 1
-        db_match.forebet_data = _json.dumps(data, ensure_ascii=False)
-        db.commit()
-        details.append({
-            "match_id": db_match.id,
-            "status":   "scraped",
-            "match":    f"{db_match.home_team} vs {db_match.away_team}",
-            "forebet":  f"{fb['home']} vs {fb['away']}",
-            "score":    round(score),
-            "prob":     f"{data.get('prob_home')}/{data.get('prob_draw')}/{data.get('prob_away')}",
-        })
-        task.update({"scraped": scraped, "details": details})
-        logger.info(f"[ForebetAuto] Scraped {db_match.id}: {data.get('prob_home')}/{data.get('prob_draw')}/{data.get('prob_away')}")
-
-    def on_failed(db_match, error):
-        nonlocal failed
-        failed += 1
-        details.append({"match_id": db_match.id, "status": "failed",
-                        "match": f"{db_match.home_team} vs {db_match.away_team}",
-                        "error": str(error)})
-        task.update({"failed": failed, "details": details})
-
-    # Patch total setelah discover (diupdate dari _auto_scrape_async via task dict langsung)
-    # Kita perlu intercept jumlah discovered — wrap get_db_matches
-    original_get_db = get_db_matches
-    def get_db_matches_counted(date_str):
-        rows = original_get_db(date_str)
-        return rows
-
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-
-        async def run_and_track():
-            nonlocal total_discovered
-            from backend.scraper.forebet import _discover_page, _extract_page_data, _make_browser_context, _JS_EXTRACT_LINKS
-            from playwright.async_api import async_playwright
-            async with async_playwright() as p:
-                browser, ctx = await _make_browser_context(p)
-                page = await ctx.new_page()
-                try:
-                    for date_str in dates:
-                        fb_matches = await _discover_page(page, date_str)
-                        total_discovered += len(fb_matches)
-                        task["total"] = total_discovered
-
-                        candidates = get_db_matches(date_str)
-                        if not candidates:
-                            continue
-
-                        for fb in fb_matches:
-                            result = _fuzzy_match(fb["home"], fb["away"], candidates)
-                            if result is None:
-                                continue
-                            db_match, score = result
-                            should_scrape = on_match_found(fb, db_match, score)
-                            if not should_scrape:
-                                continue
-                            try:
-                                await page.goto(fb["href"], wait_until="domcontentloaded", timeout=45000)
-                                import asyncio as _aio
-                                await _aio.sleep(2)
-                                data = await _extract_page_data(page)
-                                data["url"] = fb["href"]
-                                if "error" in data:
-                                    raise ValueError(data["error"])
-                                on_scraped(db_match, data, fb, score)
-                            except Exception as e:
-                                logger.error(f"[ForebetAuto] Scrape failed {fb['href']}: {e}")
-                                on_failed(db_match, e)
-                finally:
-                    await page.close()
-                    await browser.close()
-
-        loop.run_until_complete(run_and_track())
-        loop.close()
-
-        task.update({
-            "status":  "done",
-            "total":   total_discovered,
-            "matched": matched,
-            "scraped": scraped,
-            "failed":  failed,
-            "details": details,
-        })
-        logger.info(
-            f"[ForebetAuto] Done — discovered={total_discovered} matched={matched} "
-            f"scraped={scraped} failed={failed}"
-        )
-
-    except Exception as e:
-        logger.error(f"[ForebetAuto] Fatal error: {e}", exc_info=True)
-        task.update({"status": "error", "error": str(e)})
-    finally:
-        db.close()
 
 
 @router.post("/scrape/odds/{match_id}")
@@ -2303,11 +1663,28 @@ def get_accuracy_stats(db: Session = Depends(get_db)):
         for al, p, m in recent
     ]
 
+    # Brier scores per market
+    from backend.core.eval.calibration import compute_brier_score
+    brier_rows = (
+        db.query(Prediction.prediction_type, Prediction.confidence, AccuracyLog.was_correct)
+        .join(AccuracyLog, AccuracyLog.prediction_id == Prediction.id)
+        .filter(AccuracyLog.was_correct.isnot(None), Prediction.confidence.isnot(None))
+        .all()
+    )
+    brier_by_market: dict = {}
+    for ptype, conf, correct in brier_rows:
+        brier_by_market.setdefault(ptype, []).append((float(conf), int(correct)))
+    brier_scores = {mkt: compute_brier_score(samples) for mkt, samples in brier_by_market.items()}
+    all_brier_samples = [(float(r[1]), int(r[2])) for r in brier_rows]
+    brier_overall = compute_brier_score(all_brier_samples)
+
     return {
         "overall": overall,
         "per_type": per_type,
         "per_league": per_league,
         "recent": recent_list,
+        "brier_scores": brier_scores,
+        "brier_overall": brier_overall,
     }
 
 
@@ -3191,13 +2568,20 @@ def _save_sofascore_fixtures(league: str, db: Session):
 
 
 def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = None):
-    """Simpan upcoming fixtures saja dari ESPN ke DB (tanpa past results)."""
+    """Simpan upcoming fixtures dari ESPN ke DB + update status match kemarin yang sudah selesai."""
     ahead = days_ahead if days_ahead is not None else (30 if league in ESPN_CUP_LEAGUES else 14)
     upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
-    for f in upcoming:
+    # Fetch 2 hari ke belakang agar match kemarin yang baru selesai ikut ter-update
+    past = espn_scrape_past(league, days_back=2)
+    all_matches = upcoming + past
+    for f in all_matches:
         espn_id = f["espn_id"]
         existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
-        if not existing:
+        if existing:
+            existing.status = f["status"]
+            existing.home_score = f.get("home_score")
+            existing.away_score = f.get("away_score")
+        else:
             by_teams = db.query(Match).filter(
                 Match.home_team == f["home_team"],
                 Match.away_team == f["away_team"],
@@ -3206,6 +2590,9 @@ def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = 
             ).first()
             if by_teams:
                 by_teams.sofascore_id = espn_id
+                by_teams.status = f["status"]
+                by_teams.home_score = f.get("home_score")
+                by_teams.away_score = f.get("away_score")
             else:
                 db.add(Match(
                     sofascore_id=espn_id,
@@ -3216,6 +2603,8 @@ def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = 
                     league_id=f.get("league_id"),
                     season=f.get("season"),
                     status=f["status"],
+                    home_score=f.get("home_score"),
+                    away_score=f.get("away_score"),
                 ))
     db.commit()
 
@@ -4371,12 +3760,6 @@ def _match_to_dict(m: Match) -> dict:
             best_bet = _json.loads(m.best_bet)
         except Exception:
             pass
-    forebet_data = None
-    if getattr(m, "forebet_data", None):
-        try:
-            forebet_data = _json.loads(m.forebet_data)
-        except Exception:
-            pass
     return {
         "id": m.id,
         "home_team": m.home_team,
@@ -4389,8 +3772,6 @@ def _match_to_dict(m: Match) -> dict:
         "home_score": m.home_score,
         "away_score": m.away_score,
         "best_bet": best_bet,
-        "forebet_url": getattr(m, "forebet_url", None),
-        "forebet_data": forebet_data,
     }
 
 
@@ -4819,6 +4200,9 @@ def fit_platt_calibration(
         cutoff = get_cutoff_date() if train_only else None
         result = fit_platt_scaling(db, cutoff_date=cutoff)
         logger.info(f"[Platt] Fit complete: {list(result.keys())}")
+        # Reload coefficients ke market_service agar langsung dipakai
+        from backend.services.market_service import _reload_platt_coeffs
+        _reload_platt_coeffs()
     background_tasks.add_task(_fit)
     return {"message": "Platt scaling calibration started in background", "train_only": train_only}
 
@@ -4844,6 +4228,33 @@ def get_platt_coefficients():
     if not coeffs:
         return {"message": "Belum di-fit. Jalankan POST /api/calibration/fit terlebih dahulu."}
     return coeffs
+
+
+@router.post("/eval/toggle")
+def eval_toggle(
+    ou_edge_floor: float | None = None,
+    ah_shallow_gate: int | None = None,
+):
+    """
+    Update runtime toggle vars di market_service untuk backtest sweep.
+    Changes take effect immediately — no server restart needed.
+
+    ou_edge_floor : minimum edge (%) for O/U to compete as BB (default 1.5)
+    ah_shallow_gate: 1=on (block Away +0.50 / Away -0.25), 0=off
+    """
+    import backend.services.market_service as _ms
+    changes = {}
+    if ou_edge_floor is not None:
+        _ms._OU_EDGE_FLOOR_CFG = ou_edge_floor
+        changes["ou_edge_floor"] = ou_edge_floor
+    if ah_shallow_gate is not None:
+        _ms._AH_SHALLOW_GATE_CFG = ah_shallow_gate
+        changes["ah_shallow_gate"] = ah_shallow_gate
+    current = {
+        "ou_edge_floor":   _ms._OU_EDGE_FLOOR_CFG,
+        "ah_shallow_gate": _ms._AH_SHALLOW_GATE_CFG,
+    }
+    return {"changed": changes, "current": current}
 
 
 @router.get("/eval/nb-sweep")

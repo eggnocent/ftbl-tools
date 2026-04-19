@@ -1,9 +1,9 @@
 {
-  "alpha": -4.67583,
-  "beta_home_pres": 0.10223,
-  "beta_away_pres": 0.17553,
-  "beta_r": 2.051,
-  "n_samples": 425,
-  "accuracy": 0.6282,
-  "note": "fitted from 425 samples"
+  "alpha": -4.03217,
+  "beta_home_pres": 0.06385,
+  "beta_away_pres": 0.14566,
+  "beta_r": 2.48948,
+  "n_samples": 570,
+  "accuracy": 0.5947,
+  "note": "fitted from 570 samples"
 }

@@ -363,3 +363,26 @@ def get_days_since_last_match(team_name: str, league: str, db: Session) -> dict:
     # Tandai jika last match dari kompetisi berbeda
     competition = last.league if last.league != league else None
     return {"days": days, "competition": competition}
+
+
+def get_team_btts_rate(team_name: str, league: str, db: Session, venue: str = "home") -> float | None:
+    """
+    BTTS rate for a team at a specific venue (home/away).
+    Returns rate (0.0-1.0) or None if < 5 venue matches.
+    """
+    venue_filter = Match.home_team == team_name if venue == "home" else Match.away_team == team_name
+    matches = (
+        db.query(Match)
+        .filter(
+            Match.league == league,
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
+            venue_filter,
+        )
+        .all()
+    )
+    if len(matches) < 5:
+        return None
+    btts_count = sum(1 for m in matches if m.home_score > 0 and m.away_score > 0)
+    return btts_count / len(matches)

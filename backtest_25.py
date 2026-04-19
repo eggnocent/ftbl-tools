@@ -20,12 +20,14 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--league",      type=str,  default=None,  help="Filter liga (e.g. 'Premier League')")
 parser.add_argument("--forebet",     action="store_true",       help="Hanya match yang ada Forebet data")
 parser.add_argument("--per-league",  type=int,  default=None,  help="Mode per-liga: ambil N match dari 4 liga utama")
+parser.add_argument("--llm",         action="store_true",       help="Aktifkan LLM Turn 1 saat backtest (default: off)")
+parser.add_argument("--ids",         type=str,  default=None,  help="Comma-separated match IDs, bypass bucket filtering (e.g. '123,456,789')")
 args = parser.parse_args()
 
 API          = "http://localhost:8001/api"
-POLL_INTERVAL = 3     # detik antar poll
-TIMEOUT       = 180   # maks detik per match
-BATCH_SIZE    = 3     # match paralel per batch (jaga server)
+POLL_INTERVAL = 5     # detik antar poll
+TIMEOUT       = 600   # maks detik per match (lebih lama jika LLM aktif)
+BATCH_SIZE    = 1     # single GPU — hanya 1 LLM request sekaligus
 
 MARKETS = ["asian_handicap", "btts", "over_under", "1x2", "eu_handicap"]
 MARKET_LABELS = {
@@ -68,11 +70,18 @@ def load_match_ids() -> list[tuple[int, str]]:
     """
     Query DB: finished matches dengan prediksi AH + confidence.
 
+    Mode --ids "1,2,3"  : langsung pakai match IDs ini, bypass bucket filtering.
     Mode --per-league N : ambil N match terbaru per liga dari _TOP4_LEAGUES.
     Mode default        : ambil match per confidence bucket (LOW/MEDIUM/HIGH).
     """
     from backend.models.database import SessionLocal, Match, Prediction
     from sqlalchemy import desc
+
+    # ── Mode --ids: bypass semua filtering ────────────────────────────────────
+    if args.ids:
+        ids = [int(x.strip()) for x in args.ids.split(",") if x.strip().isdigit()]
+        print(f"  --ids mode: {len(ids)} match IDs", flush=True)
+        return [(mid, "IDS") for mid in ids]
 
     db = SessionLocal()
     try:
@@ -214,7 +223,8 @@ def backtest_one(idx: int, total: int, mid: int, bucket: str) -> dict | None:
     _pprint(f"            {league} | Aktual: {score}", flush=True)
 
     try:
-        r = requests.post(f"{API}/predict/{mid}?backtest=true", timeout=10)
+        _llm_param = "&use_llm_turn1=true" if getattr(args, "llm", False) else ""
+        r = requests.post(f"{API}/predict/{mid}?backtest=true{_llm_param}", timeout=10)
         r.raise_for_status()
         task_id = r.json()["task_id"]
     except Exception as e:
@@ -241,7 +251,7 @@ def backtest_one(idx: int, total: int, mid: int, bucket: str) -> dict | None:
             markets   = bt.get("markets", {})
 
             # Baca best_bet dari hasil prediksi BARU (sudah difilter), bukan dari DB lama
-            best_bet_mkt = (result or {}).get("best_bet", {}).get("market") or best_bet_mkt
+            best_bet_mkt = ((result or {}).get("best_bet") or {}).get("market") or best_bet_mkt
 
             # Best bet result — 1 sampel per match
             bb_md      = markets.get(best_bet_mkt) if best_bet_mkt else None

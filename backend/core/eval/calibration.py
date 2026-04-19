@@ -188,3 +188,58 @@ def reliability_diagram(db, cutoff_date=None, n_bins: int = 10) -> dict:
         diagram[market] = market_bins
 
     return diagram
+
+
+def compute_brier_score(samples: list[tuple[float, int]]) -> dict:
+    """Brier score + Murphy (1973) decomposition.
+
+    Args:
+        samples: list of (confidence, was_correct) tuples.
+                 confidence in 0-1 scale, was_correct = 0 or 1.
+
+    Returns:
+        {"brier", "reliability", "resolution", "uncertainty", "n"}
+
+    Brier = reliability - resolution + uncertainty.
+    Perfect calibration: reliability=0. Good discrimination: resolution high.
+    """
+    if not samples:
+        return {"brier": None, "reliability": None, "resolution": None, "uncertainty": None, "n": 0}
+
+    n = len(samples)
+    confs = [s[0] for s in samples]
+    actuals = [s[1] for s in samples]
+
+    brier = sum((c - a) ** 2 for c, a in zip(confs, actuals)) / n
+
+    # Murphy decomposition: 10 equal-width bins
+    p_bar = sum(actuals) / n
+    uncertainty = p_bar * (1.0 - p_bar)
+
+    n_bins = 10
+    bins: list[list[tuple[float, int]]] = [[] for _ in range(n_bins)]
+    for c, a in samples:
+        idx = min(int(c * n_bins), n_bins - 1)
+        bins[idx].append((c, a))
+
+    reliability = 0.0
+    resolution = 0.0
+    for bucket in bins:
+        if not bucket:
+            continue
+        nk = len(bucket)
+        avg_conf = sum(c for c, _ in bucket) / nk
+        avg_actual = sum(a for _, a in bucket) / nk
+        reliability += nk * (avg_conf - avg_actual) ** 2
+        resolution += nk * (avg_actual - p_bar) ** 2
+
+    reliability /= n
+    resolution /= n
+
+    return {
+        "brier": round(brier, 4),
+        "reliability": round(reliability, 4),
+        "resolution": round(resolution, 4),
+        "uncertainty": round(uncertainty, 4),
+        "n": n,
+    }

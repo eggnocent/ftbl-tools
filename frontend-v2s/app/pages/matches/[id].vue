@@ -69,8 +69,6 @@ interface MatchDetail {
   away_score?: number | null
   predictions: Prediction[]
   best_bet?: BestBet | null
-  forebet_url?: string | null
-  forebet_data?: Record<string, unknown> | null
   backtest?: BacktestResult | null
 }
 
@@ -441,6 +439,10 @@ async function scrapeLineup() {
       if (lineup.value?.home_starting?.length || attempts >= 12) {
         clearInterval(poll)
         lineupScraping.value = false
+        // Odds juga di-fetch oleh sofascore scrape — refresh UI-nya
+        oddsLoaded.value = false
+        await fetchOdds()
+        oddsLoaded.value = true
       }
     }, 5000)
   } catch {
@@ -634,50 +636,6 @@ function bestBetMarketLabel(market: string): string {
   return TYPE_LABELS[market] ?? market.toUpperCase()
 }
 
-// ─── Forebet manual scrape ────────────────────────────────────────────────────
-
-const forebetUrlInput   = ref('')
-
-// Pre-populate input dari forebet_url yang sudah ada di DB
-watch(
-  () => match.value?.forebet_url,
-  (url) => { if (url && !forebetUrlInput.value) forebetUrlInput.value = url },
-  { immediate: true }
-)
-const forebetManualScraping = ref(false)
-let forebetManualPoll: ReturnType<typeof setInterval> | null = null
-
-async function scrapeForebetManual() {
-  const url = forebetUrlInput.value.trim()
-  if (!url || forebetManualScraping.value) return
-  forebetManualScraping.value = true
-  try {
-    await $fetch(`/scrape/forebet/${matchId.value}`, {
-      baseURL: config.public.apiBase,
-      method: 'POST',
-      body: { url },
-    })
-    let attempts = 0
-    forebetManualPoll = setInterval(async () => {
-      attempts++
-      try {
-        const data = await $fetch<{ forebet_data: unknown }>(
-          `/scrape/forebet/${matchId.value}`,
-          { baseURL: config.public.apiBase }
-        )
-        if (data.forebet_data != null || attempts >= 24) {
-          clearInterval(forebetManualPoll!)
-          forebetManualPoll = null
-          forebetManualScraping.value = false
-          if (data.forebet_data != null) await refreshMatch()
-        }
-      } catch { /* continue */ }
-    }, 5000)
-  } catch {
-    forebetManualScraping.value = false
-  }
-}
-
 // ─── WhoScored / Player Stats ─────────────────────────────────────────────────
 
 interface PlayerStat {
@@ -809,24 +767,9 @@ watch(requestedTab, (tab) => {
 }, { immediate: true })
 
 onUnmounted(() => {
-  if (forebetManualPoll) clearInterval(forebetManualPoll)
   if (playerStatsPoll)   clearInterval(playerStatsPoll)
 })
 
-// ─── Forebet helpers ──────────────────────────────────────────────────────────
-
-const forebetOpen = ref(true)
-
-function forebetFormChars(form: unknown): string[] {
-  if (!form || typeof form !== 'string') return []
-  return form.toUpperCase().split('').filter((c) => ['W', 'D', 'L'].includes(c))
-}
-
-function forebetFormColor(char: string): string {
-  if (char === 'W') return 'text-green-500 font-bold'
-  if (char === 'L') return 'text-red-500 font-bold'
-  return 'text-muted-foreground font-semibold'
-}
 </script>
 
 <template>
@@ -1182,210 +1125,8 @@ function forebetFormColor(char: string): string {
               :result="match.backtest"
               :best-bet="match.best_bet"
             />
-
-            <!-- Forebet Data (if available) -->
-            <div v-if="match.forebet_data" class="bg-card rounded-2xl border border-border overflow-hidden">
-              <!-- Header with toggle -->
-              <button
-                class="w-full flex items-center justify-between px-5 py-4 border-b border-border bg-muted/30 hover:bg-muted/50 transition-colors"
-                @click="forebetOpen = !forebetOpen"
-              >
-                <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Forebet (Poisson Algoritmik)
-                </p>
-                <ChevronRight
-                  :class="['w-4 h-4 text-muted-foreground transition-transform', forebetOpen ? 'rotate-90' : '']"
-                />
-              </button>
-
-              <div v-if="forebetOpen" class="p-5 space-y-5">
-                <!-- Predicted score -->
-                <div class="text-center">
-                  <p class="text-xs text-muted-foreground mb-1">Predicted Score</p>
-                  <p class="text-4xl font-extrabold tabular-nums tracking-tight">
-                    {{ (match.forebet_data as any).predicted_score ?? '—' }}
-                  </p>
-                  <div class="flex items-center justify-center gap-4 mt-2">
-                    <span
-                      v-if="(match.forebet_data as any).avg_goals != null"
-                      class="text-xs text-muted-foreground"
-                    >
-                      Avg goals: <span class="font-semibold text-foreground">{{ (match.forebet_data as any).avg_goals }}</span>
-                    </span>
-                    <span
-                      v-if="(match.forebet_data as any).market_coef != null"
-                      class="text-xs text-muted-foreground"
-                    >
-                      Coef: <span class="font-semibold text-foreground">{{ (match.forebet_data as any).market_coef }}</span>
-                    </span>
-                  </div>
-                </div>
-
-                <!-- Probability bars: home / draw / away -->
-                <div class="space-y-2">
-                  <!-- Home -->
-                  <div class="flex items-center gap-3">
-                    <span class="text-xs font-medium w-16 text-right truncate text-[#5478FF]">
-                      {{ match.home_team.split(' ')[0] }}
-                    </span>
-                    <div class="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                      <div
-                        class="h-full bg-[#5478FF] rounded-full transition-all"
-                        :style="{ width: `${(match.forebet_data as any).prob_home ?? 0}%` }"
-                      />
-                    </div>
-                    <span class="text-xs font-bold tabular-nums text-[#5478FF] w-10 text-right">
-                      {{ (match.forebet_data as any).prob_home != null ? `${(match.forebet_data as any).prob_home}%` : '—' }}
-                    </span>
-                  </div>
-                  <!-- Draw -->
-                  <div class="flex items-center gap-3">
-                    <span class="text-xs font-medium w-16 text-right text-muted-foreground">Seri</span>
-                    <div class="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                      <div
-                        class="h-full bg-muted-foreground/50 rounded-full transition-all"
-                        :style="{ width: `${(match.forebet_data as any).prob_draw ?? 0}%` }"
-                      />
-                    </div>
-                    <span class="text-xs font-bold tabular-nums text-muted-foreground w-10 text-right">
-                      {{ (match.forebet_data as any).prob_draw != null ? `${(match.forebet_data as any).prob_draw}%` : '—' }}
-                    </span>
-                  </div>
-                  <!-- Away -->
-                  <div class="flex items-center gap-3">
-                    <span class="text-xs font-medium w-16 text-right truncate text-[#0a5f80]">
-                      {{ match.away_team.split(' ')[0] }}
-                    </span>
-                    <div class="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                      <div
-                        class="h-full bg-[#53CBF3] rounded-full transition-all"
-                        :style="{ width: `${(match.forebet_data as any).prob_away ?? 0}%` }"
-                      />
-                    </div>
-                    <span class="text-xs font-bold tabular-nums text-[#0a5f80] w-10 text-right">
-                      {{ (match.forebet_data as any).prob_away != null ? `${(match.forebet_data as any).prob_away}%` : '—' }}
-                    </span>
-                  </div>
-                </div>
-
-                <!-- O/U and BTTS pills -->
-                <div class="flex flex-wrap gap-2">
-                  <span
-                    v-if="(match.forebet_data as any).prob_over25 != null"
-                    class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold"
-                  >
-                    Over 2.5: {{ (match.forebet_data as any).prob_over25 }}%
-                  </span>
-                  <span
-                    v-if="(match.forebet_data as any).prob_over15 != null"
-                    class="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold"
-                  >
-                    Over 1.5: {{ (match.forebet_data as any).prob_over15 }}%
-                  </span>
-                  <span
-                    v-if="(match.forebet_data as any).prob_btts_yes != null"
-                    class="px-3 py-1.5 rounded-lg bg-[#5478FF]/10 border border-[#5478FF]/20 text-[#111FA2] text-xs font-semibold"
-                  >
-                    BTTS: {{ (match.forebet_data as any).prob_btts_yes }}%
-                  </span>
-                </div>
-
-                <!-- Form letters -->
-                <div
-                  v-if="(match.forebet_data as any).home_form || (match.forebet_data as any).away_form"
-                  class="grid grid-cols-2 gap-4"
-                >
-                  <!-- Home form -->
-                  <div class="space-y-1">
-                    <p class="text-xs text-muted-foreground font-medium">
-                      Form {{ match.home_team }}
-                    </p>
-                    <div class="flex gap-1">
-                      <span
-                        v-for="(ch, i) in forebetFormChars((match.forebet_data as any).home_form)"
-                        :key="i"
-                        :class="['text-sm', forebetFormColor(ch)]"
-                      >
-                        {{ ch }}
-                      </span>
-                      <span v-if="!forebetFormChars((match.forebet_data as any).home_form).length" class="text-muted-foreground text-xs">—</span>
-                    </div>
-                  </div>
-                  <!-- Away form -->
-                  <div class="space-y-1">
-                    <p class="text-xs text-muted-foreground font-medium">
-                      Form {{ match.away_team }}
-                    </p>
-                    <div class="flex gap-1">
-                      <span
-                        v-for="(ch, i) in forebetFormChars((match.forebet_data as any).away_form)"
-                        :key="i"
-                        :class="['text-sm', forebetFormColor(ch)]"
-                      >
-                        {{ ch }}
-                      </span>
-                      <span v-if="!forebetFormChars((match.forebet_data as any).away_form).length" class="text-muted-foreground text-xs">—</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
           </template>
 
-          <!-- Forebet URL scrape (selalu tampil di prediksi tab) -->
-          <div
-            v-if="match.status !== 'in_progress'"
-            class="bg-card rounded-2xl border border-border overflow-hidden"
-          >
-            <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center gap-2">
-              <BookOpen class="w-3.5 h-3.5 text-muted-foreground" />
-              <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex-1">
-                Scrape Forebet
-              </p>
-              <!-- Status badge -->
-              <span
-                v-if="match.forebet_data"
-                class="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700"
-              >
-                <CheckCircle2 class="w-3 h-3" />
-                Data tersedia
-              </span>
-              <span
-                v-else-if="match.forebet_url"
-                class="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700"
-              >
-                <Clock class="w-3 h-3" />
-                URL tersimpan
-              </span>
-              <span
-                v-else
-                class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-muted text-muted-foreground/60"
-              >
-                Belum ada
-              </span>
-            </div>
-            <div class="px-5 py-4 flex gap-2">
-              <input
-                v-model="forebetUrlInput"
-                type="url"
-                placeholder="https://www.forebet.com/en/football-tips-and-predictions-for-..."
-                class="flex-1 min-w-0 h-9 rounded-lg border border-border bg-background text-sm px-3 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-[#53CBF3] transition-shadow"
-                @keyup.enter="scrapeForebetManual"
-              />
-              <button
-                :disabled="!forebetUrlInput.trim() || forebetManualScraping"
-                class="flex items-center gap-1.5 h-9 px-4 rounded-lg text-sm font-medium transition-all disabled:opacity-40"
-                :class="forebetManualScraping
-                  ? 'bg-muted text-muted-foreground cursor-not-allowed'
-                  : 'bg-sky-500/15 text-sky-700 hover:bg-sky-500/25'"
-                @click="scrapeForebetManual"
-              >
-                <Loader2 v-if="forebetManualScraping" class="w-4 h-4 animate-spin" />
-                <Zap v-else class="w-4 h-4" />
-                {{ forebetManualScraping ? 'Scraping...' : 'Scrape' }}
-              </button>
-            </div>
-          </div>
         </div>
 
         <!-- ┌─────────────────────────────────────┐

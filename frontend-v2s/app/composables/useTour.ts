@@ -82,16 +82,6 @@ export const TOUR_STEPS: TourStep[] = [
     openEvent: 'tour:open-tools',
   },
   {
-    id: 'step-forebet',
-    title: '⚡ Langkah 4: Scrape Forebet',
-    body: '"Forebet Hari Ini" auto-scrape probabilitas Poisson dari Forebet untuk semua match hari ini.\n\nData yang diambil:\n• Prob home/draw/away (%)\n• Predicted score\n• Over/Under & BTTS probability\n• Form string & H2H\n\n✅ Di-inject ke prompt LLM sebagai referensi algoritmik independen\n✅ "Forebet Besok" untuk match esok hari',
-    target: '[data-tour="tool-forebet"]',
-    route: '/',
-    position: 'left',
-    openEvent: 'tour:open-tools',
-    closeEvent: 'tour:close-tools',
-  },
-  {
     id: 'match-card',
     title: '🃏 Kartu Pertandingan',
     body: 'Setiap kartu menampilkan:\n• Nama kedua tim + skor (jika sudah selesai)\n• Liga & tanggal/jam kickoff\n• Badge prediksi jika sudah di-generate\n• Icon ⭐ untuk Best Bet\n\nKlik kartu untuk membuka halaman detail match — tempat kamu scrape lineup, odds, dan generate prediksi.',

@@ -1,8 +1,8 @@
 {
-  "alpha": -2.43085,
-  "beta_gap": 0.01434,
-  "beta_r": 2.49867,
-  "n_samples": 102,
-  "accuracy": 0.5882,
-  "note": "fitted from 102 samples"
+  "alpha": -4.36206,
+  "beta_gap": 0.06352,
+  "beta_r": 1.15126,
+  "n_samples": 258,
+  "accuracy": 0.6473,
+  "note": "fitted from 258 samples"
 }

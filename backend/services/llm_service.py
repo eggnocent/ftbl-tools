@@ -18,7 +18,6 @@ from backend.core.math.poisson import _apply_l5_momentum
 from backend.core.formatters.team import _format_team_section
 from backend.core.formatters.lineup import _format_lineup_section, _format_player_stats_section
 from backend.core.formatters.odds import _format_odds_section
-from backend.core.formatters.forebet import _format_forebet_section
 from backend.core.formatters.h2h import _format_h2h
 from backend.core.formatters.poisson import _format_poisson_section
 from backend.core.formatters.ah_form import _format_ah_form_section
@@ -154,7 +153,6 @@ def _build_turn2_prompt(
     market_odds: dict | None,
     home_lineup: dict | None,
     away_lineup: dict | None,
-    forebet_data: dict | None,
     home_streaks: dict | None = None,
     away_streaks: dict | None = None,
     turn1_verdict: str = "",
@@ -165,7 +163,6 @@ def _build_turn2_prompt(
     away_def_mom: float | None = None,
 ) -> str:
     poisson_sec     = _format_poisson_section(poisson_data, home_team, away_team)
-    forebet_section = _format_forebet_section(forebet_data, home_team, away_team)
     odds_section    = _format_odds_section(market_odds, home_team, away_team) if market_odds else ""
 
     p1x2      = poisson_data.get("p1x2", {})
@@ -175,7 +172,6 @@ def _build_turn2_prompt(
     btts_yes  = poisson_data.get("p_btts", {}).get("yes", "?")
 
     odds_note      = "compare vs implied odds" if market_odds else "no market odds — compare vs 50%"
-    forebet_note   = " Reconcile vs Forebet BTTS." if forebet_data and forebet_data.get("prob_btts_yes") else ""
     has_lineup_str = "available — analyze absences" if (home_lineup or away_lineup) else "not available"
 
     # BTTS drought warning (programmatic — from actual streak data)
@@ -220,32 +216,6 @@ def _build_turn2_prompt(
         f"P(Over 2.5)={_ou_25_pct}%{_ou_under_warn}.\n"
         f"   → If P(Over 2.5) < 50%, do NOT pick Over 2.5. λ_sum < 2.8 = base expectation is Under 2.5.\n"
     )
-
-    # ── Forebet Draw Divergence Warning ──
-    # When Forebet signals strong Draw probability, enforce conservative predictions.
-    _forebet_draw_warn = ""
-    if forebet_data:
-        _fb_draw = float(forebet_data.get("prob_draw") or 0)
-        _fb_btts = float(forebet_data.get("prob_btts_yes") or 0)
-        _fb_pred = (forebet_data.get("prediction_1x2") or "").strip()
-        _ens_home = float(p1x2.get("home", 0) or 0)
-        _ens_away = float(p1x2.get("away", 0) or 0)
-        _ens_dominant = max(_ens_home, _ens_away)
-        _ens_fav_name = home_team if _ens_home >= _ens_away else away_team
-        # Trigger when: Forebet Draw ≥ 38% (strong draw signal regardless of ensemble)
-        # OR Forebet Draw ≥ 35% with ensemble not overwhelmingly dominant (> 40%)
-        _fb_draw_trigger = _fb_draw >= 38 or (_fb_draw >= 35 and _ens_dominant > 40)
-        if _fb_draw_trigger:
-            _forebet_draw_warn = (
-                f"\n⚠️ FOREBET–ENSEMBLE DIVERGENCE ALERT (READ BEFORE JSON):\n"
-                f"   Forebet: Draw={_fb_draw:.0f}%  Pred={_fb_pred or 'Draw'}  BTTS={_fb_btts:.0f}%\n"
-                f"   Ensemble: {_ens_fav_name} wins at {_ens_dominant:.0f}%.\n"
-                f"   Poisson models historically UNDERESTIMATE draw probability in tight matchups.\n"
-                f"   MANDATORY rules when Forebet Draw ≥ 35%:\n"
-                f"   → 1X2: max confidence 0.62. You MUST mention draw risk in reasoning.\n"
-                f"   → AH: ONLY -0.25 or -0.5 line allowed. Escalating to -0.75 or lower is PROHIBITED.\n"
-                f"   → BTTS: Forebet BTTS={_fb_btts:.0f}% — if ≥ 50%, pick Yes unless xGA data contradicts.\n"
-            )
 
     # ── H2H Goals Calibration ──
     # When H2H avg goals ≥ 3.0, it overrides low-lambda Under bias for O/U selection.
@@ -345,7 +315,7 @@ def _build_turn2_prompt(
 
 {_consistency_mandate}{poisson_sec}
 
-{forebet_section}{_forebet_draw_warn}{_h2h_goals_warn}{_momentum_alert}{odds_section}
+{_h2h_goals_warn}{_momentum_alert}{odds_section}
 Based on Step 1 qualitative verdict, reconcile with ensemble math, then output final JSON.
 
 IMPORTANT: Every reasoning field MUST cite specific numbers from the tables above.
@@ -383,7 +353,7 @@ RECONCILIATION (answer each with real numbers from the tables):
    • BTTS ≥ 65% → pick Yes (strong evidence both teams score)
    • BTTS 50–64% → pick Yes ONLY if home xGA > 1.2 AND away xGA > 1.2 simultaneously
    • BTTS < 50% → pick No. This is the default. Do NOT override without explicit justification.
-   Cite: "Ensemble BTTS={btts_yes}%; home xGA=__ + away xGA=__ → [Yes/No]"{forebet_note}{btts_drought_note}
+   Cite: "Ensemble BTTS={btts_yes}%; home xGA=__ + away xGA=__ → [Yes/No]"{btts_drought_note}
    Cross-reference with Step 1: if Step 1 explicitly noted a scoring drought, you MUST default to BTTS No
    unless you can show Ensemble BTTS > 65% AND both xGA > 1.2 simultaneously.
 6. BEST BET (MANDATORY — do NOT skip any market):
@@ -403,7 +373,7 @@ CONFIDENCE CALIBRATION (MANDATORY):
 AH/EU JSON rule: "side" = the team you are betting ON (Home or Away). "line" is NEGATIVE if that team is the FAVORITE, POSITIVE if that team is the UNDERDOG. Never positive for favorite, never negative for underdog.
 
 Now output ONLY valid JSON (no markdown, no preamble, no trailing text):
-{{"summary":{{"overall_narrative":"[2-sentence narrative for THIS match]","key_insight":"[key differentiator for THIS match]"}},"predictions":{{"1x2":{{"pick":"[Home/Draw/Away]","confidence":0.00,"reasoning":"[Ensemble Home=__% Draw=__% Away=__%; Forebet=__%; implied=__% → edge=±__%]"}},"btts":{{"pick":"[Yes/No]","confidence":0.00,"reasoning":"[Ensemble BTTS=__%; home xGA=__ + away xGA=__ from THIS match tables; Forebet BTTS=__%; consistent/contradicts]"}},"over_under":{{"pick":"[Over/Under]","line":"[X.X]","confidence":0.00,"reasoning":"[O/U Std/AsianTtl line X.X → model=__% vs implied=__% → edge=±__%; from THIS match table]"}},"asian_handicap":{{"side":"[Home/Away]","line":"[+/-X.X]","confidence":0.00,"reasoning":"FAVORITE from Step 1 pt.10; AH Eff% P(covers)=__% vs implied=__% → edge=±__%"}},"eu_handicap":{{"side":"[Home/Away]","line":"[+/-N whole number: -2/-1/0/+1/+2]","confidence":0.00,"reasoning":"FAVORITE from Step 1 pt.10; EU P(covers)=__% vs implied=__% → edge=±__%; negative line for favorite"}}}},"best_bets":[{{"market":"[market]","selection":"[Team line]","odds":0.00,"confidence":0.00,"reasoning":"Best edge this match: model=__% vs implied=__% → edge=±__%"}}],"risk_assessment":{{"main_risks":["[risk1]","[risk2]","[risk3]"],"uncertainty_factors":"[main unknowns for THIS match]"}},"final_assessment":"[1-sentence final call for THIS match]"}}"""
+{{"summary":{{"overall_narrative":"[2-sentence narrative for THIS match]","key_insight":"[key differentiator for THIS match]"}},"predictions":{{"1x2":{{"pick":"[Home/Draw/Away]","confidence":0.00,"reasoning":"[Ensemble Home=__% Draw=__% Away=__%; implied=__% → edge=±__%]"}},"btts":{{"pick":"[Yes/No]","confidence":0.00,"reasoning":"[Ensemble BTTS=__%; home xGA=__ + away xGA=__ from THIS match tables]"}},"over_under":{{"pick":"[Over/Under]","line":"[X.X]","confidence":0.00,"reasoning":"[O/U Std/AsianTtl line X.X → model=__% vs implied=__% → edge=±__%; from THIS match table]"}},"asian_handicap":{{"side":"[Home/Away]","line":"[+/-X.X]","confidence":0.00,"reasoning":"FAVORITE from Step 1 pt.10; AH Eff% P(covers)=__% vs implied=__% → edge=±__%"}},"eu_handicap":{{"side":"[Home/Away]","line":"[+/-N whole number: -2/-1/0/+1/+2]","confidence":0.00,"reasoning":"FAVORITE from Step 1 pt.10; EU P(covers)=__% vs implied=__% → edge=±__%; negative line for favorite"}}}},"best_bets":[{{"market":"[market]","selection":"[Team line]","odds":0.00,"confidence":0.00,"reasoning":"Best edge this match: model=__% vs implied=__% → edge=±__%"}}],"risk_assessment":{{"main_risks":["[risk1]","[risk2]","[risk3]"],"uncertainty_factors":"[main unknowns for THIS match]"}},"final_assessment":"[1-sentence final call for THIS match]"}}"""
 
 
 def _build_turn3_prompt() -> str:
@@ -433,36 +403,62 @@ def _verdict_to_1x2_pick(verdict: str) -> str | None:
 
 
 def _extract_turn1_1x2(t1_text: str) -> str:
-    """Extract '1X2 pick: X' from Turn 1. Returns 'Home'/'Away'/'Draw' or ''."""
-    m = re.search(r"1[Xx]2\s+pick\s*:\s*(\w+)", t1_text, re.IGNORECASE)
-    if not m:
-        return ""
-    v = m.group(1).strip().lower()
-    if v == "home":  return "Home"
-    if v == "away":  return "Away"
-    if v in ("draw", "x"):  return "Draw"
+    """Extract 1X2 pick from Turn 1. Returns 'Home'/'Away'/'Draw' or ''.
+    Tries multiple patterns in priority order, falls back to Overall assessment inference.
+    """
+    _PATTERNS_1X2 = [
+        r"1[Xx]2\s+pick\s*:\s*(\w+)",                          # primary: exact format
+        r"1[Xx]2\s+(?:verdict|prediction|selection|result)\s*:\s*(\w+)",  # alt label
+        r"1[Xx]2\s*[=:→\-]\s*(\w+)",                           # alt separator
+        r"^1[Xx]2\s*:\s*(\w+)",                                 # line-start
+    ]
+    for pat in _PATTERNS_1X2:
+        m = re.search(pat, t1_text, re.IGNORECASE | re.MULTILINE)
+        if m:
+            v = m.group(1).strip().lower()
+            if v == "home":             return "Home"
+            if v == "away":             return "Away"
+            if v in ("draw", "x"):      return "Draw"
+    # Fallback: infer dari "Overall assessment" line
+    _verdict_str = _extract_turn1_verdict(t1_text)
+    if _verdict_str:
+        inferred = _verdict_to_1x2_pick(_verdict_str)
+        if inferred:
+            return inferred
     return ""
 
 
 def _extract_turn1_ou(t1_text: str) -> str:
-    """Extract 'O/U lean: Over/Under' from Turn 1. Returns 'Over'/'Under' or ''."""
-    m = re.search(r"[Oo]/[Uu]\s+lean\s*:\s*(\w+)", t1_text, re.IGNORECASE)
-    if not m:
-        return ""
-    v = m.group(1).strip().lower()
-    if v == "over":  return "Over"
-    if v == "under": return "Under"
+    """Extract O/U lean from Turn 1. Returns 'Over'/'Under' or ''.
+    Note: Turn 1 format does not include O/U — this is a best-effort extraction.
+    """
+    _PATTERNS_OU = [
+        r"[Oo]/[Uu]\s+lean\s*:\s*(\w+)",
+        r"[Oo]/[Uu]\s*[=:→\-]\s*(\w+)",
+        r"over\s*/\s*under\s+lean\s*:\s*(\w+)",
+    ]
+    for pat in _PATTERNS_OU:
+        m = re.search(pat, t1_text, re.IGNORECASE)
+        if m:
+            v = m.group(1).strip().lower()
+            if v == "over":  return "Over"
+            if v == "under": return "Under"
     return ""
 
 
 def _extract_turn1_ah(t1_text: str) -> str:
-    """Extract 'AH side: Home/Away' from Turn 1. Returns 'Home'/'Away' or ''."""
-    m = re.search(r"AH\s+side\s*:\s*(\w+)", t1_text, re.IGNORECASE)
-    if not m:
-        return ""
-    v = m.group(1).strip().lower()
-    if v == "home":  return "Home"
-    if v == "away":  return "Away"
+    """Extract AH side from Turn 1. Returns 'Home'/'Away' or ''."""
+    _PATTERNS_AH = [
+        r"AH\s+side\s*:\s*(\w+)",                              # primary: exact format
+        r"AH\s*[=:→\-]\s*(\w+)",                               # alt separator
+        r"asian\s+handicap\s+(?:side|pick|lean)\s*:\s*(\w+)",  # verbose label
+    ]
+    for pat in _PATTERNS_AH:
+        m = re.search(pat, t1_text, re.IGNORECASE)
+        if m:
+            v = m.group(1).strip().lower()
+            if v == "home":  return "Home"
+            if v == "away":  return "Away"
     return ""
 
 
@@ -481,7 +477,6 @@ def _react_predict(
     market_odds: dict | None,
     home_lineup: dict | None,
     away_lineup: dict | None,
-    forebet_data: dict | None,
     poisson_data: dict,
     model: str,
     league: str,
@@ -494,6 +489,8 @@ def _react_predict(
     use_llm_turn1: bool = True,
     match_league: str | None = None,
     league_ha_ratio: float | None = None,
+    home_btts_rate: float | None = None,
+    away_btts_rate: float | None = None,
 ) -> tuple[dict, dict]:
     """
     ReAct pipeline: Turn 1 (qualitative + direction picks) → Python market selection.
@@ -668,7 +665,6 @@ def _react_predict(
     result = _python_select_markets(
         poisson_data=poisson_data,
         market_odds=market_odds,
-        forebet_data=forebet_data,
         h2h=h2h,
         turn1_verdict=t1_verdict,
         home_team=home_team,
@@ -697,6 +693,8 @@ def _react_predict(
         home_avg_shots=home_stats.get("avg_shots"),
         away_avg_shots=away_stats.get("avg_shots"),
         league_ha_ratio=league_ha_ratio,
+        home_btts_rate=home_btts_rate,
+        away_btts_rate=away_btts_rate,
     )
 
     # Inject p1x2 raw probs into 1x2 dict
@@ -742,7 +740,6 @@ def _build_prompt(
     poisson_data: dict | None = None,
     home_lineup: dict | None = None,
     away_lineup: dict | None = None,
-    forebet_data: dict | None = None,
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
 ) -> str:
@@ -755,7 +752,6 @@ def _build_prompt(
     odds_section    = _format_odds_section(market_odds, home_team, away_team) if market_odds \
                       else "── MARKET ODDS ──\nTidak tersedia."
     lineup_section  = _format_lineup_section(home_team, away_team, home_lineup, away_lineup)
-    forebet_section = _format_forebet_section(forebet_data, home_team, away_team)
     player_section  = _format_player_stats_section(
         home_players, away_players, home_team, away_team,
         home_lineup_xg=home_stats.get("lineup_xg_projection"),
@@ -776,7 +772,7 @@ MATCH: {home_team} vs {away_team} | {league}
 
 {poisson_sec}
 
-{forebet_section}{odds_section}
+{odds_section}
 
 INSTRUKSI:
 1. Gunakan Poisson probabilities (tabel lengkap di atas) sebagai dasar confidence — panduan kalibrasi ada di system prompt
@@ -1257,7 +1253,6 @@ def predict_match(
     market_odds: dict | None = None,
     home_lineup: dict | None = None,
     away_lineup: dict | None = None,
-    forebet_data: dict | None = None,
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
     model: str = DEFAULT_MODEL,
@@ -1268,6 +1263,8 @@ def predict_match(
     log_queue=None,
     use_llm_turn1: bool = True,
     league_ha_ratio: float | None = None,
+    home_btts_rate: float | None = None,
+    away_btts_rate: float | None = None,
 ) -> dict:
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
     # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
@@ -1470,7 +1467,6 @@ def predict_match(
             market_odds=market_odds,
             home_lineup=home_lineup,
             away_lineup=away_lineup,
-            forebet_data=forebet_data,
             poisson_data=poisson_data,
             model=model,
             league=league,
@@ -1483,6 +1479,8 @@ def predict_match(
             use_llm_turn1=use_llm_turn1,
             match_league=match_league,
             league_ha_ratio=league_ha_ratio,
+            home_btts_rate=home_btts_rate,
+            away_btts_rate=away_btts_rate,
         )
         # Inject poisson probs into 1x2 if new format didn't include them
         if "1x2" in result and result["1x2"].get("home_prob") is None:
@@ -1518,7 +1516,6 @@ def predict_match(
         poisson_data,
         home_lineup,
         away_lineup,
-        forebet_data,
         home_players,
         away_players,
     )
@@ -1615,7 +1612,6 @@ def predict_match(
                 _ss_py = _python_select_markets(
                     poisson_data=poisson_data,
                     market_odds=market_odds,
-                    forebet_data=forebet_data,
                     h2h=h2h,
                     turn1_verdict="",
                     home_team=home_team,
@@ -1644,6 +1640,8 @@ def predict_match(
                     home_avg_shots=home_stats.get("avg_shots"),
                     away_avg_shots=away_stats.get("avg_shots"),
                     league_ha_ratio=league_ha_ratio,
+                    home_btts_rate=home_btts_rate,
+                    away_btts_rate=away_btts_rate,
                 )
                 # Override hanya market yang dikontrol Python (O/U, AH, EU, BTTS)
                 for _mkt in ("over_under", "asian_handicap", "eu_handicap", "btts"):

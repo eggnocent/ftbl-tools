@@ -291,43 +291,6 @@ async function handleScrapeStats(continent: string) {
   }
 }
 
-// ─── Forebet auto ─────────────────────────────────────────────────────────────
-
-const forebetLoading   = ref<'today' | 'tomorrow' | null>(null)
-const forebetProgress  = ref<{ total: number; matched: number; scraped: number } | null>(null)
-let forebetPollInterval: ReturnType<typeof setInterval> | null = null
-
-async function handleForebetAuto(daysFrom: 0 | 1) {
-  if (forebetLoading.value) return
-  forebetLoading.value = daysFrom === 0 ? 'today' : 'tomorrow'
-  forebetProgress.value = null
-  try {
-    const res = await $fetch<{ task_id: string }>(
-      '/scrape/forebet/auto',
-      { baseURL: config.public.apiBase, method: 'POST', query: { days_from: daysFrom, days_ahead: 0 } }
-    )
-    forebetPollInterval = setInterval(async () => {
-      try {
-        const st = await $fetch<{
-          status: string; total: number; matched: number; scraped: number
-        }>(`/scrape/forebet/auto/task/${res.task_id}`, { baseURL: config.public.apiBase })
-        forebetProgress.value = { total: st.total, matched: st.matched, scraped: st.scraped }
-        if (st.status === 'done' || st.status === 'error') {
-          clearInterval(forebetPollInterval!)
-          forebetPollInterval = null
-          forebetLoading.value = null
-          scrapeMessage.value = `Forebet: ${st.scraped}/${st.matched} berhasil`
-          scrapeTimer = setTimeout(() => { scrapeMessage.value = null; forebetProgress.value = null }, 5000)
-        }
-      } catch { /* continue */ }
-    }, 3000)
-  } catch {
-    scrapeMessage.value = 'Gagal forebet auto'
-    forebetLoading.value = null
-    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
-  }
-}
-
 // ─── Hitung xG ────────────────────────────────────────────────────────────────
 
 const xgLoading = ref(false)
@@ -385,7 +348,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (scrapeTimer)         clearTimeout(scrapeTimer)
-  if (forebetPollInterval) clearInterval(forebetPollInterval)
   window.removeEventListener('tour:open-tools', onTourOpenTools)
   window.removeEventListener('tour:close-tools', onTourCloseTools)
 })
@@ -635,33 +597,6 @@ const activeFilterCount = computed(() => {
                   <RefreshCw :class="['w-4 h-4 text-[#5478FF]', scraping ? 'animate-spin' : '']" />
                   <span>Refresh ESPN</span>
                   <span v-if="scraping" class="ml-auto text-xs text-red-400">...</span>
-                </button>
-                <!-- Forebet Hari Ini -->
-                <button
-                  data-tour="tool-forebet"
-                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-sky-50 hover:text-sky-700 transition-colors disabled:opacity-40"
-                  :disabled="!!forebetLoading"
-                  @click="statsMenuOpen = false; handleForebetAuto(0)"
-                >
-                  <Zap :class="['w-4 h-4 text-sky-400', forebetLoading === 'today' ? 'animate-pulse' : '']" />
-                  <span>Forebet Hari Ini</span>
-                  <span v-if="forebetLoading === 'today' && forebetProgress" class="ml-auto text-xs text-sky-600">
-                    {{ forebetProgress.scraped }}/{{ forebetProgress.matched }}
-                  </span>
-                  <Loader2 v-else-if="forebetLoading === 'today'" class="w-3 h-3 animate-spin ml-auto" />
-                </button>
-                <!-- Forebet Besok -->
-                <button
-                  class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-sky-50 hover:text-sky-700 transition-colors disabled:opacity-40"
-                  :disabled="!!forebetLoading"
-                  @click="statsMenuOpen = false; handleForebetAuto(1)"
-                >
-                  <Zap :class="['w-4 h-4 text-sky-300', forebetLoading === 'tomorrow' ? 'animate-pulse' : '']" />
-                  <span>Forebet Besok</span>
-                  <span v-if="forebetLoading === 'tomorrow' && forebetProgress" class="ml-auto text-xs text-sky-600">
-                    {{ forebetProgress.scraped }}/{{ forebetProgress.matched }}
-                  </span>
-                  <Loader2 v-else-if="forebetLoading === 'tomorrow'" class="w-3 h-3 animate-spin ml-auto" />
                 </button>
                 <!-- Hitung xG -->
                 <button

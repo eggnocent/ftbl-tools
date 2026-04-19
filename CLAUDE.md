@@ -120,6 +120,7 @@ npm run generate # Static export
 ## Utility Scripts
 
 - **`backtest_25.py`** — re-run predictions on finished matches in 3 confidence buckets (LOW ≥0.66, MEDIUM 0.62–0.65, HIGH <0.62); polls the predict API in parallel batches. Run with `python -u backtest_25.py`.
+- **`bb_prior_audit.py`** — audit BB accuracy per selection with Wilson CI. Produces per-line O/U, AH, BTTS priors for `market_service.py`. Run with `venv/bin/python -u bb_prior_audit.py`.
 - **`bulk_scrape_odds.py`** — bulk-fetch Sofascore odds for matches that have a `sofascore_event_id` but no odds yet. Run with `venv/bin/python bulk_scrape_odds.py [--limit 100] [--delay 5] [--all]`.
 
 ## Additional API Endpoints

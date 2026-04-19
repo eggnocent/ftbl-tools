@@ -510,3 +510,195 @@ def _ah_implied_prob(home_avg: float, away_avg: float, line_value: float) -> tup
     eff_a = (1 - p_ref) * home_avg / denom + p_ref * 0.5
     # eff_h + eff_a = (1-p_ref) + p_ref = 1 → already normalized
     return round(eff_h, 4), round(eff_a, 4)
+
+
+# ── CLV (Closing Line Value) ─────────────────────────────────────────────────
+
+def fetch_closing_odds(match_id: int, db: Session) -> int:
+    """
+    Re-fetch odds (closing snapshot) dan simpan ke Prediction.odds_at_close.
+    Dipanggil menjelang / saat kickoff untuk mendapat closing line.
+    Return jumlah prediction rows yang di-update.
+    """
+    import json as _json
+    from backend.scraper.sofascore_odds import scrape_sofascore_odds
+
+    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+    if not lineup or not lineup.sofascore_event_id:
+        logger.warning(f"[CLV] Match {match_id}: no sofascore_event_id for closing odds")
+        return 0
+
+    event_id = lineup.sofascore_event_id
+    markets = scrape_sofascore_odds(event_id)
+    if not markets:
+        logger.warning(f"[CLV] Match {match_id}: no closing odds returned")
+        return 0
+
+    # Simpan ke MatchOdds juga (baris baru, beda fetched_at)
+    for mkt in markets:
+        db.add(MatchOdds(
+            match_id=match_id,
+            source=mkt["source"],
+            bookmaker=mkt["bookmaker"],
+            market=mkt["market"],
+            home_odds=mkt["home_odds"],
+            draw_odds=mkt["draw_odds"],
+            away_odds=mkt["away_odds"],
+            handicap_line=mkt["handicap_line"],
+            over_under_line=mkt["over_under_line"],
+            fetched_at=datetime.now(timezone.utc),
+        ))
+
+    # Build closing snapshot (sama format dengan odds_at_prediction)
+    close_summary = get_odds_summary(match_id, db)
+    if not close_summary:
+        db.commit()
+        return 0
+
+    _close_snap = {}
+    for _mkt_key in ("h2h", "spreads", "totals", "btts"):
+        _mkt_data = close_summary.get(_mkt_key)
+        if _mkt_data and isinstance(_mkt_data, dict):
+            _snap = {}
+            for k, v in _mkt_data.items():
+                if k.startswith("implied_") or k in ("line", "vig_pct"):
+                    _snap[k] = v
+            if _snap:
+                _close_snap[_mkt_key] = _snap
+    _close_snap["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    _close_json = _json.dumps(_close_snap, ensure_ascii=False)
+
+    updated = db.query(Prediction).filter(
+        Prediction.match_id == match_id,
+    ).update(
+        {Prediction.odds_at_close: _close_json},
+        synchronize_session="fetch",
+    )
+    db.commit()
+    logger.info(f"[CLV] Closing odds saved for match {match_id}: {updated} predictions updated")
+    return updated
+
+
+def compute_clv(match_id: int, db: Session) -> dict | None:
+    """
+    CLV = implied_at_close − implied_at_prediction per market per prediction.
+    Positif → kita dapat odds lebih baik dari closing (market moved toward us).
+    Return dict keyed by prediction_type → {clv_pp, implied_open, implied_close}.
+    """
+    import json as _json
+
+    preds = db.query(Prediction).filter(Prediction.match_id == match_id).all()
+    if not preds:
+        return None
+
+    result = {}
+    for pred in preds:
+        if not pred.odds_at_prediction or not pred.odds_at_close:
+            continue
+        try:
+            snap_open = _json.loads(pred.odds_at_prediction)
+            snap_close = _json.loads(pred.odds_at_close)
+        except (ValueError, TypeError):
+            continue
+
+        imp_open = _get_relevant_implied(pred.prediction_type, pred.prediction_value, snap_open)
+        imp_close = _get_relevant_implied(pred.prediction_type, pred.prediction_value, snap_close)
+
+        if imp_open is not None and imp_close is not None:
+            # CLV in percentage points: positive = closing line moved toward our pick
+            clv_pp = round((imp_close - imp_open) * 100, 2)
+            result[pred.prediction_type] = {
+                "clv_pp": clv_pp,
+                "implied_open": round(imp_open * 100, 2),
+                "implied_close": round(imp_close * 100, 2),
+                "prediction_value": pred.prediction_value,
+                "positive": clv_pp > 0,
+            }
+
+    return result if result else None
+
+
+def _get_relevant_implied(pred_type: str, pred_value: str, snap: dict) -> float | None:
+    """Extract implied probability yang relevan dari odds snapshot berdasarkan prediction type."""
+    pred_lower = (pred_value or "").lower().strip()
+
+    if pred_type == "1x2":
+        h2h = snap.get("h2h", {})
+        if "home" in pred_lower:
+            return h2h.get("implied_home")
+        elif "draw" in pred_lower:
+            return h2h.get("implied_draw")
+        elif "away" in pred_lower:
+            return h2h.get("implied_away")
+
+    elif pred_type == "asian_handicap":
+        spreads = snap.get("spreads", {})
+        if "home" in pred_lower:
+            return spreads.get("implied_home")
+        elif "away" in pred_lower:
+            return spreads.get("implied_away")
+
+    elif pred_type == "over_under":
+        totals = snap.get("totals", {})
+        if "over" in pred_lower:
+            return totals.get("implied_over")
+        elif "under" in pred_lower:
+            return totals.get("implied_under")
+
+    elif pred_type == "btts":
+        btts = snap.get("btts", {})
+        if "yes" in pred_lower:
+            return btts.get("implied_yes")
+        elif "no" in pred_lower:
+            return btts.get("implied_no")
+
+    return None
+
+
+def compute_clv_summary(db: Session, lookback_days: int = 90) -> dict:
+    """Aggregate CLV across all matches with both open and close snapshots."""
+    import json as _json
+    from datetime import timedelta
+
+    cutoff = datetime.utcnow() - timedelta(days=lookback_days)
+    preds = db.query(Prediction).filter(
+        Prediction.created_at >= cutoff,
+        Prediction.odds_at_prediction.isnot(None),
+        Prediction.odds_at_close.isnot(None),
+    ).all()
+
+    per_market: dict[str, list[float]] = {}
+    all_clvs: list[float] = []
+
+    for pred in preds:
+        try:
+            snap_open = _json.loads(pred.odds_at_prediction)
+            snap_close = _json.loads(pred.odds_at_close)
+        except (ValueError, TypeError):
+            continue
+
+        imp_open = _get_relevant_implied(pred.prediction_type, pred.prediction_value, snap_open)
+        imp_close = _get_relevant_implied(pred.prediction_type, pred.prediction_value, snap_close)
+
+        if imp_open is not None and imp_close is not None:
+            clv = round((imp_close - imp_open) * 100, 2)
+            per_market.setdefault(pred.prediction_type, []).append(clv)
+            all_clvs.append(clv)
+
+    def _stats(vals):
+        if not vals:
+            return None
+        import statistics
+        return {
+            "n": len(vals),
+            "mean_pp": round(statistics.mean(vals), 2),
+            "median_pp": round(statistics.median(vals), 2),
+            "positive_pct": round(sum(1 for v in vals if v > 0) / len(vals) * 100, 1),
+        }
+
+    return {
+        "lookback_days": lookback_days,
+        "total_predictions": len(all_clvs),
+        "overall": _stats(all_clvs),
+        "per_market": {k: _stats(v) for k, v in per_market.items()},
+    }
