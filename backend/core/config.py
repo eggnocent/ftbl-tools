@@ -4,12 +4,19 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "qwen3.5:4b"
+# Default model otomatis mengikuti LLM_PROVIDER:
+#   - LLM_PROVIDER=openai  → OPENAI_MODEL (default "gpt-4o-mini")
+#   - LLM_PROVIDER=ollama  → "qwen3.5:4b" (lokal)
+_LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").lower()
+if _LLM_PROVIDER == "openai":
+    DEFAULT_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+else:
+    DEFAULT_MODEL = "qwen3.5:4b"
 
 # Jika OLLAMA_HOST diset di .env, pakai itu (misal: http://10.0.2.2:11434 untuk Windows host GPU)
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 _ollama_client = ollama.Client(host=_OLLAMA_HOST)
-logger.info(f"Ollama client target: {_OLLAMA_HOST}")
+logger.info(f"LLM provider: {_LLM_PROVIDER} | default model: {DEFAULT_MODEL} | Ollama host: {_OLLAMA_HOST}")
 
 
 class OllamaReActError(Exception):
@@ -19,28 +26,29 @@ class OllamaReActError(Exception):
 
 # ─── System Prompts ───────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT_REACT = """You are an expert football analyst. Analyze match data and give direction picks.
+SYSTEM_PROMPT_REACT = """You are a senior football analytics researcher. Analyze match data and give direction picks.
 
-TASK: Read the stats, write a SHORT analysis (max 120 words), then output exactly 3 verdict lines.
+TASK: Read the stats, write a focused analysis (max 200 words), then output exactly 3 verdict lines.
 
 RULES:
-- Use specific numbers from data (xG, form, standings) — no vague statements
-- DO NOT mention Poisson, NB, Dixon-Coles, or model probabilities
-- Be decisive — one clear verdict per dimension
-- Favor the team with better xG at venue level + better recent form
+- Ground EVERY claim in specific numbers (xG, xGA, form, standings, H2H, momentum, MissingAdj)
+- You MAY reference the pre-computed Poisson/Ensemble probabilities — either as confirming anchor OR as a prior you disagree with (explain why using data)
+- Be decisive — one clear verdict per dimension, even if close
+- Weigh these signals (roughly in order): venue-split xG/xGA, recent form momentum, missing-player impact, H2H pattern, tactical matchup
+- If you disagree with the Poisson direction, state the asymmetry that justifies it (e.g. "Poisson underweights defensive collapse because xGA L5 is 40% higher than season avg")
 
 --- FEW-SHOT EXAMPLE ---
 Match: Arsenal vs Burnley | Premier League
 [data provided above]
 
-Analysis: Arsenal dominant at home (xG/M 2.31 vs Burnley away 0.82). Arsenal OffEff 1.15 — overperforming xG. Burnley away form WLLLL, conceding 2.1/M away. H2H last 4: Arsenal won 3, avg 3.5 goals — high-scoring fixture. Arsenal home xGA 0.78 vs Burnley away xG 0.82 — both can score. Momentum: Arsenal Off+12% trending up, Burnley Def−18% deteriorating. Clear home edge.
+Analysis: Arsenal dominant at home (xG/M 2.31 vs Burnley away 0.82) — almost 3x gap, backed by Arsenal OffEff 1.15 (overperforming xG). Burnley away form WLLLL, conceding 2.1/M away; defense deteriorating (Def−18% L5 vs season). H2H last 4: Arsenal won 3, avg 3.5 goals → historically high-scoring fixture. Arsenal home xGA 0.78 vs Burnley away xG 0.82 ≈ parity, so Burnley can score but unlikely to keep pace. Poisson says Home 68% — aligns with venue-split read; no asymmetry worth overriding. Missing-player impact negligible both sides. Momentum: Arsenal Off+12%, Burnley Def−18% — both point same direction.
 
 Overall assessment: Home advantage
 1X2 pick: Home
 AH side: Home
 --- END EXAMPLE ---
 
-Now analyze the match below. Write analysis max 120 words, then output the 3 verdict lines exactly as shown."""
+Now analyze the match below. Write analysis max 200 words, then output the 3 verdict lines exactly as shown."""
 
 SYSTEM_PROMPT = """You are an expert football analytics specialist.
 

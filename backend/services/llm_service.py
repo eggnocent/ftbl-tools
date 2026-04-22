@@ -6,6 +6,7 @@ import logging
 from backend.core.config import (
     _ollama_client,
     OllamaReActError,
+    _LLM_PROVIDER,
     SYSTEM_PROMPT_REACT,
     SYSTEM_PROMPT,
     DEFAULT_MODEL,
@@ -22,6 +23,7 @@ from backend.core.formatters.h2h import _format_h2h
 from backend.core.formatters.poisson import _format_poisson_section
 from backend.core.formatters.ah_form import _format_ah_form_section
 from backend.services.market_service import _python_select_markets
+from backend.core.llm_provider import chat_stream
 
 import ollama
 
@@ -574,14 +576,12 @@ def _react_predict(
             log_queue.put(f"[ReAct] Menganalisis {home_team} vs {away_team}...\\n")
         t1_start = time.time()
         t1_raw = ""
-        for _chunk in _ollama_client.chat(
+        for _tok in chat_stream(
             model=model,
             messages=messages,
-            think=False,
-            stream=True,
             options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+            think=False,
         ):
-            _tok = _chunk["message"]["content"]
             t1_raw += _tok
             if log_queue:
                 log_queue.put(_tok.replace("\n", "\\n"))
@@ -1535,17 +1535,16 @@ def predict_match(
             if log_queue:
                 log_queue.put(f"\\n[Single-shot attempt {attempt}] Menganalisis...\\n")
             raw_content = ""
-            for _chunk in _ollama_client.chat(
+            for _tok in chat_stream(
                 model=model,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user",   "content": prompt},
                 ],
-                think=False,
-                stream=True,
                 options=opts,
+                think=False,
+                response_format="json",
             ):
-                _tok = _chunk["message"]["content"]
                 raw_content += _tok
                 if log_queue:
                     log_queue.put(_tok.replace("\n", "\\n"))
@@ -1681,6 +1680,13 @@ def predict_match(
 
 
 def check_ollama_connection(model: str = DEFAULT_MODEL) -> dict:
+    if _LLM_PROVIDER == "openai":
+        return {
+            "connected": True,
+            "provider": "openai",
+            "requested_model": model,
+            "model_available": True,
+        }
     try:
         models = _ollama_client.list()
         available = [m["name"] for m in models.get("models", [])]

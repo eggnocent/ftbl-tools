@@ -495,7 +495,8 @@ def _python_select_markets(
             conf_1x2 = min(conf_1x2, 0.62)
         else:
             # Disagreement → conviction-aware penalty
-            _disagree_pen = 0.05 if _llm_conviction == "weak" else 0.03
+            # Tier 1 relax (gpt-4o-mini DISAGREE rate 45% vs qwen 25%): penalty dihalvekan.
+            _disagree_pen = 0.025 if _llm_conviction == "weak" else 0.015
             conf_1x2 = max(conf_1x2 - _disagree_pen, 0.57)
 
     # ── Generic caps (tetap berlaku setelah agreement modifiers) ──
@@ -1553,16 +1554,72 @@ def _python_select_markets(
         )
 
     # Framework B-AH: confidence adjustment based on LLM agreement
+    _ah_disagree_skip = False  # True = DISAGREE routing eksplisit skip BB (jangan di-rescue carve-out)
     if _llm_ah_agree:
         _old_conf_ah = conf_ah
         conf_ah = min(conf_ah + 0.02, 0.70)
         if conf_ah != _old_conf_ah:
             logger.info(f"[AH-FwB] AGREE boost: {_old_conf_ah:.3f}→{conf_ah:.3f}")
     elif _llm_ah_disagree and not _ah_flipped:
-        _old_conf_ah = conf_ah
-        conf_ah = max(conf_ah - 0.03, 0.52)
-        if conf_ah != _old_conf_ah:
-            logger.info(f"[AH-FwB] DISAGREE penalty: {_old_conf_ah:.3f}→{conf_ah:.3f}")
+        # Data-driven DISAGREE routing (100-match GPT-4o-mini backtest, analysis_phase1.py):
+        #   edge <3%:    margin 80% correct (n=5)  → trust margin, no penalty
+        #   edge 3-5%:   margin 40% correct (n=10) → toss-up, skip BB
+        #   edge 5-8%:   margin 24% correct (n=21) → FLIP ke LLM direction (sweet spot)
+        #   edge ≥8%:    margin 50% correct (n=12) → toss-up, skip BB
+        if 5.0 <= edge_ah <= 8.0 and _llm_ah_valid:
+            # FLIP: re-select shallow line on LLM side; LLM wins 76% di bucket ini
+            _llm_side = turn1_ah_side
+            _llm_is_fav = not _margin_is_fav
+            _flip_line_key = "-0.25" if _llm_is_fav else "+0.25"
+            if _llm_side == "Home":
+                _flip_pct = ah_table.get(_flip_line_key)
+            else:
+                _mirror_key = _flip_line_key.replace("-", "X").replace("+", "-").replace("X", "+")
+                _mirror = ah_table.get(_mirror_key)
+                _flip_pct = round(100.0 - float(_mirror), 1) if _mirror is not None else None
+            # Flip threshold dihapus: Phase 1 data tunjukkan margin-model pct tidak reliable
+            # di bucket ini (76% actual win rate untuk LLM side). Trust data > model pct.
+            if _flip_pct is not None:
+                ah_side = _llm_side
+                is_ah_fav = _llm_is_fav
+                best_ah_line = _flip_line_key
+                best_ah_pct = float(_flip_pct)
+                _ah_flipped = True
+                if spreads_odds:
+                    implied_ah = float(spreads_odds.get(
+                        "implied_home" if ah_side == "Home" else "implied_away", 0.5
+                    )) * 100
+                else:
+                    implied_ah = 50.0
+                edge_ah = round(best_ah_pct - implied_ah, 1)
+                conf_ah = 0.60
+                logger.info(
+                    f"[AH-FwB] FLIP (edge 5-8% bucket): margin={_margin_ah_side} → LLM={ah_side} "
+                    f"| new line={best_ah_line} pct={best_ah_pct:.1f}% edge={edge_ah:+.1f}% | conf→0.60"
+                )
+            else:
+                conf_ah = 0.52
+                _ah_disagree_skip = True
+                logger.info(
+                    f"[AH-FwB] FLIP abort: ah_table missing LLM-side shallow line → skip BB"
+                )
+        elif 3.0 <= edge_ah < 5.0:
+            conf_ah = 0.52
+            _ah_disagree_skip = True
+            logger.info(
+                f"[AH-FwB] DISAGREE edge 3-5%: margin 40%/LLM 60% toss-up → skip BB (conf→0.52)"
+            )
+        elif edge_ah > 8.0:
+            conf_ah = 0.52
+            _ah_disagree_skip = True
+            logger.info(
+                f"[AH-FwB] DISAGREE edge ≥8%: margin 50% (toss-up) → skip BB (conf→0.52)"
+            )
+        else:
+            # edge < 3%: margin 80% correct di sample ini → trust margin, no penalty
+            logger.info(
+                f"[AH-FwB] DISAGREE edge <3%: margin 80% correct per data → no penalty"
+            )
 
     # Backtest fix: AH quarter-ball (±0.25/±0.75) di conf=0.76 = 33% (1/3).
     # Terjadi saat model sangat yakin tapi bookmaker pasang quarter-ball → konflik signal.
@@ -1576,7 +1633,8 @@ def _python_select_markets(
         )
     # Fav -0.25 skepticism: shallow fav line with thin probability is risky.
     # Needs outright win for full win; <55% model_pct = too thin margin.
-    if is_ah_fav and best_ah_line == "-0.25" and best_ah_pct < 55.0:
+    # Skip kalau FLIP: model_pct dari Poisson tidak reliable saat LLM override direction.
+    if is_ah_fav and best_ah_line == "-0.25" and best_ah_pct < 55.0 and not _ah_flipped:
         conf_ah = min(conf_ah, 0.57)
         logger.info(
             f"[AH-Gate] {ah_side} AH -0.25 gate: pct={best_ah_pct:.1f}% < 55% → conf capped 0.57"
@@ -1601,11 +1659,16 @@ def _python_select_markets(
     # 30-match Championship re-cal: AH conf=0.52 dengan edge ≥ 5% menang 82% — tier
     # collapse terlalu agresif, mematikan sinyal genuine. Carve-out: pertahankan conf
     # jika edge ≥ 5.0% AND model_pct ≥ 58% (genuine-edge signal, bukan floor noise).
-    if conf_ah < 0.63:
+    if conf_ah < 0.63 and not _ah_disagree_skip and not _ah_flipped:
         _old_conf_ah = conf_ah
-        if edge_ah >= 5.0 and best_ah_pct >= 58.0:
-            # Genuine edge — preserve conf at a mid tier (0.60 if edge ≥ 8%, else 0.58)
-            conf_ah = 0.60 if edge_ah >= 8.0 else 0.58
+        # Tier 1 relax: carve-out threshold edge 5.0→3.5, elite 8.0→6.0. Alasan: dengan
+        # GPT-4o-mini, DISAGREE rate 45% menyebabkan 30% BB-None di backtest 100-match.
+        # Banyak DISAGREE dengan edge 4-5% justru valid signal. Loosening memulihkan pool.
+        # Phase 1 patch: skip carve-out kalau DISAGREE routing sudah eksplisit skip BB
+        # atau sudah FLIP (flip set conf=0.60 eksplisit, jangan diclobber).
+        if edge_ah >= 3.5 and best_ah_pct >= 58.0:
+            # Genuine edge — preserve conf at a mid tier (0.60 if edge ≥ 6%, else 0.58)
+            conf_ah = 0.60 if edge_ah >= 6.0 else 0.58
             logger.info(
                 f"[AH-Gate] genuine-edge carve-out: edge={edge_ah:+.1f}% pct={best_ah_pct:.1f}% "
                 f"→ conf {_old_conf_ah:.3f}→{conf_ah:.2f} (not collapsed)"
@@ -2035,11 +2098,17 @@ def _python_select_markets(
                 f"[BB-Score] AH cover-form bypass: AGREE + edge={edge_ah:+.1f}%≥8% + "
                 f"cover={_cover_rate:.0%}≥25% → preserve AH"
             )
+        elif _ah_flipped:
+            # FLIP bypass: kalau sudah override direction via LLM (edge 5-8% bucket),
+            # cover-form gate tidak applicable — cover rate dari margin-side form irrelevant.
+            logger.info(
+                f"[BB-Score] AH cover-form bypass: FLIP active (LLM direction override) → preserve AH"
+            )
         else:
             _BB_HARD_EXCLUDED.add("asian_handicap")
             logger.info(
                 f"[BB-Score] AH hard-excluded: cover rate={_cover_rate:.0%} < 40% "
-                f"(bypass syarat: AGREE={_llm_ah_agree}, edge={edge_ah:+.1f}%)"
+                f"(bypass syarat: AGREE={_llm_ah_agree}, edge={edge_ah:+.1f}%, flipped={_ah_flipped})"
             )
 
     # AH H2H Derby Check — < 33% cover → hard exclude
