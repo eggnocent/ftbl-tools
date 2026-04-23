@@ -164,6 +164,8 @@ def _python_select_markets(
     turn1_1x2: str = "",
     turn1_ou: str = "",
     turn1_ah_side: str = "",
+    turn1_1x2_conv: str = "",  # Sprint 1: self-reported LLM conviction ("strong"|"moderate"|"lean"|"")
+    turn1_ah_conv: str = "",
     home_off_mom: float | None = None,
     home_def_mom: float | None = None,
     away_off_mom: float | None = None,
@@ -1554,12 +1556,27 @@ def _python_select_markets(
         )
 
     # Framework B-AH: confidence adjustment based on LLM agreement
+    # Sprint 1: LLM self-reported conviction dipakai differential
+    #   strong AGREE  → +0.04 boost
+    #   moderate AGREE→ +0.02 boost (default / current)
+    #   lean AGREE    → +0.01 (LLM mild lean, Poisson confirm = weak cumulative)
+    #   lean DISAGREE → treat as LLM_OFF (trust margin, no flip/skip/penalty)
+    #   strong/moderate DISAGREE → edge-bucket routing (with flip)
     _ah_disagree_skip = False  # True = DISAGREE routing eksplisit skip BB (jangan di-rescue carve-out)
     if _llm_ah_agree:
         _old_conf_ah = conf_ah
-        conf_ah = min(conf_ah + 0.02, 0.70)
+        _agree_boost = {"strong": 0.04, "moderate": 0.02, "lean": 0.01}.get(turn1_ah_conv, 0.02)
+        conf_ah = min(conf_ah + _agree_boost, 0.70)
         if conf_ah != _old_conf_ah:
-            logger.info(f"[AH-FwB] AGREE boost: {_old_conf_ah:.3f}→{conf_ah:.3f}")
+            logger.info(
+                f"[AH-FwB] AGREE boost ({turn1_ah_conv or 'default'}): "
+                f"{_old_conf_ah:.3f}→{conf_ah:.3f} (+{_agree_boost:.2f})"
+            )
+    elif _llm_ah_disagree and turn1_ah_conv == "lean":
+        # Lean DISAGREE = LLM low conviction → jangan flip, jangan skip, trust margin as-is
+        logger.info(
+            f"[AH-FwB] DISAGREE but conviction=lean → treat as LLM_OFF, trust margin direction"
+        )
     elif _llm_ah_disagree and not _ah_flipped:
         # Data-driven DISAGREE routing (100-match GPT-4o-mini backtest, analysis_phase1.py):
         #   edge <3%:    margin 80% correct (n=5)  → trust margin, no penalty
@@ -1679,6 +1696,43 @@ def _python_select_markets(
                 f"[AH-Gate] MED/LOW tier collapsed: {_old_conf_ah:.3f}→0.52 "
                 f"(edge={edge_ah:+.1f}% pct={best_ah_pct:.1f}% below carve-out threshold)"
             )
+    # ── 2. Bundesliga high-edge AH fav guard (evidence-based, OOS analysis) ──────
+    # Pattern dari logs/backtest_tier1_oos.json (n=25 2. Bundesliga OOS):
+    #   - AH BB AGREE di 2. Bundesliga drop 69% (IS) → 47% (OOS)
+    #   - AH BB edge ≥12%: 0/3 = 0% (vs IS 1/2=50%, sample kecil tapi pattern kuat)
+    #   - 7/11 BB loss = AH Home fav deep line (-0.50/-0.75) edge tinggi → draws/upsets
+    # Hipotesis: 2. Bundesliga competitive parity → Poisson overconfident di large fav.
+    # Wheatcroft 2020: liga dengan quality-differential rendah suffers Poisson bias.
+    # Guard konservatif (precision > recall):
+    #   - edge ≥12% + fav line (negative) → hard-exclude AH dari BB pool
+    #   - edge 10-12% + line depth ≥0.50 + AGREE → cap conf 0.58 (biar O/U menang BB pool)
+    # Tidak apply ke FLIP (post-flip berbeda context) atau DISAGREE (DISAGREE 70% OOS solid).
+    _ah_2b_hard_skip = False  # dipakai di _BB_HARD_EXCLUDED init nanti
+    if (match_league == "2. Bundesliga"
+        and is_ah_fav
+        and _llm_ah_agree
+        and not _ah_flipped):
+        try:
+            _line_depth = abs(float(best_ah_line))
+        except (ValueError, TypeError):
+            _line_depth = 0.0
+        if edge_ah >= 12.0:
+            _old = conf_ah
+            conf_ah = 0.52
+            _ah_2b_hard_skip = True
+            logger.info(
+                f"[AH-Gate-2B] 2.Bundesliga high-edge hard-exclude: edge={edge_ah:+.1f}%≥12% + fav "
+                f"→ conf {_old:.3f}→0.52, BB exclude (OOS pattern: edge ≥12% = 0/3)"
+            )
+        elif edge_ah >= 10.0 and _line_depth >= 0.50:
+            if conf_ah > 0.58:
+                _old = conf_ah
+                conf_ah = 0.58
+                logger.info(
+                    f"[AH-Gate-2B] 2.Bundesliga deep-fav cap: edge={edge_ah:+.1f}% line={best_ah_line} "
+                    f"→ conf {_old:.3f}→0.58 (parity bias)"
+                )
+
     _ah_flip_note = f" [FwB-FLIP from {_margin_ah_side}]" if _ah_flipped else ""
     result_ah = {
         "side": ah_side, "line": best_ah_line, "confidence": conf_ah,
@@ -1982,6 +2036,9 @@ def _python_select_markets(
     # ─────────────────────────────────────────────────────────────────────────
 
     _BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}
+    if _ah_2b_hard_skip:
+        _BB_HARD_EXCLUDED.add("asian_handicap")
+        logger.info("[BB-Score] AH hard-excluded: 2.Bundesliga high-edge guard triggered")
 
     # ── O/U prior (re-calibrated from 3755 BB predictions, Wilson CI LB) ────
     _ou_pick_str = f"{ou_dir} {best_ou_line}"

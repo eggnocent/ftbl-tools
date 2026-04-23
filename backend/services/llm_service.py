@@ -464,6 +464,25 @@ def _extract_turn1_ah(t1_text: str) -> str:
     return ""
 
 
+def _extract_turn1_conviction(t1_text: str, dimension: str) -> str:
+    """Extract self-reported conviction dari verdict line.
+
+    dimension = "1x2" atau "ah".
+    Returns "strong" | "moderate" | "lean" | "" (kalau gak ada).
+    Matches format: "1X2 pick: Home (conviction: strong)"
+    """
+    if dimension == "1x2":
+        pattern = r"1[Xx]2\s+pick\s*:\s*\w+\s*\(conviction\s*:\s*(\w+)\)"
+    else:  # ah
+        pattern = r"AH\s+side\s*:\s*\w+\s*\(conviction\s*:\s*(\w+)\)"
+    m = re.search(pattern, t1_text, re.IGNORECASE)
+    if m:
+        v = m.group(1).strip().lower()
+        if v in ("strong", "moderate", "lean"):
+            return v
+    return ""
+
+
 # ─── ReAct Orchestrator ───────────────────────────────────────────────────────
 
 def _react_predict(
@@ -603,6 +622,8 @@ def _react_predict(
         t1_1x2      = _extract_turn1_1x2(t1)
         t1_ou       = _extract_turn1_ou(t1)
         t1_ah_side  = _extract_turn1_ah(t1)
+        t1_1x2_conv = _extract_turn1_conviction(t1, "1x2")
+        t1_ah_conv  = _extract_turn1_conviction(t1, "ah")
     else:
         # Bypass LLM — Python pipeline runs standalone (no direction override)
         logger.info("[ReAct] Turn 1 SKIPPED (use_llm_turn1=False) — Python-only mode")
@@ -610,9 +631,10 @@ def _react_predict(
             log_queue.put(f"[Python] Mode Python-only: {home_team} vs {away_team}...\\n")
         t1 = "llm_skipped"
         t1_verdict = t1_1x2 = t1_ou = t1_ah_side = ""
+        t1_1x2_conv = t1_ah_conv = ""
     logger.info(
         f"[ReAct] Turn 1 extracts: verdict='{t1_verdict}' "
-        f"1x2='{t1_1x2}' ou='{t1_ou}' ah='{t1_ah_side}'"
+        f"1x2='{t1_1x2}'({t1_1x2_conv or '-'}) ou='{t1_ou}' ah='{t1_ah_side}'({t1_ah_conv or '-'})"
     )
 
     # ── Python market selection (Opsi A: no Turn 2 LLM call) ──
@@ -672,6 +694,8 @@ def _react_predict(
         turn1_1x2=t1_1x2,
         turn1_ou=t1_ou,
         turn1_ah_side=t1_ah_side,
+        turn1_1x2_conv=t1_1x2_conv,
+        turn1_ah_conv=t1_ah_conv,
         home_off_mom=_home_off_mom,
         home_def_mom=_home_def_mom,
         away_off_mom=_away_off_mom,
