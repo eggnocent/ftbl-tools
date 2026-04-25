@@ -277,8 +277,9 @@ class PredictionService:
         away_stats.update({"cs_pct_overall": away_cs["overall"], "cs_pct_home": away_cs["home"], "cs_pct_away": away_cs["away"]})
 
         # Rest days since last match (lintas kompetisi)
-        home_rest = get_days_since_last_match(match.home_team, match.league, self.db)
-        away_rest = get_days_since_last_match(match.away_team, match.league, self.db)
+        # Bug fix: pakai match.match_date sebagai ref (sebelumnya utcnow → leakage + wrong di backtest)
+        home_rest = get_days_since_last_match(match.home_team, match.league, self.db, target_date=match.match_date)
+        away_rest = get_days_since_last_match(match.away_team, match.league, self.db, target_date=match.match_date)
         home_stats["rest_days"] = home_rest["days"]
         home_stats["rest_last_competition"] = home_rest["competition"]
         away_stats["rest_days"] = away_rest["days"]
@@ -527,6 +528,9 @@ class PredictionService:
                     )
         except Exception as e:
             logger.warning(f"       Missing player adjustment failed (non-critical): {e}")
+
+        # Rest days quantitative adjustment (Lago-Peñas 2011)
+        self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
 
         # 8b. Team BTTS venue rates for refined baseline
         _home_btts_rate = get_team_btts_rate(match.home_team, match.league, self.db, venue="home")
@@ -864,6 +868,82 @@ class PredictionService:
             )
         if h_logs or a_logs:
             logger.info(f"       MissingAdj players → home: {h_logs} | away: {a_logs}")
+
+    def _apply_rest_adjustment(
+        self,
+        home_stats: dict,
+        away_stats: dict,
+        home_team: str,
+        away_team: str,
+    ) -> None:
+        """
+        Adjust adj_lambda berdasarkan rest days (Lago-Peñas & Rey 2011, JSSM).
+
+        Lago-Peñas & Rey 2011 (elite Spanish teams):
+          - Rest <3 days: performance drop 10-15% (fatigue)
+          - Rest 3-4 days: suboptimal
+          - Rest 5-7 days: optimal recovery
+          - Rest ≥8 days: possible rhythm loss (minor)
+
+        Rest factor per team (multiplier to λ):
+          rest <3     → 0.92  (heavy fatigue penalty)
+          rest 3-4    → 0.97  (slight penalty)
+          rest 5-7    → 1.00  (baseline)
+          rest 8-14   → 0.98  (slight rhythm loss)
+          rest >14    → 0.95  (long break / return from injury pattern)
+          rest None   → 1.00  (no data, neutral)
+        """
+        def _rest_factor(rest_days: int | None) -> float:
+            if rest_days is None:
+                return 1.00
+            if rest_days < 3:   return 0.92
+            if rest_days < 5:   return 0.97
+            if rest_days <= 7:  return 1.00
+            if rest_days <= 14: return 0.98
+            return 0.95
+
+        h_rest = home_stats.get("rest_days")
+        a_rest = away_stats.get("rest_days")
+        h_factor = _rest_factor(h_rest)
+        a_factor = _rest_factor(a_rest)
+
+        # Apply absolute per-team factor
+        for stats, factor, team_label, rest_days in [
+            (home_stats, h_factor, home_team, h_rest),
+            (away_stats, a_factor, away_team, a_rest),
+        ]:
+            if abs(factor - 1.0) < 0.005:
+                continue
+            if "adj_lambda" not in stats:
+                continue
+            old_lam = stats["adj_lambda"]
+            new_lam = round(max(0.3, min(4.5, old_lam * factor)), 3)
+            stats["adj_lambda"] = new_lam
+            logger.info(
+                f"       RestAdj → {team_label}: rest={rest_days}d → λ {old_lam}→{new_lam} "
+                f"(factor={factor:.2f})"
+            )
+
+        # ── Differential-based rest adjustment (analysis_deep Sprint 4 finding) ──
+        # Empirical pattern (n=200 matches):
+        #   home_rest − away_rest  → BB accuracy
+        #   ≤ −3d (home less rested): 67%  (sistem OK)
+        #   −1 to −2:                 70%  (best)
+        #   ±1 (equal):               60%
+        #   +1 to +2:                 30%  (sample kecil tapi konsisten)
+        #   ≥ +3 (home more rested):  54%  (sistem over-picks Home)
+        # Hipotesis: market sudah price-in home rest advantage, model tidak boleh double-count.
+        # Counter-adjustment: ketika home lebih istirahat dari away (diff ≥ +2), reduce λ_home 5%.
+        if h_rest is not None and a_rest is not None:
+            diff = h_rest - a_rest
+            if diff >= 2 and "adj_lambda" in home_stats:
+                old_lam = home_stats["adj_lambda"]
+                new_lam = round(max(0.3, old_lam * 0.95), 3)
+                home_stats["adj_lambda"] = new_lam
+                logger.info(
+                    f"       RestDiff → {home_team}: home +{diff}d more rested → λ {old_lam}→{new_lam} "
+                    f"(×0.95, counter over-picking bias)"
+                )
 
     def _compute_adjusted_lambdas(
         self,

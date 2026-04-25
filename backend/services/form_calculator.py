@@ -341,17 +341,23 @@ def get_team_ah_form(
     return results
 
 
-def get_days_since_last_match(team_name: str, league: str, db: Session) -> dict:
+def get_days_since_last_match(team_name: str, league: str, db: Session,
+                               target_date: datetime | None = None) -> dict:
     """
-    Days since last finished match (any venue, any competition).
+    Days since last finished match BEFORE target_date (any venue, any competition).
     Lintas kompetisi — menghitung kelelahan real (misal UCL Rabu → PL Sabtu = 3 hari).
+
+    target_date: upcoming match date (untuk prediction) atau None → pakai utcnow (legacy).
+                 Backtest mode MUST pass target_date supaya gak leak future matches.
     Return {"days": int|None, "competition": str|None}.
     """
+    ref_time = target_date or datetime.utcnow()
     last = (
         db.query(Match)
         .filter(
             Match.status == "finished",
             Match.home_score.isnot(None),
+            Match.match_date < ref_time,  # strictly before — no leakage
             (Match.home_team == team_name) | (Match.away_team == team_name),
         )
         .order_by(Match.match_date.desc())
@@ -359,7 +365,7 @@ def get_days_since_last_match(team_name: str, league: str, db: Session) -> dict:
     )
     if not last or not last.match_date:
         return {"days": None, "competition": None}
-    days = (datetime.utcnow() - last.match_date).days
+    days = (ref_time - last.match_date).days
     # Tandai jika last match dari kompetisi berbeda
     competition = last.league if last.league != league else None
     return {"days": days, "competition": competition}

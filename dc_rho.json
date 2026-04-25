@@ -1,0 +1,10 @@
+{
+  "rho_league": -0.08,
+  "rho_cup": -0.04,
+  "note": "Corrected (Sprint 4 analysis_ceiling feedback): positive rho SUPPRESSES draws, negative rho BOOSTS draws. Our Poisson under-predicts draws by 8pp → need negative rho. Set rho_league=-0.08 (moderate draw boost, within Dixon-Coles 1997 typical range -0.2 to +0.1). Cup smaller effect (-0.04) karena knockout dynamics berbeda. Previous attempt (+0.12) actually made draw detection WORSE (pd_ 21.4%→19.8%). Will validate via re-backtest.",
+  "defaults_override": {
+    "rho_league_was": 0.08,
+    "rho_cup_was": 0.14
+  },
+  "calibrated_at": "2026-04-24"
+}

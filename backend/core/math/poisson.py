@@ -35,13 +35,19 @@ def _nb_params(mean: float, variance: float) -> tuple | None:
     return r, p
 
 
-def _apply_l5_momentum(base_lam: float, xg_l5, xg_pm, cap: float = 0.20) -> float:
-    """Blend season lambda 70% + L5-adjusted 30% untuk capture recent momentum."""
+def _apply_l5_momentum(base_lam: float, xg_l5, xg_pm, cap: float = 0.20,
+                        l5_weight: float = 0.30) -> float:
+    """Blend season lambda + L5-adjusted untuk capture recent momentum.
+
+    l5_weight: bobot L5 di blend (default 0.30 = 70% season / 30% L5).
+               Untuk liga high-variance / high-tactical (PL), naikkan ke 0.50.
+    """
     if not xg_l5 or not xg_pm or xg_pm <= 0:
         return base_lam
     mom = max(-cap, min(cap, (xg_l5 - xg_pm) / xg_pm))
     l5_lam = base_lam * (1 + mom)
-    return round(0.7 * base_lam + 0.3 * l5_lam, 3)
+    season_w = 1.0 - l5_weight
+    return round(season_w * base_lam + l5_weight * l5_lam, 3)
 
 
 # ─── Dixon-Coles Correction ───────────────────────────────────────────────────

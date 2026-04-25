@@ -1379,17 +1379,24 @@ def predict_match(
                 f"(goals={_gf_a:.2f}/xG={_xg_a:.2f}, Malikov&Kim 2024)"
             )
 
-    # Apply L5 momentum blend: 70% season + 30% L5-adjusted
+    # Apply L5 momentum blend (league-aware)
+    # Default: 70% season + 30% L5
+    # PL/Serie A/La Liga (top-tier high-variance + tactical chess): 50/50
+    # → captures manager changes, rotation, recent form swings (Path C)
+    _high_variance_leagues = {"Premier League", "Serie A", "La Liga"}
+    _l5_w = 0.50 if match_league in _high_variance_leagues else 0.30
     lam_home = _apply_l5_momentum(
-        lam_home_raw, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm")
+        lam_home_raw, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm"),
+        l5_weight=_l5_w,
     )
     lam_away = _apply_l5_momentum(
-        lam_away_raw, away_stats.get("xg_away_last5"), away_stats.get("xg_away_pm")
+        lam_away_raw, away_stats.get("xg_away_last5"), away_stats.get("xg_away_pm"),
+        l5_weight=_l5_w,
     )
     if lam_home != lam_home_raw or lam_away != lam_away_raw:
         logger.info(
             f"[L5Momentum] λ home {lam_home_raw:.3f}→{lam_home:.3f} | "
-            f"λ away {lam_away_raw:.3f}→{lam_away:.3f}"
+            f"λ away {lam_away_raw:.3f}→{lam_away:.3f} (l5_w={_l5_w})"
         )
     # Variance untuk NB: venue-specific fallback ke overall
     var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")

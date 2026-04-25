@@ -64,12 +64,18 @@ def _compute_ensemble_markets(
         NB_WEIGHT_LEAGUE as _NB_LEAGUE, NB_WEIGHT_CUP as _NB_CUP,
         NB_WEIGHT_NT as _NB_NT,
     )
+    # Path B: High-variance leagues (PL/Serie A/La Liga top-tier) butuh NB lebih dominan
+    # untuk handle fat-tail goal distribution (single-player brilliance variance).
+    # Wheatcroft 2020: top-tier elite leagues = Poisson assumption violated paling parah.
+    _high_variance = {"Premier League", "Serie A", "La Liga"}
     if not use_nb:
         _nb_weight = 1.0
     elif is_nt:
         _nb_weight = _NB_NT
     elif is_cup:
         _nb_weight = _NB_CUP
+    elif match_league in _high_variance:
+        _nb_weight = min(0.80, _NB_LEAGUE + 0.15)  # default 0.65 → 0.80 untuk PL/SerieA/LaLiga
     else:
         _nb_weight = _NB_LEAGUE
     w_nb = _nb_weight

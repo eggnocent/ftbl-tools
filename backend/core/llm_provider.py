@@ -58,18 +58,26 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
 
     if LLM_PROVIDER == "openai":
         client = _get_openai_client()
+        # Reasoning models (o1/o3/o4) don't support temperature/top_p + use max_completion_tokens
+        _is_reasoning = model.startswith(("o1", "o3", "o4"))
         oai_kwargs = {
             "model": model,
             "messages": messages,
             "stream": True,
         }
-        if "temperature" in options:
-            oai_kwargs["temperature"] = options["temperature"]
-        if "top_p" in options:
-            oai_kwargs["top_p"] = options["top_p"]
-        if "num_predict" in options:
-            oai_kwargs["max_tokens"] = options["num_predict"]
-        if response_format == "json":
+        if not _is_reasoning:
+            if "temperature" in options:
+                oai_kwargs["temperature"] = options["temperature"]
+            if "top_p" in options:
+                oai_kwargs["top_p"] = options["top_p"]
+            if "num_predict" in options:
+                oai_kwargs["max_tokens"] = options["num_predict"]
+        else:
+            # reasoning models: map num_predict → max_completion_tokens (3x buffer for reasoning tokens)
+            if "num_predict" in options:
+                oai_kwargs["max_completion_tokens"] = options["num_predict"] * 3
+        if response_format == "json" and not _is_reasoning:
+            # Reasoning models don't support response_format json_object cleanly
             oai_kwargs["response_format"] = {"type": "json_object"}
 
         stream = client.chat.completions.create(**oai_kwargs)

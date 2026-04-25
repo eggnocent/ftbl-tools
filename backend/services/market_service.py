@@ -331,14 +331,22 @@ def _python_select_markets(
     # Agreement (69.7%): 69.2% acc. Disagree: LLM wins 156:100.
     # Scenario D (LLM=Draw+Poi=Away): override ke Poisson (46% vs 27%).
     if _llm_valid:
-        if _scenario_d:
+        # Sprint 2: Scenario D override dihilangkan. Analysis 300-match (3 OOS runs)
+        # tunjukkan LLM Draw picks hit 10/11 = 91% dengan GPT-4o-mini (vs qwen baseline 27%).
+        # Trust LLM Draw direction bahkan di Scenario D. Guard: conviction=lean skip
+        # (LLM uncertain, fallback ke Poisson Away masih logical).
+        if _scenario_d and turn1_1x2_conv == "lean":
             pick_1x2 = "Away"
             logger.info(
-                f"[PySelect] Scenario D: LLM=Draw + Poi=Away → pick Away "
-                f"(backtest: Poi=46% vs LLM=27%)"
+                f"[PySelect] Scenario D + lean conviction → pick Away (LLM uncertain)"
             )
         else:
             pick_1x2 = turn1_1x2
+            if _scenario_d:
+                logger.info(
+                    f"[PySelect] Scenario D trust LLM Draw (conviction={turn1_1x2_conv or 'default'}, "
+                    f"300-match data: LLM Draw = 91% hit)"
+                )
             if _llm_poi_agree:
                 logger.info(
                     f"[PySelect] LLM+Poi AGREE: {pick_1x2} "
@@ -392,6 +400,14 @@ def _python_select_markets(
             logger.info(
                 f"[PySelect] Home skeptic (skip): LLM+Poi agree Home "
                 f"(69.2% backtest acc) → trust agreement"
+            )
+        elif _llm_valid and turn1_1x2 == "Home" and turn1_1x2_conv != "lean":
+            # Sprint 2: LLM-primary preservation. Jika LLM picks Home dengan non-lean conviction,
+            # trust LLM direction — Home skeptic dikalibrasi pre-LLM, sekarang LLM provide signal.
+            # Analysis 300-match: DISAGREE → LLM 53% vs Poi override 11% (besar sekali gap).
+            logger.info(
+                f"[PySelect] Home skeptic (skip): LLM picks Home (conviction={turn1_1x2_conv or 'default'}) "
+                f"→ trust LLM (DISAGREE/Poi-override acc 11% per 300-match analysis)"
             )
         elif _skeptic_new == "Away" and ph > pa:
             # Home masih lebih probable dari Away — jangan flip, biarkan conf cap menangani
@@ -452,6 +468,18 @@ def _python_select_markets(
                 (_best_ha == "Away" and ph > pa) or   # Poisson favor Home, jangan flip ke Away
                 (_best_ha == "Home" and pa > ph)       # Poisson favor Away, jangan flip ke Home
             )
+            # Sprint 2 fix: blokir odds-flip kalau LLM+Poisson DISAGREE dengan conviction non-lean.
+            # Analysis 300-match: DISAGREE → odds-flip ke Poi direction = 0/13 hit rate (disaster).
+            # Sprint 2.1 bugfix: extended to include LLM=Draw direction. 4 matches previously
+            # overridden from LLM=Draw → final=Home/Away actually ended as Draw (0/4 hit).
+            # Trust LLM-primary principle regardless of direction (Home/Draw/Away).
+            _flip_against_llm = (
+                _llm_valid
+                and not _llm_poi_agree
+                and turn1_1x2 in ("Home", "Draw", "Away")
+                and _best_ha != turn1_1x2
+                and turn1_1x2_conv != "lean"
+            )
             if _flip_blocked:
                 logger.info(
                     f"[PySelect] odds-flip BLOCKED: flip→Home tapi Away lebih kuat "
@@ -461,6 +489,12 @@ def _python_select_markets(
                 logger.info(
                     f"[PySelect] odds-flip BLOCKED: Poisson dan pasar setuju arah "
                     f"(ph={ph:.1f}% vs pa={pa:.1f}%), negative edge bukan sinyal arah salah"
+                )
+            elif _flip_against_llm:
+                logger.info(
+                    f"[PySelect] odds-flip BLOCKED: LLM picks {turn1_1x2} "
+                    f"(conviction={turn1_1x2_conv or 'default'}), Sprint 2 guard "
+                    f"(DISAGREE→Poi-flip 0/13 hit per 300-match analysis)"
                 )
             elif _best_ha_edge > 0 and _best_ha != pick_1x2 and _best_ha_pct >= 28.0:
                 logger.info(
@@ -1456,11 +1490,14 @@ def _python_select_markets(
         # L* = fair spread from Poisson; |exp_margin| = fallback depth target.
         # Pick line closest to target depth. RBF type bonus as tiebreaker.
         _target_depth = abs(_sdm_L_star) if _sdm_L_star is not None else abs(_exp_margin)
+        _depth_src = f"L*={_sdm_L_star:+.3f}" if _sdm_L_star is not None else f"margin={_exp_margin:+.3f}"
+        # Fix 2 REVERTED: both broad (pd≥22%) dan restrictive (LLM=Draw only) versions
+        # menyebabkan regression di mid-tier leagues (Bundesliga 65%→53%, 2.Bundesliga 64%→48%).
+        # Line selection asli via L*/margin sudah optimal — trust itu.
         best_ah_line, best_ah_pct = min(
             _valid_ah,
             key=lambda x: (abs(abs(float(x[0])) - _target_depth), -_ah_eff_pct(x[0], x[1]))
         )
-        _depth_src = f"L*={_sdm_L_star:+.3f}" if _sdm_L_star is not None else f"margin={_exp_margin:+.3f}"
         logger.info(
             f"[AH-Select] line={best_ah_line} pct={best_ah_pct:.1f}% "
             f"(target_depth={_target_depth:.3f} from {_depth_src}, "
@@ -1708,6 +1745,7 @@ def _python_select_markets(
     #   - edge 10-12% + line depth ≥0.50 + AGREE → cap conf 0.58 (biar O/U menang BB pool)
     # Tidak apply ke FLIP (post-flip berbeda context) atau DISAGREE (DISAGREE 70% OOS solid).
     _ah_2b_hard_skip = False  # dipakai di _BB_HARD_EXCLUDED init nanti
+    _ah_pl_hard_skip = False  # PL: hard-exclude AH dari BB pool (AH 46% market vs EU HDP 78%)
     if (match_league == "2. Bundesliga"
         and is_ah_fav
         and _llm_ah_agree
@@ -1732,6 +1770,24 @@ def _python_select_markets(
                     f"[AH-Gate-2B] 2.Bundesliga deep-fav cap: edge={edge_ah:+.1f}% line={best_ah_line} "
                     f"→ conf {_old:.3f}→0.58 (parity bias)"
                 )
+
+    # ── Premier League AH market hard-deprioritize ────────────────────────────
+    # Empirik (backtest_pl_focused, n=112):
+    #   AH market acc:    51/112 = 46% (CI [37%-55%]) — di BAWAH coin flip!
+    #   AH BB:            20/40  = 50% (drag down BB)
+    #   EU HDP market:    87/112 = 78% (CI [69%-84%]) — strongest of all leagues
+    #   O/U market:       77/112 = 69%
+    # Pattern: PL AH market sharpest (Big-6 -1.5/-2 lines priced perfectly,
+    # Big-6 1-goal upsets disable cover). EU HDP +1 / O/U dominate edge.
+    # Strategy: hard-exclude AH dari PL BB pool kecuali ULTRA-high conviction
+    # (conf >= 0.68 AND edge >= 10%) — sangat jarang trigger.
+    if match_league == "Premier League":
+        if not (conf_ah >= 0.68 and edge_ah >= 10.0):
+            _ah_pl_hard_skip = True
+            logger.info(
+                f"[AH-Gate-PL] PL AH hard-exclude: conf={conf_ah:.2f} edge={edge_ah:+.1f}% "
+                f"(market AH 46%, EU HDP 78% — force BB ke EU/O-U)"
+            )
 
     _ah_flip_note = f" [FwB-FLIP from {_margin_ah_side}]" if _ah_flipped else ""
     result_ah = {
@@ -2039,6 +2095,9 @@ def _python_select_markets(
     if _ah_2b_hard_skip:
         _BB_HARD_EXCLUDED.add("asian_handicap")
         logger.info("[BB-Score] AH hard-excluded: 2.Bundesliga high-edge guard triggered")
+    if _ah_pl_hard_skip:
+        _BB_HARD_EXCLUDED.add("asian_handicap")
+        logger.info("[BB-Score] AH hard-excluded: PL AH market 46% — force BB ke EU HDP / O/U")
 
     # ── O/U prior (re-calibrated from 3755 BB predictions, Wilson CI LB) ────
     _ou_pick_str = f"{ou_dir} {best_ou_line}"
@@ -2298,6 +2357,25 @@ def _python_select_markets(
                 f"edge={_fallback_candidates[0][1]:+.1f}% conf={_fallback_candidates[0][2]:.2f} "
                 f"pct={_fallback_candidates[0][3]:.1f}% "
                 f"(candidates={[(c[0], round(c[1],1)) for c in _fallback_candidates]})"
+            )
+
+    # ── EU HDP fallback rescue untuk BB-None (Fix 1 dari ceiling analysis) ──
+    # Empirical evidence (logs/backtest_sprint4 + OOS100 combined, 279 matches):
+    #   EU HDP market overall acc = 197/279 = 71%  (highest single market)
+    #   EU HDP in BB-None cases:   33/46 = 72% rescue potential
+    #   Hypothetical BB with EU-fallback: 68% (+4pp vs 64% without)
+    # EU HDP legacy-excluded karena asumsi push-heavy. Data menunjukkan asumsi salah.
+    # Syarat: EU pct ≥ 60% AND edge ≥ 3% (genuine signal, not fallback noise).
+    if best_mkt is None:
+        _eu_pct = best_eu_pct_val
+        _eu_edge = edge_eu
+        _eu_conf = market_confs.get("eu_handicap", 0)
+        if _eu_pct >= 60.0 and _eu_edge >= 3.0 and _eu_conf >= 0.55:
+            best_mkt = "eu_handicap"
+            logger.info(
+                f"[BB-Fallback] EU HDP rescue: {market_selections['eu_handicap']} "
+                f"pct={_eu_pct:.1f}% edge={_eu_edge:+.1f}% conf={_eu_conf:.2f} "
+                f"(data: EU 72% hit rate in BB-None sample)"
             )
 
     if best_mkt is None:

@@ -19,7 +19,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_DC_RHO_PATH = Path(__file__).resolve().parents[4] / "dc_rho.json"
+_DC_RHO_PATH = Path(__file__).resolve().parents[3] / "dc_rho.json"
 _MIN_SAMPLES = 50  # rho fitting butuh cukup low-scoring matches untuk reliable estimate
 
 
