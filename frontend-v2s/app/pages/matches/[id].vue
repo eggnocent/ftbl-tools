@@ -312,10 +312,33 @@ async function fetchStandings() {
   }
 }
 
+// ─── Season selection (generate prediksi per musim) ───────────────────────────
+
+const availableSeasons = ref<string[]>([])
+const selectedSeason = ref<string | null>(null)
+
+async function fetchSeasons() {
+  if (!match.value?.league) return
+  try {
+    const data = await $fetch<{ seasons: string[]; current: string | null }>(
+      '/seasons',
+      { baseURL: config.public.apiBase, query: { league: match.value.league } }
+    )
+    availableSeasons.value = data.seasons ?? []
+    // Default = musim berjalan (current) → data terbaru
+    selectedSeason.value = data.current ?? data.seasons?.[0] ?? null
+  } catch {
+    availableSeasons.value = []
+  }
+}
+
 watch(
   () => match.value?.league,
   (league) => {
-    if (league) fetchStandings()
+    if (league) {
+      fetchStandings()
+      fetchSeasons()
+    }
   },
   { immediate: true }
 )
@@ -485,7 +508,7 @@ const sortedPredictions = computed(() => {
 async function runPredict() {
   await predict(matchId.value, async () => {
     await refreshMatch()
-  })
+  }, selectedSeason.value)
 }
 
 // ─── Tab lazy loading ─────────────────────────────────────────────────────────
@@ -736,7 +759,13 @@ async function runBacktest() {
   try {
     const res = await $fetch<{ task_id: string }>(
       `/predict/${matchId.value}`,
-      { baseURL: config.public.apiBase, method: 'POST', query: { backtest: true } }
+      {
+        baseURL: config.public.apiBase,
+        method: 'POST',
+        query: selectedSeason.value
+          ? { backtest: true, season: selectedSeason.value }
+          : { backtest: true },
+      }
     )
     let attempts = 0
     const poll = setInterval(async () => {
@@ -972,6 +1001,16 @@ onUnmounted(() => {
                   Generate prediksi menggunakan model AI untuk pertandingan ini
                 </p>
               </div>
+              <!-- Pilihan musim data (default: musim berjalan / terbaru) -->
+              <div v-if="availableSeasons.length" class="flex items-center gap-2 text-sm">
+                <span class="text-muted-foreground">Musim data:</span>
+                <select
+                  v-model="selectedSeason"
+                  class="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#5478FF]/40"
+                >
+                  <option v-for="s in availableSeasons" :key="s" :value="s">{{ s }}</option>
+                </select>
+              </div>
               <button
                 data-tour="predict-btn"
                 class="px-6 py-3 rounded-xl font-semibold text-white transition-opacity hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1109,14 +1148,25 @@ onUnmounted(() => {
                   <span v-if="backtestError" class="text-xs text-rose-500">{{ backtestError }}</span>
                 </template>
               </div>
-              <button
-                class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
-                :disabled="isLoading"
-                @click="match.status === 'finished' ? runBacktest() : runPredict()"
-              >
-                <RefreshCw class="w-3.5 h-3.5" />
-                Re-generate
-              </button>
+              <div class="flex items-center gap-2">
+                <!-- Pilihan musim data untuk re-generate -->
+                <select
+                  v-if="availableSeasons.length"
+                  v-model="selectedSeason"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#5478FF]/40"
+                  title="Musim data TeamStats yang dipakai"
+                >
+                  <option v-for="s in availableSeasons" :key="s" :value="s">{{ s }}</option>
+                </select>
+                <button
+                  class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
+                  :disabled="isLoading"
+                  @click="match.status === 'finished' ? runBacktest() : runPredict()"
+                >
+                  <RefreshCw class="w-3.5 h-3.5" />
+                  Re-generate
+                </button>
+              </div>
             </div>
 
             <!-- BacktestCard (untuk match finished) -->

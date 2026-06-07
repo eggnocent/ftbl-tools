@@ -49,6 +49,7 @@ from backend.scraper.espn import (
     scrape_past_results as espn_scrape_past,
     scrape_standings as espn_scrape_standings,
     scrape_nt_team_stats as espn_scrape_nt_stats,
+    canonical_season,
     LEAGUES as ESPN_LEAGUES,
     CUP_LEAGUES as ESPN_CUP_LEAGUES,
     NT_COMPETITIONS as ESPN_NT_COMPETITIONS,
@@ -56,11 +57,20 @@ from backend.scraper.espn import (
 )
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
+from backend.services.nt_service import recompute_nt_stats
+
+import re as _re
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 from backend.core.config import DEFAULT_MODEL as _DEFAULT_MODEL
+
+# Regex untuk deteksi nama tim placeholder di WC/cup fixtures
+_PLACEHOLDER_RE = _re.compile(
+    r"(winner|place|playoff|round of|group [a-z] |third place|intercontinental|path [a-z]|finalist)",
+    _re.IGNORECASE,
+)
 
 
 # ─── Async predict task store ─────────────────────────────────────────────────
@@ -198,7 +208,8 @@ _seq_worker_thread = threading.Thread(target=_seq_worker, daemon=True, name="seq
 _seq_worker_thread.start()
 
 
-def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False, use_llm_turn1: bool = False):
+def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False,
+                      use_llm_turn1: bool = False, season: str | None = None):
     """Runs in background thread. Creates own DB session."""
     from backend.models.database import SessionLocal
     from concurrent.futures import ThreadPoolExecutor as _Inner, TimeoutError as _Timeout
@@ -209,7 +220,7 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
         log_queue = _predict_tasks.get(task_id, {}).get("log_queue")
 
     def _do():
-        svc = PredictionService(db=db, model=model, log_queue=log_queue)
+        svc = PredictionService(db=db, model=model, log_queue=log_queue, read_season=season)
         return svc.predict_by_match_id(match_id, backtest=backtest, use_llm_turn1=use_llm_turn1)
 
     inner = _Inner(max_workers=1)
@@ -320,16 +331,30 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
 def get_team_stats(
     league: str | None = None,
     team: str | None = None,
+    season: str | None = None,
     db: Session = Depends(get_db),
 ):
-    """Ambil statistik tim."""
+    """Ambil statistik tim.
+
+    season: filter musim eksplisit (mis. "2025-2026"). Default = musim berjalan
+    per liga (canonical) agar tidak nampilin campur musim. Baris NT (sentinel
+    "NT"/None) selalu disertakan karena tidak punya versi musim yang lebih baru.
+    """
     query = db.query(TeamStats)
     if league:
         query = query.filter(TeamStats.league == league)
     if team:
         query = query.filter(TeamStats.team_name.ilike(f"%{team}%"))
+    if season:
+        query = query.filter(TeamStats.season == season)
 
     stats = query.all()
+    if not season:
+        # Default: hanya musim berjalan per liga (+ sentinel NT)
+        stats = [
+            s for s in stats
+            if s.season in (None, "NT") or s.season == canonical_season(s.league or "")
+        ]
     result = []
     for s in stats:
         d = _stats_to_dict(s)
@@ -357,6 +382,25 @@ def get_team_stats(
                 d["form"] = form
         result.append(d)
     return result
+
+
+@router.get("/seasons")
+def get_seasons(league: str | None = None, db: Session = Depends(get_db)):
+    """Daftar musim yang punya data TeamStats untuk satu liga (untuk dropdown UI).
+
+    Diurutkan terbaru dulu. `current` = musim berjalan canonical (default generate).
+    Baris NT sentinel ("NT"/None) dikecualikan.
+    """
+    q = db.query(TeamStats.season).filter(
+        TeamStats.season.isnot(None), TeamStats.season != "NT"
+    )
+    if league:
+        q = q.filter(TeamStats.league == league)
+    seasons = {r[0] for r in q.distinct().all() if r[0]}
+    current = canonical_season(league) if league else None
+    if current:
+        seasons.add(current)  # musim baru bisa belum punya baris
+    return {"seasons": sorted(seasons, reverse=True), "current": current}
 
 
 # ─── Scraping ─────────────────────────────────────────────────────────────────
@@ -479,11 +523,22 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
             _save_espn_fixtures(league, db)
             if league not in ESPN_CUP_LEAGUES:
                 _save_espn_standings(league, db)
+        # Scrape NT competitions + resolve placeholders + recompute NT stats
+        for comp in ESPN_NT_COMPETITIONS:
+            try:
+                _save_espn_fixtures_nt(comp, db)
+                logger.info(f"[ESPN/All] ✓ NT {comp}")
+            except Exception as e:
+                logger.warning(f"[ESPN/All] ✗ NT {comp}: {e}")
+        try:
+            recompute_nt_stats(db)
+        except Exception as e:
+            logger.error(f"[ESPN/All] recompute_nt_stats gagal: {e}")
         # Otomatis evaluasi akurasi setelah semua fixture diupdate
         svc = PredictionService(db=db)
         svc.check_accuracy()
     background_tasks.add_task(_run_all)
-    return {"message": f"ESPN scraping semua {len(ESPN_LEAGUES)} liga dimulai"}
+    return {"message": f"ESPN scraping semua {len(ESPN_LEAGUES)} liga + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"}
 
 
 @router.post("/scrape/nt/fixtures")
@@ -526,90 +581,45 @@ def trigger_nt_stats(
             detail=f"Kompetisi '{competition}' tidak tersedia. Pilihan: {list(ESPN_NT_COMPETITIONS.keys())}",
         )
 
-    def _save_nt_stats():
-        from backend.scraper.sofascore_nt_stats import scrape_nt_stats_for_competition
-
-        import re
-        _PLACEHOLDER = re.compile(
-            r"(winner|place|playoff|round of|group [a-z] |third place|intercontinental|path [a-z]|finalist)",
-            re.IGNORECASE,
-        )
-        # ESPN → Sofascore name overrides for NT teams
-        _NT_NAME_MAP: dict[str, str] = {
-            "Republic of Ireland":    "Ireland",
-            "Bosnia and Herzegovina": "Bosnia & Herzegovina",
-            "Ivory Coast":            "Côte d'Ivoire",
-            "United States":          "USA",
-        }
-
-        # Ambil semua tim yang ada di fixtures kompetisi ini
-        matches = db.query(Match).filter(Match.league == competition).all()
-        team_names: list[str] = list({
-            name
-            for m in matches
-            for name in (m.home_team, m.away_team)
-            if not _PLACEHOLDER.search(name)
-        })
-        if not team_names:
-            logger.warning(f"[NT Stats] Tidak ada fixtures untuk {competition} — scrape fixtures dulu")
-            return
-
-        # Terapkan name mapping ESPN → Sofascore
-        search_names = [_NT_NAME_MAP.get(n, n) for n in team_names]
-        # Simpan mapping balik agar hasil bisa disimpan dengan nama ESPN asli
-        name_reverse: dict[str, str] = {_NT_NAME_MAP.get(n, n): n for n in team_names}
-
-        logger.info(f"[NT Stats] Scraping {len(search_names)} tim untuk {competition}")
-        raw_stats = scrape_nt_stats_for_competition(competition, search_names)
-        # Kembalikan key ke nama ESPN asli
-        team_stats = {name_reverse.get(k, k): v for k, v in raw_stats.items()}
-
-        if not team_stats:
-            logger.warning(f"[NT Stats] Tidak ada data Sofascore untuk {competition}")
-            return
-
-        # Kolom SC yang bisa langsung di-set ke TeamStats
-        _SC_COLS = [
-            "avg_goals_for", "avg_goals_against", "matches_played",
-            "xg_per_match", "xga_per_match",
-            "avg_shots_on_target", "avg_possession",
-            "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
-            "sc_own_half_passes_pct", "sc_opp_half_passes_pct",
-            "sc_long_balls_pct", "sc_crosses_pm", "sc_crosses_pct",
-            "sc_duels_won_pct", "sc_aerial_duels_won_pct", "sc_ground_duels_won_pct",
-            "sc_saves_pm", "sc_ball_recovery_pm", "sc_possession_lost_pm", "sc_offsides_pm",
-            "sc_errors_leading_to_goal", "sc_errors_leading_to_shot",
-            "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals",
-            "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
-            "sc_goals_inside_box", "sc_goals_outside_box",
-            "sc_shots_inside_box", "sc_shots_outside_box",
-            "sc_headed_goals", "sc_left_foot_goals", "sc_right_foot_goals",
-            "sc_avg_rating",
-        ]
-
-        saved = updated = 0
-        for team_name, stats in team_stats.items():
-            existing = db.query(TeamStats).filter(
-                TeamStats.team_name == team_name,
-                TeamStats.league == competition,
-            ).first()
-            if existing:
-                for col in _SC_COLS:
-                    if stats.get(col) is not None:
-                        setattr(existing, col, stats[col])
-                updated += 1
-            else:
-                kwargs = {col: stats.get(col) for col in _SC_COLS if stats.get(col) is not None}
-                kwargs["team_name"] = team_name
-                kwargs["league"]    = competition
-                db.add(TeamStats(**kwargs))
-                saved += 1
-
-        db.commit()
-        logger.info(f"[NT Stats] {competition}: {saved} baru, {updated} diperbarui dari Sofascore")
-
-    background_tasks.add_task(_save_nt_stats)
+    background_tasks.add_task(_save_sofascore_nt_stats, competition, db)
     return {"message": f"NT Sofascore stats scraping untuk {competition} dimulai"}
+
+
+@router.post("/scrape/nt/all")
+def trigger_nt_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Scrape fixtures + Sofascore stats semua kompetisi timnas + recompute NT team stats.
+
+    Dijalankan otomatis oleh /scrape/espn/all. Bisa juga dipanggil manual.
+    Flow per kompetisi:
+      1. Scrape upcoming (60d) + past (60d) dari ESPN → resolve placeholders
+      2. Scrape Sofascore stats (shots, possession, big chances, dll.) per tim
+    Setelah semua kompetisi: recompute_nt_stats() dari match history di DB.
+    """
+    comps = list(ESPN_NT_COMPETITIONS.keys())
+
+    def _run():
+        for comp in comps:
+            try:
+                _save_espn_fixtures_nt(comp, db)
+                logger.info(f"[NT/All] fixtures ✓ {comp}")
+            except Exception as e:
+                logger.warning(f"[NT/All] fixtures ✗ {comp}: {e}")
+            try:
+                _save_sofascore_nt_stats(comp, db)
+                logger.info(f"[NT/All] sc-stats ✓ {comp}")
+            except Exception as e:
+                logger.warning(f"[NT/All] sc-stats ✗ {comp}: {e}")
+        try:
+            saved = recompute_nt_stats(db)
+            logger.info(f"[NT/All] recompute_nt_stats selesai: {saved} tim diperbarui")
+        except Exception as e:
+            logger.error(f"[NT/All] recompute_nt_stats gagal: {e}")
+
+    background_tasks.add_task(_run)
+    return {
+        "message": f"NT scrape semua {len(comps)} kompetisi dimulai (fixtures + stats)",
+        "competitions": comps,
+    }
 
 
 @router.get("/scrape/nt/competitions")
@@ -773,12 +783,15 @@ def stream_predict_logs(task_id: str):
 
 
 @router.post("/predict/{match_id}")
-def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False, use_llm_turn1: bool | None = None):
+def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False,
+            use_llm_turn1: bool | None = None, season: str | None = None):
     """
     Submit prediksi sebagai background task.
     backtest=true: izinkan predict finished match, hasil evaluasi disertakan saat done.
     use_llm_turn1: default ikut backtest flag — backtest=True → LLM off, backtest=False → LLM on.
                    Override eksplisit dengan use_llm_turn1=true/false.
+    season: override musim baca TeamStats (mis. "2025-2026" untuk backtest musim lalu).
+            None = musim berjalan otomatis (produksi).
     Langsung return task_id, client polling GET /predict/task/{task_id}.
     """
     # Default: LLM on untuk generate normal, off untuk backtest (kecepatan)
@@ -796,7 +809,7 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False, 
             "backtest": backtest,
             "log_queue": _queue_module.Queue(),
         }
-    _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest, use_llm_turn1)
+    _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest, use_llm_turn1, season)
     return {"task_id": task_id, "status": "processing", "backtest": backtest, "use_llm_turn1": use_llm_turn1}
 
 
@@ -997,11 +1010,12 @@ def trigger_sofascore_team_stats(
 
 
 @router.post("/scrape/sofascore/compute-xg-all")
-def compute_xg_all_leagues(db: Session = Depends(get_db)):
+def compute_xg_all_leagues(db: Session = Depends(get_db), season: str | None = None):
     """
     Aggregate xG venue split + var_goals dari MatchStatistics → TeamStats
     untuk semua liga yang sudah punya data di MatchStatistics.
     Tidak scrape apapun — hanya recompute dari data yang sudah ada.
+    season: window musim (mis. "2025-2026"). None = musim berjalan per liga.
     """
     leagues = [
         row[0] for row in
@@ -1017,12 +1031,12 @@ def compute_xg_all_leagues(db: Session = Depends(get_db)):
     total = 0
     results = {}
     for league in sorted(leagues):
-        n = _compute_venue_xg_from_stats(league, db)
+        n = _compute_venue_xg_from_stats(league, db, season=season)
         results[league] = n
         total += n
         logger.info(f"[ComputeXG] {league}: {n} teams updated")
 
-    return {"leagues_processed": len(leagues), "teams_updated": total, "detail": results}
+    return {"leagues_processed": len(leagues), "teams_updated": total, "detail": results, "season": season}
 
 
 @router.post("/scrape/sofascore/{match_id}")
@@ -2066,15 +2080,22 @@ def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None
     }
 
 
-def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
+def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = None) -> int:
     """
     Dari finished matches suatu liga, hitung dan update TeamStats:
     - xg_home_pm / xga_home_pm / xg_away_pm / xga_away_pm  (dari MatchStatistics.home_xg)
     - var_goals_home / var_goals_away / var_goals_overall    (dari Match.home_score / away_score)
     Return jumlah tim yang di-update.
+
+    Hanya agregasi match dalam window musim (default musim berjalan) dan tulis
+    ke baris TeamStats musim itu — tidak mencampur / menimpa musim lain.
     """
     import statistics
     from collections import defaultdict
+    from backend.scraper.espn import season_date_bounds
+
+    season = season or canonical_season(league)
+    _s_start, _s_end = season_date_bounds(season)
 
     # ESPN match name → TeamStats name (untuk nama yang beda antara ESPN vs TeamStats)
     # None = skip tim ini (bukan ada di DB tapi fuzzy bisa salah match ke tim lain)
@@ -2144,13 +2165,15 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
         "Independiente Santa Fe": None,
     }
 
-    # ── 1. xG venue split dari MatchStatistics ────────────────────────────────
+    # ── 1. xG venue split dari MatchStatistics (window musim) ─────────────────
     ms_rows = (
         db.query(Match, MatchStatistics)
         .join(MatchStatistics, Match.id == MatchStatistics.match_id)
         .filter(
             Match.league == league,
             Match.status == "finished",
+            Match.match_date >= _s_start,
+            Match.match_date <= _s_end,
             MatchStatistics.home_xg.isnot(None),
         )
         .all()
@@ -2165,12 +2188,14 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
         team_xg[match.away_team]["away_xg"].append(ms.away_xg)
         team_xg[match.away_team]["away_xga"].append(ms.home_xg)
 
-    # ── 2. var_goals dari actual goals di match history ───────────────────────
+    # ── 2. var_goals dari actual goals di match history (window musim) ────────
     goal_rows = (
         db.query(Match)
         .filter(
             Match.league == league,
             Match.status == "finished",
+            Match.match_date >= _s_start,
+            Match.match_date <= _s_end,
             Match.home_score.isnot(None),
             Match.away_score.isnot(None),
         )
@@ -2195,7 +2220,10 @@ def _compute_venue_xg_from_stats(league: str, db: Session) -> int:
         "Brazilian Serie B":          "Brasileirão Série B",
     }
     ts_league = _ESPN_TO_TS_LEAGUE.get(league, league)
-    all_ts = db.query(TeamStats).filter(TeamStats.league == ts_league).all()
+    # Tulis hanya ke baris musim ini (jangan timpa baris musim lain)
+    all_ts = db.query(TeamStats).filter(
+        TeamStats.league == ts_league, TeamStats.season == season
+    ).all()
     ts_map = {t.team_name: t for t in all_ts}
     ts_names = list(ts_map.keys())
 
@@ -2578,6 +2606,11 @@ def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = 
         espn_id = f["espn_id"]
         existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
         if existing:
+            # Resolve placeholder team names when ESPN returns the real name
+            if _PLACEHOLDER_RE.search(existing.home_team or ""):
+                existing.home_team = f["home_team"]
+            if _PLACEHOLDER_RE.search(existing.away_team or ""):
+                existing.away_team = f["away_team"]
             existing.status = f["status"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")
@@ -2621,6 +2654,11 @@ def _save_espn_fixtures(league: str, db: Session):
         espn_id = f["espn_id"]
         existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
         if existing:
+            # Resolve placeholder team names when ESPN returns the real name
+            if _PLACEHOLDER_RE.search(existing.home_team or ""):
+                existing.home_team = f["home_team"]
+            if _PLACEHOLDER_RE.search(existing.away_team or ""):
+                existing.away_team = f["away_team"]
             existing.status = f["status"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")
@@ -2651,6 +2689,151 @@ def _save_espn_fixtures(league: str, db: Session):
                     away_score=f.get("away_score"),
                 ))
     db.commit()
+
+
+def _save_espn_fixtures_nt(competition: str, db: Session):
+    """Simpan upcoming fixtures + past results NT dari ESPN ke DB.
+
+    Pakai window lebih lebar dari domestic league:
+    - 60 hari ke depan (WC group stage + knockouts ~38 hari)
+    - 60 hari ke belakang (agar recent qualifier/friendly hasil ter-update)
+    Setelah semua kompetisi diproses, caller harus panggil recompute_nt_stats(db).
+    """
+    upcoming = espn_scrape_fixtures(competition, days_ahead=60)
+    past = espn_scrape_past(competition, days_back=60)
+
+    for f in upcoming + past:
+        espn_id = f["espn_id"]
+        existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
+        if existing:
+            if _PLACEHOLDER_RE.search(existing.home_team or ""):
+                existing.home_team = f["home_team"]
+            if _PLACEHOLDER_RE.search(existing.away_team or ""):
+                existing.away_team = f["away_team"]
+            existing.status = f["status"]
+            existing.home_score = f.get("home_score")
+            existing.away_score = f.get("away_score")
+        else:
+            by_teams = db.query(Match).filter(
+                Match.home_team == f["home_team"],
+                Match.away_team == f["away_team"],
+                Match.league == f["league"],
+                Match.match_date == f.get("match_date"),
+            ).first()
+            if by_teams:
+                by_teams.sofascore_id = espn_id
+                by_teams.status = f["status"]
+                by_teams.home_score = f.get("home_score")
+                by_teams.away_score = f.get("away_score")
+            else:
+                db.add(Match(
+                    sofascore_id=espn_id,
+                    home_team=f["home_team"],
+                    away_team=f["away_team"],
+                    match_date=f.get("match_date"),
+                    league=f["league"],
+                    league_id=f.get("league_id"),
+                    season=f.get("season"),
+                    status=f["status"],
+                    home_score=f.get("home_score"),
+                    away_score=f.get("away_score"),
+                ))
+    db.commit()
+
+
+# ESPN → Sofascore search name overrides.
+# Hanya diperlukan ketika exact match DAN partial match gagal di Sofascore.
+# Jangan tambah mapping kalau Sofascore bisa temukan via partial/fallback.
+# Tested via /api/v1/search/teams?q={name} (2025-06).
+_NT_NAME_MAP: dict[str, str] = {
+    # NOT FOUND tanpa mapping
+    "Ivory Coast":            "Côte d'Ivoire",    # Sofascore: "Côte d'Ivoire"
+    "United States":          "USA",              # Sofascore: "USA"
+    "Republic of Ireland":    "Ireland",          # Sofascore: "Ireland"
+    "Bosnia and Herzegovina": "Bosnia & Herzegovina",
+    "Bosnia-Herzegovina":     "Bosnia & Herzegovina",
+    "Kyrgyz Republic":        "Kyrgyzstan",       # "Kyrgyz Republic" NOT FOUND
+    # Ambiguous tanpa mapping (returns wrong team di pool[0])
+    "Congo":                  "Congo Republic",   # "Congo" search → DR Congo pertama
+    # St. abbreviation — search returns club teams, bukan NT
+    "St. Martin":             "Saint Martin",
+    # TIDAK perlu mapping (langsung jalan):
+    # "Türkiye"  — Sofascore pakai "Türkiye", exact match ✓ (mapping ke "Turkey" justru BROKEN)
+    # "Curaçao"  — exact match ✓; "Curacao" (no accent) fallback ke Curaçao ✓
+    # "IR Iran"  — partial match: "iran" in "ir iran" ✓
+    # "Congo DR" — fallback ke pool[0] = DR Congo ✓
+    # "Cape Verde" — fallback ke pool[0] = Cabo Verde ✓
+}
+
+_SC_COLS_NT = [
+    "avg_goals_for", "avg_goals_against", "matches_played",
+    "xg_per_match", "xga_per_match",
+    "avg_shots", "avg_shots_on_target", "avg_possession",
+    "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
+    "sc_own_half_passes_pct", "sc_opp_half_passes_pct",
+    "sc_long_balls_pct", "sc_crosses_pm", "sc_crosses_pct",
+    "sc_duels_won_pct", "sc_aerial_duels_won_pct", "sc_ground_duels_won_pct",
+    "sc_saves_pm", "sc_ball_recovery_pm", "sc_possession_lost_pm", "sc_offsides_pm",
+    "sc_errors_leading_to_goal", "sc_errors_leading_to_shot",
+    "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals",
+    "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
+    "sc_goals_inside_box", "sc_goals_outside_box",
+    "sc_shots_inside_box", "sc_shots_outside_box",
+    "sc_headed_goals", "sc_left_foot_goals", "sc_right_foot_goals",
+    "sc_avg_rating",
+]
+
+
+def _save_sofascore_nt_stats(competition: str, db: Session):
+    """Scrape Sofascore stats (shots, possession, big chances, dll.) untuk semua tim
+    di kompetisi NT tertentu, lalu upsert ke TeamStats.
+
+    Dipanggil dari trigger_nt_stats (single competition) dan trigger_nt_all (semua).
+    """
+    from backend.scraper.sofascore_nt_stats import scrape_nt_stats_for_competition
+
+    matches = db.query(Match).filter(Match.league == competition).all()
+    team_names: list[str] = list({
+        name
+        for m in matches
+        for name in (m.home_team, m.away_team)
+        if name and not _PLACEHOLDER_RE.search(name)
+    })
+    if not team_names:
+        logger.warning(f"[NT Stats] Tidak ada fixtures untuk {competition} — scrape fixtures dulu")
+        return
+
+    search_names = [_NT_NAME_MAP.get(n, n) for n in team_names]
+    name_reverse: dict[str, str] = {_NT_NAME_MAP.get(n, n): n for n in team_names}
+
+    logger.info(f"[NT Stats] Scraping {len(search_names)} tim untuk {competition}")
+    raw_stats = scrape_nt_stats_for_competition(competition, search_names)
+    team_stats = {name_reverse.get(k, k): v for k, v in raw_stats.items()}
+
+    if not team_stats:
+        logger.warning(f"[NT Stats] Tidak ada data Sofascore untuk {competition}")
+        return
+
+    saved = updated = 0
+    for team_name, stats in team_stats.items():
+        existing = db.query(TeamStats).filter(
+            TeamStats.team_name == team_name,
+            TeamStats.league == competition,
+        ).first()
+        if existing:
+            for col in _SC_COLS_NT:
+                if stats.get(col) is not None:
+                    setattr(existing, col, stats[col])
+            updated += 1
+        else:
+            kwargs = {col: stats.get(col) for col in _SC_COLS_NT if stats.get(col) is not None}
+            kwargs["team_name"] = team_name
+            kwargs["league"]    = competition
+            db.add(TeamStats(**kwargs))
+            saved += 1
+
+    db.commit()
+    logger.info(f"[NT Stats] {competition}: {saved} baru, {updated} diperbarui dari Sofascore")
 
 
 def _save_espn_standings(league: str, db: Session):
@@ -3408,8 +3591,12 @@ def _save_sofascore_team_stats(league: str):
     from difflib import SequenceMatcher
     from backend.models.database import SessionLocal
     db = SessionLocal()
+    season = canonical_season(league)
     stats_list = sofascore_team_stats(league)
-    existing_rows = db.query(TeamStats).filter(TeamStats.league == league).all()
+    # Batasi ke musim berjalan — jangan fuzzy-match ke baris musim lalu
+    existing_rows = db.query(TeamStats).filter(
+        TeamStats.league == league, TeamStats.season == season
+    ).all()
 
     # Kumpulkan nama ESPN dari tabel matches untuk fuzzy match saat buat row baru
     from sqlalchemy import or_
@@ -3503,7 +3690,7 @@ def _save_sofascore_team_stats(league: str):
             new_row = TeamStats(
                 team_name = espn_name,
                 league    = league,
-                season    = s.get("season_name", ""),
+                season    = season,
             )
             for field in SOFASCORE_FIELDS:
                 val = s.get(field)
@@ -3559,12 +3746,14 @@ def _save_uefa_feeder_stats(leagues: list[str]):
                     continue
 
                 fields = _XG_FIELDS | {"matches_played"} if source == "tsdl" else _XG_FIELDS
+                season = canonical_season(league)
                 updated = 0
                 for s in xg_list:
                     s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
                     existing = db.query(TeamStats).filter(
                         TeamStats.team_name == s["team_name"],
                         TeamStats.league == league,
+                        TeamStats.season == season,
                     ).first()
                     if existing:
                         for key in fields:
@@ -3621,15 +3810,18 @@ def _save_team_stats(league: str, db: Session):
         logger.warning("_save_team_stats: no data for league '%s'", league)
         return
 
+    season = canonical_season(league)
     for s in stats_list:
         # Normalisasi nama tim → ESPN display name
         s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+        # Override season scraper dengan canonical (sumber beda → format beda)
+        s["season"] = season
 
-        # Match by team_name + league only — season format bisa beda antar sumber
-        # (Sofascore: "Liga Portugal 25/26", FotMob/FBref: "2025-2026")
+        # Upsert key = (team, league, season) → musim depan tidak menimpa musim ini
         existing = db.query(TeamStats).filter(
             TeamStats.team_name == s["team_name"],
             TeamStats.league == s["league"],
+            TeamStats.season == season,
         ).first()
 
         if existing:
@@ -3657,6 +3849,7 @@ def _save_team_stats(league: str, db: Session):
             existing = db.query(TeamStats).filter(
                 TeamStats.team_name == s["team_name"],
                 TeamStats.league == league,
+                TeamStats.season == season,
             ).first()
             if existing:
                 # Update hanya xG fields — jangan overwrite goals/form dari FotMob
@@ -3684,6 +3877,7 @@ def _save_team_stats(league: str, db: Session):
             existing = db.query(TeamStats).filter(
                 TeamStats.team_name == s["team_name"],
                 TeamStats.league == league,
+                TeamStats.season == season,
             ).first()
             if existing:
                 for key in _XG_FIELDS | {"matches_played"}:
@@ -3940,19 +4134,21 @@ def fit_gap_coefficients(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     train_only: bool = False,
+    season: str | None = None,
 ):
     """
     Fit GAP logistic regression coefficients dari historical match data.
     train_only=true: hanya pakai data sebelum 6 bulan lalu (train set).
+    season: musim TeamStats untuk fitting (mis. "2025-2026"). None = musim berjalan.
     """
     def _fit():
         from backend.core.math.gap import fit_gap_model
         from backend.core.eval.split import get_cutoff_date
         cutoff = get_cutoff_date() if train_only else None
-        result = fit_gap_model(db, cutoff_date=cutoff)
-        logger.info(f"[GAP] Fit complete (train_only={train_only}): {result}")
+        result = fit_gap_model(db, cutoff_date=cutoff, season=season)
+        logger.info(f"[GAP] Fit complete (train_only={train_only}, season={season}): {result}")
     background_tasks.add_task(_fit)
-    return {"message": "GAP model fitting started in background", "train_only": train_only}
+    return {"message": "GAP model fitting started in background", "train_only": train_only, "season": season}
 
 
 @router.get("/scrape/tsdl/preview")
@@ -4034,6 +4230,7 @@ def scrape_xg_only(league: str, db: Session = Depends(get_db)):
         return {"league": league, "source": source, "updated": 0, "not_found": [], "warning": "Tidak ada data"}
 
     fields = _XG_FIELDS | {"matches_played"} if source == "tsdl" else _XG_FIELDS
+    season = canonical_season(league)
 
     updated, not_found = 0, []
     for s in xg_list:
@@ -4041,6 +4238,7 @@ def scrape_xg_only(league: str, db: Session = Depends(get_db)):
         existing = db.query(TeamStats).filter(
             TeamStats.team_name == s["team_name"],
             TeamStats.league == league,
+            TeamStats.season == season,
         ).first()
         if not existing:
             not_found.append(s["team_name"])
@@ -4070,20 +4268,22 @@ def fit_dc_rho_endpoint(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     train_only: bool = False,
+    season: str | None = None,
 ):
     """
     Fit Dixon-Coles rho parameter dari historical match data via MLE.
     Hasil disimpan ke dc_rho.json dan langsung dipakai oleh ensemble model.
     train_only=true: hanya pakai data sebelum 6 bulan lalu (train set).
+    season: musim TeamStats untuk lambda fitting. None = musim berjalan.
     """
     def _fit():
         from backend.core.math.dc_fit import fit_dc_rho
         from backend.core.eval.split import get_cutoff_date
         cutoff = get_cutoff_date() if train_only else None
-        result = fit_dc_rho(db, cutoff_date=cutoff)
-        logger.info(f"[DC fit] Complete: {result}")
+        result = fit_dc_rho(db, cutoff_date=cutoff, season=season)
+        logger.info(f"[DC fit] Complete (season={season}): {result}")
     background_tasks.add_task(_fit)
-    return {"message": "DC rho fitting started in background", "train_only": train_only}
+    return {"message": "DC rho fitting started in background", "train_only": train_only, "season": season}
 
 
 @router.get("/dc/rho")
@@ -4104,19 +4304,21 @@ def fit_gap_btts_coefficients(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     train_only: bool = False,
+    season: str | None = None,
 ):
     """
     Fit GAP BTTS logistic regression coefficients dari historical match data.
     train_only=true: hanya pakai data sebelum 6 bulan lalu (train set).
+    season: musim TeamStats untuk fitting. None = musim berjalan.
     """
     def _fit():
         from backend.core.math.gap import fit_gap_btts_model
         from backend.core.eval.split import get_cutoff_date
         cutoff = get_cutoff_date() if train_only else None
-        result = fit_gap_btts_model(db, cutoff_date=cutoff)
-        logger.info(f"[GAP-BTTS] Fit complete (train_only={train_only}): {result}")
+        result = fit_gap_btts_model(db, cutoff_date=cutoff, season=season)
+        logger.info(f"[GAP-BTTS] Fit complete (train_only={train_only}, season={season}): {result}")
     background_tasks.add_task(_fit)
-    return {"message": "GAP BTTS model fitting started in background", "train_only": train_only}
+    return {"message": "GAP BTTS model fitting started in background", "train_only": train_only, "season": season}
 
 
 # ─── Eval: Train/Test Split Accuracy ──────────────────────────────────────────

@@ -8,6 +8,8 @@ import logging
 import time
 from datetime import datetime
 
+from backend.scraper.espn import canonical_season
+
 logger = logging.getLogger(__name__)
 
 LEAGUES = {
@@ -74,6 +76,7 @@ def scrape_team_stats(league_name: str) -> list[dict]:
         logger.error(f"teamsData tidak ditemukan untuk {league_name}")
         return []
 
+    season = canonical_season(league_name)
     results = []
     for _team_id, team in teams_data.items():
         history = team.get("history", [])
@@ -152,7 +155,7 @@ def scrape_team_stats(league_name: str) -> list[dict]:
         results.append({
             "team_name":        team["title"],
             "league":           league_name,
-            "season":           "2025/26",  # Understat cover Big 5 + Russian PL + Eredivisie
+            "season":           season,  # canonical (Understat cover Big 5 + RusPL + Eredivisie)
             "matches_played":   mp,
             "goals_for":        gf,
             "goals_against":    ga,

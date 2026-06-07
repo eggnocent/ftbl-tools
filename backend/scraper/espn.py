@@ -389,7 +389,7 @@ def scrape_fixtures(league_name: str, days_ahead: int = 14) -> list[dict]:
     end = today + timedelta(days=days_ahead)
     date_range = f"{today.strftime('%Y%m%d')}-{end.strftime('%Y%m%d')}"
 
-    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range})
+    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range, "limit": 500})
     if not data:
         return []
 
@@ -415,7 +415,7 @@ def scrape_past_results(league_name: str, days_back: int = 30) -> list[dict]:
     start = today - timedelta(days=days_back)
     date_range = f"{start.strftime('%Y%m%d')}-{today.strftime('%Y%m%d')}"
 
-    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range})
+    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range, "limit": 500})
     if not data:
         return []
 
@@ -653,13 +653,18 @@ _CALENDAR_YEAR_LEAGUES = {
     # South America (semua pakai kalender tahun)
     "Argentine Liga Profesional de Fútbol", "Argentine Nacional B",
     "Brazilian Serie A", "Brazilian Serie B",
-    "Chilean Primera División", "Colombian Primera A",
-    "Peruvian Liga 1", "Liga AUF Uruguaya",
+    "Brasileirão Série A", "Brasileirão Série B",   # nama display Sofascore
+    "Copa Argentina",
+    "Chilean Primera División", "Colombian Primera A", "Colombian Primera B",
+    "Peruvian Liga 1", "Liga 1 Peru",
+    "Liga AUF Uruguaya", "Uruguayan Primera",
     "Venezuelan Primera División", "LigaPro Ecuador",
     "Bolivian Liga Profesional", "Paraguayan Primera División",
     # Asia (calendar year)
-    "Japanese J.League", "Chinese Super League",
-    "Thai League 1", "Malaysian Super League", "Singaporean Premier League",
+    "Japanese J.League", "J1 League", "Chinese Super League",
+    "K League 1", "Thai League 1", "Malaysian Super League",
+    "Singaporean Premier League",
+    "I-League", "Indian I-League", "Indian Super League",
     # North & Central America (calendar year)
     "MLS", "Mexican Liga BBVA MX", "Mexican Liga de Expansión MX",
     "Costa Rican Primera Division", "Salvadoran Primera Division",
@@ -675,3 +680,28 @@ def _current_season(league_name: str = "") -> str:
     if now.month >= 7:
         return f"{now.year}-{now.year + 1}"
     return f"{now.year - 1}-{now.year}"
+
+
+def canonical_season(league_name: str = "") -> str:
+    """Season key kanonik untuk satu liga — SATU sumber kebenaran.
+
+    Dipakai semua writer TeamStats agar season string konsisten lintas sumber
+    (Understat/FotMob/Sofascore/TSDL) → upsert by (team, league, season) tidak
+    pecah jadi baris ganda. Format: liga Eropa "YYYY-YYYY", liga kalender "YYYY".
+    """
+    return _current_season(league_name)
+
+
+def season_date_bounds(season: str) -> tuple[datetime, datetime]:
+    """Window tanggal (start, end) untuk satu canonical season string.
+
+    - Liga Eropa "YYYY-YYYY" → 1 Jul tahun-1 s/d 30 Jun tahun-2.
+    - Liga kalender "YYYY"    → 1 Jan s/d 31 Des tahun itu.
+    Dipakai untuk memfilter Match per musim saat agregasi (mis. compute-xg)
+    agar tidak mencampur dua musim.
+    """
+    if "-" in season:
+        y1, y2 = season.split("-")
+        return datetime(int(y1), 7, 1), datetime(int(y2), 6, 30, 23, 59, 59)
+    y = int(season)
+    return datetime(y, 1, 1), datetime(y, 12, 31, 23, 59, 59)

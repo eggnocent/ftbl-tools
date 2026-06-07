@@ -62,7 +62,11 @@ export const usePrediction = () => {
     }, 10000)
   }
 
-  const predict = async (matchId: number, onDone?: (result: TaskStatus) => void) => {
+  const predict = async (
+    matchId: number,
+    onDone?: (result: TaskStatus) => void,
+    season?: string | null,
+  ) => {
     isLoading.value = true
     error.value = null
     taskStatus.value = null
@@ -70,7 +74,11 @@ export const usePrediction = () => {
     try {
       const res = await $fetch<{ task_id: string }>(
         `/predict/${matchId}`,
-        { baseURL: config.public.apiBase, method: 'POST' }
+        {
+          baseURL: config.public.apiBase,
+          method: 'POST',
+          query: season ? { season } : undefined,
+        }
       )
       taskId.value = res.task_id
       startStream(res.task_id)

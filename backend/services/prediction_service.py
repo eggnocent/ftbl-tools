@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
 from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats, MatchOdds
+from backend.scraper.espn import canonical_season
 from backend.services.llm_service import predict_match
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
@@ -40,8 +41,10 @@ _CUP_LEAGUES = _CUP_LEAGUES | _NT_COMPETITIONS
 _MIN_MATCHES_FOR_COMPETITION_STATS = 20
 
 # Liga yang skip LLM Turn 1 — Poisson lebih akurat dari LLM untuk liga ini.
-# Backtest J1: LLM solo 33% vs Poisson 42%, LLM DIVERGE 11% (9 kasus).
-# Tambahkan liga non-Eropa lain di sini jika backtest menunjukkan pola serupa.
+# Backtest qwen3.5:4b lama: LLM solo 33% vs Poisson 42%, LLM DIVERGE 11%.
+# Re-tested 2026-04-25 dengan gpt-4.1-mini di J1 (n=100): BB drop 64% (LLM_OFF)
+# → 59% (LLM_ON). LLM still hurts J1 selection meski model lebih baru — likely
+# karena training data underweight di J-League teams. Keep skip.
 _SKIP_LLM_LEAGUES: set[str] = {
     "J1 League",
     "J2 League",
@@ -124,12 +127,42 @@ _ESPN_TO_TS: dict[str, str | None] = {
 
 
 class PredictionService:
-    def __init__(self, db: Session, model: str = "qwen3.5:4b", log_queue=None):
+    def __init__(self, db: Session, model: str = "qwen3.5:4b", log_queue=None,
+                 read_season: str | None = None):
         self.db = db
         self.model = model
         self.log_queue = log_queue
+        # Season untuk baca TeamStats. None = produksi (musim berjalan otomatis).
+        # Di-set ke "2025-2026" dst. saat backtest musim lalu.
+        self._read_season = read_season
         self._ha_ratio_cache: dict[str, float | None] = {}
         self._xg_eff_cache: dict[str, float | None] = {}
+
+    def _resolve_season(self, league: str) -> str | None:
+        """Season yang dipakai untuk baca TeamStats.
+
+        None = jangan filter season (liga NT punya sentinel sendiri "NT"/None).
+        Produksi: canonical season musim berjalan. Backtest: self._read_season.
+        """
+        if league in _NT_COMPETITIONS:
+            return None
+        return self._read_season or canonical_season(league)
+
+    def _query_team_stats(self, team_name: str, league: str) -> "TeamStats | None":
+        """Ambil 1 baris TeamStats untuk (team, league).
+
+        Prefer season yang di-resolve (current/backtest); fallback ke season
+        terbaru yang tersedia (mis. 26/27 belum di-scrape pas cutover Juli →
+        tetap baca 25/26 daripada kosong).
+        """
+        base = self.db.query(TeamStats).filter(
+            TeamStats.team_name == team_name, TeamStats.league == league
+        )
+        season = self._resolve_season(league)
+        row = base.filter(TeamStats.season == season).first() if season is not None else None
+        if row is None:
+            row = base.order_by(TeamStats.season.desc()).first()
+        return row
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True) -> dict:
         """
@@ -531,6 +564,56 @@ class PredictionService:
 
         # Rest days quantitative adjustment (Lago-Peñas 2011)
         self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
+
+        # SC composite features — quantify Sofascore stats yang sebelumnya cuma untuk LLM
+        from backend.core.math.sc_features import (
+            compute_sc_features, dvi_lambda_factor, ibq_lambda_factor,
+        )
+        home_sc = compute_sc_features(home_stats)
+        away_sc = compute_sc_features(away_stats)
+        home_stats["sc_features"] = home_sc
+        away_stats["sc_features"] = away_sc
+
+        # Apply DVI (defensive vulnerability) → boost λ_opponent
+        if home_sc["dvi"] is not None and "adj_lambda" in away_stats:
+            f = dvi_lambda_factor(home_sc["dvi"])
+            if abs(f - 1.0) >= 0.005:
+                old_lam = away_stats["adj_lambda"]
+                new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
+                away_stats["adj_lambda"] = new_lam
+                logger.info(f"       DVI[{match.home_team}={home_sc['dvi']}] → λ_{match.away_team} {old_lam}→{new_lam} (×{f:.3f})")
+        if away_sc["dvi"] is not None and "adj_lambda" in home_stats:
+            f = dvi_lambda_factor(away_sc["dvi"])
+            if abs(f - 1.0) >= 0.005:
+                old_lam = home_stats["adj_lambda"]
+                new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
+                home_stats["adj_lambda"] = new_lam
+                logger.info(f"       DVI[{match.away_team}={away_sc['dvi']}] → λ_{match.home_team} {old_lam}→{new_lam} (×{f:.3f})")
+
+        # Apply IBQ (in-box quality) → refine λ_self (clinical teams convert better)
+        if home_sc["ibq"] is not None and "adj_lambda" in home_stats:
+            f = ibq_lambda_factor(home_sc["ibq"])
+            if abs(f - 1.0) >= 0.005:
+                old_lam = home_stats["adj_lambda"]
+                new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
+                home_stats["adj_lambda"] = new_lam
+                logger.info(f"       IBQ[{match.home_team}={home_sc['ibq']}] → λ_self {old_lam}→{new_lam} (×{f:.3f})")
+        if away_sc["ibq"] is not None and "adj_lambda" in away_stats:
+            f = ibq_lambda_factor(away_sc["ibq"])
+            if abs(f - 1.0) >= 0.005:
+                old_lam = away_stats["adj_lambda"]
+                new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
+                away_stats["adj_lambda"] = new_lam
+                logger.info(f"       IBQ[{match.away_team}={away_sc['ibq']}] → λ_self {old_lam}→{new_lam} (×{f:.3f})")
+
+        logger.info(
+            f"       SC-Features → {match.home_team}: dvi={home_sc['dvi']} spt={home_sc['spt']} "
+            f"cai={home_sc['cai']} ibq={home_sc['ibq']} tci={home_sc['tci']}"
+        )
+        logger.info(
+            f"       SC-Features → {match.away_team}: dvi={away_sc['dvi']} spt={away_sc['spt']} "
+            f"cai={away_sc['cai']} ibq={away_sc['ibq']} tci={away_sc['tci']}"
+        )
 
         # 8b. Team BTTS venue rates for refined baseline
         _home_btts_rate = get_team_btts_rate(match.home_team, match.league, self.db, venue="home")
@@ -972,15 +1055,15 @@ class PredictionService:
             return None, None
 
         # League averages — butuh minimal 4 tim dengan data venue split
-        league_rows = (
-            self.db.query(TeamStats)
-            .filter(
-                TeamStats.league == league,
-                TeamStats.xga_home_pm.isnot(None),
-                TeamStats.xga_away_pm.isnot(None),
-            )
-            .all()
+        _season = self._resolve_season(league)
+        _lr_q = self.db.query(TeamStats).filter(
+            TeamStats.league == league,
+            TeamStats.xga_home_pm.isnot(None),
+            TeamStats.xga_away_pm.isnot(None),
         )
+        if _season is not None:
+            _lr_q = _lr_q.filter(TeamStats.season == _season)
+        league_rows = _lr_q.all()
         if len(league_rows) < 4:
             return None, None
 
@@ -1047,13 +1130,14 @@ class PredictionService:
         if league in self._xg_eff_cache:
             return self._xg_eff_cache[league]
 
-        rows = (
-            self.db.query(TeamStats.avg_goals_for, TeamStats.xg_per_match)
-            .filter(TeamStats.league == league,
-                    TeamStats.xg_per_match.isnot(None), TeamStats.xg_per_match > 0,
-                    TeamStats.avg_goals_for.isnot(None))
-            .all()
-        )
+        _season = self._resolve_season(league)
+        _eff_q = self.db.query(TeamStats.avg_goals_for, TeamStats.xg_per_match).filter(
+            TeamStats.league == league,
+            TeamStats.xg_per_match.isnot(None), TeamStats.xg_per_match > 0,
+            TeamStats.avg_goals_for.isnot(None))
+        if _season is not None:
+            _eff_q = _eff_q.filter(TeamStats.season == _season)
+        rows = _eff_q.all()
         if len(rows) < 8:
             self._xg_eff_cache[league] = None
             return None
@@ -1084,11 +1168,7 @@ class PredictionService:
             return d  # stats sudah dari kompetisi yang sama, tidak perlu blend
 
         # Cari European competition stats untuk tim ini
-        euro_stats = (
-            self.db.query(TeamStats)
-            .filter(TeamStats.team_name == team_name, TeamStats.league == match_league)
-            .first()
-        )
+        euro_stats = self._query_team_stats(team_name, match_league)
         if not euro_stats or not euro_stats.matches_played:
             return d
 
@@ -1136,14 +1216,14 @@ class PredictionService:
         domestic = [r for r in rows if r.league not in _CUP_LEAGUES]
         if not domestic:
             return None
-        return max(domestic, key=lambda r: r.matches_played or 0)
+        # Prefer baris musim yang di-resolve (hindari ambil musim lalu yang
+        # matches_played-nya lebih banyak); fallback ke semua kalau kosong.
+        seasoned = [r for r in domestic if r.season == self._resolve_season(r.league)]
+        pool = seasoned or domestic
+        return max(pool, key=lambda r: r.matches_played or 0)
 
     def _get_enriched_stats(self, team_name: str, league: str) -> dict:
-        stats = (
-            self.db.query(TeamStats)
-            .filter(TeamStats.team_name == team_name, TeamStats.league == league)
-            .first()
-        )
+        stats = self._query_team_stats(team_name, league)
 
         # Name-map + fuzzy fallback — handle ESPN vs Sofascore name mismatch
         # (e.g. "Tromso" di Match vs "Tromsø IL" di TeamStats)
@@ -1154,17 +1234,17 @@ class PredictionService:
                 if mapped_name is None:
                     pass  # explicit skip — langsung ke domestic fallback
                 else:
-                    stats = (
-                        self.db.query(TeamStats)
-                        .filter(TeamStats.team_name == mapped_name, TeamStats.league == league)
-                        .first()
-                    )
+                    stats = self._query_team_stats(mapped_name, league)
                     if stats:
                         logger.info(f"       Stats name map: '{team_name}' → '{mapped_name}' [{league}]")
             # 2. Fuzzy fallback jika tidak ada di map
             if not stats and team_name not in _ESPN_TO_TS:
                 from difflib import SequenceMatcher
-                league_rows = self.db.query(TeamStats).filter(TeamStats.league == league).all()
+                season = self._resolve_season(league)
+                lr_q = self.db.query(TeamStats).filter(TeamStats.league == league)
+                if season is not None:
+                    lr_q = lr_q.filter(TeamStats.season == season)
+                league_rows = lr_q.all() or self.db.query(TeamStats).filter(TeamStats.league == league).all()
                 if league_rows:
                     best_row, best_score = None, 0.0
                     for row in league_rows:

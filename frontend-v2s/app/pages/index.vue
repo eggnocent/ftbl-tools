@@ -10,6 +10,7 @@ import {
   Database,
   Zap,
   Globe,
+  Flag,
   TrendingUp,
   CalendarClock,
   CheckCircle2,
@@ -288,6 +289,26 @@ async function handleScrapeStats(continent: string) {
   } finally {
     scrapingStats.value = null
     scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+  }
+}
+
+// ─── Scrape NT all (fixtures + Sofascore stats + recompute) ──────────────────
+
+const scrapingNTAll = ref(false)
+
+async function handleScrapeNTAll() {
+  if (scrapingNTAll.value) return
+  scrapingNTAll.value = true
+  statsMenuOpen.value = false
+  scrapeMessage.value = 'Scraping NT fixtures + stats...'
+  try {
+    await $fetch('/scrape/nt/all', { baseURL: config.public.apiBase, method: 'POST' })
+    scrapeMessage.value = 'NT scrape berhasil di-queue (fixtures + stats semua kompetisi)'
+  } catch {
+    scrapeMessage.value = 'Gagal scrape NT'
+  } finally {
+    scrapingNTAll.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
   }
 }
 
@@ -634,6 +655,14 @@ const activeFilterCount = computed(() => {
                 >
                   <Globe :class="['w-3.5 h-3.5 text-violet-400', scrapingStats === 'all' ? 'animate-pulse' : '']" />
                   Semua Benua
+                </button>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-amber-800 hover:bg-amber-50 transition-colors disabled:opacity-40"
+                  :disabled="scrapingNTAll"
+                  @click="handleScrapeNTAll"
+                >
+                  <Flag :class="['w-3.5 h-3.5 text-amber-500', scrapingNTAll ? 'animate-pulse' : '']" />
+                  National
                 </button>
               </div>
 

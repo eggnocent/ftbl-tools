@@ -17,6 +17,8 @@ import math
 import os
 from pathlib import Path
 
+from backend.scraper.espn import canonical_season
+
 logger = logging.getLogger(__name__)
 
 _DC_RHO_PATH = Path(__file__).resolve().parents[3] / "dc_rho.json"
@@ -78,7 +80,7 @@ def _dc_log_likelihood(rho: float, samples: list[tuple]) -> float:
     return nll
 
 
-def fit_dc_rho(db, cutoff_date=None) -> dict:
+def fit_dc_rho(db, cutoff_date=None, season: str | None = None) -> dict:
     """
     Fit Dixon-Coles rho from finished matches in DB.
 
@@ -114,12 +116,13 @@ def fit_dc_rho(db, cutoff_date=None) -> dict:
         return {"rho_league": rho_l, "rho_cup": rho_c, "note": f"insufficient data ({len(matches)} < {_MIN_SAMPLES})"}
 
     def _get_lambda(team_name: str, league: str) -> float | None:
-        ts = (
-            db.query(TeamStats)
-            .filter(TeamStats.team_name == team_name, TeamStats.league == league)
-            .order_by(TeamStats.matches_played.desc())
-            .first()
+        base = db.query(TeamStats).filter(
+            TeamStats.team_name == team_name, TeamStats.league == league
         )
+        s = season or canonical_season(league)
+        ts = base.filter(TeamStats.season == s).first()
+        if ts is None:  # fallback (NT / season belum di-scrape)
+            ts = base.order_by(TeamStats.matches_played.desc()).first()
         if not ts:
             return None
         return (

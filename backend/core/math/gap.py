@@ -11,6 +11,8 @@ import json
 import logging
 from pathlib import Path
 
+from backend.scraper.espn import canonical_season
+
 logger = logging.getLogger(__name__)
 
 # Default coefficients before any fitting.
@@ -168,7 +170,7 @@ def predict_ou_gap(
     return round(_sigmoid(y_hat) * 100, 1)
 
 
-def fit_gap_model(db, cutoff_date=None) -> dict:
+def fit_gap_model(db, cutoff_date=None, season: str | None = None) -> dict:
     """
     Fit logistic regression coefficients from historical DB data.
     Requires: scipy, numpy.
@@ -232,12 +234,16 @@ def fit_gap_model(db, cutoff_date=None) -> dict:
         label = 1 if (match.home_score + match.away_score) > 2 else 0
 
         def _get_ts(team_name, league):
-            return (
-                db.query(TeamStats)
-                .filter(TeamStats.team_name == team_name, TeamStats.league == league)
-                .order_by(TeamStats.matches_played.desc())
-                .first()
+            # Filter ke season (default canonical liga) agar refit musim depan
+            # tidak ambil baris musim lalu yang matches_played-nya lebih banyak.
+            base = db.query(TeamStats).filter(
+                TeamStats.team_name == team_name, TeamStats.league == league
             )
+            s = season or canonical_season(league)
+            row = base.filter(TeamStats.season == s).first()
+            if row is None:  # fallback (mis. NT / season belum di-scrape)
+                row = base.order_by(TeamStats.matches_played.desc()).first()
+            return row
 
         h_ts = _get_ts(match.home_team, match.league)
         a_ts = _get_ts(match.away_team, match.league)
@@ -356,7 +362,7 @@ def predict_btts_gap(
     return round(_sigmoid(y_hat) * 100, 1)
 
 
-def fit_gap_btts_model(db, cutoff_date=None) -> dict:
+def fit_gap_btts_model(db, cutoff_date=None, season: str | None = None) -> dict:
     """
     Fit logistic regression BTTS dari data historis DB.
     Requires: scipy, numpy.
@@ -416,12 +422,14 @@ def fit_gap_btts_model(db, cutoff_date=None) -> dict:
         label = 1 if (match.home_score > 0 and match.away_score > 0) else 0
 
         def _get_ts(team_name, league):
-            return (
-                db.query(TeamStats)
-                .filter(TeamStats.team_name == team_name, TeamStats.league == league)
-                .order_by(TeamStats.matches_played.desc())
-                .first()
+            base = db.query(TeamStats).filter(
+                TeamStats.team_name == team_name, TeamStats.league == league
             )
+            s = season or canonical_season(league)
+            row = base.filter(TeamStats.season == s).first()
+            if row is None:
+                row = base.order_by(TeamStats.matches_played.desc()).first()
+            return row
 
         h_ts = _get_ts(match.home_team, match.league)
         a_ts = _get_ts(match.away_team, match.league)
