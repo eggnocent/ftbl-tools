@@ -528,6 +528,42 @@ def _react_predict(
 
 # ─── Prompt Builder (single-shot fallback) ────────────────────────────────────
 
+# Strict JSON schema untuk single-shot fallback — output DIJAMIN valid + flat format
+# (OpenAI json_schema strict / Ollama format=schema). Bikin JSON-repair tak perlu.
+def _mkt(props: dict) -> dict:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+_SINGLE_SHOT_SCHEMA = _mkt({
+    "summary": {"type": "string"},
+    "1x2": _mkt({
+        "prediction": {"type": "string"},
+        "home_prob": {"type": "number"}, "draw_prob": {"type": "number"}, "away_prob": {"type": "number"},
+        "confidence": {"type": "number"}, "reasoning": {"type": "string"},
+    }),
+    "asian_handicap": _mkt({
+        "line": {"type": "string"}, "side": {"type": "string"},
+        "confidence": {"type": "number"}, "reasoning": {"type": "string"},
+    }),
+    "over_under": _mkt({
+        "line": {"type": "string"}, "prediction": {"type": "string"},
+        "confidence": {"type": "number"}, "reasoning": {"type": "string"},
+    }),
+    "btts": _mkt({
+        "prediction": {"type": "string"}, "confidence": {"type": "number"}, "reasoning": {"type": "string"},
+    }),
+    "eu_handicap": _mkt({
+        "line": {"type": "string"}, "side": {"type": "string"},
+        "confidence": {"type": "number"}, "reasoning": {"type": "string"},
+    }),
+    "best_bet": _mkt({
+        "market": {"type": "string"}, "selection": {"type": "string"},
+        "market_odds": {"type": ["number", "null"]}, "confidence": {"type": "number"},
+        "stat_argument": {"type": "string"},
+    }),
+})
+
+
 def _build_prompt(
     home_team: str,
     away_team: str,
@@ -591,85 +627,6 @@ Return HANYA JSON:
 
 # ─── Response Validator ───────────────────────────────────────────────────────
 
-def _balance_brackets(text: str) -> str:
-    """Append missing closing brackets/braces at end (count-based simple repair).
-    Handles cases where LLM truncates output mid-object."""
-    # Count only outside strings to avoid false positives from string content
-    in_string = False
-    escape_next = False
-    open_braces = 0
-    close_braces = 0
-    open_brackets = 0
-    close_brackets = 0
-    for ch in text:
-        if escape_next:
-            escape_next = False
-            continue
-        if ch == '\\' and in_string:
-            escape_next = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            continue
-        if in_string:
-            continue
-        if ch == '{':
-            open_braces += 1
-        elif ch == '}':
-            close_braces += 1
-        elif ch == '[':
-            open_brackets += 1
-        elif ch == ']':
-            close_brackets += 1
-    # Append missing closings
-    if open_brackets > close_brackets:
-        text += ']' * (open_brackets - close_brackets)
-    if open_braces > close_braces:
-        text += '}' * (open_braces - close_braces)
-    return text
-
-
-def _fix_bracket_mismatch(raw: str) -> str:
-    """Fix mismatched brackets mid-string: } where ] expected, ] where } expected.
-    Model sering output ["r1","r2"} instead of ["r1","r2"] — fix in-place."""
-    chars = list(raw)
-    stack: list[str] = []
-    in_string = False
-    escape_next = False
-
-    for i, ch in enumerate(chars):
-        if escape_next:
-            escape_next = False
-            continue
-        if ch == '\\' and in_string:
-            escape_next = True
-            continue
-        if ch == '"':
-            in_string = not in_string
-            continue
-        if in_string:
-            continue
-
-        if ch == '{':
-            stack.append('{')
-        elif ch == '[':
-            stack.append('[')
-        elif ch == '}':
-            if stack and stack[-1] == '[':
-                chars[i] = ']'   # fix: } → ] to close array
-                stack.pop()
-            elif stack:
-                stack.pop()
-        elif ch == ']':
-            if stack and stack[-1] == '{':
-                chars[i] = '}'   # fix: ] → } to close object
-                stack.pop()
-            elif stack:
-                stack.pop()
-
-    return ''.join(chars)
-
-
 def _to_float(val, default=0.0) -> float:
     try:
         return float(val)
@@ -677,244 +634,23 @@ def _to_float(val, default=0.0) -> float:
         return default
 
 
-def _repair_truncated_json(raw: str) -> str:
-    """Close unclosed strings, arrays, and objects in truncated JSON."""
-    obj_depth = 0
-    arr_depth = 0
-    in_string = False
-    escape_next = False
-
-    for ch in raw:
-        if escape_next:
-            escape_next = False
-            continue
-        if ch == '\\' and in_string:
-            escape_next = True
-            continue
-        if ch == '"' and not escape_next:
-            in_string = not in_string
-            continue
-        if in_string:
-            continue
-        if ch == '{':
-            obj_depth += 1
-        elif ch == '}':
-            obj_depth -= 1
-        elif ch == '[':
-            arr_depth += 1
-        elif ch == ']':
-            arr_depth -= 1
-
-    if in_string:
-        raw += '"'
-    raw += ']' * max(arr_depth, 0)
-    raw += '}' * max(obj_depth, 0)
-    return raw
-
-
-def _flatten_nested_markets(data: dict) -> dict:
-    """
-    Fix common LLM error: model meletakkan top-level market keys di dalam market lain.
-    Contoh: eu_handicap masuk ke dalam asian_handicap (baik di top-level maupun di predictions).
-    Angkat ke posisi yang benar jika belum ada.
-    """
-    top_keys = {"1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "best_bet", "summary"}
-
-    def _lift_from(container: dict, dest: dict) -> bool:
-        changed = False
-        for market_key in list(top_keys):
-            if market_key not in container or not isinstance(container[market_key], dict):
-                continue
-            market_data = container[market_key]
-            to_lift = {k: v for k, v in list(market_data.items()) if k in top_keys and k != market_key}
-            if to_lift:
-                logger.warning(f"Flatten: lifting {list(to_lift.keys())} from inside '{market_key}'")
-                for k, v in to_lift.items():
-                    if k not in dest:
-                        dest[k] = v
-                    del market_data[k]
-                changed = True
-        return changed
-
-    changed = _lift_from(data, data)
-
-    # Juga flatten di dalam data["predictions"] jika ada
-    preds = data.get("predictions")
-    if isinstance(preds, dict):
-        if _lift_from(preds, preds):
-            changed = True
-
-    if changed:
-        logger.info(f"After flatten, top-level keys: {list(data.keys())}")
-    return data
-
-
 def _parse_and_validate(raw: str, home_team: str | None = None, away_team: str | None = None) -> dict:
-    # DeepSeek-R1 menghasilkan <think>...</think> sebelum JSON — strip dulu
+    # Single-shot kini pakai json_schema STRICT (lihat _SINGLE_SHOT_SCHEMA) → output
+    # dijamin JSON valid + flat format. Bracket-repair & normalisasi nested-format lama
+    # dihapus; cukup strip wrapper (reasoning model/Ollama) + json.loads.
     raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-    # Strip markdown code block jika ada
-    raw = re.sub(r"```(?:json)?\s*", "", raw).strip()
-    raw = raw.rstrip("`").strip()
-
-    # Ekstrak JSON object — ambil dari { pertama sampai } terakhir
-    # Ini handle kasus model menambah teks sebelum/sesudah JSON
-    start = raw.find("{")
-    end   = raw.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        raw = raw[start : end + 1]
-    else:
-        logger.error(f"No JSON object found in response. Stripped content: '{raw[:200]}'")
+    raw = re.sub(r"```(?:json)?\s*", "", raw).strip().rstrip("`").strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        logger.error(f"No JSON object found in response. Stripped: '{raw[:200]}'")
         raise json.JSONDecodeError("No JSON object found", raw, 0)
+    data = json.loads(raw[start:end + 1])
 
-    # Pre-fix 0: LLM sering output {"uncertainty_factors":...} sebagai dict terpisah
-    # setelah main_risks array ditutup dengan } alih-alih ].
-    # Pattern: "main_risks": [...]},{"uncertainty_factors": "..." }
-    # → "main_risks": [...], "uncertainty_factors": "..."
-    raw = re.sub(
-        r'("main_risks"\s*:\s*\[(?:[^\[\]]*)\]?)\s*\}?\s*,\s*\{\s*("uncertainty_factors"\s*:)',
-        r'\1, \2',
-        raw,
-    )
-    # Pre-fix 1: bracket mismatch mid-string (e.g. ["r1","r2"} → ["r1","r2"])
-    raw = _fix_bracket_mismatch(raw)
-    # Balance missing closing brackets/braces (count-based, string-aware)
-    raw = _balance_brackets(raw)
-
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as first_err:
-        # Coba merge beberapa JSON object jika model output "Extra data"
-        # (model kadang tutup outer {} terlalu cepat lalu lanjut dengan keys baru)
-        if "Extra data" in str(first_err):
-            decoder = json.JSONDecoder()
-            merged: dict = {}
-            pos = 0
-            try:
-                while pos < len(raw):
-                    while pos < len(raw) and raw[pos] in ' \t\n\r,':
-                        pos += 1
-                    if pos >= len(raw):
-                        break
-                    if raw[pos] == '{':
-                        obj, end_pos = decoder.raw_decode(raw, pos)
-                        merged.update(obj)
-                        pos = end_pos
-                    else:
-                        break
-                if merged:
-                    data = merged
-                    logger.warning("JSON had extra data — merged multiple objects successfully")
-                else:
-                    raise first_err
-            except Exception:
-                repaired = _repair_truncated_json(raw)
-                try:
-                    data = json.loads(repaired)
-                    logger.warning("JSON was repaired (truncated/malformed)")
-                except json.JSONDecodeError:
-                    logger.error(f"JSON repair failed. Raw snippet: {raw[:300]}")
-                    raise first_err
-        else:
-            repaired = _repair_truncated_json(raw)
-            try:
-                data = json.loads(repaired)
-                logger.warning("JSON was truncated — repaired successfully")
-            except json.JSONDecodeError:
-                logger.error(f"JSON repair failed. Raw snippet: {raw[:300]}")
-                raise
-
-    # Perbaiki struktur JSON yang salah nesting
-    data = _flatten_nested_markets(data)
-
-    # ── Fix uncertainty_factors jika model output array instead of string ──
-    ra = data.get("risk_assessment")
-    if isinstance(ra, dict) and isinstance(ra.get("uncertainty_factors"), list):
-        ra["uncertainty_factors"] = " ".join(ra["uncertainty_factors"])
-
-    # ── Normalize top-level markets yang pakai "pick" bukan "prediction" ──
-    # (model kadang taruh markets di top level, bukan di dalam "predictions" dict)
-    for _mk in ["1x2", "btts", "over_under", "asian_handicap", "eu_handicap"]:
-        if _mk in data and isinstance(data[_mk], dict):
-            m = data[_mk]
-            if "pick" in m and "prediction" not in m:
-                m["prediction"] = m["pick"]
-
-    # ── Normalize new 2-turn format → old flat format for DB saving ──
-    if "predictions" in data and isinstance(data["predictions"], dict):
-        preds = data["predictions"]
-
-        # Angkat best_bets dari dalam predictions ke top level jika model salah nesting
-        if "best_bets" in preds and "best_bets" not in data:
-            data["best_bets"] = preds.pop("best_bets")
-
-        # summary: dict → string
-        if isinstance(data.get("summary"), dict):
-            data["summary"] = data["summary"].get("overall_narrative", "")
-
-        # 1x2
-        if "1x2" in preds and "1x2" not in data:
-            p = preds["1x2"]
-            data["1x2"] = {
-                "prediction": p.get("pick", ""),
-                "home_prob": None,
-                "draw_prob": None,
-                "away_prob": None,
-                "confidence": p.get("confidence", 0.55),
-                "reasoning": p.get("reasoning", ""),
-            }
-
-        # btts
-        if "btts" in preds and "btts" not in data:
-            p = preds["btts"]
-            data["btts"] = {
-                "prediction": p.get("pick", ""),
-                "confidence": p.get("confidence", 0.55),
-                "reasoning": p.get("reasoning", ""),
-            }
-
-        # over_under
-        if "over_under" in preds and "over_under" not in data:
-            p = preds["over_under"]
-            data["over_under"] = {
-                "line": p.get("line", "2.5"),
-                "prediction": p.get("pick", ""),
-                "confidence": p.get("confidence", 0.55),
-                "reasoning": p.get("reasoning", ""),
-            }
-
-        # asian_handicap
-        if "asian_handicap" in preds and "asian_handicap" not in data:
-            p = preds["asian_handicap"]
-            data["asian_handicap"] = {
-                "line": p.get("line", "-0.5"),
-                "side": p.get("side", "Home"),
-                "confidence": p.get("confidence", 0.55),
-                "reasoning": p.get("reasoning", ""),
-            }
-
-        # eu_handicap
-        if "eu_handicap" in preds and "eu_handicap" not in data:
-            p = preds["eu_handicap"]
-            data["eu_handicap"] = {
-                "line": p.get("line", "-0.5"),
-                "side": p.get("side", "Home"),
-                "confidence": p.get("confidence", 0.55),
-                "reasoning": p.get("reasoning", ""),
-            }
-
-        # best_bets list → best_bet single
-        if "best_bets" in data and isinstance(data["best_bets"], list) and data["best_bets"] \
-                and "best_bet" not in data:
-            bb = data["best_bets"][0]
-            data["best_bet"] = {
-                "market": bb.get("market", "1x2"),
-                "selection": bb.get("selection", "N/A"),
-                "market_odds": bb.get("odds"),
-                "confidence": bb.get("confidence", 0.55),
-                "stat_argument": bb.get("reasoning", ""),
-            }
-
-        logger.info("[Parse] Normalized new 2-turn JSON format to flat market keys")
+    # Defensif: normalize "pick" → "prediction" (schema sudah pakai "prediction", tapi
+    # provider non-strict/Ollama lama mungkin tetap kirim "pick").
+    for _mk in ("1x2", "btts", "over_under", "asian_handicap", "eu_handicap"):
+        if isinstance(data.get(_mk), dict) and "pick" in data[_mk] and "prediction" not in data[_mk]:
+            data[_mk]["prediction"] = data[_mk]["pick"]
 
     # Normalisasi probabilitas 1x2 agar total = 1.0
     if "1x2" in data:
@@ -1352,7 +1088,7 @@ def predict_match(
                 ],
                 options=opts,
                 think=False,
-                response_format="json",
+                json_schema=_SINGLE_SHOT_SCHEMA,
             ):
                 raw_content += _tok
                 if log_queue:

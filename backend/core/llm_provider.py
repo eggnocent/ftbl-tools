@@ -41,7 +41,8 @@ def resolve_model(model: str | None) -> str:
 
 
 def chat_stream(model: str, messages: list[dict], options: dict | None = None,
-                think: bool = False, response_format: str | None = None) -> Iterator[str]:
+                think: bool = False, response_format: str | None = None,
+                json_schema: dict | None = None) -> Iterator[str]:
     """Stream chat completion sebagai token string. Provider-agnostic.
 
     options keys (Ollama-style) akan di-map:
@@ -52,6 +53,10 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
     response_format:
       - "json"  → force valid JSON output (OpenAI: json_object mode; Ollama: format=json)
       - None    → free-form text
+    json_schema:
+      - dict    → structured output yang DIJAMIN sesuai schema (OpenAI: json_schema strict;
+                  Ollama: format=<schema>). Override response_format. Bikin JSON-repair
+                  di sisi caller tak perlu (output valid + struktur terjamin).
     """
     options = options or {}
     model = resolve_model(model)
@@ -76,9 +81,15 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
             # reasoning models: map num_predict → max_completion_tokens (3x buffer for reasoning tokens)
             if "num_predict" in options:
                 oai_kwargs["max_completion_tokens"] = options["num_predict"] * 3
-        if response_format == "json" and not _is_reasoning:
-            # Reasoning models don't support response_format json_object cleanly
-            oai_kwargs["response_format"] = {"type": "json_object"}
+        if not _is_reasoning:
+            # Reasoning models don't support response_format cleanly
+            if json_schema is not None:
+                oai_kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "football_prediction", "strict": True, "schema": json_schema},
+                }
+            elif response_format == "json":
+                oai_kwargs["response_format"] = {"type": "json_object"}
 
         stream = client.chat.completions.create(**oai_kwargs)
         for chunk in stream:
@@ -98,7 +109,10 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
         stream=True,
         options=options,
     )
-    if response_format == "json":
+    if json_schema is not None:
+        # Ollama structured output: format menerima JSON schema dict langsung
+        ollama_kwargs["format"] = json_schema
+    elif response_format == "json":
         ollama_kwargs["format"] = "json"
     for _chunk in _ollama_client.chat(**ollama_kwargs):
         yield _chunk["message"]["content"]
