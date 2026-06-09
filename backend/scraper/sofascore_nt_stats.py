@@ -17,6 +17,8 @@ import logging
 import time
 from curl_cffi.requests import Session
 
+from backend.scraper.sofascore_http import SofascoreChallengeError
+
 logger = logging.getLogger(__name__)
 
 _API_BASE = "https://api.sofascore.com/api/v1"
@@ -53,27 +55,49 @@ _COMPETITION_KEYWORDS: dict[str, list[str]] = {
 
 
 def _get(session: Session, endpoint: str) -> dict | None:
-    """Single GET request ke Sofascore API via curl_cffi."""
+    """Single GET request ke Sofascore API via curl_cffi.
+
+    Raise SofascoreChallengeError bila API balas 403 challenge (IP ter-flag) —
+    caller harus hentikan batch, jangan lanjut nembak.
+    """
     url = f"{_API_BASE}/{endpoint}"
     try:
         resp = session.get(url, headers=_HEADERS, timeout=_TIMEOUT)
         time.sleep(_REQUEST_DELAY)
         if resp.status_code == 200:
             return resp.json()
+        if resp.status_code == 403:
+            reason = ""
+            try:
+                reason = ((resp.json() or {}).get("error") or {}).get("reason", "")
+            except Exception:
+                pass
+            if reason == "challenge" or not reason:
+                raise SofascoreChallengeError(f"403 challenge pada {endpoint} (NT) — IP ter-flag")
         logger.debug(f"Sofascore NT [{resp.status_code}] {endpoint}")
         return None
+    except SofascoreChallengeError:
+        raise
     except Exception as e:
         logger.warning(f"Sofascore NT request failed [{endpoint}]: {e}")
         return None
 
 
-def search_team_id(session: Session, team_name: str) -> int | None:
+def search_team_id(session: Session, team_name: str, cache: dict | None = None) -> int | None:
     """
     Cari Sofascore team ID dari nama tim.
     Prioritas: national team (national=True), sport=Football, nama paling mirip.
+
+    cache: {"ids": {name: id_or_None}} — hindari search ulang tim yang sama
+    lintas kompetisi dalam satu run nt/all.
     """
+    if cache is not None and team_name in cache.get("ids", {}):
+        return cache["ids"][team_name]
+
     resp = _get(session, f"search/teams?q={team_name}")
     if not resp:
+        if cache is not None:
+            cache.setdefault("ids", {})[team_name] = None
         return None
 
     results = resp.get("results", [])
@@ -85,6 +109,8 @@ def search_team_id(session: Session, team_name: str) -> int | None:
         candidates.append(entity)
 
     if not candidates:
+        if cache is not None:
+            cache.setdefault("ids", {})[team_name] = None
         return None
 
     import re
@@ -95,47 +121,63 @@ def search_team_id(session: Session, team_name: str) -> int | None:
     senior = [c for c in nt_candidates if not _YOUTH.search(c.get("name", ""))]
     pool = senior if senior else (nt_candidates if nt_candidates else candidates)
 
-    # Pilih yang namanya paling mirip (case-insensitive)
     name_lower = team_name.lower()
+    _id = None
+    # Pilih yang namanya paling mirip (case-insensitive)
     for c in pool:
         if c.get("name", "").lower() == name_lower:
-            return c["id"]
-
+            _id = c["id"]
+            break
     # Fallback: partial match
-    for c in pool:
-        cname = c.get("name", "").lower()
-        if name_lower in cname or cname in name_lower:
-            return c["id"]
+    if _id is None:
+        for c in pool:
+            cname = c.get("name", "").lower()
+            if name_lower in cname or cname in name_lower:
+                _id = c["id"]
+                break
+    # Fallback: pertama dari senior pool
+    if _id is None:
+        _id = pool[0]["id"]
 
-    # Fallback: return pertama dari senior pool
-    return pool[0]["id"]
+    if cache is not None:
+        cache.setdefault("ids", {})[team_name] = _id
+    return _id
 
 
 def get_team_tournament_season(
     session: Session,
     team_id: int,
     competition_name: str,
+    cache: dict | None = None,
 ) -> tuple[int, int] | None:
     """
     Temukan (tournament_id, season_id) untuk kompetisi yang diminta.
     Cek last events (2 halaman) + next events (1 halaman).
     Untuk FIFA World Cup yang belum mulai, fallback ke WC Qualifiers tim tersebut.
     Returns None jika tidak ditemukan.
+
+    cache: {"events": {team_id: [events]}} — event list tim SAMA untuk semua
+    kompetisi, jadi fetch sekali per tim per run (bukan per kompetisi).
     """
     keywords = _COMPETITION_KEYWORDS.get(competition_name, [])
     if not keywords:
         logger.warning(f"No keywords for competition: {competition_name}")
         return None
 
-    # Kumpulkan events: last (2 halaman) + next (1 halaman)
-    all_events: list[dict] = []
-    for page in range(2):
-        resp = _get(session, f"team/{team_id}/events/last/{page}")
+    # Event list per tim — reuse dari cache bila sudah pernah di-fetch
+    if cache is not None and team_id in cache.get("events", {}):
+        all_events = cache["events"][team_id]
+    else:
+        all_events = []
+        for page in range(2):
+            resp = _get(session, f"team/{team_id}/events/last/{page}")
+            if resp:
+                all_events.extend(resp.get("events", []))
+        resp = _get(session, f"team/{team_id}/events/next/0")
         if resp:
             all_events.extend(resp.get("events", []))
-    resp = _get(session, f"team/{team_id}/events/next/0")
-    if resp:
-        all_events.extend(resp.get("events", []))
+        if cache is not None:
+            cache.setdefault("events", {})[team_id] = all_events
 
     for event in all_events:
         ut = event.get("tournament", {}).get("uniqueTournament", {})
@@ -185,6 +227,7 @@ def fetch_team_stats(
 def scrape_nt_stats_for_competition(
     competition_name: str,
     team_names: list[str],
+    cache: dict | None = None,
 ) -> dict[str, dict]:
     """
     Scrape Sofascore team stats untuk daftar tim dalam satu kompetisi NT.
@@ -192,6 +235,9 @@ def scrape_nt_stats_for_competition(
     Args:
         competition_name: nama kompetisi (harus ada di _COMPETITION_KEYWORDS)
         team_names: list nama tim dari ESPN (e.g. ["Portugal", "Türkiye", "Romania"])
+        cache: dict bersama lintas-kompetisi dalam satu run nt/all — memoize
+            team_id (search) + event list per tim agar tim yang main di banyak
+            kompetisi (Spain, France, dll.) tidak di-search/fetch-events berulang.
 
     Returns:
         {team_name: {stats_dict}} — siap disimpan ke TeamStats
@@ -201,15 +247,15 @@ def scrape_nt_stats_for_competition(
     with Session(impersonate="chrome124") as session:
         for team_name in team_names:
             try:
-                # 1. Cari team ID
-                team_id = search_team_id(session, team_name)
+                # 1. Cari team ID (memoized)
+                team_id = search_team_id(session, team_name, cache=cache)
                 if not team_id:
                     logger.warning(f"[NT Stats] Team ID tidak ditemukan: {team_name}")
                     continue
                 logger.info(f"[NT Stats] {team_name} → ID={team_id}")
 
-                # 2. Cari tournament + season ID
-                ts = get_team_tournament_season(session, team_id, competition_name)
+                # 2. Cari tournament + season ID (event list memoized per tim)
+                ts = get_team_tournament_season(session, team_id, competition_name, cache=cache)
                 if not ts:
                     logger.warning(
                         f"[NT Stats] Tournament '{competition_name}' tidak ditemukan "
@@ -300,6 +346,12 @@ def scrape_nt_stats_for_competition(
                     f"({matches} matches)"
                 )
 
+            except SofascoreChallengeError:
+                logger.error(
+                    f"[NT Stats] ABORT — IP ter-flag Sofascore di '{team_name}'. "
+                    f"Propagate untuk stop seluruh batch. Coba lagi nanti (30 menit+)."
+                )
+                raise  # propagate → hentikan SELURUH batch NT
             except Exception as e:
                 logger.error(f"[NT Stats] Error scraping {team_name}: {e}", exc_info=True)
                 continue

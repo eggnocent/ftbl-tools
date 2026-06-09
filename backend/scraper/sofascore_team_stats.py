@@ -10,9 +10,11 @@ Flow:
   3. Fetch stats per tim via /team/{tid}/unique-tournament/{tid}/season/{sid}/statistics/overall
 """
 
-import asyncio
 import logging
+import re
 from difflib import SequenceMatcher
+
+from backend.scraper.sofascore_http import make_session, api_get, SofascoreChallengeError
 
 logger = logging.getLogger(__name__)
 
@@ -53,105 +55,97 @@ def _f(val, decimals: int = 2):
         return None
 
 
-# ─── Async core ───────────────────────────────────────────────────────────────
+# ─── Core (curl_cffi, sync) ───────────────────────────────────────────────────
 
-async def _scrape_async(tournament_id: int) -> list[dict]:
+def _season_year(s: dict) -> tuple:
+    """Parse tahun mulai season dari nama untuk sorting. Return (year, id) untuk tiebreak."""
+    name = s.get("name", "")
+    # Format "YY/YY" seperti "25/26", "69/70"
+    m = re.search(r"\b(\d{2})/(\d{2})\b", name)
+    if m:
+        y = int(m.group(1))
+        year = (2000 + y) if y <= 50 else (1900 + y)
+        return (year, s["id"])
+    # Format "YYYY" seperti "2026", "2025"
+    m = re.search(r"\b(20\d{2}|19\d{2})\b", name)
+    if m:
+        return (int(m.group(1)), s["id"])
+    return (0, s["id"])
+
+
+def _scrape(tournament_id: int, session) -> list[dict]:
     """
-    Scrape semua team stats untuk satu liga (season terbaru).
+    Scrape semua team stats untuk satu liga (season terbaru) via curl_cffi.
     Return list of dict per tim — termasuk 'sofascore_team_name' dan 'sofascore_team_id'.
+    Raise SofascoreChallengeError jika API nge-flag (caller harus abort batch).
     """
-    from playwright.async_api import async_playwright
-    from backend.scraper.sofascore import _make_browser_context, _api_get
+    results: list[dict] = []
+    season_id = None
+    season_name = None
 
-    results = []
+    # Cara 1a: ambil season dari event terbaru
+    events_data = api_get(session, f"/unique-tournament/{tournament_id}/events/last/0")
+    if events_data:
+        events = events_data.get("events", [])
+        if events:
+            s = events[0].get("season", {})
+            if s.get("id"):
+                season_id   = s["id"]
+                season_name = s.get("name", str(season_id))
+                logger.info(f"[SofaStats] Tournament {tournament_id} → season (from last event): {season_name} (id={season_id})")
 
-    async with async_playwright() as p:
-        browser, context = await _make_browser_context(p)
-        try:
-            # 1. Cari season aktif
-            import re
-            season_id = None
-            season_name = None
+    # Cara 1b: ambil dari event berikutnya (liga yang sedang berjalan)
+    if not season_id:
+        events_data = api_get(session, f"/unique-tournament/{tournament_id}/events/next/0")
+        if events_data:
+            events = events_data.get("events", [])
+            if events:
+                s = events[0].get("season", {})
+                if s.get("id"):
+                    season_id   = s["id"]
+                    season_name = s.get("name", str(season_id))
+                    logger.info(f"[SofaStats] Tournament {tournament_id} → season (from next event): {season_name} (id={season_id})")
 
-            # Cara 1a: ambil dari event terbaru
-            events_data = await _api_get(context, f"/unique-tournament/{tournament_id}/events/last/0")
-            if events_data:
-                events = events_data.get("events", [])
-                if events:
-                    s = events[0].get("season", {})
-                    if s.get("id"):
-                        season_id   = s["id"]
-                        season_name = s.get("name", str(season_id))
-                        logger.info(f"[SofaStats] Tournament {tournament_id} → season (from last event): {season_name} (id={season_id})")
+    # Cara 2: fallback ke /seasons, pilih season terbaru berdasarkan tahun
+    if not season_id:
+        seasons_data = api_get(session, f"/unique-tournament/{tournament_id}/seasons")
+        if not seasons_data or not seasons_data.get("seasons"):
+            logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
+            return []
+        seasons = seasons_data["seasons"]
+        season = max(seasons, key=_season_year)
+        season_id   = season["id"]
+        season_name = season.get("name", str(season_id))
+        logger.info(f"[SofaStats] Tournament {tournament_id} → season (fallback): {season_name} (id={season_id})")
 
-            # Cara 1b: ambil dari event berikutnya (liga yang sedang berjalan, last/ = 404)
-            if not season_id:
-                events_data = await _api_get(context, f"/unique-tournament/{tournament_id}/events/next/0")
-                if events_data:
-                    events = events_data.get("events", [])
-                    if events:
-                        s = events[0].get("season", {})
-                        if s.get("id"):
-                            season_id   = s["id"]
-                            season_name = s.get("name", str(season_id))
-                            logger.info(f"[SofaStats] Tournament {tournament_id} → season (from next event): {season_name} (id={season_id})")
+    # 2. Daftar tim dalam liga ini
+    teams_data = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")
+    if not teams_data:
+        logger.error("[SofaStats] Tidak dapat daftar tim")
+        return []
 
-            # Cara 2: fallback ke /seasons, pilih season terbaru berdasarkan tahun
-            if not season_id:
-                seasons_data = await _api_get(context, f"/unique-tournament/{tournament_id}/seasons")
-                if not seasons_data or not seasons_data.get("seasons"):
-                    logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
-                    return []
-                seasons = seasons_data["seasons"]
+    teams = teams_data.get("teams", [])
+    logger.info(f"[SofaStats] {len(teams)} tim ditemukan")
 
-                def _season_year(s: dict) -> tuple:
-                    """Parse tahun mulai season dari nama untuk sorting. Return (year, id) untuk tiebreak."""
-                    name = s.get("name", "")
-                    # Format "YY/YY" seperti "25/26", "69/70"
-                    m = re.search(r"\b(\d{2})/(\d{2})\b", name)
-                    if m:
-                        y = int(m.group(1))
-                        year = (2000 + y) if y <= 50 else (1900 + y)
-                        return (year, s["id"])
-                    # Format "YYYY" seperti "2026", "2025"
-                    m = re.search(r"\b(20\d{2}|19\d{2})\b", name)
-                    if m:
-                        return (int(m.group(1)), s["id"])
-                    return (0, s["id"])
+    # 3. Stats per tim
+    for team in teams:
+        team_id   = team.get("id")
+        team_name = team.get("name", "")
+        if not team_id:
+            continue
 
-                season = max(seasons, key=_season_year)
-                season_id   = season["id"]
-                season_name = season.get("name", str(season_id))
-                logger.info(f"[SofaStats] Tournament {tournament_id} → season (fallback): {season_name} (id={season_id})")
+        stats_data = api_get(
+            session,
+            f"/team/{team_id}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall"
+        )
+        if not stats_data:
+            logger.warning(f"[SofaStats] Skip {team_name} — tidak ada stats")
+            continue
 
-            # 2. Daftar tim dalam liga ini
-            teams_data = await _api_get(context, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")
-            if not teams_data:
-                logger.error("[SofaStats] Tidak dapat daftar tim")
-                return []
+        s  = stats_data.get("statistics", {})
+        mp = max(int(s.get("matches") or 0), 1)
 
-            teams = teams_data.get("teams", [])
-            logger.info(f"[SofaStats] {len(teams)} tim ditemukan")
-
-            # 3. Stats per tim
-            for team in teams:
-                team_id   = team.get("id")
-                team_name = team.get("name", "")
-                if not team_id:
-                    continue
-
-                stats_data = await _api_get(
-                    context,
-                    f"/team/{team_id}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall"
-                )
-                if not stats_data:
-                    logger.warning(f"[SofaStats] Skip {team_name} — tidak ada stats")
-                    continue
-
-                s  = stats_data.get("statistics", {})
-                mp = max(int(s.get("matches") or 0), 1)
-
-                entry = {
+        entry = {
                     "sofascore_team_id":   team_id,
                     "sofascore_team_name": team_name,
                     "season_name":         season_name,
@@ -242,29 +236,30 @@ async def _scrape_async(tournament_id: int) -> list[dict]:
                     # ─ xG tidak tersedia ─
                     "sc_xg_per_match":        None,
                     "sc_xga_per_match":       None,
-                }
+        }
 
-                results.append(entry)
-                logger.info(
-                    f"[SofaStats] ✓ {team_name} ({mp}mp): "
-                    f"poss={s.get('averageBallPossession')}% "
-                    f"shots={_div(s.get('shots'), mp)} "
-                    f"bigChance={_div(s.get('bigChances'), mp)} "
-                    f"rating={s.get('avgRating')}"
-                )
-
-        finally:
-            await browser.close()
+        results.append(entry)
+        logger.info(
+            f"[SofaStats] ✓ {team_name} ({mp}mp): "
+            f"poss={s.get('averageBallPossession')}% "
+            f"shots={_div(s.get('shots'), mp)} "
+            f"bigChance={_div(s.get('bigChances'), mp)} "
+            f"rating={s.get('avgRating')}"
+        )
 
     return results
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
 
-def scrape_league_team_stats(league_name: str) -> list[dict]:
+def scrape_league_team_stats(league_name: str, session=None) -> list[dict]:
     """
-    Sync wrapper. Return list of dict per tim.
+    Scrape team stats satu liga via curl_cffi. Return list of dict per tim.
     Caller bertanggung jawab untuk fuzzy-match ke TeamStats di DB.
+
+    session: bisa di-share antar liga (batch) agar tidak bikin koneksi baru
+    tiap liga. Bila None, buat session sendiri.
+    Raise SofascoreChallengeError bila API nge-flag — caller HARUS abort batch.
     """
     from backend.scraper.sofascore import LEAGUES
     tid = LEAGUES.get(league_name)
@@ -272,4 +267,7 @@ def scrape_league_team_stats(league_name: str) -> list[dict]:
         logger.error(f"[SofaStats] League '{league_name}' tidak ada di Sofascore LEAGUES")
         return []
     logger.info(f"[SofaStats] Mulai scrape {league_name} (tournament_id={tid})")
-    return asyncio.run(_scrape_async(tid))
+    if session is not None:
+        return _scrape(tid, session)
+    with make_session() as own:
+        return _scrape(tid, own)

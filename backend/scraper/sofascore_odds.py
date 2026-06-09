@@ -1,20 +1,20 @@
 """
 Sofascore Odds scraper.
 
-Mengambil odds pre-match dari Sofascore via browser page.evaluate()
-(bukan context.request — CF block direct API calls ke www.sofascore.com/api/v1).
+Mengambil odds pre-match dari Sofascore via curl_cffi (TLS impersonation
+Chrome124) — migrasi dari Playwright page.evaluate() yang rapuh + ke-flag 403.
+Transport lewat sofascore_http.api_get (throttle global + abort-on-challenge).
 
-Endpoint: GET https://www.sofascore.com/api/v1/event/{event_id}/odds/1/all
+Endpoint: GET /event/{event_id}/odds/1/all
 Provider 1 = bet365 (sumber aktual odds di balik Sofascore).
 
 Markets yang diparse:
   h2h      → "1X2" marketGroup, Full-time
   spreads  → "Asian Handicap" marketGroup
-  totals   → "Over/Under" marketGroup
+  totals   → "Over/Under" / "Match goals" marketGroup
   btts     → "Both teams to score" marketGroup
 """
 
-import asyncio
 import logging
 import re
 from fractions import Fraction
@@ -22,7 +22,6 @@ from fractions import Fraction
 logger = logging.getLogger(__name__)
 
 SOFASCORE_WWW = "https://www.sofascore.com"
-ODDS_API_URL  = f"{SOFASCORE_WWW}/api/v1/event/{{event_id}}/odds/1/all"
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -279,71 +278,23 @@ def _parse_markets(data: dict, event_id: int) -> list[dict]:
     return results
 
 
-# ─── Async core ───────────────────────────────────────────────────────────────
-
-async def _scrape_odds_async(event_id: int) -> list[dict]:
-    """
-    Buka browser, load Sofascore match page, fetch odds via page.evaluate().
-    Return list of parsed market dicts.
-    """
-    from playwright.async_api import async_playwright
-
-    async with async_playwright() as p:
-        browser = await p.firefox.launch(headless=True)
-        context = await browser.new_context(
-            user_agent="Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
-            viewport={"width": 1280, "height": 900},
-            locale="en-US",
-        )
-        page = await context.new_page()
-        try:
-            # 1. Warm-up homepage
-            try:
-                await page.goto(SOFASCORE_WWW, wait_until="commit", timeout=90000)
-                await asyncio.sleep(2)
-            except Exception as e:
-                logger.warning(f"[SofascoreOdds] Homepage warm-up timeout: {e}")
-
-            # 2. Navigate ke match page (perlu konteks halaman untuk fetch API)
-            try:
-                await page.goto(
-                    f"{SOFASCORE_WWW}/event/{event_id}",
-                    wait_until="commit",
-                    timeout=60000,
-                )
-                await asyncio.sleep(3)
-            except Exception as e:
-                logger.warning(f"[SofascoreOdds] Match page load error: {e}")
-
-            # 3. Fetch odds dari dalam browser (bypass CF)
-            url = ODDS_API_URL.format(event_id=event_id)
-            data = await page.evaluate(f"""
-                async () => {{
-                    try {{
-                        const r = await fetch("{url}", {{
-                            headers: {{ "Accept": "application/json" }},
-                            credentials: "include"
-                        }});
-                        if (!r.ok) return {{ _status: r.status }};
-                        return await r.json();
-                    }} catch(e) {{
-                        return {{ _error: e.message }};
-                    }}
-                }}
-            """)
-
-            if not data or "_status" in data or "_error" in data:
-                err = (data or {}).get("_status") or (data or {}).get("_error", "unknown")
-                logger.warning(f"[SofascoreOdds] Fetch failed for event {event_id}: {err}")
-                return []
-
-            return _parse_markets(data, event_id)
-
-        finally:
-            await browser.close()
-
+# ─── Core (curl_cffi) ─────────────────────────────────────────────────────────
 
 def scrape_sofascore_odds(event_id: int) -> list[dict]:
-    """Sync wrapper. Return list of market dicts, format sama dengan MatchOdds fields."""
+    """Fetch odds /event/{id}/odds/1/all via curl_cffi → list market dicts
+    (format sama dengan MatchOdds fields). Return [] bila gagal / ke-flag."""
+    from backend.scraper.sofascore_http import api_get, make_session, SofascoreChallengeError
+
     logger.info(f"[SofascoreOdds] Scraping odds untuk event {event_id}...")
-    return asyncio.run(_scrape_odds_async(event_id))
+    try:
+        with make_session() as session:
+            data = api_get(session, f"/event/{event_id}/odds/1/all")
+    except SofascoreChallengeError as e:
+        logger.warning(f"[SofascoreOdds] {e} — event {event_id}")
+        return []
+
+    if not data:
+        logger.warning(f"[SofascoreOdds] Fetch failed / kosong untuk event {event_id}")
+        return []
+
+    return _parse_markets(data, event_id)
