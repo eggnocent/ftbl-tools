@@ -148,241 +148,6 @@ Overall assessment: [Home advantage / Close match / Away likely]
 AH side: [Home / Away]"""
 
 
-def _build_turn2_prompt(
-    home_team: str,
-    away_team: str,
-    poisson_data: dict,
-    market_odds: dict | None,
-    home_lineup: dict | None,
-    away_lineup: dict | None,
-    home_streaks: dict | None = None,
-    away_streaks: dict | None = None,
-    turn1_verdict: str = "",
-    h2h: list[dict] | None = None,
-    home_off_mom: float | None = None,
-    home_def_mom: float | None = None,
-    away_off_mom: float | None = None,
-    away_def_mom: float | None = None,
-) -> str:
-    poisson_sec     = _format_poisson_section(poisson_data, home_team, away_team)
-    odds_section    = _format_odds_section(market_odds, home_team, away_team) if market_odds else ""
-
-    p1x2      = poisson_data.get("p1x2", {})
-    p1x2_home = p1x2.get("home", "?")
-    p1x2_draw = p1x2.get("draw", "?")
-    p1x2_away = p1x2.get("away", "?")
-    btts_yes  = poisson_data.get("p_btts", {}).get("yes", "?")
-
-    odds_note      = "compare vs implied odds" if market_odds else "no market odds — compare vs 50%"
-    has_lineup_str = "available — analyze absences" if (home_lineup or away_lineup) else "not available"
-
-    # BTTS drought warning (programmatic — from actual streak data)
-    _btts_warnings = []
-    _home_nss = (home_streaks or {}).get("no_score_streak", 0)
-    _away_nss = (away_streaks or {}).get("no_score_streak", 0)
-    if _home_nss >= 2:
-        _btts_warnings.append(f"{home_team} has NOT scored in last {_home_nss} consecutive matches")
-    if _away_nss >= 2:
-        _btts_warnings.append(f"{away_team} has NOT scored in last {_away_nss} consecutive matches")
-    btts_drought_note = (
-        "\n   SCORING DROUGHT ALERT: " + " | ".join(_btts_warnings) +
-        "\n   → BTTS default is NO. Override to Yes ONLY if Ensemble BTTS > 65% AND both xGA > 1.2."
-    ) if _btts_warnings else ""
-
-    # ── Fix A: Consistency mandate variables ──
-    _p1x2_t2 = poisson_data.get("p1x2", {})
-    _ph_t2 = _p1x2_t2.get("home", 0)
-    _pa_t2 = _p1x2_t2.get("away", 0)
-    _poisson_fav_str = (
-        f"{home_team} (Home) {_ph_t2}%" if _ph_t2 >= _pa_t2
-        else f"{away_team} (Away) {_pa_t2}%"
-    )
-    _consistency_mandate = (
-        f'⚠️ CONSISTENCY MANDATE — read before anything else:\n'
-        f'   Turn 1 verdict: "{turn1_verdict}"\n'
-        f'   Poisson statistical favorite: {_poisson_fav_str}\n'
-        f'   → Your 1X2 pick MUST align with Turn 1 verdict.\n'
-        f'      Override ONLY if quantitative edge > +5% from tables below — state the specific numbers.\n'
-        f'   → AH/EU "side" MUST be "Home" or "Away" ONLY. NEVER "Draw", "X", or any team name.\n\n'
-    ) if turn1_verdict else ""
-
-    # ── Fix C: Lambda sum for goals calibration ──
-    _lam_h_t2 = float(poisson_data.get("lambda_home", 1.3))
-    _lam_a_t2 = float(poisson_data.get("lambda_away", 1.3))
-    _lam_sum_t2 = _lam_h_t2 + _lam_a_t2
-    _ou_25_pct = float(poisson_data.get("ou_table", {}).get("2.5", 50.0))
-    _low_scoring_warn = " ← LOW-SCORING BASE → lean Under 2.5" if _lam_sum_t2 < 2.8 else ""
-    _ou_under_warn = f" ← P(Over 2.5)={_ou_25_pct}% < 50% → Under 2.5 is statistically favored" if _ou_25_pct < 50.0 else ""
-    _goals_calibration = (
-        f"   GOALS CALIBRATION: λ_home={_lam_h_t2:.2f} + λ_away={_lam_a_t2:.2f} = {_lam_sum_t2:.2f}{_low_scoring_warn}. "
-        f"P(Over 2.5)={_ou_25_pct}%{_ou_under_warn}.\n"
-        f"   → If P(Over 2.5) < 50%, do NOT pick Over 2.5. λ_sum < 2.8 = base expectation is Under 2.5.\n"
-    )
-
-    # ── H2H Goals Calibration ──
-    # When H2H avg goals ≥ 3.0, it overrides low-lambda Under bias for O/U selection.
-    _h2h_goals_warn = ""
-    if h2h:
-        _h2h_totals = [
-            (m.get("home_score", 0) or 0) + (m.get("away_score", 0) or 0)
-            for m in h2h
-            if m.get("home_score") is not None and m.get("away_score") is not None
-        ]
-        if _h2h_totals:
-            _h2h_avg = sum(_h2h_totals) / len(_h2h_totals)
-            _h2h_o25_count = sum(1 for g in _h2h_totals if g > 2.5)
-            _h2h_o25_rate = round(_h2h_o25_count / len(_h2h_totals) * 100)
-            if _h2h_avg >= 3.0:
-                _h2h_goals_warn = (
-                    f"\n⚠️ H2H GOALS OVERRIDE:\n"
-                    f"   H2H avg goals = {_h2h_avg:.1f} across {len(_h2h_totals)} meetings. "
-                    f"Over 2.5 rate = {_h2h_o25_rate}%.\n"
-                    f"   When H2H avg ≥ 3.0, the HISTORICAL pattern is a stronger signal than λ_sum alone.\n"
-                    f"   → If λ_sum ≥ 2.2 AND H2H avg ≥ 3.0 AND Over 2.5 rate ≥ 60%: pick Over 2.5 (not Under).\n"
-                    f"   → Adjust BTTS: high-scoring H2H history increases BTTS probability by ~10-15%.\n"
-                )
-
-    # ── Momentum Divergence Alert ──
-    # When away team has strong positive momentum (+15% both off & def) and home declining,
-    # the statistical favorite might be misleading — alert the LLM.
-    _momentum_alert = ""
-    _away_surging = (
-        away_off_mom is not None and away_off_mom > 15
-        and away_def_mom is not None and away_def_mom > 15
-    )
-    _home_declining = (
-        home_off_mom is not None and home_off_mom < -10
-        or home_def_mom is not None and home_def_mom < -10
-    )
-    _home_surging = (
-        home_off_mom is not None and home_off_mom > 15
-        and home_def_mom is not None and home_def_mom > 15
-    )
-    _away_declining = (
-        away_off_mom is not None and away_off_mom < -10
-        or away_def_mom is not None and away_def_mom < -10
-    )
-    _lam_h_base = float(poisson_data.get("lambda_home", 1.3))
-    _lam_a_base = float(poisson_data.get("lambda_away", 1.3))
-    if _away_surging and _home_declining:
-        _lam_a_adj = round(_lam_a_base * (1 + min(0.20, (away_off_mom or 0) / 100)), 2)
-        _lam_h_adj = round(_lam_h_base * (1 + max(-0.20, (home_off_mom or 0) / 100)), 2)
-        _momentum_alert = (
-            f"\n⚠️ MOMENTUM DIVERGENCE — AWAY TEAM SURGING (MANDATORY READ):\n"
-            f"   Away ({away_team}): Off {away_off_mom:+.1f}% | Def {away_def_mom:+.1f}% (last 5 vs season)\n"
-            f"   Home ({home_team}): Off {home_off_mom:+.1f}% | Def {home_def_mom:+.1f}%\n"
-            f"   Season λ: {home_team}={_lam_h_base:.2f} | {away_team}={_lam_a_base:.2f}\n"
-            f"   L5-adjusted λ (momentum-corrected): {home_team}={_lam_h_adj:.2f} | {away_team}={_lam_a_adj:.2f}\n"
-            f"   MANDATORY: Use L5-adjusted λ for O/U and AH line selection, NOT the season λ.\n"
-            f"   → 1X2: Away win probability is HIGHER than Ensemble table shows. Boost by 8-12%.\n"
-            f"   → AH: Prefer shallower line (e.g., -0.25 or -0.5) for Away. Avoid -1.0 or deeper.\n"
-            f"   → O/U: L5-adjusted λ_sum={_lam_h_adj + _lam_a_adj:.2f} — use THIS for Over/Under decision.\n"
-        )
-    elif _home_surging and _away_declining:
-        _lam_h_adj = round(_lam_h_base * (1 + min(0.20, (home_off_mom or 0) / 100)), 2)
-        _lam_a_adj = round(_lam_a_base * (1 + max(-0.20, (away_off_mom or 0) / 100)), 2)
-        _momentum_alert = (
-            f"\n⚠️ MOMENTUM DIVERGENCE — HOME TEAM SURGING (MANDATORY READ):\n"
-            f"   Home ({home_team}): Off {home_off_mom:+.1f}% | Def {home_def_mom:+.1f}%\n"
-            f"   Away ({away_team}): Off {away_off_mom:+.1f}% | Def {away_def_mom:+.1f}%\n"
-            f"   Season λ: {home_team}={_lam_h_base:.2f} | {away_team}={_lam_a_base:.2f}\n"
-            f"   L5-adjusted λ (momentum-corrected): {home_team}={_lam_h_adj:.2f} | {away_team}={_lam_a_adj:.2f}\n"
-            f"   MANDATORY: Use L5-adjusted λ for O/U and AH line selection, NOT the season λ.\n"
-            f"   → 1X2: Home win probability is HIGHER than Ensemble table shows. Boost by 8-12%.\n"
-            f"   → O/U: L5-adjusted λ_sum={_lam_h_adj + _lam_a_adj:.2f} — use THIS for Over/Under decision.\n"
-        )
-
-    # ── Pre-computed AH/EU coverage values (prevent LLM hallucination) ──
-    _ah_table = poisson_data.get("ah_table", {})
-    _eu_table = poisson_data.get("eu_table", {})
-    _ah_ordered = [k for k in [
-        "-2.75", "-2.50", "-2.25", "-2.00", "-1.75", "-1.50", "-1.25", "-1.00",
-        "-0.75", "-0.50", "-0.25", "+0.00",
-        "+0.25", "+0.50", "+0.75", "+1.00", "+1.25", "+1.50", "+1.75", "+2.00",
-        "+2.25", "+2.50", "+2.75",
-    ] if k in _ah_table]
-    _eu_ordered = [k for k in ["-2.0", "-1.5", "-1.0", "-0.5", "+0.0", "+0.5", "+1.0", "+1.5", "+2.0"] if k in _eu_table]
-    _ah_verified = (
-        "\n   PYTHON-VERIFIED P(Home covers each AH line) — copy these values verbatim, do NOT invent different numbers:\n   "
-        + "  ".join(f"{k}:{_ah_table[k]}%" for k in _ah_ordered)
-        + f"\n   (For Away covering negative line, P(Away covers -X) ≈ 100% − P(Home covers +X))"
-    ) if _ah_ordered else ""
-    _eu_verified = (
-        "\n   PYTHON-VERIFIED P(Home covers each EU line) — copy these values verbatim:\n   "
-        + "  ".join(f"{k}:{_eu_table[k]}%" for k in _eu_ordered)
-        + f"\n   (For Away covering negative EU line, P(Away covers -N) ≈ 100% − P(Home covers +N))"
-    ) if _eu_ordered else ""
-
-    return f"""STEP 2: QUANTITATIVE RECONCILIATION + JSON OUTPUT
-
-{_consistency_mandate}{poisson_sec}
-
-{_h2h_goals_warn}{_momentum_alert}{odds_section}
-Based on Step 1 qualitative verdict, reconcile with ensemble math, then output final JSON.
-
-IMPORTANT: Every reasoning field MUST cite specific numbers from the tables above.
-Never write vague phrases or placeholders like "X%" — always use the actual percentage from the table.
-Format: "Model=N%, implied=M% → edge ±E%"
-REASONING LENGTH RULE: Each "reasoning" value must be 1-2 sentences MAXIMUM. No self-correction, no meta-commentary, no internal debate inside JSON strings. If you are unsure, pick the best option and move on.
-
-RECONCILIATION (answer each with real numbers from the tables):
-1. 1X2: Ensemble Home {p1x2_home}% / Draw {p1x2_draw}% / Away {p1x2_away}%. Does Step 1 verdict AGREE or CONTRADICT? State exact probabilities you rely on and why.
-2. O/U LINE: Scan O/U Std and AsianTtl tables. Pick ONE line where model% is furthest from 50%. Write: "Over/Under X.X → model=Y% vs implied=Z% → edge=±W%". [{odds_note}]
-   CRITICAL — Over vs Under direction: P(Over X.X) is the probability total goals EXCEED X. P(Under X.X) = 100% - P(Over X.X). If you pick Under, model% must be the UNDER probability (usually <50% for lines ≥2.5 unless very defensive match). NEVER cite Over% as your model% when picking Under.
-{_goals_calibration}3. AH LINE: DIRECTION RULE — read carefully:
-   MEANING: The FAVORITE *gives* goals to the underdog. Giving = NEGATIVE number.
-   - FAVORITE (higher win prob) → line is NEGATIVE (e.g., -0.75). They give head start.
-   - UNDERDOG → line is POSITIVE (e.g., +0.75). They receive head start.
-   Concrete example (Away = FAVORITE, 54% win prob):
-   - CORRECT: {{"side":"Away","line":"-0.75"}} — Away gives 0.75 goals, must WIN by 1+ to cover.
-   - WRONG:   {{"side":"Away","line":"+0.75"}} — Away receives 0.75 goals = this is UNDERDOG bet.
-   If Hoffenheim (Away) is FAVORITE → line MUST be "-0.75" or "-1.0" etc., NEVER "+0.75".
-   LINE SELECTION STRATEGY: From the AH table, scan all negative lines for the FAVORITE.{_ah_verified}
-   PREFER the line with the HIGHEST P(covers) that still has positive edge. Do NOT escalate to -1.0 or -1.25
-   if -0.5 or -0.75 already has positive edge — safer bet with higher coverage is always better.
-   State: "Chose -X.X (P=N%) over -Y.Y (P=M%) because higher coverage with positive edge."
-   MANDATORY: Your P(covers) MUST match a value from the PYTHON-VERIFIED table above. [{odds_note}]
-4. EU HDP: Same direction — FAVORITE gets NEGATIVE whole number line (e.g., -1, -2), UNDERDOG gets POSITIVE (+1, +2).
-   EU Handicap lines MUST be whole numbers only: -2, -1, 0, +1, +2. NEVER decimals.{_eu_verified}
-   LINE SELECTION: PROBABILITY GATES (STRICT):
-   - Favorite (higher win prob) → default EU -1 (win by 2+). Escalate to -2 ONLY if P(win by 3+) ≥ 35%.
-   - Underdog → EU +1 (cover draw or lose by 1). Default: +1.
-   - EU 0 only when teams are very evenly matched (P(win) < 55% AND draw prob > 20%).
-   - If thresholds not met, stay at default. Escalating beyond default with low probability = near-guaranteed loss.
-   MANDATORY: Your P(covers) MUST match a value from the PYTHON-VERIFIED table above. [{odds_note}]
-5. BTTS: Ensemble BTTS Yes={btts_yes}%.
-{_goals_calibration}   BTTS DECISION RULE (STRICT — follow exactly):
-   • BTTS ≥ 65% → pick Yes (strong evidence both teams score)
-   • BTTS 50–64% → pick Yes ONLY if home xGA > 1.2 AND away xGA > 1.2 simultaneously
-   • BTTS < 50% → pick No. This is the default. Do NOT override without explicit justification.
-   Cite: "Ensemble BTTS={btts_yes}%; home xGA=__ + away xGA=__ → [Yes/No]"{btts_drought_note}
-   Cross-reference with Step 1: if Step 1 explicitly noted a scoring drought, you MUST default to BTTS No
-   unless you can show Ensemble BTTS > 65% AND both xGA > 1.2 simultaneously.
-6. BEST BET (MANDATORY — do NOT skip any market):
-   Calculate edge = model% − implied% for ALL 5 markets and list them:
-   - 1x2 [Home/Draw/Away]: model=__% vs implied=__% → edge=±__%
-   - over_under [Over/Under X.X]: model=__% vs implied=__% → edge=±__%
-   - asian_handicap [Side line]: model=__% vs implied=__% → edge=±__%
-   - eu_handicap [Side line]: model=__% vs implied=__% → edge=±__%
-   - btts [Yes/No]: model=__% vs implied=__% → edge=±__%
-   Select market with HIGHEST POSITIVE edge as best_bet. Only asian_handicap, over_under, or btts may be best_bet — 1x2 and eu_handicap are EXCLUDED. Additionally, asian_handicap with line magnitude ≥ 1.00 (e.g. Home -1.00, Home -1.25, Home -1.50, Home -1.75 etc.) CANNOT be best_bet (historical win rate only 29%). A market with negative edge CANNOT be best_bet.
-7. LINEUP [{has_lineup_str}]: Do key absences shift λ up or down? Estimate impact.
-
-CONFIDENCE CALIBRATION (MANDATORY):
-- Model prob ≥ 70% → 0.73-0.78 | 60-70% → 0.67-0.72 | 50-60% → 0.60-0.66 | <50% → 0.50-0.59 | MAX 0.80
-- best_bets[0].confidence MUST EQUAL the corresponding predictions market confidence
-
-AH/EU JSON rule: "side" = the team you are betting ON (Home or Away). "line" is NEGATIVE if that team is the FAVORITE, POSITIVE if that team is the UNDERDOG. Never positive for favorite, never negative for underdog.
-
-Now output ONLY valid JSON (no markdown, no preamble, no trailing text):
-{{"summary":{{"overall_narrative":"[2-sentence narrative for THIS match]","key_insight":"[key differentiator for THIS match]"}},"predictions":{{"1x2":{{"pick":"[Home/Draw/Away]","confidence":0.00,"reasoning":"[Ensemble Home=__% Draw=__% Away=__%; implied=__% → edge=±__%]"}},"btts":{{"pick":"[Yes/No]","confidence":0.00,"reasoning":"[Ensemble BTTS=__%; home xGA=__ + away xGA=__ from THIS match tables]"}},"over_under":{{"pick":"[Over/Under]","line":"[X.X]","confidence":0.00,"reasoning":"[O/U Std/AsianTtl line X.X → model=__% vs implied=__% → edge=±__%; from THIS match table]"}},"asian_handicap":{{"side":"[Home/Away]","line":"[+/-X.X]","confidence":0.00,"reasoning":"FAVORITE from Step 1 pt.10; AH Eff% P(covers)=__% vs implied=__% → edge=±__%"}},"eu_handicap":{{"side":"[Home/Away]","line":"[+/-N whole number: -2/-1/0/+1/+2]","confidence":0.00,"reasoning":"FAVORITE from Step 1 pt.10; EU P(covers)=__% vs implied=__% → edge=±__%; negative line for favorite"}}}},"best_bets":[{{"market":"[market]","selection":"[Team line]","odds":0.00,"confidence":0.00,"reasoning":"Best edge this match: model=__% vs implied=__% → edge=±__%"}}],"risk_assessment":{{"main_risks":["[risk1]","[risk2]","[risk3]"],"uncertainty_factors":"[main unknowns for THIS match]"}},"final_assessment":"[1-sentence final call for THIS match]"}}"""
-
-
-def _build_turn3_prompt() -> str:
-    """Deprecated — JSON output is now folded into Turn 2. Kept for compatibility."""
-    return ""
-
-
 def _extract_turn1_verdict(t1_text: str) -> str:
     """Extract 'Overall assessment: X' from Turn 1 output. Returns verdict string or ''."""
     m = re.search(r"overall\s+assessment\s*:\s*(.+?)(?:\n|$)", t1_text, re.IGNORECASE)
@@ -719,6 +484,19 @@ def _react_predict(
         league_ha_ratio=league_ha_ratio,
         home_btts_rate=home_btts_rate,
         away_btts_rate=away_btts_rate,
+        home_sc_features=home_stats.get("sc_features"),
+        away_sc_features=away_stats.get("sc_features"),
+        home_aerial_def=home_stats.get("sc_aerial_duels_won_pct"),
+        away_aerial_def=away_stats.get("sc_aerial_duels_won_pct"),
+        # DCI inputs (Defensive Convergence Index)
+        home_ppda=home_stats.get("ppda"),
+        away_ppda=away_stats.get("ppda"),
+        home_xg_home_pm=home_stats.get("xg_home_pm"),
+        away_xg_away_pm=away_stats.get("xg_away_pm"),
+        home_gf_home_pm=home_stats.get("gf_home_pm") or home_stats.get("avg_goals_for"),
+        away_gf_away_pm=away_stats.get("gf_away_pm") or away_stats.get("avg_goals_for"),
+        home_position=home_stats.get("standing_position"),
+        away_position=away_stats.get("standing_position"),
     )
 
     # Inject p1x2 raw probs into 1x2 dict
@@ -1480,7 +1258,7 @@ def predict_match(
         f"| BTTS={poisson_data['p_btts']['yes']}%"
     )
 
-    # 2. ReAct 2-turn pipeline
+    # 2. ReAct pipeline: Turn 1 (LLM direction) + Python market selection (no Turn 2 LLM call)
     use_react = True
 
     if use_react:
@@ -1672,6 +1450,20 @@ def predict_match(
                     league_ha_ratio=league_ha_ratio,
                     home_btts_rate=home_btts_rate,
                     away_btts_rate=away_btts_rate,
+                    # SC composite features (SPT→BTTS, CAI/TCI→AH)
+                    home_sc_features=home_stats.get("sc_features"),
+                    away_sc_features=away_stats.get("sc_features"),
+                    home_aerial_def=home_stats.get("sc_aerial_duels_won_pct"),
+                    away_aerial_def=away_stats.get("sc_aerial_duels_won_pct"),
+                    # DCI inputs
+                    home_ppda=home_stats.get("ppda"),
+                    away_ppda=away_stats.get("ppda"),
+                    home_xg_home_pm=home_stats.get("xg_home_pm"),
+                    away_xg_away_pm=away_stats.get("xg_away_pm"),
+                    home_gf_home_pm=home_stats.get("gf_home_pm") or home_stats.get("avg_goals_for"),
+                    away_gf_away_pm=away_stats.get("gf_away_pm") or away_stats.get("avg_goals_for"),
+                    home_position=home_stats.get("standing_position"),
+                    away_position=away_stats.get("standing_position"),
                 )
                 # Override hanya market yang dikontrol Python (O/U, AH, EU, BTTS)
                 for _mkt in ("over_under", "asian_handicap", "eu_handicap", "btts"):

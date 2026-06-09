@@ -189,6 +189,19 @@ def _python_select_markets(
     league_ha_ratio: float | None = None,
     home_btts_rate: float | None = None,
     away_btts_rate: float | None = None,
+    home_sc_features: dict | None = None,  # {"dvi","spt","cai","ibq","tci"}
+    away_sc_features: dict | None = None,
+    home_aerial_def: float | None = None,  # raw sc_aerial_duels_won_pct
+    away_aerial_def: float | None = None,
+    # ── DCI (Defensive Convergence Index) inputs ──
+    home_ppda: float | None = None,
+    away_ppda: float | None = None,
+    home_xg_home_pm: float | None = None,    # home team's xG/match playing AT HOME
+    away_xg_away_pm: float | None = None,    # away team's xG/match playing AWAY
+    home_gf_home_pm: float | None = None,    # fallback for missing xG
+    away_gf_away_pm: float | None = None,
+    home_position: int | None = None,
+    away_position: int | None = None,
 ) -> dict:
     """
     Python-driven market selection. LLM Turn 1 provides direction picks;
@@ -782,7 +795,23 @@ def _python_select_markets(
         #   (backtest: Championship/lower-tier tanpa xGA = 1% Yes picks vs 50% actual).
         # Exception: Leg 2 boost aktif = sinyal implisit "kedua tim harus mencetak".
         if _has_xga:
-            _xga_thr = 1.0 if _btts_league_baseline >= 58.0 else 1.2
+            # Tier-based xGA threshold:
+            #   - High-baseline (≥58%: Eredivisie/LaLiga/Bundesliga): 1.0 (kedua tim attacking)
+            #   - Low-baseline TOP-tier (PL/SerieA/Ligue1): 1.2 (butuh konfirmasi xGA kuat)
+            #   - Low-baseline LOWER-tier (Championship/League One/Two/2.Bundes/SerieB/Ligue2):
+            #     1.0 — xGA scale di lower-div lebih rendah (finishing quality lower).
+            #     Threshold 1.2 fixed = systematic FN: backtest 31 lower-div match,
+            #     15 FN dengan home_xga 0.83-1.13 (di bawah 1.2) padahal actual Yes 68%.
+            _LOWER_TIER_BTTS = {
+                "Championship", "League One", "League Two",
+                "2. Bundesliga", "Serie B", "Ligue 2", "La Liga 2",
+            }
+            if _btts_league_baseline >= 58.0:
+                _xga_thr = 1.0
+            elif match_league in _LOWER_TIER_BTTS:
+                _xga_thr = 1.0
+            else:
+                _xga_thr = 1.2
             _both_attack_ok = h_xga > _xga_thr and a_xga > _xga_thr
             if _both_attack_ok != (h_xga > 1.2 and a_xga > 1.2):
                 logger.info(
@@ -811,24 +840,25 @@ def _python_select_markets(
             # (Pattern: Kaiserslautern vs Düsseldorf — Poi=64% tapi actual No. Form=49.2%
             #  lebih akurat karena Düsseldorf avg scored 0.96/match sangat rendah.)
             if home_btts_rate is not None and away_btts_rate is not None:
-                _p_btts_blended = round(0.40 * _p_btts_yes + 0.60 * _btts_league_baseline, 1)
+                # Blend 60/40 (Poisson-dominant) — form rate per team di lower-div berbasis
+                # sample kecil & sering bias rendah karena early-season noise (banyak 0-0/1-0
+                # di n<10). Bobot Poisson lebih besar = adaptif terhadap λ season-level yang
+                # lebih stabil. Threshold 52% (sebelumnya 56%) — backtest 31 match lower-div:
+                # 15 FN dengan ensemble avg 51.2%, banyak di range 50-58% diblok oleh threshold
+                # lama. Actual Yes rate Championship/League One = 83-88% di sample.
+                _p_btts_blended = round(0.60 * _p_btts_yes + 0.40 * _btts_league_baseline, 1)
                 _btts_xga_blend_note += (
                     f" [no-xGA form-blend: Poi={_p_btts_yes:.1f}% "
                     f"formBTTS={_btts_league_baseline:.1f}% → eff={_p_btts_blended:.1f}%]"
                 )
                 logger.info(
-                    f"[BTTS-NoXGA] No xGA data — form-blend (40/60): Poi={_p_btts_yes:.1f}% "
+                    f"[BTTS-NoXGA] No xGA data — form-blend (60/40): Poi={_p_btts_yes:.1f}% "
                     f"form={_btts_league_baseline:.1f}% → eff={_p_btts_blended:.1f}%"
                 )
-                # Threshold 56% (bukan 52%) untuk no-xGA: tanpa xGA Poisson lebih sering
-                # overestimate BTTS karena hanya bergantung lambda season. Margin keamanan
-                # lebih besar diperlukan sebelum commit ke Yes.
-                # (Pattern: Kaiserslautern vs Düsseldorf — blend=55.1% tapi actual No.
-                #  Threshold 52% terlalu permissive untuk liga tanpa xG ground truth.)
-                _both_attack_ok = _p_btts_blended >= 56.0 or _cup_btts_leg2_boosted
+                _both_attack_ok = _p_btts_blended >= 52.0 or _cup_btts_leg2_boosted
             else:
-                # Tidak ada xGA dan tidak ada form history → conservative: naikkan threshold
-                _both_attack_ok = _p_btts_yes >= 55.0 or _cup_btts_leg2_boosted
+                # Tidak ada xGA dan tidak ada form history → fallback Poisson di threshold 52%
+                _both_attack_ok = _p_btts_yes >= 52.0 or _cup_btts_leg2_boosted
         pick_btts = "Yes" if _both_attack_ok else "No"
     else:
         # Gray zone No rescue: p_btts_yes < threshold tapi kedua tim xGA tinggi
@@ -869,6 +899,25 @@ def _python_select_markets(
     # No skeptic gate: p_yes > baseline tapi pick No → confidence max 0.57
     if pick_btts == "No" and _p_btts_yes > _btts_league_baseline:
         conf_btts = min(conf_btts, 0.57)
+    # ── SC Set-Piece Threat → BTTS conf boost ──
+    # Tim dengan set-piece threat tinggi vs opponent dengan aerial defense lemah
+    # → tambahan signal BTTS Yes (lebih kemungkinan kedua tim cetak gol).
+    from backend.core.math.sc_features import spt_btts_boost
+    if pick_btts == "Yes":
+        h_spt = (home_sc_features or {}).get("spt")
+        a_spt = (away_sc_features or {}).get("spt")
+        # Both teams' SPT vs opposite team's aerial defense
+        h_boost = spt_btts_boost(h_spt, away_aerial_def)
+        a_boost = spt_btts_boost(a_spt, home_aerial_def)
+        _spt_total = h_boost + a_boost
+        if _spt_total > 0:
+            _old_btts = conf_btts
+            conf_btts = min(conf_btts + _spt_total, 0.70)
+            logger.info(
+                f"[SC-SPT] BTTS Yes boost: H_spt={h_spt} A_spt={a_spt} "
+                f"→ conf {_old_btts:.3f}→{conf_btts:.3f} (+{_spt_total:.3f})"
+            )
+
     result_btts = {
         "prediction": pick_btts, "confidence": conf_btts,
         "reasoning": (
@@ -957,10 +1006,6 @@ def _python_select_markets(
                 f"w={_eff_gap_weight:.2f}({_shots_tier}) → blend={_p_blend_o25:.1f}% → direction={ou_dir} (unchanged)"
             )
         _gap_blend_note = f" GAP={_gap_ou_pct:.1f}% blend={_p_blend_o25:.1f}%"
-
-        # GAP juga membatasi line selection: jika blend < 55%, jangan ambil Over 3.5
-        # (mencegah agresif pilih 3.5 ketika GAP bilang match tidak high-scoring)
-        _gap_line_cap = _p_blend_o25 < 55.0
     if cup_context and lam_sum < 2.8 and lam_sum >= 2.5:
         logger.info(f"[Cup-1] O/U threshold 2.8: λ_sum={lam_sum:.2f} < 2.8 → Under")
     elif not cup_context and lam_sum < 2.65 and lam_sum >= 2.5:
@@ -1019,6 +1064,65 @@ def _python_select_markets(
                 f"[PySelect] O/U xGA-cross-check: λ_sum={lam_sum:.2f} "
                 f"xGA-total={_xga_total_implied:.2f} → blend={_blended_total:.2f} → {ou_dir}"
             )
+    # ── DCI (Defensive Convergence Index) — tactical equilibrium override ──
+    # Empirical validation on 1364 Over + 3143 Under historical predictions:
+    #   DCI < 0.55:  Over 61.1% / Under 68.6%  (model well-calibrated, no action)
+    #   DCI ≥ 0.55:  Over 40.9% / Under 72.7%  (Over -EV at any odds ≤ 2.45; z=4.49 p<10⁻⁵)
+    #   DCI ≥ 0.75:  Over 28.6% / Under 78.3%  (hard ban Over)
+    # Mechanism: mid-table×mid-table single-points-system fixtures induce a Nash-stable
+    # defensive equilibrium (Kahneman-Tversky 1979 prospect theory: marginal disutility
+    # of conceding at 1-1 ≫ marginal utility of scoring 2-1). The resulting score
+    # distribution is mode-driven (1-0/1-1) rather than mean-driven; Poisson + GAP +
+    # Dixon-Coles rho all systematically over-predict Over here.
+    from backend.core.math.dci import compute_dci as _compute_dci
+    _LEAGUE_SIZES = {
+        "Premier League": 20, "La Liga": 20, "Serie A": 20, "Bundesliga": 18,
+        "Ligue 1": 18, "Eredivisie": 18, "Liga Portugal": 18, "Süper Lig": 19,
+        "2. Bundesliga": 18, "La Liga 2": 22, "Serie B": 20, "Ligue 2": 18,
+        "Championship": 24, "League One": 24, "League Two": 24,
+        "Eerste Divisie": 20, "Pro League": 16, "Austrian Bundesliga": 12,
+        "Eliteserien": 16, "Allsvenskan": 16, "J1 League": 20, "Liga 1": 18,
+        "Brasileirão Série A": 20, "Brasileirão Série B": 20, "MLS": 30,
+        "Ekstraklasa": 18, "Danish Superliga": 12, "Fortuna Liga": 16,
+    }
+    _dci_result = _compute_dci(
+        home_ppda=home_ppda,
+        away_ppda=away_ppda,
+        home_xg_home_pm=home_xg_home_pm,
+        away_xg_away_pm=away_xg_away_pm,
+        home_gf_pm=home_gf_home_pm,
+        away_gf_pm=away_gf_away_pm,
+        home_position=home_position,
+        away_position=away_position,
+        league_size=_LEAGUE_SIZES.get(match_league or ""),
+        h2h=h2h,
+    )
+    _dci_score = _dci_result.score
+    _dci_active = _dci_result.n_components >= 2  # require ≥2 real components
+    _dci_note = ""
+    _dci_flipped = False
+    if _dci_active:
+        _dci_note = f" DCI={_dci_score:.2f}({_dci_result.n_components}c)"
+        # Hard flip: high DCI Over → Under
+        # Threshold 0.65 — conservative buffer above 0.55 binary-split boundary.
+        # Skip flip in cup/UEFA contexts: knockout dynamics violate equilibrium assumption
+        # (trailing team must attack → asymmetric urgency).
+        if _dci_score >= 0.65 and ou_dir == "Over" and not cup_context and not _is_uefa_club:
+            _prev_dir = ou_dir
+            ou_dir = "Under"
+            _dci_flipped = True
+            _dci_note += f" [FLIP {_prev_dir}→Under]"
+            logger.info(
+                f"[DCI-Flip] DCI={_dci_score:.2f} components={_dci_result.components} "
+                f"weights={_dci_result.weights_used} → flip {_prev_dir}→Under "
+                f"(validated: Over acc 40.9% at DCI≥0.55, 28.6% at ≥0.75)"
+            )
+        else:
+            logger.info(
+                f"[DCI] DCI={_dci_score:.2f} components={_dci_result.components} "
+                f"ou_dir={ou_dir} (no flip)"
+            )
+
     # [Knockout] Leg 2 λ_sum boost — UCL leg 2 averages 3.51 goals vs 3.28 leg 1.
     # Aggregate dynamics force open play: trailing team MUST attack, level = both all-out.
     if cup_context and cup_context.get("first_leg") is not None:
@@ -1129,7 +1233,10 @@ def _python_select_markets(
 
     # GAP line cap: jika blend P(O2.5) < 60% → jangan ambil Over 3.5 (terlalu agresif)
     # Logika: kalau blend hanya 57% untuk O2.5, tidak masuk akal pilih O3.5 (butuh lebih banyak gol)
-    _gap_line_cap = _gap_ou_pct >= 0 and (0.5 * float(ou_table.get("2.5", 50.0)) + 0.5 * _gap_ou_pct) < 60.0
+    # Pakai _p_blend_o25 (blend divergence-aware yang sama dipakai utk arah O/U) — bukan
+    # re-compute 50/50 kasar yang mengabaikan _eff_gap_weight. Short-circuit _gap_ou_pct>=0
+    # menjamin _p_blend_o25 sudah ter-assign. Kini konsisten dgn log [GAP-LineCap] di bawah.
+    _gap_line_cap = _gap_ou_pct >= 0 and _p_blend_o25 < 60.0
 
     # Pass 1: hanya kandidat dengan model confidence >= 60%
     for lv, pct, ls in all_ou_lines:
@@ -1235,6 +1342,28 @@ def _python_select_markets(
             f"conf_ou {_old_conf_ou:.2f}→{conf_ou:.2f} edge shrunk"
         )
 
+    # ── DCI confidence modulation ────────────────────────────────────────────────
+    # Soft penalty/boost based on tactical equilibrium signal. Hard flip already
+    # applied earlier; this handles the 0.55 ≤ DCI < 0.65 grey zone + Under boost.
+    if _dci_active and _dci_score >= 0.55:
+        if ou_dir == "Under":
+            _old_conf = conf_ou
+            conf_ou = round(min(0.78, conf_ou * 1.05), 4)
+            if conf_ou != _old_conf:
+                logger.info(
+                    f"[DCI-UnderBoost] DCI={_dci_score:.2f} → conf {_old_conf:.3f}→{conf_ou:.3f} "
+                    f"(empirical: Under acc 72.7% at DCI≥0.55, 78.3% at ≥0.75)"
+                )
+        elif ou_dir == "Over":
+            # Reaches here only if cup/UEFA bypassed the flip, or DCI in [0.55, 0.65)
+            _old_conf = conf_ou
+            conf_ou = round(conf_ou * 0.85, 4)
+            edge_ou = round(edge_ou * 0.6, 1)  # shrink edge — Over is suspect here
+            logger.info(
+                f"[DCI-OverPenalty] DCI={_dci_score:.2f} → conf {_old_conf:.3f}→{conf_ou:.3f} "
+                f"edge shrunk (Over acc 40.9% at DCI≥0.55)"
+            )
+
     # ── Edge floor (final guard): cegah O/U jadi best_bet tanpa genuine edge ─────
     # Dipasang SETELAH semua boosts agar tidak ada rule lain yang bypass floor.
     # Edge floor aktif jika bookmaker punya O/U odds di line MANAPUN:
@@ -1262,7 +1391,7 @@ def _python_select_markets(
         "edge":       edge_ou,
         "edge_floored": _ou_edge_floored,
         "reasoning": (
-            f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}; "
+            f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}{_dci_note}; "
             f"{ou_dir} {best_ou_line} model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% → edge={edge_ou:+.1f}%"
             + (" [FLOORED]" if _ou_edge_floored else "")
         ),
@@ -1799,6 +1928,25 @@ def _python_select_markets(
         ),
     }
 
+    # ── SC Composite Features → AH conf adjustments (CAI for underdog, TCI for fav) ──
+    from backend.core.math.sc_features import cai_ah_underdog_boost, tci_ah_fav_boost
+    _ah_side_features = home_sc_features if ah_side == "Home" else away_sc_features
+    if _ah_side_features:
+        if not is_ah_fav:
+            # Underdog AH — boost conf if team has high counter-attack index
+            _cai_boost = cai_ah_underdog_boost(_ah_side_features.get("cai"))
+            if _cai_boost > 0:
+                _old = result_ah["confidence"]
+                result_ah["confidence"] = min(_old + _cai_boost, 0.70)
+                logger.info(f"[SC-CAI] {ah_side} underdog CAI={_ah_side_features['cai']} → conf {_old:.3f}→{result_ah['confidence']:.3f}")
+        else:
+            # Favourite AH — boost conf if team has high territorial control
+            _tci_boost = tci_ah_fav_boost(_ah_side_features.get("tci"))
+            if _tci_boost > 0:
+                _old = result_ah["confidence"]
+                result_ah["confidence"] = min(_old + _tci_boost, 0.70)
+                logger.info(f"[SC-TCI] {ah_side} fav TCI={_ah_side_features['tci']} → conf {_old:.3f}→{result_ah['confidence']:.3f}")
+
     # ── EU Handicap ──
     # EU side always follows poisson_fav (statistical favorite), independent of AH.
     # AH Draw-flip backs underdog for draw protection — EU has its own line depth
@@ -1948,11 +2096,57 @@ def _python_select_markets(
         conf_eu = min(conf_eu, 0.55)
         logger.info("[PySelect] EU Away 0 cap: conf ≤ 0.55 (historical 41.6% accuracy)")
 
+    # ── EU±1 push-trap detection (informational + soft conf nudge) ────────────
+    # EU evaluator treats post-handicap draw as LOSS. Concrete trap: pick "Home +1"
+    # → if AWAY wins by exactly 1, post-handicap is a draw → LOSS. AH+1 would
+    # PUSH (refund) on same outcome.
+    # Empirical (2166 historical EU±1 picks): 380/649 = 58.6% of all EU±1 losses
+    # are exact-margin-1 events. AH+1 alternative is structurally superior on
+    # those losses (push refund instead of full loss).
+    # IMPORTANT: trap_prob does NOT correlate with accuracy (high trap_prob bucket
+    # 26-30% has BEST acc 80.2%). Threshold-based confidence penalty would kill
+    # winning picks, so we DO NOT penalize edge or confidence here.
+    # We only annotate the prediction so the user can manually substitute AH+1
+    # in their bookmaker if push protection is preferred.
+    _eu_push_trap_note = ""
+    if best_eu_n == -1:  # EU line is "+1"
+        _p_home_by_1 = sum(
+            (math.exp(-lam_home) * lam_home ** (j + 1) / math.factorial(j + 1)) *
+            (math.exp(-lam_away) * lam_away ** j / math.factorial(j))
+            for j in range(7)
+        )
+        _p_away_by_1 = sum(
+            (math.exp(-lam_home) * lam_home ** j / math.factorial(j)) *
+            (math.exp(-lam_away) * lam_away ** (j + 1) / math.factorial(j + 1))
+            for j in range(7)
+        )
+        _trap_prob = _p_away_by_1 if eu_side == "Home" else _p_home_by_1
+        # Soft confidence nudge (5%) at high trap_prob ≥ 0.25 — gives BB competition
+        # a small advantage to non-trap alternatives without killing EU+1 wins.
+        # Threshold 0.25 chosen above the worst-acc bucket (18-22%) to avoid
+        # penalizing the actually-bad picks. This is intentionally conservative.
+        if _trap_prob >= 0.25:
+            _old_conf_eu = conf_eu
+            conf_eu = round(conf_eu * 0.95, 4)
+            logger.info(
+                f"[EU-PushTrap] {eu_side} +1: P(margin=1 against)={_trap_prob*100:.1f}% "
+                f"≥ 25% → soft conf nudge {_old_conf_eu:.3f}→{conf_eu:.3f} (5%)"
+            )
+        _eu_push_trap_note = (
+            f" [PUSH-RISK={_trap_prob*100:.0f}% — AH+1 alternative recovers this on push]"
+        )
+        logger.info(
+            f"[EU-PushTrap] {eu_side} +1: trap_prob={_trap_prob*100:.1f}% "
+            f"(P(margin=1 against pick)) — historical: 58.6% of EU±1 losses are "
+            f"exact-margin-1 events → AH+1 would push (refund) instead of lose"
+        )
+
     result_eu = {
         "side": eu_side, "line": best_eu_line_fmt, "confidence": conf_eu,
         "reasoning": (
             f"EU line {best_eu_line_fmt} model={best_eu_pct_val:.1f}% "
             f"vs implied={implied_eu:.1f}% → edge={edge_eu:+.1f}%"
+            f"{_eu_push_trap_note}"
         ),
     }
 
@@ -2043,6 +2237,22 @@ def _python_select_markets(
         result_btts["confidence"] = conf_btts
 
     # ── Best Bet ──
+    # [HA-Penalty] Direction-dependent confidence penalty for low-HA leagues.
+    # When league HA ratio < 1.10, direction-dependent markets (AH, EU) are less reliable.
+    # O/U and BTTS are direction-agnostic → NOT penalized.
+    # PENTING: dijalankan SEBELUM market_confs di-snapshot supaya penalty ikut memengaruhi
+    #          BB selection (BB score, min-conv gate, EU rescue) — bukan cuma display.
+    if league_ha_ratio is not None and league_ha_ratio < 1.10:
+        _ha_pen = 0.93 if league_ha_ratio < 1.05 else 0.96
+        conf_ah  = round(conf_ah  * _ha_pen, 2)
+        conf_eu  = round(conf_eu  * _ha_pen, 2)
+        result_ah["confidence"] = conf_ah
+        result_eu["confidence"] = conf_eu
+        logger.info(
+            f"[HA-Penalty] ha_ratio={league_ha_ratio:.3f}<1.10 → "
+            f"direction conf ×{_ha_pen} (AH={conf_ah:.2f} EU={conf_eu:.2f})"
+        )
+
     market_edges = {
         "1x2":            edge_1x2,
         "over_under":     edge_ou,
@@ -2071,20 +2281,6 @@ def _python_select_markets(
     #   AH:  deep (|line|≥0.75) = 70.5%, shallow (<0.75) = 55.6%
     #   BTTS: Yes+conf≥0.65 = 64.3%, otherwise ~51% (excluded)
     # Score system replaces gate-based exclusions — priors naturally penalize
-    # [HA-Penalty] Direction-dependent confidence penalty for low-HA leagues.
-    # When league HA ratio < 1.10, direction-dependent markets (AH, EU) are less reliable.
-    # O/U and BTTS are direction-agnostic → NOT penalized.
-    if league_ha_ratio is not None and league_ha_ratio < 1.10:
-        _ha_pen = 0.93 if league_ha_ratio < 1.05 else 0.96
-        conf_ah  = round(conf_ah  * _ha_pen, 2)
-        conf_eu  = round(conf_eu  * _ha_pen, 2)
-        result_ah["confidence"] = conf_ah
-        result_eu["confidence"] = conf_eu
-        logger.info(
-            f"[HA-Penalty] ha_ratio={league_ha_ratio:.3f}<1.10 → "
-            f"direction conf ×{_ha_pen} (AH={conf_ah:.2f} EU={conf_eu:.2f})"
-        )
-
     # weak conditions (AH shallow, Under 2.5, Over 3.5) without hard blocks.
     #
     # Hard exclusions kept: 1x2, eu_handicap (never BB), AH line≥1.00 (29%),
@@ -2168,15 +2364,27 @@ def _python_select_markets(
         _ah_line_abs = 0.0
 
     _ah_sel_str = f"{ah_side} {best_ah_line}"
-    # Priors raised toward raw accuracy for high-n strong lines (≥80% with n≥50):
-    # Home -0.75: 83.2% (n=179) → 0.83,  Away -0.75: 77.2% (n=57) → 0.77
-    # Home -0.50: 74.3% (n=113) → 0.74,  Away -0.50: 70.0% (n=40) → 0.68
-    # Weak lines stay at Wilson LB to penalise naturally.
+    # Data-driven prior (full AccuracyLog audit, n=4541 evaluable):
+    # Each prior = point estimate of historical hit rate (rounded to 2dp), only for
+    # selections with n≥150. Keeps relative ranking honest — old priors had overpriced
+    # `Home -0.50` (0.74 vs actual 65.1%) and underpriced `Home +0.25` (default 0.60
+    # vs actual 67.4%, n=276). Conf × prior ranking now reflects empirical edge.
+    #
+    # Strong signals (≥65% historical):
+    #   Home -0.75 (77.6%, n=294), Home +0.25 (67.4%, n=276),
+    #   Away +0.75 (65.8%, n=319), Home -0.50 (65.1%, n=416), Away -0.75 (63.0%, n=100)
+    # Mid signals (55-60%):
+    #   Home -0.25 (56.5%, n=1135), Away ±0.25 (46-58%), Away +0.50 (58.0%)
+    # Weak (<55% — barely above random, naturally de-prioritized in BB):
+    #   Away -0.50 (53.7%), Home +0.50 (53.4%), Home +0.75 (50% n=34)
+    # Excluded entirely via _AH_SHALLOW_GATE_CFG: Away -0.25 (46.6%, n=859), Away +0.50.
     _AH_PRIOR = {
-        "Home -0.75": 0.83, "Home -0.50": 0.74, "Home -0.25": 0.59,
-        "Away +0.75": 0.72, "Away -0.75": 0.77, "Away -0.50": 0.68,
+        "Home -0.75": 0.78, "Home -0.50": 0.65, "Home -0.25": 0.56,
+        "Home +0.25": 0.67, "Home +0.50": 0.53, "Home +0.75": 0.50,
+        "Away -0.75": 0.63, "Away -0.50": 0.54, "Away -0.25": 0.47,
+        "Away +0.25": 0.58, "Away +0.50": 0.58, "Away +0.75": 0.66,
     }
-    _ah_prior = _AH_PRIOR.get(_ah_sel_str, 0.60)
+    _ah_prior = _AH_PRIOR.get(_ah_sel_str, 0.55)
 
     # AH hard exclusions
     if _ah_line_abs >= 1.00:
@@ -2446,6 +2654,32 @@ def _python_select_markets(
             if _res.get("confidence", 0) > _cap:
                 logger.info(f"[Cup-E] {_mkt} conf {_res['confidence']:.2f}→{_cap:.2f} (cup accuracy cap)")
                 _res["confidence"] = _cap
+
+    # ── Platt calibration: remap REPORTED confidence → calibrated P(correct) ──
+    # Di-apply SETELAH best_bet dipilih (yang pakai raw conf × prior) → TIDAK
+    # mengubah pick atau market best_bet; hanya bikin confidence yang dilaporkan
+    # jujur (kalibrasi per-market dari AccuracyLog, fit via POST /api/calibration/fit).
+    # No-op per market bila platt_coefficients.json belum punya market itu.
+    # Hard caps + global floor di bawah me-rebound nilai terkalibrasi (lihat komentar).
+    try:
+        from backend.core.eval.calibration import load_platt_coeffs as _load_platt
+        _platt = _load_platt()
+    except Exception:
+        _platt = {}
+    if _platt:
+        def _platt_cal(_c, _mk):
+            _co = _platt.get(_mk)
+            if _c is None or not _co:
+                return _c
+            _z = max(-20.0, min(20.0, _co.get("a", 1.0) * float(_c) + _co.get("b", 0.0)))
+            return round(1.0 / (1.0 + math.exp(-_z)), 3)
+        for _pm, _pres in (("1x2", result_1x2), ("over_under", result_ou),
+                           ("asian_handicap", result_ah), ("eu_handicap", result_eu),
+                           ("btts", result_btts)):
+            _pres["confidence"] = _platt_cal(_pres.get("confidence"), _pm)
+        if best_bet and best_mkt:
+            best_bet["confidence"] = _platt_cal(best_bet.get("confidence"), best_mkt)
+        logger.info("[Platt] calibration applied to reported confidences (picks/best_bet unchanged)")
 
     # ── Re-enforce hard caps after calibration ──────────────────────────────────
     # Platt/hand-tuned calibration bisa override hard epistemic caps

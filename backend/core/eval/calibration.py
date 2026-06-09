@@ -19,7 +19,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-_PLATT_PATH = Path(__file__).resolve().parents[4] / "platt_coefficients.json"
+_PLATT_PATH = Path(__file__).resolve().parents[3] / "platt_coefficients.json"
 _MIN_SAMPLES = 30
 
 

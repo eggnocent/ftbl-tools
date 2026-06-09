@@ -40,6 +40,7 @@ from backend.scraper.fotmob_team_stats import (
     LEAGUES as FOTMOB_LEAGUES,
 )
 from backend.scraper.sofascore_team_stats import scrape_league_team_stats as sofascore_team_stats
+from backend.scraper.sofascore_http import SofascoreChallengeError, make_session
 from backend.scraper.sofascore import (
     LEAGUES as SOFASCORE_LEAGUES,
     scrape_league_fixtures as sofascore_scrape_fixtures,
@@ -598,15 +599,25 @@ def trigger_nt_all(background_tasks: BackgroundTasks, db: Session = Depends(get_
     comps = list(ESPN_NT_COMPETITIONS.keys())
 
     def _run():
+        flagged = False  # True setelah Sofascore nge-flag IP → stop scrape stats
+        # Cache bersama lintas-kompetisi: tim yang main di banyak kompetisi NT
+        # (Spain, France, dll.) hanya di-search + fetch-events SEKALI per run.
+        nt_cache: dict = {"ids": {}, "events": {}}
         for comp in comps:
             try:
-                _save_espn_fixtures_nt(comp, db)
+                _save_espn_fixtures_nt(comp, db)  # ESPN — tidak ada risk flag
                 logger.info(f"[NT/All] fixtures ✓ {comp}")
             except Exception as e:
                 logger.warning(f"[NT/All] fixtures ✗ {comp}: {e}")
+            if flagged:
+                continue  # lewati sc-stats, tapi fixtures tetap jalan
             try:
-                _save_sofascore_nt_stats(comp, db)
+                _save_sofascore_nt_stats(comp, db, cache=nt_cache)
                 logger.info(f"[NT/All] sc-stats ✓ {comp}")
+            except SofascoreChallengeError as e:
+                logger.error(f"[NT/All] ABORT sc-stats — IP ter-flag Sofascore: {e}. "
+                             f"Stop scrape stats; fixtures lanjut. Scrape stats lagi nanti (30 menit+).")
+                flagged = True
             except Exception as e:
                 logger.warning(f"[NT/All] sc-stats ✗ {comp}: {e}")
         try:
@@ -2784,11 +2795,13 @@ _SC_COLS_NT = [
 ]
 
 
-def _save_sofascore_nt_stats(competition: str, db: Session):
+def _save_sofascore_nt_stats(competition: str, db: Session, cache: dict | None = None):
     """Scrape Sofascore stats (shots, possession, big chances, dll.) untuk semua tim
     di kompetisi NT tertentu, lalu upsert ke TeamStats.
 
     Dipanggil dari trigger_nt_stats (single competition) dan trigger_nt_all (semua).
+    cache: dict bersama lintas-kompetisi (memoize search + event list per tim) —
+    cegah tim yang main di banyak kompetisi NT di-scrape berulang.
     """
     from backend.scraper.sofascore_nt_stats import scrape_nt_stats_for_competition
 
@@ -2807,15 +2820,21 @@ def _save_sofascore_nt_stats(competition: str, db: Session):
     name_reverse: dict[str, str] = {_NT_NAME_MAP.get(n, n): n for n in team_names}
 
     logger.info(f"[NT Stats] Scraping {len(search_names)} tim untuk {competition}")
-    raw_stats = scrape_nt_stats_for_competition(competition, search_names)
+    raw_stats = scrape_nt_stats_for_competition(competition, search_names, cache=cache)
     team_stats = {name_reverse.get(k, k): v for k, v in raw_stats.items()}
 
     if not team_stats:
         logger.warning(f"[NT Stats] Tidak ada data Sofascore untuk {competition}")
         return
 
-    saved = updated = 0
+    saved = updated = skipped = 0
     for team_name, stats in team_stats.items():
+        # Skip baris detail kosong — mis. kompetisi yang belum mulai (WC 2026):
+        # Sofascore balas goals tapi possession/shots 0. Jangan bikin baris kosong
+        # yang nanti ke-pilih display & nutupin data bagus dari kompetisi lain.
+        if not stats.get("avg_possession") and not stats.get("avg_shots"):
+            skipped += 1
+            continue
         existing = db.query(TeamStats).filter(
             TeamStats.team_name == team_name,
             TeamStats.league == competition,
@@ -2833,7 +2852,7 @@ def _save_sofascore_nt_stats(competition: str, db: Session):
             saved += 1
 
     db.commit()
-    logger.info(f"[NT Stats] {competition}: {saved} baru, {updated} diperbarui dari Sofascore")
+    logger.info(f"[NT Stats] {competition}: {saved} baru, {updated} diperbarui, {skipped} di-skip (detail kosong)")
 
 
 def _save_espn_standings(league: str, db: Session):
@@ -3586,13 +3605,18 @@ def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> st
     return best
 
 
-def _save_sofascore_team_stats(league: str):
-    """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB."""
+def _save_sofascore_team_stats(league: str, session=None):
+    """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB.
+
+    session: curl_cffi session yang bisa di-share antar liga (batch).
+    Raise SofascoreChallengeError bila API nge-flag — caller harus abort batch.
+    """
     from difflib import SequenceMatcher
     from backend.models.database import SessionLocal
-    db = SessionLocal()
     season = canonical_season(league)
-    stats_list = sofascore_team_stats(league)
+    # Scrape dulu (boleh raise SofascoreChallengeError) sebelum buka DB → no leak
+    stats_list = sofascore_team_stats(league, session=session)
+    db = SessionLocal()
     # Batasi ke musim berjalan — jangan fuzzy-match ke baris musim lalu
     existing_rows = db.query(TeamStats).filter(
         TeamStats.league == league, TeamStats.season == season
@@ -3708,23 +3732,33 @@ def _save_sofascore_team_stats(league: str):
 
 def _save_all_sofascore_stats():
     """Scrape + simpan Sofascore team stats untuk semua liga secara sequential."""
-    for league in SOFASCORE_LEAGUES:
-        try:
-            _save_sofascore_team_stats(league)
-            time.sleep(5)
-        except Exception as e:
-            logger.error(f"[SofaStats] Error untuk {league}: {e}")
+    with make_session() as session:
+        for league in SOFASCORE_LEAGUES:
+            try:
+                _save_sofascore_team_stats(league, session=session)
+                time.sleep(5)
+            except SofascoreChallengeError as e:
+                logger.error(f"[SofaStats] ABORT batch — IP ter-flag Sofascore: {e}. "
+                             f"Stop di '{league}'. Coba lagi nanti (30 menit+).")
+                return
+            except Exception as e:
+                logger.error(f"[SofaStats] Error untuk {league}: {e}")
 
 
 def _save_uefa_feeder_stats(leagues: list[str]):
     """Scrape + simpan Sofascore team stats khusus liga domestik Eropa feeder UEFA."""
-    for league in leagues:
-        try:
-            logger.info(f"[SofaStats UEFA] Scraping {league}...")
-            _save_sofascore_team_stats(league)
-            time.sleep(8)  # jeda lebih panjang untuk hindari rate-limit
-        except Exception as e:
-            logger.error(f"[SofaStats UEFA] Error untuk {league}: {e}")
+    with make_session() as session:
+        for league in leagues:
+            try:
+                logger.info(f"[SofaStats UEFA] Scraping {league}...")
+                _save_sofascore_team_stats(league, session=session)
+                time.sleep(8)  # jeda lebih panjang untuk hindari rate-limit
+            except SofascoreChallengeError as e:
+                logger.error(f"[SofaStats UEFA] ABORT batch — IP ter-flag Sofascore: {e}. "
+                             f"Stop di '{league}'. Coba lagi nanti (30 menit+).")
+                break  # tetap lanjut ke merge xG untuk liga yang sudah ter-scrape
+            except Exception as e:
+                logger.error(f"[SofaStats UEFA] Error untuk {league}: {e}")
 
     # Setelah semua Sofascore selesai, merge xG dari Understat/TSDL
     from backend.models.database import SessionLocal

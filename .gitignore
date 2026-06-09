@@ -35,3 +35,10 @@ pkg/
 # OS
 .DS_Store
 Thumbs.db
+
+# SQLite WAL/SHM
+*.db-wal
+*.db-shm
+
+# Research logs/output
+logs/

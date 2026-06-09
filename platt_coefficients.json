@@ -1,0 +1,37 @@
+{
+  "1x2": {
+    "a": 0.9132,
+    "b": -0.4709,
+    "n_samples": 4549,
+    "accuracy_before": 0.481,
+    "accuracy_after": 0.481
+  },
+  "asian_handicap": {
+    "a": 1.3371,
+    "b": -0.4334,
+    "n_samples": 4547,
+    "accuracy_before": 0.583,
+    "accuracy_after": 0.581
+  },
+  "over_under": {
+    "a": 2.1009,
+    "b": -0.6324,
+    "n_samples": 4548,
+    "accuracy_before": 0.666,
+    "accuracy_after": 0.666
+  },
+  "btts": {
+    "a": 0.3486,
+    "b": 0.0391,
+    "n_samples": 4548,
+    "accuracy_before": 0.533,
+    "accuracy_after": 0.558
+  },
+  "eu_handicap": {
+    "a": 5.4305,
+    "b": -2.6257,
+    "n_samples": 4548,
+    "accuracy_before": 0.63,
+    "accuracy_after": 0.63
+  }
+}

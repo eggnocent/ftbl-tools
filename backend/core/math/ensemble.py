@@ -62,12 +62,18 @@ def _compute_ensemble_markets(
     # NB weight dikontrol oleh NB_WEIGHT_LEAGUE/NB_WEIGHT_CUP/NB_WEIGHT_NT di config.py.
     from backend.core.config import (
         NB_WEIGHT_LEAGUE as _NB_LEAGUE, NB_WEIGHT_CUP as _NB_CUP,
-        NB_WEIGHT_NT as _NB_NT,
+        NB_WEIGHT_NT as _NB_NT, NB_WEIGHT_LOWDATA as _NB_LOWDATA,
     )
     # Path B: High-variance leagues (PL/Serie A/La Liga top-tier) butuh NB lebih dominan
     # untuk handle fat-tail goal distribution (single-player brilliance variance).
     # Wheatcroft 2020: top-tier elite leagues = Poisson assumption violated paling parah.
     _high_variance = {"Premier League", "Serie A", "La Liga"}
+    # Low-data leagues: lower divisions tanpa xG quality. Variance estimate noisy →
+    # NB weight diturunkan mendekati cup level. LLM tetap primary 1X2 source via Framework B.
+    _low_data = {
+        "Championship", "League One", "League Two",
+        "2. Bundesliga", "Serie B", "Ligue 2", "La Liga 2",
+    }
     if not use_nb:
         _nb_weight = 1.0
     elif is_nt:
@@ -76,6 +82,8 @@ def _compute_ensemble_markets(
         _nb_weight = _NB_CUP
     elif match_league in _high_variance:
         _nb_weight = min(0.80, _NB_LEAGUE + 0.15)  # default 0.65 → 0.80 untuk PL/SerieA/LaLiga
+    elif match_league in _low_data:
+        _nb_weight = _NB_LOWDATA  # default 0.45 — turun dari 0.65 untuk noisy variance
     else:
         _nb_weight = _NB_LEAGUE
     w_nb = _nb_weight

@@ -362,6 +362,20 @@ const homeStats = ref<TeamStats | null>(null)
 const awayStats = ref<TeamStats | null>(null)
 const statsPending = ref(false)
 
+// Pilih baris stats paling kaya: skor kelengkapan detail dulu, lalu matches_played.
+// Hindari baris kosong (mis. baris "FIFA World Cup" timnas yang belum mulai →
+// possession/shots 0) saat tim punya baris kompetisi lain yang penuh datanya.
+function pickRichestStats(rows: TeamStats[] | null): TeamStats | null {
+  if (!rows?.length) return null
+  const score = (r: TeamStats) => {
+    const fields = [r.avg_possession, r.avg_shots, r.sc_big_chances_pm, r.sc_own_half_passes_pct]
+    return fields.filter((v) => v != null && v > 0).length
+  }
+  return [...rows].sort(
+    (a, b) => score(b) - score(a) || (b.matches_played ?? 0) - (a.matches_played ?? 0),
+  )[0]
+}
+
 async function fetchTeamStats() {
   if (!match.value) return
   statsPending.value = true
@@ -376,8 +390,8 @@ async function fetchTeamStats() {
         query: { team: match.value.away_team },
       }).catch(() => null),
     ])
-    homeStats.value = h?.[0] ?? null
-    awayStats.value = a?.[0] ?? null
+    homeStats.value = pickRichestStats(h)
+    awayStats.value = pickRichestStats(a)
   } finally {
     statsPending.value = false
   }

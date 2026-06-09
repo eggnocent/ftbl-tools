@@ -32,10 +32,10 @@ TASK: Read the stats, write a focused analysis (max 200 words), then output exac
 
 RULES:
 - Ground EVERY claim in specific numbers (xG, xGA, form, standings, H2H, momentum, MissingAdj)
-- You MAY reference the pre-computed Poisson/Ensemble probabilities — either as confirming anchor OR as a prior you disagree with (explain why using data)
+- This is YOUR INDEPENDENT read — no model probabilities are given to you. Form your own directional view purely from the data above (a separate statistical model is computed elsewhere; your job is to provide an independent signal, not to echo one).
 - Be decisive — one clear verdict per dimension, even if close
 - Weigh these signals (roughly in order): venue-split xG/xGA, recent form momentum, missing-player impact, H2H pattern, tactical matchup
-- If you disagree with the Poisson direction, state the asymmetry that justifies it (e.g. "Poisson underweights defensive collapse because xGA L5 is 40% higher than season avg")
+- If your verdict contradicts the surface stats (e.g. the higher-xG team is your underdog), state the asymmetry that justifies it (e.g. "xGA L5 is 40% higher than season avg → defense collapsing despite good season xGA")
 
 CONVICTION RATING (REQUIRED on each verdict line):
 - "strong"   = multiple signals align in same direction, clear statistical gap, you'd bet confidently
@@ -50,7 +50,7 @@ Output format per line: "<Pick> (conviction: strong|moderate|lean)" — for exam
 Match: Arsenal vs Burnley | Premier League
 [data provided above]
 
-Analysis: Arsenal dominant at home (xG/M 2.31 vs Burnley away 0.82) — almost 3x gap, backed by Arsenal OffEff 1.15 (overperforming xG). Burnley away form WLLLL, conceding 2.1/M away; defense deteriorating (Def−18% L5 vs season). H2H last 4: Arsenal won 3, avg 3.5 goals → historically high-scoring fixture. Arsenal home xGA 0.78 vs Burnley away xG 0.82 ≈ parity, so Burnley can score but unlikely to keep pace. Poisson says Home 68% — aligns with venue-split read; no asymmetry worth overriding. Missing-player impact negligible both sides. Momentum: Arsenal Off+12%, Burnley Def−18% — both point same direction.
+Analysis: Arsenal dominant at home (xG/M 2.31 vs Burnley away 0.82) — almost 3x gap, backed by Arsenal OffEff 1.15 (overperforming xG). Burnley away form WLLLL, conceding 2.1/M away; defense deteriorating (Def−18% L5 vs season). H2H last 4: Arsenal won 3, avg 3.5 goals → historically high-scoring fixture. Arsenal home xGA 0.78 vs Burnley away xG 0.82 ≈ parity, so Burnley can score but unlikely to keep pace. Venue-split + momentum + H2H all point the same way — no asymmetry worth flipping. Missing-player impact negligible both sides. Momentum: Arsenal Off+12%, Burnley Def−18%.
 
 Overall assessment: Home advantage
 1X2 pick: Home (conviction: strong)
@@ -126,6 +126,11 @@ NB_WEIGHT_CUP: float    = float(os.getenv("NB_WEIGHT_CUP", "0.45"))
 # NT weight: between league (0.65) and cup (0.45) — WC group stage is more attacking
 # than knockouts but less predictable than domestic leagues.
 NB_WEIGHT_NT: float      = float(os.getenv("NB_WEIGHT_NT", "0.55"))
+# Lower divisions tanpa xG quality (Championship, League One/Two, 2. Bundesliga, Serie B,
+# Ligue 2, La Liga 2). NB butuh variance estimate reliable; di lower-div sample kecil +
+# roster turnover bikin var_goals noisy → NB weight tinggi amplify noise alih-alih signal.
+# Backtest 200-match: Poisson 1X2 solo collapse ke 50-51% di lower-div (vs 56% top-EU).
+NB_WEIGHT_LOWDATA: float = float(os.getenv("NB_WEIGHT_LOWDATA", "0.45"))
 
 # Smile correction (Divos 2020 heavy-tail O/U multipliers).
 # True = aktif (default). Set SMILE_CORRECTION=0 untuk disable saat validasi.

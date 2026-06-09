@@ -738,6 +738,7 @@ class PredictionService:
             "value_bets": value_bets,
             "react_reasoning": result.get("react_reasoning"),
             "prediction_mode": result.get("prediction_mode", "single_shot"),
+            "poisson_probs": result.get("poisson_probs"),
         }
 
         # 12. Backtest: langsung evaluasi vs hasil aktual
