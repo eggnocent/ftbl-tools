@@ -58,10 +58,40 @@ def save_odds_from_markets(match_id: int, markets: list[dict], db: Session) -> i
     return saved
 
 
+def _resolve_event_id(match, db: Session) -> int | None:
+    """Ambil sofascore_event_id untuk satu match. Decouple odds dari lineup:
+    - kalau MatchLineup sudah punya event_id → pakai itu (cache);
+    - kalau belum → resolve on-demand via find_event_id (fuzzy team+date) lalu
+      simpan ke MatchLineup stub agar tak resolve ulang + dipakai lineup scrape nanti.
+    Odds TIDAK lagi butuh lineup discrape lebih dulu.
+    """
+    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match.id).first()
+    if lineup and lineup.sofascore_event_id:
+        return lineup.sofascore_event_id
+    if not match.match_date:
+        logger.warning(f"[Odds] Match {match.id}: tak ada match_date → tak bisa resolve event_id")
+        return None
+    from backend.scraper.sofascore import find_event_id
+    event_id = find_event_id(match.home_team, match.away_team, match.match_date)
+    if not event_id:
+        logger.warning(
+            f"[Odds] Match {match.id}: event_id Sofascore tak ditemukan "
+            f"({match.home_team} vs {match.away_team})"
+        )
+        return None
+    if not lineup:
+        lineup = MatchLineup(match_id=match.id)
+        db.add(lineup)
+    lineup.sofascore_event_id = event_id
+    db.commit()
+    logger.info(f"[Odds] Match {match.id}: event_id={event_id} di-resolve on-demand + di-cache")
+    return event_id
+
+
 def fetch_and_save_odds(match_id: int, db: Session) -> int:
     """
     Fetch odds dari Sofascore dan simpan ke tabel match_odds.
-    Membutuhkan sofascore_event_id dari MatchLineup.
+    event_id di-resolve via _resolve_event_id (tak butuh lineup discrape dulu).
     Return jumlah baris yang disimpan.
     """
     from backend.scraper.sofascore_odds import scrape_sofascore_odds
@@ -71,16 +101,10 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
         logger.error(f"Match {match_id} tidak ditemukan")
         return 0
 
-    # Ambil event_id dari MatchLineup
-    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-    if not lineup or not lineup.sofascore_event_id:
-        logger.warning(
-            f"[Odds] Match {match_id} tidak punya sofascore_event_id "
-            f"— scrape lineup dulu sebelum ambil odds"
-        )
+    event_id = _resolve_event_id(match, db)
+    if not event_id:
+        logger.warning(f"[Odds] Match {match_id}: tak bisa resolve sofascore_event_id — skip odds")
         return 0
-
-    event_id = lineup.sofascore_event_id
 
     # Hapus odds lama
     db.query(MatchOdds).filter(MatchOdds.match_id == match_id).delete()
@@ -523,12 +547,13 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
     import json as _json
     from backend.scraper.sofascore_odds import scrape_sofascore_odds
 
-    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-    if not lineup or not lineup.sofascore_event_id:
-        logger.warning(f"[CLV] Match {match_id}: no sofascore_event_id for closing odds")
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
         return 0
-
-    event_id = lineup.sofascore_event_id
+    event_id = _resolve_event_id(match, db)
+    if not event_id:
+        logger.warning(f"[CLV] Match {match_id}: tak bisa resolve event_id untuk closing odds")
+        return 0
     markets = scrape_sofascore_odds(event_id)
     if not markets:
         logger.warning(f"[CLV] Match {match_id}: no closing odds returned")

@@ -440,7 +440,13 @@ class PredictionService:
         home_lineup, away_lineup = None, None
         try:
             lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-            if lineup_row:
+            # Abaikan stub row (cuma sofascore_event_id dari odds-resolve, belum ada
+            # data lineup aktual) — kalau tidak, LLM dikasih lineup kosong "? vs ?".
+            _has_lineup_data = lineup_row and (
+                lineup_row.home_formation or lineup_row.home_starting
+                or lineup_row.away_formation or lineup_row.away_starting
+            )
+            if _has_lineup_data:
                 import json as _json
                 home_lineup = {
                     "formation": lineup_row.home_formation,
