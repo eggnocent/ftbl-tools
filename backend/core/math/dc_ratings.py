@@ -26,7 +26,10 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 # Bobot blend λ_dc vs λ existing (0 = off). Runtime-settable untuk sweep.
-DC_RATINGS_WEIGHT: float = float(os.getenv("DC_RATINGS_WEIGHT", "0.0"))
+# Default 0.5 dari PIT sweep 835 match (2026-06-10): w=0.5 menang di semua
+# threshold edge (≥5%: +5.0pp, LB 51.6%>implied 49.3%) vs w=0 (+3.2pp, tak sig)
+# dan w=1.0 (+4.5pp). Blend = koreksi lawan + tetap pertahankan info venue/momentum.
+DC_RATINGS_WEIGHT: float = float(os.getenv("DC_RATINGS_WEIGHT", "0.5"))
 
 # Time-decay per hari. 0.004 → half-life ~173 hari (cukup dalam satu musim).
 DC_XI: float = float(os.getenv("DC_XI", "0.004"))
