@@ -167,12 +167,13 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
             imp_d = 1 / draw_avg
             imp_a = 1 / away_avg
             total = imp_h + imp_d + imp_a
+            sh_h, sh_d, sh_a = _shin_devig([imp_h, imp_d, imp_a])
             result["h2h"] = {
                 "home": home_avg, "draw": draw_avg, "away": away_avg,
                 "count": len(rows),
-                "implied_home": round(imp_h / total, 4),
-                "implied_draw": round(imp_d / total, 4),
-                "implied_away": round(imp_a / total, 4),
+                "implied_home": round(sh_h, 4),
+                "implied_draw": round(sh_d, 4),
+                "implied_away": round(sh_a, 4),
                 "vig_pct": round((total - 1) * 100, 2),
             }
 
@@ -194,13 +195,11 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
             over_avg  = _avg([r.home_odds for r in lrows if r.home_odds])
             under_avg = _avg([r.away_odds for r in lrows if r.away_odds])
             if over_avg and under_avg:
-                imp_o = 1 / over_avg
-                imp_u = 1 / under_avg
-                total = imp_o + imp_u
+                sh_o, sh_u = _shin_devig([1 / over_avg, 1 / under_avg])
                 totals_lines.append({
                     "line": lv, "over": over_avg, "under": under_avg,
-                    "implied_over":  round(imp_o / total, 4),
-                    "implied_under": round(imp_u / total, 4),
+                    "implied_over":  round(sh_o, 4),
+                    "implied_under": round(sh_u, 4),
                 })
         if totals_lines:
             # Untuk backward compat: key "totals" tetap pakai line 2.5 jika ada
@@ -329,14 +328,12 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
         yes_avg  = _avg([r.home_odds for r in rows if r.home_odds])
         no_avg   = _avg([r.away_odds for r in rows if r.away_odds])
         if yes_avg and no_avg:
-            imp_y = 1 / yes_avg
-            imp_n = 1 / no_avg
-            tot   = imp_y + imp_n
+            sh_y, sh_n = _shin_devig([1 / yes_avg, 1 / no_avg])
             result["btts"] = {
                 "home_odds":    yes_avg,
                 "away_odds":    no_avg,
-                "implied_yes":  round(imp_y / tot, 4),
-                "implied_no":   round(imp_n / tot, 4),
+                "implied_yes":  round(sh_y, 4),
+                "implied_no":   round(sh_n, 4),
             }
 
     # --- first to score ---
@@ -478,6 +475,41 @@ def get_raw_odds(match_id: int, db: Session) -> list[dict]:
 def _avg(vals: list) -> float | None:
     clean = [v for v in vals if v is not None]
     return round(sum(clean) / len(clean), 3) if clean else None
+
+
+def _shin_devig(raw_probs: list[float]) -> list[float]:
+    """De-vig via Shin (1992/1993) — koreksi favourite-longshot bias.
+
+    Normalisasi proporsional (pi/total) salah secara empiris: margin bandar tidak
+    rata — longshot di-shave lebih tebal, sehingga implied longshot ke-overestimate.
+    Shin memodelkan proporsi insider z; p_i = (sqrt(z² + 4(1−z)·pi_i²/B) − z) / (2(1−z))
+    dengan z dicari (bisection) agar Σp_i = 1. B = Σpi (booksum).
+
+    Fallback ke proporsional bila booksum ≤ 1 (tak ada vig/arb) atau gagal konvergen.
+    """
+    import math as _math
+    B = sum(raw_probs)
+    if B <= 1.0 or any(p <= 0 for p in raw_probs):
+        t = B or 1.0
+        return [p / t for p in raw_probs]
+
+    def _probs(z: float) -> list[float]:
+        return [
+            (_math.sqrt(z * z + 4.0 * (1.0 - z) * (p * p) / B) - z) / (2.0 * (1.0 - z))
+            for p in raw_probs
+        ]
+
+    lo, hi = 0.0, 0.5
+    # Σp(z=0) = sqrt(B) > 1; Σp turun monoton terhadap z → bisection
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if sum(_probs(mid)) > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    out = _probs((lo + hi) / 2)
+    s = sum(out) or 1.0
+    return [p / s for p in out]
 
 
 def _ah_implied_prob(home_avg: float, away_avg: float, line_value: float) -> tuple[float, float]:
