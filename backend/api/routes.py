@@ -915,19 +915,66 @@ def fetch_closing_odds_endpoint(match_id: int, db: Session = Depends(get_db)):
     return {"match_id": match_id, "predictions_updated": updated}
 
 
+@router.post("/odds/close-batch")
+def fetch_closing_odds_batch(
+    window_back_h: float = 2.0,
+    window_fwd_h: float = 1.0,
+    limit: int = 30,
+    db: Session = Depends(get_db),
+):
+    """Capture closing odds untuk semua match yang kickoff dalam window
+    [now − window_back_h, now + window_fwd_h] dan punya prediksi ber-odds_at_prediction
+    tapi belum punya odds_at_close.
+
+    Odds pre-match Sofascore/bet365 di-freeze saat kickoff, jadi capture sesaat
+    SETELAH kickoff tetap = closing line. Panggil manual menjelang jam-jam kickoff
+    (atau via cron eksternal). Abort batch saat IP ke-flag (SofascoreChallengeError).
+    """
+    from backend.services.odds_service import fetch_closing_odds
+    now = datetime.utcnow()
+    lo, hi = now - timedelta(hours=window_back_h), now + timedelta(hours=window_fwd_h)
+    matches = (
+        db.query(Match)
+        .join(Prediction, Prediction.match_id == Match.id)
+        .filter(
+            Match.match_date >= lo, Match.match_date <= hi,
+            Prediction.odds_at_prediction.isnot(None),
+            Prediction.odds_at_close.is_(None),
+        )
+        .distinct().limit(limit).all()
+    )
+    results = []
+    for m in matches:
+        try:
+            n = fetch_closing_odds(m.id, db)
+            results.append({"match_id": m.id, "match": f"{m.home_team} vs {m.away_team}", "predictions_updated": n})
+        except SofascoreChallengeError as e:
+            results.append({"match_id": m.id, "error": f"challenge — batch aborted: {e}"})
+            break
+        except Exception as e:
+            results.append({"match_id": m.id, "error": str(e)})
+    return {
+        "window_utc": [lo.isoformat(), hi.isoformat()],
+        "matches_found": len(matches),
+        "results": results,
+    }
+
+
+# NOTE: /clv/summary HARUS dideklarasi SEBELUM /clv/{match_id} — FastAPI match
+# route berurutan; kalau dibalik, "summary" ke-parse sebagai match_id → 422.
+@router.get("/clv/summary")
+def get_clv_summary(lookback_days: int = 90, db: Session = Depends(get_db)):
+    """Aggregate CLV stats across all matches."""
+    from backend.services.odds_service import compute_clv_summary
+    return compute_clv_summary(db, lookback_days)
+
+
 @router.get("/clv/{match_id}")
 def get_match_clv(match_id: int, db: Session = Depends(get_db)):
     """Hitung CLV per market untuk satu match."""
     from backend.services.odds_service import compute_clv
     clv = compute_clv(match_id, db)
     return {"match_id": match_id, "clv": clv}
-
-
-@router.get("/clv/summary")
-def get_clv_summary(lookback_days: int = 90, db: Session = Depends(get_db)):
-    """Aggregate CLV stats across all matches."""
-    from backend.services.odds_service import compute_clv_summary
-    return compute_clv_summary(db, lookback_days)
 
 
 @router.post("/scrape/odds/all")

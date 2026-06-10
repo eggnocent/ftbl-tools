@@ -138,6 +138,8 @@ npm run generate # Static export
 - `POST /api/calibration/fit?train_only=true` — fit Platt scaling; saves `platt_coefficients.json`
 - `GET /api/calibration/diagram` — reliability diagram data (binned confidence vs actual win rate)
 - `GET /api/calibration/coefficients` — view current Platt coefficients
+- `POST /api/odds/close-batch?window_back_h=2&window_fwd_h=1` — capture closing odds untuk match yang kickoff dalam window (isi `Prediction.odds_at_close`); odds pre-match Sofascore freeze saat KO jadi boleh dipanggil sesaat setelah kickoff; **panggil manual di jam-jam kickoff** — tanpa ini CLV tidak terkumpul
+- `GET /api/clv/summary?lookback_days=90` — agregat CLV (mean/median pp, %positive) per market; **`/clv/summary` HARUS dideklarasi sebelum `/clv/{match_id}`** (FastAPI route order — pernah bug 422). CLV = implied_close − implied_open utk pick kita; >0 konsisten = bukti edge terlepas dari hasil. Catatan: AH/OU CLV membandingkan implied di line yang bisa bergeser (belum line-adjusted); CLV historis tidak ada (odds_at_close baru terisi sejak 2026-06-10)
 
 ## Environment Variables
 
