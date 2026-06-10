@@ -4517,15 +4517,18 @@ def get_platt_coefficients():
 def eval_toggle(
     ou_edge_floor: float | None = None,
     ah_shallow_gate: int | None = None,
+    dc_ratings_weight: float | None = None,
 ):
     """
-    Update runtime toggle vars di market_service untuk backtest sweep.
+    Update runtime toggle vars untuk backtest sweep.
     Changes take effect immediately — no server restart needed.
 
     ou_edge_floor : minimum edge (%) for O/U to compete as BB (default 1.5)
     ah_shallow_gate: 1=on (block Away +0.50 / Away -0.25), 0=off
+    dc_ratings_weight: bobot blend λ DC-ratings (0=off … 1=full DC), env DC_RATINGS_WEIGHT
     """
     import backend.services.market_service as _ms
+    from backend.core.math import dc_ratings as _dcr
     changes = {}
     if ou_edge_floor is not None:
         _ms._OU_EDGE_FLOOR_CFG = ou_edge_floor
@@ -4533,9 +4536,13 @@ def eval_toggle(
     if ah_shallow_gate is not None:
         _ms._AH_SHALLOW_GATE_CFG = ah_shallow_gate
         changes["ah_shallow_gate"] = ah_shallow_gate
+    if dc_ratings_weight is not None:
+        _dcr.DC_RATINGS_WEIGHT = dc_ratings_weight
+        changes["dc_ratings_weight"] = dc_ratings_weight
     current = {
         "ou_edge_floor":   _ms._OU_EDGE_FLOOR_CFG,
         "ah_shallow_gate": _ms._AH_SHALLOW_GATE_CFG,
+        "dc_ratings_weight": _dcr.DC_RATINGS_WEIGHT,
     }
     return {"changed": changes, "current": current}
 

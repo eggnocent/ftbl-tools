@@ -912,6 +912,27 @@ def predict_match(
             f"[L5Momentum] λ home {lam_home_raw:.3f}→{lam_home:.3f} | "
             f"λ away {lam_away_raw:.3f}→{lam_away:.3f} (l5_w={_l5_w})"
         )
+
+    # ── DC team-ratings blend (opponent-adjusted MLE, leak-free by construction) ──
+    # SATU titik blend sebelum ensemble → semua hilir (NB+DC tau, tabel market,
+    # market_service, GAP anchor) otomatis konsisten. dc_lambda diisi
+    # prediction_service (liga domestik, cutoff=match_date). w dari
+    # dc_ratings.DC_RATINGS_WEIGHT (env / runtime toggle); 0 = identik pipeline lama.
+    # Tidak ikut OffEff/L5-momentum (decay DC sudah meng-capture recency — hindari
+    # double-counting momentum, lihat audit).
+    from backend.core.math import dc_ratings as _dcr
+    _dc_w = _dcr.DC_RATINGS_WEIGHT
+    _dc_lh = home_stats.get("dc_lambda")
+    _dc_la = away_stats.get("dc_lambda")
+    if _dc_w > 0 and _dc_lh and _dc_la:
+        _pre_h, _pre_a = lam_home, lam_away
+        lam_home = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
+        lam_away = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)
+        logger.info(
+            f"[DC-Ratings] λ blend w={_dc_w}: home {_pre_h:.3f}→{lam_home:.3f} "
+            f"(dc={_dc_lh}) | away {_pre_a:.3f}→{lam_away:.3f} (dc={_dc_la})"
+        )
+
     # Variance untuk NB: venue-specific fallback ke overall
     var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")
     var_away = away_stats.get("var_goals_away") or away_stats.get("var_goals_overall")

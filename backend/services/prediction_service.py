@@ -353,6 +353,25 @@ class PredictionService:
                 f"       λ adj → {match.home_team}: {raw_h}→{adj_h} | {match.away_team}: {raw_a}→{adj_a}"
             )
 
+        # 3c. DC team-ratings λ (MLE penuh att×def×home, cutoff=match_date → leak-free).
+        # Liga domestik saja (cup/NT: sample campur divisi / lintas-konfederasi).
+        # llm_service mem-blend dengan bobot dc_ratings.DC_RATINGS_WEIGHT (0 = off).
+        try:
+            from backend.core.math import dc_ratings as _dcr
+            if _dcr.DC_RATINGS_WEIGHT > 0 and match.match_date and match.league not in _CUP_LEAGUES:
+                _dcres = _dcr.get_dc_lambdas(
+                    self.db, match.league, match.home_team, match.away_team, match.match_date
+                )
+                if _dcres:
+                    home_stats["dc_lambda"], away_stats["dc_lambda"] = _dcres[0], _dcres[1]
+                    logger.info(
+                        f"       λ DC-ratings → {match.home_team}: {_dcres[0]} | "
+                        f"{match.away_team}: {_dcres[1]} "
+                        f"(n={_dcres[2]['n_matches']}, HA={_dcres[2]['home_adv']})"
+                    )
+        except Exception as _e:
+            logger.warning(f"       DC-ratings skipped (non-critical): {_e}")
+
         # 5. Ambil H2H
         logger.info(f"  [4/8] Loading H2H...")
         h2h = self._get_h2h(match.home_team, match.away_team)
