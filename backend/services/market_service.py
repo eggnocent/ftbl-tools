@@ -1953,7 +1953,7 @@ def _python_select_markets(
     # logic and doesn't need that flip. Research: EU decoupled from AH = correct approach.
     eu_side = poisson_fav
     is_eu_fav = (eu_side == poisson_fav)   # True → favorit statistik (gets minus lines), False → underdog (+1)
-    # Baseline implied untuk EU 0 / EU -n (dari AH/1X2 market odds atau 50%)
+    # Baseline implied generik (fallback terakhir bila pasar padanan absen)
     if spreads_odds:
         implied_eu_base = float(
             spreads_odds.get("implied_home" if eu_side == "Home" else "implied_away", 0.5)
@@ -1965,9 +1965,57 @@ def _python_select_markets(
     else:
         implied_eu_base = 50.0
 
-    # Typical implied untuk EU +1 (= DNB / Draw No Bet equivalent).
-    # Bookmaker margin EU +1: ~3-4%. Home DNB biasa ~1.55-1.75 odds → implied 57-65%.
-    _EU_PLUS1_IMPLIED = {"Home": 63.0, "Away": 58.0}
+    # ── Market-anchored implied per garis EU (fix: edge fiktif vs konstanta) ──
+    # Padanan pasar riil per garis (semua sudah diparse dari Sofascore):
+    #   EU +1 ↔ Double Chance (Home→1X, Away→X2)  [menang∪seri]
+    #   EU  0 ↔ 1X2 menang outright (h2h implied, sudah Shin-devig; draw = LOSS)
+    #   EU −1 ↔ AH −1.5 (menang ≥2)   EU −2 ↔ AH −2.5 (menang ≥3)
+    # Tanpa anchor riil, edge(+1) dihitung vs konstanta 63/58 sementara
+    # P(menang∪seri) favorit ≈ 75-80% → edge fiktif +15pp → "+1 untuk favorit"
+    # selalu menang seleksi. Dengan anchor, perbandingan antar garis jadi fair.
+    _dc_odds = (market_odds or {}).get("double_chance") or {}
+    _spreads_all = (market_odds or {}).get("spreads_lines") or []
+    _EU_PLUS1_FALLBACK = {"Home": 63.0, "Away": 58.0}
+
+    def _dc_implied(side: str) -> float | None:
+        """Implied dari pasar double chance. 3 selection OVERLAP ((h+d)+(d+a)+(h+a)=2)
+        → de-vig normalisasi ke sum-2 (Shin tak valid utk outcome non-eksklusif)."""
+        o1x, ox2, o12 = _dc_odds.get("1X"), _dc_odds.get("X2"), _dc_odds.get("12")
+        want = o1x if side == "Home" else ox2
+        if not want:
+            return None
+        if o1x and ox2 and o12:
+            booksum = 1 / o1x + 1 / ox2 + 1 / o12
+            if booksum > 0:
+                return round((1 / want) * 2.0 / booksum * 100, 1)
+        return round(1 / want * 100, 1)  # raw = konservatif (overstate implied → edge mengecil)
+
+    def _ah_line_implied(side: str, line_home: float) -> float | None:
+        for sl in _spreads_all:
+            if sl.get("line") == line_home:
+                v = sl.get("implied_home" if side == "Home" else "implied_away")
+                return round(float(v) * 100, 1) if v is not None else None
+        return None
+
+    def _eu_implied_fn(side: str, n: int) -> tuple[float, str]:
+        """(implied%, sumber) untuk garis EU level n — market-anchored, fallback berjenjang."""
+        if n == -1:  # EU +1
+            v = _dc_implied(side)
+            if v:
+                return v, "dc"
+            return _EU_PLUS1_FALLBACK.get(side, 60.0), "const"
+        if n == 0:   # EU 0 = menang outright → anchor 1X2 (bukan AH main line)
+            if h2h_odds:
+                v = float(h2h_odds.get("implied_home" if side == "Home" else "implied_away", 0)) * 100
+                if v:
+                    return round(v, 1), "1x2"
+            return implied_eu_base, "base"
+        # n≥1: EU −n ↔ AH −(n+0.5); home-perspective line: Home → −(n+.5), Away → +(n+.5)
+        lh = -(n + 0.5) if side == "Home" else (n + 0.5)
+        v = _ah_line_implied(side, lh)
+        if v:
+            return v, f"ah{lh:+.1f}"
+        return implied_eu_base, "base"
 
     def _eu_pct_fn(side: str, n: int) -> float | None:
         """P(side covers EU line at level n.
@@ -2039,8 +2087,9 @@ def _python_select_markets(
                     f" → skip to EU -1"
                 )
                 continue
-        implied_n = _EU_PLUS1_IMPLIED.get(eu_side, 60.0) if n == -1 else implied_eu_base
+        implied_n, _imp_src = _eu_implied_fn(eu_side, n)
         edge_n = pct_n - implied_n
+        logger.debug(f"[PySelect] EU n={n}: pct={pct_n:.1f}% implied={implied_n:.1f}%({_imp_src}) edge={edge_n:+.1f}%")
         if edge_n > best_eu_edge_val:
             best_eu_edge_val = edge_n
             best_eu_n = n
@@ -2058,7 +2107,7 @@ def _python_select_markets(
                 # P(win by 2+) cukup → gunakan EU -1
                 best_eu_n = 1
                 best_eu_pct_val = _pct_m1
-                best_eu_edge_val = best_eu_pct_val - implied_eu_base
+                best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 1)[0]
                 logger.info(f"[PySelect] EU fav fallback to -1: pct={best_eu_pct_val:.1f}%")
             else:
                 # P(win by 2+) terlalu rendah → fallback ke EU 0 (outright win)
@@ -2066,7 +2115,7 @@ def _python_select_markets(
                 _pside = ph if eu_side == "Home" else pa
                 best_eu_n = 0
                 best_eu_pct_val = pct_0 if pct_0 is not None else round(_pside, 1)
-                best_eu_edge_val = best_eu_pct_val - implied_eu_base
+                best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 0)[0]
                 logger.info(
                     f"[PySelect] EU fav fallback to 0 (outright): "
                     f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU 0 pct={best_eu_pct_val:.1f}%"
@@ -2076,7 +2125,7 @@ def _python_select_markets(
             pct_plus1 = _eu_pct_fn(eu_side, -1)
             best_eu_n = -1
             best_eu_pct_val = pct_plus1 if pct_plus1 is not None else round(ph + pd_, 1)
-            best_eu_edge_val = best_eu_pct_val - _EU_PLUS1_IMPLIED.get(eu_side, 60.0)
+            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, -1)[0]
             logger.info(f"[PySelect] EU underdog fallback to +1: pct={best_eu_pct_val:.1f}%")
 
     if best_eu_n == -1:
@@ -2086,7 +2135,7 @@ def _python_select_markets(
     else:
         best_eu_line_fmt = f"-{best_eu_n}"
 
-    implied_eu = _EU_PLUS1_IMPLIED.get(eu_side, 60.0) if best_eu_n == -1 else implied_eu_base
+    implied_eu, _eu_imp_src = _eu_implied_fn(eu_side, best_eu_n)
     edge_eu    = round(best_eu_edge_val, 1)
     conf_eu    = _calibrate_confidence(best_eu_pct_val, edge=edge_eu, market="eu_handicap")
     if edge_eu < 0:
@@ -2145,7 +2194,7 @@ def _python_select_markets(
         "side": eu_side, "line": best_eu_line_fmt, "confidence": conf_eu,
         "reasoning": (
             f"EU line {best_eu_line_fmt} model={best_eu_pct_val:.1f}% "
-            f"vs implied={implied_eu:.1f}% → edge={edge_eu:+.1f}%"
+            f"vs implied={implied_eu:.1f}%[{_eu_imp_src}] → edge={edge_eu:+.1f}%"
             f"{_eu_push_trap_note}"
         ),
     }

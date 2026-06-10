@@ -58,6 +58,58 @@ def save_odds_from_markets(match_id: int, markets: list[dict], db: Session) -> i
     return saved
 
 
+# Markets yang side-dependent (home/away bermakna sisi tim) — kena flip saat
+# orientasi event Sofascore terbalik vs Match kita. totals/cards/corners (over/under)
+# dan btts (yes/no) TIDAK side-dependent.
+_SIDE_DEPENDENT_MARKETS = {"h2h", "h2h_ht", "spreads", "dnb", "double_chance", "first_to_score"}
+
+
+def _orientation_swapped(match, event_id: int) -> bool | None:
+    """True bila home/away event Sofascore TERBALIK vs Match kita.
+
+    Fuzzy matcher event-id sengaja menerima orientasi kebalik (ESPN vs Sofascore
+    kadang beda home/away, terutama NT friendlies) tapi odds dulu disimpan apa
+    adanya → terbalik. Return None bila tak bisa dicek (challenge/error) → caller
+    simpan apa adanya (perilaku lama).
+    """
+    try:
+        from difflib import SequenceMatcher
+        from backend.scraper.sofascore_http import make_session, api_get
+        with make_session() as s:
+            ev = (api_get(s, f"/event/{event_id}") or {}).get("event") or {}
+        sh = (ev.get("homeTeam") or {}).get("name") or ""
+        sa = (ev.get("awayTeam") or {}).get("name") or ""
+        if not sh or not sa:
+            return None
+
+        def _sim(a: str, b: str) -> float:
+            a, b = a.lower().strip(), b.lower().strip()
+            r = SequenceMatcher(None, a, b).ratio()
+            if a in b or b in a:
+                r = max(r, 0.85)
+            return r
+
+        normal = _sim(match.home_team, sh) + _sim(match.away_team, sa)
+        swapped = _sim(match.home_team, sa) + _sim(match.away_team, sh)
+        return swapped > normal + 0.1  # margin — flip hanya bila JELAS terbalik
+    except Exception as e:
+        logger.warning(f"[Odds] orientation check gagal (match {match.id}): {e} — simpan apa adanya")
+        return None
+
+
+def _flip_market_orientation(markets: list[dict]) -> list[dict]:
+    """Balik orientasi markets (home↔away; garis AH dinegasikan)."""
+    out = []
+    for mkt in markets:
+        m = dict(mkt)
+        if m.get("market") in _SIDE_DEPENDENT_MARKETS:
+            m["home_odds"], m["away_odds"] = mkt.get("away_odds"), mkt.get("home_odds")
+            if m.get("market") == "spreads" and m.get("handicap_line") is not None:
+                m["handicap_line"] = -float(m["handicap_line"])
+        out.append(m)
+    return out
+
+
 def _resolve_event_id(match, db: Session) -> int | None:
     """Ambil sofascore_event_id untuk satu match. Decouple odds dari lineup:
     - kalau MatchLineup sudah punya event_id → pakai itu (cache);
@@ -110,6 +162,12 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
     db.query(MatchOdds).filter(MatchOdds.match_id == match_id).delete()
 
     markets = scrape_sofascore_odds(event_id)
+    if markets and _orientation_swapped(match, event_id):
+        markets = _flip_market_orientation(markets)
+        logger.warning(
+            f"[Odds] Match {match_id}: orientasi event Sofascore TERBALIK vs Match "
+            f"({match.home_team} vs {match.away_team}) → odds di-flip"
+        )
     saved = 0
     for mkt in markets:
         db.add(MatchOdds(
@@ -590,6 +648,9 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
     if not markets:
         logger.warning(f"[CLV] Match {match_id}: no closing odds returned")
         return 0
+    if _orientation_swapped(match, event_id):
+        markets = _flip_market_orientation(markets)
+        logger.warning(f"[CLV] Match {match_id}: orientasi TERBALIK → closing odds di-flip")
 
     # Simpan ke MatchOdds juga (baris baru, beda fetched_at)
     for mkt in markets:
