@@ -921,7 +921,9 @@ def predict_match(
     # Tidak ikut OffEff/L5-momentum (decay DC sudah meng-capture recency — hindari
     # double-counting momentum, lihat audit).
     from backend.core.math import dc_ratings as _dcr
-    _dc_w = _dcr.DC_RATINGS_WEIGHT
+    # Bobot dari stats dict (di-set prediction_service per-request) — fallback global.
+    # Mencegah toggle global berubah ANTARA compute dan blend (audit #2).
+    _dc_w = home_stats.get("dc_blend_w", _dcr.DC_RATINGS_WEIGHT)
     _dc_lh = home_stats.get("dc_lambda")
     _dc_la = away_stats.get("dc_lambda")
     if _dc_w > 0 and _dc_lh and _dc_la:

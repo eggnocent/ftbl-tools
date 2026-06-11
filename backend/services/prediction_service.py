@@ -36,6 +36,11 @@ _NT_COMPETITIONS = {
 # NT masuk _CUP_LEAGUES agar venue split di-blend 50% → overall (neutral venue)
 _CUP_LEAGUES = _CUP_LEAGUES | _NT_COMPETITIONS
 
+# Season sentinel milik harness backtest (league_pit.py / nt_pit.py). Baris ini
+# koeksis dengan baris produksi di TeamStats — fallback query WAJIB mengecualikannya
+# agar predict produksi yang jalan bersamaan dengan backtest tidak membaca stats PIT.
+_SENTINEL_SEASONS = ("PIT", "NT_PIT")
+
 # Minimum matches agar stats kompetisi dianggap reliable
 # UEFA group stage maks ~8 match — naikkan threshold agar tim UEFA fallback ke liga domestik
 _MIN_MATCHES_FOR_COMPETITION_STATS = 20
@@ -154,18 +159,27 @@ class PredictionService:
         Prefer season yang di-resolve (current/backtest); fallback ke season
         terbaru yang tersedia (mis. 26/27 belum di-scrape pas cutover Juli →
         tetap baca 25/26 daripada kosong).
+        Fallback MENGECUALIKAN season sentinel backtest (PIT/NT_PIT) — ASCII
+        "PIT" > "2025-2026" sehingga order desc memilihnya duluan → predict
+        produksi yang concurrent dengan backtest bisa baca stats point-in-time.
+        Sentinel hanya terbaca bila read_season memintanya eksplisit.
         """
+        from sqlalchemy import or_
         base = self.db.query(TeamStats).filter(
             TeamStats.team_name == team_name, TeamStats.league == league
         )
         season = self._resolve_season(league)
         row = base.filter(TeamStats.season == season).first() if season is not None else None
         if row is None:
-            row = base.order_by(TeamStats.season.desc()).first()
+            row = (
+                base.filter(or_(TeamStats.season.is_(None),
+                                TeamStats.season.notin_(_SENTINEL_SEASONS)))
+                .order_by(TeamStats.season.desc()).first()
+            )
         return row
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True,
-                            persist: bool | None = None) -> dict:
+                            persist: bool | None = None, dc_w: float | None = None) -> dict:
         """
         Full pipeline: ambil data → hitung form → call Ollama → simpan prediksi.
         backtest=True: izinkan predict finished match, langsung evaluate vs hasil aktual.
@@ -366,16 +380,21 @@ class PredictionService:
         # llm_service mem-blend dengan bobot dc_ratings.DC_RATINGS_WEIGHT (0 = off).
         try:
             from backend.core.math import dc_ratings as _dcr
-            if _dcr.DC_RATINGS_WEIGHT > 0 and match.match_date and match.league not in _CUP_LEAGUES:
+            # Bobot efektif: per-request (dc_w) > global default. Disimpan di stats dict
+            # → llm_service blend pakai nilai INI, bukan global at-blend-time — eksperimen
+            # sweep tidak bocor ke predict produksi yang concurrent (audit #2).
+            _eff_dc_w = dc_w if dc_w is not None else _dcr.DC_RATINGS_WEIGHT
+            if _eff_dc_w > 0 and match.match_date and match.league not in _CUP_LEAGUES:
                 _dcres = _dcr.get_dc_lambdas(
                     self.db, match.league, match.home_team, match.away_team, match.match_date
                 )
                 if _dcres:
                     home_stats["dc_lambda"], away_stats["dc_lambda"] = _dcres[0], _dcres[1]
+                    home_stats["dc_blend_w"] = away_stats["dc_blend_w"] = _eff_dc_w
                     logger.info(
                         f"       λ DC-ratings → {match.home_team}: {_dcres[0]} | "
                         f"{match.away_team}: {_dcres[1]} "
-                        f"(n={_dcres[2]['n_matches']}, HA={_dcres[2]['home_adv']})"
+                        f"(n={_dcres[2]['n_matches']}, HA={_dcres[2]['home_adv']}, w={_eff_dc_w})"
                     )
         except Exception as _e:
             logger.warning(f"       DC-ratings skipped (non-critical): {_e}")
@@ -1249,9 +1268,11 @@ class PredictionService:
         Cari row TeamStats dengan matches_played terbanyak dari liga domestik (bukan cup/UEFA).
         Dipakai sebagai fallback ketika stats kompetisi spesifik kurang dari threshold.
         """
+        from sqlalchemy import or_
         rows = (
             self.db.query(TeamStats)
             .filter(TeamStats.team_name == team_name)
+            .filter(or_(TeamStats.season.is_(None), TeamStats.season.notin_(_SENTINEL_SEASONS)))
             .all()
         )
         domestic = [r for r in rows if r.league not in _CUP_LEAGUES]
@@ -1282,10 +1303,15 @@ class PredictionService:
             if not stats and team_name not in _ESPN_TO_TS:
                 from difflib import SequenceMatcher
                 season = self._resolve_season(league)
+                from sqlalchemy import or_ as _or
+                _no_sentinel = _or(TeamStats.season.is_(None), TeamStats.season.notin_(_SENTINEL_SEASONS))
                 lr_q = self.db.query(TeamStats).filter(TeamStats.league == league)
                 if season is not None:
                     lr_q = lr_q.filter(TeamStats.season == season)
-                league_rows = lr_q.all() or self.db.query(TeamStats).filter(TeamStats.league == league).all()
+                else:
+                    lr_q = lr_q.filter(_no_sentinel)
+                league_rows = lr_q.all() or self.db.query(TeamStats).filter(
+                    TeamStats.league == league, _no_sentinel).all()
                 if league_rows:
                     best_row, best_score = None, 0.0
                     for row in league_rows:
