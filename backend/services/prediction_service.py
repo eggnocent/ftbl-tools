@@ -1313,18 +1313,37 @@ class PredictionService:
                 league_rows = lr_q.all() or self.db.query(TeamStats).filter(
                     TeamStats.league == league, _no_sentinel).all()
                 if league_rows:
-                    best_row, best_score = None, 0.0
+                    # Audit #4: threshold 0.75 tanpa margin bisa salah tim —
+                    # ratio("manchester united","manchester city") ≈ 0.81 → stats
+                    # tim SALAH terpakai diam-diam. Kini: threshold 0.85 (suffix
+                    # sama bisa dorong pasangan salah-tim ke ~0.84) + wajib
+                    # margin ≥0.05 vs runner-up (nama tim BERBEDA — multi-baris
+                    # musim tim yang sama tidak boleh memalsukan margin).
+                    # Typo/diakritik legit tetap lolos (≈0.89-0.97); yang ambigu
+                    # kini GAGAL KERAS dengan instruksi tambah _ESPN_TO_TS.
+                    best_row, best_score, second_score = None, 0.0, 0.0
                     for row in league_rows:
                         score = SequenceMatcher(None, team_name.lower(), row.team_name.lower()).ratio()
                         if score > best_score:
-                            best_score = score
-                            best_row = row
-                    if best_score >= 0.75:
-                        logger.info(
-                            f"       Stats fuzzy match: '{team_name}' → '{best_row.team_name}' "
-                            f"[{league}] (score={best_score:.2f})"
+                            if best_row is not None and row.team_name != best_row.team_name:
+                                second_score = best_score
+                            best_score, best_row = score, row
+                        elif best_row is not None and row.team_name != best_row.team_name and score > second_score:
+                            second_score = score
+                    _margin = best_score - second_score
+                    if best_score >= 0.85 and _margin >= 0.05:
+                        logger.warning(
+                            f"       Stats FUZZY match: '{team_name}' → '{best_row.team_name}' "
+                            f"[{league}] (score={best_score:.2f}, margin={_margin:.2f}) — "
+                            f"verifikasi & tambahkan ke _ESPN_TO_TS bila benar"
                         )
                         stats = best_row
+                    elif best_score >= 0.75:
+                        logger.warning(
+                            f"       Stats fuzzy DITOLAK: '{team_name}' ~ '{best_row.team_name}' "
+                            f"(score={best_score:.2f}, margin={_margin:.2f}) — ambigu/terlalu rendah; "
+                            f"tambahkan mapping eksplisit di _ESPN_TO_TS"
+                        )
 
         # Fallback ke liga domestik jika:
         # 1. Tidak ada data untuk kompetisi ini, atau
