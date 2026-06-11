@@ -798,7 +798,17 @@ class PredictionService:
             "react_reasoning": result.get("react_reasoning"),
             "prediction_mode": result.get("prediction_mode", "single_shot"),
             "poisson_probs": result.get("poisson_probs"),
+            "data_quality": self._assess_data_quality(
+                home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
+            ),
         }
+        _dq = out["data_quality"]
+        logger.info(
+            f"       DataQuality → {_dq['tier'].upper()} | λ:{_dq['lambda_source']['home']}/"
+            f"{_dq['lambda_source']['away']} mp_min={_dq['min_matches']} "
+            f"odds={'✓' if _dq['has_odds'] else '✗'} xg={'✓' if _dq['has_xg'] else '✗'}"
+            + (f" | issues: {'; '.join(_dq['issues'])}" if _dq["issues"] else "")
+        )
 
         # 12. Backtest: langsung evaluasi vs hasil aktual
         if backtest and match.home_score is not None and match.away_score is not None:
@@ -1676,6 +1686,87 @@ class PredictionService:
             }
             for r in matched
         ]
+
+    @staticmethod
+    def _assess_data_quality(home_stats: dict, away_stats: dict, market_odds: dict | None,
+                             home_lineup: dict | None, away_lineup: dict | None,
+                             league: str) -> dict:
+        """Audit #6: nilai kualitas data di balik prediksi — dulu fallback chain
+        (λ default 1.3, xG absen, season fallback, tanpa odds) menghasilkan prediksi
+        ber-confidence normal TANPA tanda. Field `data_quality` di response bikin
+        prediksi miskin-data ketahuan oleh konsumen (UI/harness).
+
+        Tier (deterministik): LOW = λ default / sampel <5 / stats kosong;
+        MEDIUM = tanpa odds / xG goals-proxy / sampel <10 / stats dari liga lain /
+        NB off (variance absen); HIGH = sisanya. Lineup absen = catatan saja.
+        """
+        issues: list[str] = []
+
+        def _lam_source(st: dict, side: str) -> str:
+            if st.get("dc_lambda"):
+                return "dc_ratings"
+            if st.get("adj_lambda"):
+                return "opponent_adj"
+            for k in (f"xg_{side}_last5", f"xg_{side}_pm", "xg_last5", "xg_per_match"):
+                if st.get(k):
+                    return k
+            return "DEFAULT_1.3"
+
+        src_h = _lam_source(home_stats, "home")
+        src_a = _lam_source(away_stats, "away")
+        mp_min = min(home_stats.get("matches_played") or 0, away_stats.get("matches_played") or 0)
+        has_xg = bool(home_stats.get("xg_per_match")) and bool(away_stats.get("xg_per_match"))
+        xg_proxy = has_xg and (
+            home_stats.get("xg_per_match") == home_stats.get("avg_goals_for")
+            and away_stats.get("xg_per_match") == away_stats.get("avg_goals_for")
+        )
+        has_var = bool(home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")) and \
+                  bool(away_stats.get("var_goals_away") or away_stats.get("var_goals_overall"))
+        has_odds = market_odds is not None
+        src_mismatch = (home_stats.get("stats_source") not in (None, "", league)) or \
+                       (away_stats.get("stats_source") not in (None, "", league))
+
+        tier = "high"
+        if "DEFAULT_1.3" in (src_h, src_a):
+            issues.append("λ pakai default 1.3 (stats tim absen)")
+            tier = "low"
+        if mp_min < 5:
+            issues.append(f"sampel sangat kecil (min matches_played={mp_min})")
+            tier = "low"
+        if tier != "low":
+            if not has_odds:
+                issues.append("tanpa odds pasar — edge berbasis konstanta/league-avg")
+                tier = "medium"
+            if not has_xg:
+                issues.append("xG absen")
+                tier = "medium"
+            elif xg_proxy:
+                issues.append("xG = goals proxy (bukan xG riil)")
+                tier = "medium"
+            if mp_min < 10:
+                issues.append(f"sampel kecil (min matches_played={mp_min})")
+                tier = "medium"
+            if src_mismatch:
+                issues.append(
+                    f"stats dari kompetisi lain (home:{home_stats.get('stats_source')}, "
+                    f"away:{away_stats.get('stats_source')})"
+                )
+                tier = "medium"
+            if not has_var:
+                issues.append("variance absen — NB off, Poisson murni")
+                tier = "medium"
+        if not (home_lineup or away_lineup):
+            issues.append("lineup belum tersedia (info saja, tak menurunkan tier)")
+
+        return {
+            "tier": tier,
+            "lambda_source": {"home": src_h, "away": src_a},
+            "min_matches": mp_min,
+            "has_odds": has_odds,
+            "has_xg": has_xg and not xg_proxy,
+            "nb_active": has_var,
+            "issues": issues,
+        }
 
     def _build_prediction_rows(self, match_id: int, result: dict) -> list[Prediction]:
         """Bangun objek Prediction dari result dict — TRANSIENT (tidak di-add ke session).
