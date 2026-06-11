@@ -318,6 +318,52 @@ def _resolve_event_id(
     return None, None
 
 
+def _is_swapped(home_team: str, away_team: str, ev: dict) -> bool:
+    """True bila home/away event Sofascore TERBALIK vs match kita (audit #5 —
+    fuzzy matcher menerima orientasi kebalik via max(normal, swapped), tapi
+    lineup/statistik/H2H/incidents dulu disimpan apa adanya → ketuker)."""
+    sh = (ev.get("homeTeam") or {}).get("name") or ""
+    sa = (ev.get("awayTeam") or {}).get("name") or ""
+    if not sh or not sa:
+        return False
+    normal = _fuzzy(home_team, sh) + _fuzzy(away_team, sa)
+    swapped = _fuzzy(home_team, sa) + _fuzzy(away_team, sh)
+    return swapped > normal + 0.1
+
+
+def _flip_lineups(lineups: dict) -> dict:
+    out = dict(lineups)
+    out["home"], out["away"] = lineups.get("away", {}), lineups.get("home", {})
+    return out
+
+
+def _flip_statistics(stats: dict) -> dict:
+    out = {}
+    for k, v in stats.items():
+        if k.startswith("home_"):
+            out["away_" + k[5:]] = v
+        elif k.startswith("away_"):
+            out["home_" + k[5:]] = v
+        else:
+            out[k] = v
+    return out
+
+
+def _flip_h2h(h2h: dict) -> dict:
+    """teamDuel & form relatif terhadap home event → tukar. Entri events berisi
+    nama tim absolut per pertandingan historis → TIDAK diubah."""
+    out = dict(h2h)
+    out["home_wins"], out["away_wins"] = h2h.get("away_wins", 0), h2h.get("home_wins", 0)
+    out["home_form"], out["away_form"] = h2h.get("away_form", []), h2h.get("home_form", [])
+    return out
+
+
+def _flip_incidents(inc: dict) -> dict:
+    def _fl(items):
+        return [{**i, "team": ("away" if i.get("team") == "home" else "home")} for i in items]
+    return {"goals": _fl(inc.get("goals", [])), "red_cards": _fl(inc.get("red_cards", []))}
+
+
 def _fetch_h2h(session, event_id: int, home_team_id: int | None, away_team_id: int | None) -> dict:
     """H2H via API: /h2h (teamDuel + prev form) + /h2h/events (meetings),
     fallback /team/{id}/events/last bila kurang lengkap. Return _parse_h2h(...)."""
@@ -484,11 +530,29 @@ def find_and_scrape(
         logger.warning(f"[Sofascore] {e} — hentikan scrape match ini")
         return None, {}
 
+    statistics = _parse_statistics(stats_raw or {})
+    incidents = _parse_incidents(incidents_raw or {})
+
+    # Audit #5: orientasi event terbalik → flip SEMUA artefak side-dependent
+    # sebelum return, jadi caller (routes) tak perlu tahu apa-apa.
+    if best_event and _is_swapped(home_team, away_team, best_event):
+        logger.warning(
+            f"[Sofascore] Orientasi event TERBALIK vs match ({home_team} vs {away_team}) "
+            f"→ lineup/statistik/H2H/incidents/odds di-flip"
+        )
+        lineups_parsed = _flip_lineups(lineups_parsed)
+        statistics = _flip_statistics(statistics)
+        h2h = _flip_h2h(h2h)
+        incidents = _flip_incidents(incidents)
+        if odds_markets:
+            from backend.services.odds_service import _flip_market_orientation
+            odds_markets = _flip_market_orientation(odds_markets)
+
     return event_id, {
         "lineups":    lineups_parsed,
-        "statistics": _parse_statistics(stats_raw or {}),
+        "statistics": statistics,
         "h2h":        h2h,
-        "incidents":  _parse_incidents(incidents_raw or {}),
+        "incidents":  incidents,
         "odds":       odds_markets,
     }
 
@@ -518,7 +582,7 @@ def batch_fetch_match_stats(matches: list[dict], delay_between: float = 4.0) -> 
             for date_str, day_matches in sorted(by_date.items()):
                 for m in day_matches:
                     mid = m["match_id"]
-                    event_id, _ = _resolve_event_id(
+                    event_id, _ev = _resolve_event_id(
                         session, m["home_team"], m["away_team"], m["match_date"],
                         sched_cache=sched_cache,
                     )
@@ -534,6 +598,11 @@ def batch_fetch_match_stats(matches: list[dict], delay_between: float = 4.0) -> 
                     logger.info(f"[BatchStats] match_id={mid} → event_id={event_id}")
                     stat_data = api_get(session, f"/event/{event_id}/statistics")
                     parsed = _parse_statistics(stat_data or {})
+                    # Audit #5: orientasi terbalik → flip stats (xG home/away ketuker
+                    # akan meracuni agregat venue-xG TeamStats)
+                    if _ev and _is_swapped(m["home_team"], m["away_team"], _ev):
+                        logger.warning(f"[BatchStats] match_id={mid}: orientasi TERBALIK → stats di-flip")
+                        parsed = _flip_statistics(parsed)
                     results.append({
                         "match_id": mid,
                         "event_id": event_id,
@@ -683,8 +752,12 @@ def scrape_match_data(event_id: int) -> dict:
     }
 
 
-def scrape_h2h(event_id: int) -> dict:
-    """Scrape H2H (record + meetings + form) via API."""
+def scrape_h2h(event_id: int, home_team: str | None = None, away_team: str | None = None) -> dict:
+    """Scrape H2H (record + meetings + form) via API.
+
+    home_team/away_team (opsional): nama tim versi Match kita — bila diberikan dan
+    orientasi event ternyata terbalik, record/form di-flip (audit #5).
+    """
     try:
         with make_session() as session:
             ev_raw = api_get(session, f"/event/{event_id}")
@@ -694,7 +767,11 @@ def scrape_h2h(event_id: int) -> dict:
             logger.info(
                 f"[Sofascore H2H] event={event_id} home={home_team_id} away={away_team_id}"
             )
-            return _fetch_h2h(session, event_id, home_team_id, away_team_id)
+            h2h = _fetch_h2h(session, event_id, home_team_id, away_team_id)
+            if home_team and away_team and _is_swapped(home_team, away_team, ev_obj):
+                logger.warning(f"[Sofascore H2H] orientasi TERBALIK ({home_team} vs {away_team}) → H2H di-flip")
+                h2h = _flip_h2h(h2h)
+            return h2h
     except SofascoreChallengeError as e:
         logger.warning(f"[Sofascore H2H] {e}")
         return _parse_h2h({}, {})

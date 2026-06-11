@@ -1213,7 +1213,11 @@ def _run_h2h_scrape(match_id: int, event_id: int):
     db = SessionLocal()
     try:
         logger.info(f"[H2H] Scraping H2H untuk match {match_id} (event {event_id})...")
-        h2h = scrape_h2h(event_id)
+        _m = db.query(Match).filter(Match.id == match_id).first()
+        # nama tim Match kita → scrape_h2h flip record/form bila orientasi event terbalik (audit #5)
+        h2h = scrape_h2h(event_id,
+                         home_team=_m.home_team if _m else None,
+                         away_team=_m.away_team if _m else None)
         events_count = len(h2h.get("events", []))
         home_form_count = len(h2h.get("home_form", []))
         away_form_count = len(h2h.get("away_form", []))
