@@ -210,7 +210,8 @@ _seq_worker_thread.start()
 
 
 def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False,
-                      use_llm_turn1: bool = False, season: str | None = None):
+                      use_llm_turn1: bool = False, season: str | None = None,
+                      persist: bool | None = None):
     """Runs in background thread. Creates own DB session."""
     from backend.models.database import SessionLocal
     from concurrent.futures import ThreadPoolExecutor as _Inner, TimeoutError as _Timeout
@@ -222,7 +223,7 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
     def _do():
         svc = PredictionService(db=db, model=model, log_queue=log_queue, read_season=season)
-        return svc.predict_by_match_id(match_id, backtest=backtest, use_llm_turn1=use_llm_turn1)
+        return svc.predict_by_match_id(match_id, backtest=backtest, use_llm_turn1=use_llm_turn1, persist=persist)
 
     inner = _Inner(max_workers=1)
     try:
@@ -795,7 +796,8 @@ def stream_predict_logs(task_id: str):
 
 @router.post("/predict/{match_id}")
 def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False,
-            use_llm_turn1: bool | None = None, season: str | None = None):
+            use_llm_turn1: bool | None = None, season: str | None = None,
+            persist: bool | None = None):
     """
     Submit prediksi sebagai background task.
     backtest=true: izinkan predict finished match, hasil evaluasi disertakan saat done.
@@ -820,7 +822,7 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False,
             "backtest": backtest,
             "log_queue": _queue_module.Queue(),
         }
-    _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest, use_llm_turn1, season)
+    _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest, use_llm_turn1, season, persist)
     return {"task_id": task_id, "status": "processing", "backtest": backtest, "use_llm_turn1": use_llm_turn1}
 
 

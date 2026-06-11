@@ -46,7 +46,13 @@ BUCKETS = [
 ]
 
 
-_TOP4_LEAGUES = ["Premier League", "La Liga", "Serie A", "Bundesliga"]
+_TOP4_LEAGUES = [
+    "Premier League", "Championship",
+    "La Liga",
+    "Bundesliga", "2. Bundesliga",
+    "Ligue 1",
+    "Serie A", "Serie B",
+]
 
 
 def _dedup_rows(rows) -> dict[int, float]:
@@ -224,7 +230,9 @@ def backtest_one(idx: int, total: int, mid: int, bucket: str) -> dict | None:
 
     try:
         _llm_param = "&use_llm_turn1=true" if getattr(args, "llm", False) else ""
-        r = requests.post(f"{API}/predict/{mid}?backtest=true{_llm_param}", timeout=10)
+        # persist=true: backtest_25 = regenerasi korpus AccuracyLog yang DISENGAJA
+        # (default backtest kini no-persist — isolasi dari state produksi)
+        r = requests.post(f"{API}/predict/{mid}?backtest=true&persist=true{_llm_param}", timeout=10)
         r.raise_for_status()
         task_id = r.json()["task_id"]
     except Exception as e:

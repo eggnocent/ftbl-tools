@@ -164,11 +164,19 @@ class PredictionService:
             row = base.order_by(TeamStats.season.desc()).first()
         return row
 
-    def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True) -> dict:
+    def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True,
+                            persist: bool | None = None) -> dict:
         """
         Full pipeline: ambil data → hitung form → call Ollama → simpan prediksi.
         backtest=True: izinkan predict finished match, langsung evaluate vs hasil aktual.
+        persist: tulis hasil ke Prediction/AccuracyLog/CLV-snapshot. Default = not backtest
+                 (isolasi: backtest/eksperimen TIDAK menimpa state produksi — dulu setiap
+                 run backtest menghapus prediksi+AccuracyLog lama match tsb → meracuni
+                 korpus kalibrasi/Platt/prior). Regenerasi korpus yang DISENGAJA
+                 (backtest_25.py) pakai persist=true eksplisit.
         """
+        if persist is None:
+            persist = not backtest
         match = self.db.query(Match).filter(Match.id == match_id).first()
         if not match:
             return {"error": f"Match {match_id} not found"}
@@ -680,22 +688,27 @@ class PredictionService:
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")
 
-        # 10. Hapus prediksi lama untuk match ini (jika ada)
-        # Hapus AccuracyLog terkait dulu agar tidak jadi orphan / double-count
-        old_pred_ids = [
-            p.id for p in self.db.query(Prediction.id).filter(Prediction.match_id == match_id).all()
-        ]
-        if old_pred_ids:
-            self.db.query(AccuracyLog).filter(AccuracyLog.prediction_id.in_(old_pred_ids)).delete(
-                synchronize_session=False
-            )
-        self.db.query(Prediction).filter(Prediction.match_id == match_id).delete()
+        # 10. Hapus prediksi lama + simpan baru — HANYA bila persist=True.
+        # Mode no-persist (default backtest): state produksi tak disentuh sama sekali.
+        if not persist:
+            saved_types = []
+            logger.info("       [No-persist] Hasil TIDAK ditulis ke DB (mode backtest/eksperimen)")
+        else:
+            # Hapus AccuracyLog terkait dulu agar tidak jadi orphan / double-count
+            old_pred_ids = [
+                p.id for p in self.db.query(Prediction.id).filter(Prediction.match_id == match_id).all()
+            ]
+            if old_pred_ids:
+                self.db.query(AccuracyLog).filter(AccuracyLog.prediction_id.in_(old_pred_ids)).delete(
+                    synchronize_session=False
+                )
+            self.db.query(Prediction).filter(Prediction.match_id == match_id).delete()
 
-        # 9. Simpan prediksi baru
-        saved_types = self._save_predictions(match_id, result)
+            # 9. Simpan prediksi baru
+            saved_types = self._save_predictions(match_id, result)
 
         # 9b. CLV: snapshot odds saat prediksi dibuat
-        if market_odds:
+        if persist and market_odds:
             try:
                 import json as _json_clv
                 _odds_snap = {}
@@ -739,14 +752,16 @@ class PredictionService:
             best_bet_str = f" | best_bet={best_bet.get('market')} {best_bet.get('selection')} ({best_bet.get('confidence')})"
         logger.info(f"       Saved {len(saved_types)} predictions: {saved_types}{best_bet_str}")
 
-        # 11. Deteksi value bets (setelah prediksi tersimpan)
-        try:
-            value_bets = odds_service.detect_value_bets(match_id, self.db)
-            if value_bets:
-                logger.info(f"       Value bets → {len(value_bets)} found: {[v.get('prediction_type') for v in value_bets]}")
-        except Exception as e:
-            logger.warning(f"Value bet detection failed (non-critical): {e}")
-            value_bets = []
+        # 11. Deteksi value bets (operasi di atas baris Prediction tersimpan → skip saat no-persist)
+        value_bets = []
+        if persist:
+            try:
+                value_bets = odds_service.detect_value_bets(match_id, self.db)
+                if value_bets:
+                    logger.info(f"       Value bets → {len(value_bets)} found: {[v.get('prediction_type') for v in value_bets]}")
+            except Exception as e:
+                logger.warning(f"Value bet detection failed (non-critical): {e}")
+                value_bets = []
 
         out = {
             "match_id": match_id,
@@ -768,7 +783,7 @@ class PredictionService:
 
         # 12. Backtest: langsung evaluasi vs hasil aktual
         if backtest and match.home_score is not None and match.away_score is not None:
-            bt = self._evaluate_backtest(match_id, match)
+            bt = self._evaluate_backtest(match_id, match, result=None if persist else result)
             out["backtest"] = bt
             tag = f"[{match.home_team} vs {match.away_team}]"
             logger.info(
@@ -1617,7 +1632,9 @@ class PredictionService:
             for r in matched
         ]
 
-    def _save_predictions(self, match_id: int, result: dict) -> list[str]:
+    def _build_prediction_rows(self, match_id: int, result: dict) -> list[Prediction]:
+        """Bangun objek Prediction dari result dict — TRANSIENT (tidak di-add ke session).
+        Dipakai _save_predictions (persist) dan _evaluate_backtest mode no-persist."""
         mapping = {
             "1x2": lambda d: d.get("prediction", ""),
             "asian_handicap": lambda d: f"{d.get('side', '')} {d.get('line', '')}",
@@ -1625,26 +1642,27 @@ class PredictionService:
             "btts": lambda d: d.get("prediction", ""),
             "eu_handicap": lambda d: f"{d.get('side', '')} {d.get('line', '')}",
         }
-
-        saved = []
+        rows = []
         for pred_type, value_fn in mapping.items():
             pred_data = result.get(pred_type)
             if not pred_data:
                 continue
-
-            prediction = Prediction(
+            rows.append(Prediction(
                 match_id=match_id,
                 prediction_type=pred_type,
                 prediction_value=value_fn(pred_data).strip(),
                 confidence=pred_data.get("confidence"),
                 reasoning=pred_data.get("reasoning"),
                 ollama_model=self.model,
-            )
-            self.db.add(prediction)
-            saved.append(pred_type)
+            ))
+        return rows
 
+    def _save_predictions(self, match_id: int, result: dict) -> list[str]:
+        rows = self._build_prediction_rows(match_id, result)
+        for prediction in rows:
+            self.db.add(prediction)
         self.db.commit()
-        return saved
+        return [r.prediction_type for r in rows]
 
     def _extract_predictions(self, result: dict) -> dict:
         keys = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap"]
@@ -1710,9 +1728,11 @@ class PredictionService:
             "league_filter":         league,
         }
 
-    def _evaluate_backtest(self, match_id: int, match: Match) -> dict:
+    def _evaluate_backtest(self, match_id: int, match: Match, result: dict | None = None) -> dict:
         """
         Evaluasi semua prediksi vs hasil aktual untuk satu match.
+        result: bila diberikan (mode no-persist), evaluasi dari Prediction TRANSIENT
+        yang dibangun dari result dict — DB tidak disentuh. None = baca dari DB.
         Return dict lengkap: per-market result + summary.
         """
         hs  = match.home_score
@@ -1721,11 +1741,14 @@ class PredictionService:
         actual_total  = hs + as_
         actual_btts   = hs > 0 and as_ > 0
 
-        predictions = (
-            self.db.query(Prediction)
-            .filter(Prediction.match_id == match_id)
-            .all()
-        )
+        if result is not None:
+            predictions = self._build_prediction_rows(match_id, result)  # transient, no db.add
+        else:
+            predictions = (
+                self.db.query(Prediction)
+                .filter(Prediction.match_id == match_id)
+                .all()
+            )
 
         markets = {}
         correct = 0
