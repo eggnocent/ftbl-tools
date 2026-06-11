@@ -1,3 +1,4 @@
+import os
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func
@@ -78,7 +79,10 @@ _PLACEHOLDER_RE = _re.compile(
 
 _predict_tasks: dict[str, dict] = {}
 _predict_tasks_lock = threading.Lock()
-_predict_executor = ThreadPoolExecutor(max_workers=8)
+# Audit #3: worker env-configurable (default 4 — 8 terlalu agresif utk SQLite +
+# amplifikasi biaya OpenAI); antrian di-cap + dedup di endpoint predict.
+_predict_executor = ThreadPoolExecutor(max_workers=int(os.getenv("PREDICT_MAX_WORKERS", "4")))
+_PREDICT_QUEUE_MAX = int(os.getenv("PREDICT_QUEUE_MAX", "25"))
 _TASK_TTL = 30 * 60  # 30 menit
 
 # ─── Player stats task store ───────────────────────────────────────────────────
@@ -811,8 +815,24 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False,
     if use_llm_turn1 is None:
         use_llm_turn1 = not backtest
     _cleanup_old_tasks()
+    _params = (match_id, backtest, use_llm_turn1, season, persist, dc_w, model)
     task_id = str(uuid.uuid4())
     with _predict_tasks_lock:
+        # Audit #3a — dedup: task identik (match + param sama) masih jalan →
+        # return task_id existing, jangan antri dobel (double-click UI / retry
+        # client = 2x biaya OpenAI + race delete/insert di match yang sama).
+        for _tid, _t in _predict_tasks.items():
+            if _t.get("status") == "processing" and _t.get("params") == _params:
+                return {"task_id": _tid, "status": "processing", "backtest": backtest,
+                        "use_llm_turn1": use_llm_turn1, "deduped": True}
+        # Audit #3b — cap antrian: ThreadPoolExecutor.submit() unbounded → tanpa
+        # cap, siapa pun bisa antri ribuan prediksi (memori + tagihan OpenAI).
+        _pending = sum(1 for _t in _predict_tasks.values() if _t.get("status") == "processing")
+        if _pending >= _PREDICT_QUEUE_MAX:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Antrian predict penuh ({_pending}/{_PREDICT_QUEUE_MAX}) — coba lagi nanti",
+            )
         _predict_tasks[task_id] = {
             "status": "processing",
             "result": None,
@@ -820,6 +840,7 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False,
             "started_at": time.time(),
             "match_id": match_id,
             "backtest": backtest,
+            "params": _params,
             "log_queue": _queue_module.Queue(),
         }
     _predict_executor.submit(_run_predict_task, task_id, match_id, model, backtest, use_llm_turn1, season, persist, dc_w)
