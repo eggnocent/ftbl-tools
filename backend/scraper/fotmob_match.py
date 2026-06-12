@@ -20,9 +20,10 @@ import json
 import logging
 import re
 from datetime import datetime
-from difflib import SequenceMatcher
 
 import requests
+
+from backend.scraper.team_alias import search_terms, team_fuzzy
 
 logger = logging.getLogger(__name__)
 
@@ -32,23 +33,15 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100
 _UA = _HEADERS["User-Agent"]
 
 
-def _fuzzy(a: str, b: str) -> float:
-    a, b = (a or "").lower().strip(), (b or "").lower().strip()
-    r = SequenceMatcher(None, a, b).ratio()
-    return max(r, 0.85) if (a in b or b in a) else r
-
-
 def resolve_match_id(home: str, away: str, match_date: datetime | None = None) -> tuple[int | None, bool]:
     """Cari FotMob matchId via search suggest (HTTP, no signing).
     Return (match_id, swapped) — swapped=True bila orientasi FotMob kebalik vs kita."""
     # Suggest sensitif: full multi-word name sering 0 hasil ("Canada Bosnia-Herzegovina"
-    # → 0, tapi "Canada Bosnia" → 1). Coba term berjenjang + akumulasi opsi (dedup by id).
-    def _w1(s):
-        return (s or "").replace("-", " ").split()[0] if (s or "").strip() else s
-    terms = [f"{home} {away}", f"{_w1(home)} {_w1(away)}", home]
+    # → 0, tapi "Canada Bosnia" → 1) + nama NT beda ("United States" → 0, "USA"/"Paraguay"
+    # → ketemu). search_terms() coba alias NT + away-only. Dedup by id.
     opts, seen = [], set()
     try:
-        for term in terms:
+        for term in search_terms(home, away):
             try:
                 r = requests.get(_SUGGEST, params={"term": term, "lang": "en"},
                                  headers=_HEADERS, timeout=15)
@@ -63,26 +56,31 @@ def resolve_match_id(home: str, away: str, match_date: datetime | None = None) -
             except Exception:
                 continue
         if not opts:
-            logger.info(f"[FotMob] suggest 0 hasil utk '{home} vs {away}' (3 term dicoba)")
+            logger.info(f"[FotMob] suggest 0 hasil utk '{home} vs {away}'")
             return None, False
-        best, bid, bswap = 0.0, None, False
+        best, bid, bswap, bside, bdate_ok = 0.0, None, False, 0.0, False
         for o in opts:
             pl = o.get("payload", {})
             h, a = pl.get("homeName", ""), pl.get("awayName", "")
-            normal = _fuzzy(home, h) + _fuzzy(away, a)
-            swap = _fuzzy(home, a) + _fuzzy(away, h)
-            sc = max(normal, swap)
-            # cek tanggal (±2 hari) bila tersedia
+            date_diff = None
             if match_date and pl.get("matchDate"):
                 try:
                     md = datetime.fromisoformat(pl["matchDate"].replace("Z", "+00:00")).replace(tzinfo=None)
-                    if abs((md - match_date).days) > 2:
+                    date_diff = abs((md - match_date).days)
+                    if date_diff > 2:
                         continue
                 except Exception:
-                    pass
+                    date_diff = None
+            normal = team_fuzzy(home, h) + team_fuzzy(away, a)
+            swap = team_fuzzy(home, a) + team_fuzzy(away, h)
+            sc = max(normal, swap)
             if sc > best:
                 best, bid, bswap = sc, pl.get("id"), (swap > normal)
-        if bid and best >= 1.5:
+                bside = (max(team_fuzzy(home, a), team_fuzzy(away, h)) if swap > normal
+                         else max(team_fuzzy(home, h), team_fuzzy(away, a)))
+                bdate_ok = date_diff is not None and date_diff <= 1
+        # Terima: skor penuh ≥1.5, ATAU satu-sisi≈sempurna + tanggal pas (alias NT)
+        if bid and (best >= 1.5 or (best >= 1.3 and bside >= 0.9 and bdate_ok)):
             logger.info(f"[FotMob] resolve '{home} vs {away}' → matchId={bid} (score={best:.2f}, swap={bswap})")
             return int(bid), bswap
         logger.info(f"[FotMob] match tak ketemu utk '{home} vs {away}' (best={best:.2f})")

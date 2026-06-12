@@ -19,9 +19,10 @@ Market groups (GE.G): 1=1X2, 2=Handicap(EU), 17=Total, 62=BTTS. Tipe (E[].T):
 import logging
 import os
 import time
-from difflib import SequenceMatcher
 
 import requests
+
+from backend.scraper.team_alias import search_terms, team_fuzzy
 
 logger = logging.getLogger(__name__)
 
@@ -49,28 +50,19 @@ def _get(path: str, params: dict) -> dict | None:
     return None
 
 
-def _fuzzy(a: str, b: str) -> float:
-    a, b = (a or "").lower().strip(), (b or "").lower().strip()
-    r = SequenceMatcher(None, a, b).ratio()
-    return max(r, 0.85) if (a in b or b in a) else r
-
-
-def _w1(s: str) -> str:
-    return (s or "").replace("-", " ").split()[0] if (s or "").strip() else s
-
-
 def resolve_game_id(home: str, away: str, match_date=None) -> tuple[int | None, bool]:
     """Cari game id 1xBet via Web_SearchZip. Return (game_id, swapped)."""
-    # Suggest sensitif → coba term berjenjang
+    from datetime import datetime
+    # Search sensitif → coba term berjenjang (alias NT + away-only) lalu dedup
     opts, seen = [], set()
-    for term in (f"{home} {away}", f"{_w1(home)} {_w1(away)}", home):
+    for term in search_terms(home, away):
         d = _get(f"{_LINEFEED}/Web_SearchZip", {"text": term, "lng": "en", "limit": 20})
         for it in (d or {}).get("Value", []) or []:
             gid = it.get("I")
             if gid and gid not in seen:
                 seen.add(gid)
                 opts.append(it)
-    best, bid, bswap = 0.0, None, False
+    best, bid, bswap, bside, bdate_ok = 0.0, None, False, 0.0, False
     for it in opts:
         if it.get("SN") and it["SN"] != "Football":
             continue
@@ -78,20 +70,25 @@ def resolve_game_id(home: str, away: str, match_date=None) -> tuple[int | None, 
         # exclude combo/special bets (gabungan / kosong)
         if not o2 or "&" in (o1 + o2) or "/" in (o1 + o2):
             continue
-        normal = _fuzzy(home, o1) + _fuzzy(away, o2)
-        swap = _fuzzy(home, o2) + _fuzzy(away, o1)
-        sc = max(normal, swap)
+        date_diff = None
         if match_date and it.get("S"):
             try:
-                from datetime import datetime
-                md = datetime.utcfromtimestamp(it["S"])
-                if abs((md - match_date).days) > 2:
+                date_diff = abs((datetime.utcfromtimestamp(it["S"]) - match_date).days)
+                if date_diff > 2:
                     continue
             except Exception:
-                pass
+                date_diff = None
+        normal = team_fuzzy(home, o1) + team_fuzzy(away, o2)
+        swap = team_fuzzy(home, o2) + team_fuzzy(away, o1)
+        sc = max(normal, swap)
         if sc > best:
             best, bid, bswap = sc, it.get("I"), (swap > normal)
-    if bid and best >= 1.5:
+            # sisi terbaik orientasi pemenang (utk rescue alias NT)
+            bside = (max(team_fuzzy(home, o2), team_fuzzy(away, o1)) if swap > normal
+                     else max(team_fuzzy(home, o1), team_fuzzy(away, o2)))
+            bdate_ok = date_diff is not None and date_diff <= 1
+    # Terima: skor penuh ≥1.5, ATAU satu-sisi≈sempurna + tanggal pas (alias NT, mis. USA↔United States)
+    if bid and (best >= 1.5 or (best >= 1.3 and bside >= 0.9 and bdate_ok)):
         logger.info(f"[1xBet] resolve '{home} vs {away}' → game {bid} (score={best:.2f}, swap={bswap})")
         return int(bid), bswap
     logger.info(f"[1xBet] match tak ketemu '{home} vs {away}' (best={best:.2f})")
