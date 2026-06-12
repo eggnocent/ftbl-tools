@@ -1,0 +1,174 @@
+"""
+1xBet odds scraper — HTTP JSON (LineFeed API), tanpa signing/WebSocket/Cloudflare.
+
+Sumber odds paling kaya yang tersedia saat Sofascore ke-flag: 1X2, EU handicap,
+total ladder, BTTS — coverage seluas Sofascore (semua liga + NT). Dua tahap:
+  1. resolve_game_id(home, away, date) — GET /Web_SearchZip?text=... (HTTP) →
+     game id via fuzzy nama + filter (Football, exclude combo/special bets).
+  2. fetch_match_odds(...) — GET /GetGameZip?id={gid} → parse market groups (GE).
+
+Mirror domain 1xBet rotasi (di-block ISP) → base-URL configurable via env
+ONEXBET_BASE. Jaringan VM bisa lambat connect → timeout longgar + retry.
+
+Market groups (GE.G): 1=1X2, 2=Handicap(EU), 17=Total, 62=BTTS. Tipe (E[].T):
+  G1  T1/T2/T3 = home/draw/away
+  G2  T7=home handicap, T8=away handicap (P=garis, home-perspective)
+  G17 T9=Over, T10=Under (P=garis)
+  G62 T13=Yes, T14=No (P0.5 = BTTS standar)
+"""
+import logging
+import os
+import time
+from difflib import SequenceMatcher
+
+import requests
+
+logger = logging.getLogger(__name__)
+
+ONEXBET_BASE = os.getenv("ONEXBET_BASE", "https://1xlite-06790.pro")
+_LINEFEED = "/service-api/LineFeed"
+_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0",
+            "Accept": "application/json"}
+_TIMEOUT = (30, 30)   # (connect, read) — VM bisa lambat connect
+_RETRIES = 4
+
+
+def _get(path: str, params: dict) -> dict | None:
+    url = ONEXBET_BASE + path
+    headers = {**_HEADERS, "Referer": ONEXBET_BASE + "/"}
+    for attempt in range(_RETRIES):
+        try:
+            r = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
+            if r.status_code == 200:
+                return r.json()
+            logger.warning(f"[1xBet] {path} → {r.status_code}")
+            return None
+        except Exception as e:
+            logger.info(f"[1xBet] {path} attempt {attempt+1}/{_RETRIES}: {type(e).__name__}")
+            time.sleep(2 * (attempt + 1))
+    return None
+
+
+def _fuzzy(a: str, b: str) -> float:
+    a, b = (a or "").lower().strip(), (b or "").lower().strip()
+    r = SequenceMatcher(None, a, b).ratio()
+    return max(r, 0.85) if (a in b or b in a) else r
+
+
+def _w1(s: str) -> str:
+    return (s or "").replace("-", " ").split()[0] if (s or "").strip() else s
+
+
+def resolve_game_id(home: str, away: str, match_date=None) -> tuple[int | None, bool]:
+    """Cari game id 1xBet via Web_SearchZip. Return (game_id, swapped)."""
+    # Suggest sensitif → coba term berjenjang
+    opts, seen = [], set()
+    for term in (f"{home} {away}", f"{_w1(home)} {_w1(away)}", home):
+        d = _get(f"{_LINEFEED}/Web_SearchZip", {"text": term, "lng": "en", "limit": 20})
+        for it in (d or {}).get("Value", []) or []:
+            gid = it.get("I")
+            if gid and gid not in seen:
+                seen.add(gid)
+                opts.append(it)
+    best, bid, bswap = 0.0, None, False
+    for it in opts:
+        if it.get("SN") and it["SN"] != "Football":
+            continue
+        o1, o2 = it.get("O1", ""), it.get("O2", "")
+        # exclude combo/special bets (gabungan / kosong)
+        if not o2 or "&" in (o1 + o2) or "/" in (o1 + o2):
+            continue
+        normal = _fuzzy(home, o1) + _fuzzy(away, o2)
+        swap = _fuzzy(home, o2) + _fuzzy(away, o1)
+        sc = max(normal, swap)
+        if match_date and it.get("S"):
+            try:
+                from datetime import datetime
+                md = datetime.utcfromtimestamp(it["S"])
+                if abs((md - match_date).days) > 2:
+                    continue
+            except Exception:
+                pass
+        if sc > best:
+            best, bid, bswap = sc, it.get("I"), (swap > normal)
+    if bid and best >= 1.5:
+        logger.info(f"[1xBet] resolve '{home} vs {away}' → game {bid} (score={best:.2f}, swap={bswap})")
+        return int(bid), bswap
+    logger.info(f"[1xBet] match tak ketemu '{home} vs {away}' (best={best:.2f})")
+    return None, False
+
+
+def _parse_game(value: dict, swapped: bool) -> list[dict]:
+    """GE market groups → list dict format MatchOdds (h2h/spreads/totals/btts)."""
+    groups = {g.get("G"): g for g in (value.get("GE") or [])}
+
+    def _events(gid):
+        out = []
+        for col in (groups.get(gid, {}).get("E") or []):
+            out += col
+        return out
+
+    def _row(market):
+        return {"source": "1xbet", "bookmaker": "1xbet", "market": market,
+                "home_odds": None, "draw_odds": None, "away_odds": None,
+                "handicap_line": None, "over_under_line": None}
+
+    rows = []
+
+    # h2h (G1: T1 home, T2 draw, T3 away)
+    h2h = {e.get("T"): e.get("C") for e in _events(1)}
+    if h2h.get(1):
+        r = _row("h2h")
+        r["home_odds"], r["draw_odds"], r["away_odds"] = h2h.get(1), h2h.get(2), h2h.get(3)
+        if swapped:
+            r["home_odds"], r["away_odds"] = r["away_odds"], r["home_odds"]
+        rows.append(r)
+
+    # totals (G17: T9 over, T10 under, P=line)
+    overs = {e.get("P", 0): e.get("C") for e in _events(17) if e.get("T") == 9}
+    unders = {e.get("P", 0): e.get("C") for e in _events(17) if e.get("T") == 10}
+    for ln in sorted(set(overs) & set(unders)):
+        r = _row("totals")
+        r["over_under_line"], r["home_odds"], r["away_odds"] = float(ln), overs[ln], unders[ln]
+        rows.append(r)
+
+    # spreads (G2 handicap: T7 home@P, T8 away@P; home line L ↔ away line -L)
+    home_hc = {float(e.get("P", 0)): e.get("C") for e in _events(2) if e.get("T") == 7}
+    away_hc = {float(e.get("P", 0)): e.get("C") for e in _events(2) if e.get("T") == 8}
+    for ln in sorted(home_hc):
+        opp = round(-ln, 2)
+        if opp in away_hc:
+            r = _row("spreads")
+            eff_line = -ln if swapped else ln
+            r["handicap_line"] = eff_line
+            ho, ao = home_hc[ln], away_hc[opp]
+            r["home_odds"], r["away_odds"] = (ao, ho) if swapped else (ho, ao)
+            rows.append(r)
+
+    # btts (G62: T13 yes, T14 no @ P0.5)
+    btts = {(e.get("T"), e.get("P")): e.get("C") for e in _events(62)}
+    yes, no = btts.get((13, 0.5)), btts.get((14, 0.5))
+    if yes and no:
+        r = _row("btts")
+        r["home_odds"], r["away_odds"] = yes, no   # yes→home_odds, no→away_odds (konsisten Sofascore)
+        rows.append(r)
+
+    return rows
+
+
+def fetch_match_odds(home: str, away: str, league: str = "", match_date=None) -> list[dict]:
+    """Resolve + fetch + parse → list dict siap MatchOdds. [] bila tak ketemu/gagal."""
+    gid, swap = resolve_game_id(home, away, match_date)
+    if not gid:
+        return []
+    d = _get(f"{_LINEFEED}/GetGameZip",
+             {"id": gid, "lng": "en", "isSubGames": "true", "GroupEvents": "true",
+              "countevents": 250, "grMode": 4})
+    v = (d or {}).get("Value") or {}
+    if not v.get("GE"):
+        logger.info(f"[1xBet] game {gid} tak ada market")
+        return []
+    rows = _parse_game(v, swap)
+    logger.info(f"[1xBet] {home} vs {away}: {len(rows)} markets "
+                f"(match='{v.get('O1')} vs {v.get('O2')}', swap={swap})")
+    return rows

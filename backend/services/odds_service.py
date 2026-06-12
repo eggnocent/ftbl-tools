@@ -165,8 +165,19 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
                 f"({match.home_team} vs {match.away_team}) → odds di-flip"
             )
 
-    # ── Tier 2: The Odds API (API resmi, no-flag — fallback saat Sofascore
-    #    gagal/ke-flag/kosong). Orientasi sudah ditangani fetch_match_odds. ──
+    # ── Tier 2: 1xBet (HTTP JSON LineFeed, no-signing/no-flag, market terkaya:
+    #    1X2 + EU-HDP + total ladder + BTTS). Coverage seluas Sofascore. Orientasi
+    #    ditangani di fetch_match_odds (swap saat resolve). ──
+    if not markets:
+        try:
+            from backend.scraper.oneXbet_odds import fetch_match_odds as _1xbet_odds
+            markets = _1xbet_odds(match.home_team, match.away_team, match.league, match.match_date)
+            if markets:
+                logger.info(f"[Odds] Match {match_id}: FALLBACK 1xBet → {len(markets)} markets")
+        except Exception as e:
+            logger.warning(f"[Odds] 1xBet fallback gagal (non-critical): {e}")
+
+    # ── Tier 3: The Odds API (API resmi konsensus, coverage turnamen besar). ──
     if not markets:
         try:
             from backend.scraper.odds_api import fetch_match_odds
@@ -175,8 +186,6 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
                 logger.info(f"[Odds] Match {match_id}: FALLBACK The Odds API → {len(markets)} markets")
         except Exception as e:
             logger.warning(f"[Odds] The Odds API fallback gagal (non-critical): {e}")
-
-    # (Tier 3 future: API-Football saat RAPIDAPI_KEY valid — key saat ini mati)
 
     if not markets:
         logger.warning(f"[Odds] Match {match_id}: tak ada odds dari sumber mana pun — odds lama dipertahankan")
