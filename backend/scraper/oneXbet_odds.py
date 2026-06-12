@@ -153,6 +153,17 @@ def _parse_game(value: dict, swapped: bool) -> list[dict]:
         r["home_odds"], r["away_odds"] = yes, no   # yes→home_odds, no→away_odds (konsisten Sofascore)
         rows.append(r)
 
+    # double_chance (G8: T4=1X, T5=12, T6=X2) — anchor EU +1 (market_service).
+    # Format konsisten Sofascore: home_odds=1X, away_odds=X2, draw_odds=12.
+    dc = {e.get("T"): e.get("C") for e in _events(8)}
+    if dc.get(4) and dc.get(6):
+        r = _row("double_chance")
+        one_x, x_two, one_two = dc.get(4), dc.get(6), dc.get(5)
+        if swapped:
+            one_x, x_two = x_two, one_x   # 1X↔X2 saat orientasi kebalik (12 simetris)
+        r["home_odds"], r["away_odds"], r["draw_odds"] = one_x, x_two, one_two
+        rows.append(r)
+
     return rows
 
 
