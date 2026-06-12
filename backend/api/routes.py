@@ -1223,6 +1223,19 @@ def _run_h2h_scrape(match_id: int, event_id: int):
         away_form_count = len(h2h.get("away_form", []))
         logger.info(f"[H2H] Hasil: {h2h.get('home_wins')}W-{h2h.get('draws')}D-{h2h.get('away_wins')}L, events={events_count}, home_form={home_form_count}, away_form={away_form_count}")
 
+        # Fallback FotMob: Sofascore h2h kosong (ke-flag) → pakai teamForm FotMob
+        if _m and not h2h.get("home_form") and not h2h.get("events"):
+            logger.info(f"[H2H] Sofascore kosong → fallback FotMob teamForm...")
+            try:
+                from backend.scraper.fotmob_match import scrape_match_by_teams
+                fm = scrape_match_by_teams(_m.home_team, _m.away_team, _m.match_date)
+                fm_h2h = (fm or {}).get("h2h") or {}
+                if fm_h2h.get("home_form") or fm_h2h.get("away_form"):
+                    h2h = fm_h2h
+                    logger.info(f"[H2H] FotMob form: home {len(fm_h2h.get('home_form',[]))} / away {len(fm_h2h.get('away_form',[]))}")
+            except Exception as e:
+                logger.warning(f"[H2H] FotMob fallback gagal: {e}")
+
         lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
         if not lineup:
             logger.warning(f"[H2H] Lineup tidak ditemukan untuk match {match_id}")
@@ -1270,7 +1283,40 @@ def _run_sofascore_scrape(match_id: int):
         )
 
         if not event_id:
-            logger.warning(f"[Sofascore] Event ID tidak ditemukan untuk match {match_id}")
+            # Sofascore gagal/ke-flag → FotMob fallback LANGSUNG (resolve sendiri via
+            # HTTP search, tak butuh event_id Sofascore). Isi lineup + H2H form.
+            logger.warning(f"[Sofascore] Event ID tak ditemukan (flag?) → coba FotMob fallback...")
+            try:
+                from backend.scraper.fotmob_match import scrape_match_by_teams
+                fm = scrape_match_by_teams(match.home_team, match.away_team, match.match_date)
+                fm_lu = (fm or {}).get("lineups") or {}
+                fb_h, fb_a = fm_lu.get("home") or {}, fm_lu.get("away") or {}
+                fm_h2h = (fm or {}).get("h2h") or {}
+                if fb_h.get("starting") or fb_a.get("starting") or fm_h2h.get("home_form"):
+                    lu = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+                    if not lu:
+                        lu = MatchLineup(match_id=match_id); db.add(lu)
+                    if fb_h.get("starting"):
+                        lu.home_formation = fb_h.get("formation")
+                        lu.home_starting = _json.dumps(fb_h["starting"], ensure_ascii=False)
+                    if fb_a.get("starting"):
+                        lu.away_formation = fb_a.get("formation")
+                        lu.away_starting = _json.dumps(fb_a["starting"], ensure_ascii=False)
+                    if fm_h2h.get("home_form") or fm_h2h.get("away_form"):
+                        lu.h2h_data = _json.dumps(fm_h2h, ensure_ascii=False)
+                        _save_h2h_to_headtohead(fm_h2h, db)
+                    lu.scraped_at = datetime.utcnow()
+                    db.commit()
+                    logger.info(
+                        f"[FotMob] Fallback saved ({fm.get('lineup_type','?')}): "
+                        f"{match.home_team} [{lu.home_formation}] XI {len(fb_h.get('starting',[]))} | "
+                        f"{match.away_team} [{lu.away_formation}] XI {len(fb_a.get('starting',[]))} | "
+                        f"form {len(fm_h2h.get('home_form',[]))}/{len(fm_h2h.get('away_form',[]))}"
+                    )
+                else:
+                    logger.info(f"[FotMob] Tidak ada lineup/form di FotMob untuk match {match_id}")
+            except Exception as e:
+                logger.warning(f"[FotMob] Fallback gagal: {e}")
             return
 
         logger.info(f"[Sofascore] Scraping selesai untuk event {event_id}...")
@@ -1314,22 +1360,34 @@ def _run_sofascore_scrape(match_id: int):
             f"(XI:{away_xi_count}, absen:{away_miss})"
         )
 
-        # Fallback FotMob: jika Sofascore belum punya lineup (terlalu awal)
+        # Fallback FotMob: jika Sofascore lineup kosong (ke-flag / terlalu awal).
+        # fotmob_match: resolve via HTTP search (no-signing) + scrape __NEXT_DATA__
+        # (Playwright). Ganti get_last_lineup lama (pakai /api/matches yang kini 404).
+        # Sekalian isi H2H form bila h2h Sofascore juga kosong.
+        _h2h_empty = not (data.get("h2h") or {}).get("home_form")
         if not home_l.get("formation") and not away_l.get("formation"):
-            logger.info(f"[Sofascore] Lineup kosong → fallback ke FotMob last starting lineup...")
+            logger.info(f"[Sofascore] Lineup kosong → fallback FotMob (resolve + __NEXT_DATA__)...")
             try:
-                from backend.scraper.fotmob import get_last_lineup
-                fb_home, fb_away = get_last_lineup(match.home_team, match.away_team)
-                if fb_home or fb_away:
-                    if fb_home and fb_home.get("starting"):
+                from backend.scraper.fotmob_match import scrape_match_by_teams
+                fm = scrape_match_by_teams(match.home_team, match.away_team, match.match_date)
+                fm_lu = (fm or {}).get("lineups") or {}
+                fb_home, fb_away = fm_lu.get("home") or {}, fm_lu.get("away") or {}
+                if fb_home.get("starting") or fb_away.get("starting"):
+                    if fb_home.get("starting"):
                         lineup.home_formation = fb_home.get("formation")
                         lineup.home_starting  = _json.dumps(fb_home["starting"], ensure_ascii=False)
-                    if fb_away and fb_away.get("starting"):
+                    if fb_away.get("starting"):
                         lineup.away_formation = fb_away.get("formation")
                         lineup.away_starting  = _json.dumps(fb_away["starting"], ensure_ascii=False)
+                    # H2H form fallback (FotMob teamForm) bila Sofascore h2h kosong
+                    fm_h2h = (fm or {}).get("h2h") or {}
+                    if _h2h_empty and (fm_h2h.get("home_form") or fm_h2h.get("away_form")):
+                        lineup.h2h_data = _json.dumps(fm_h2h, ensure_ascii=False)
+                        _save_h2h_to_headtohead(fm_h2h, db)
+                        logger.info(f"[FotMob] H2H form fallback: home {len(fm_h2h.get('home_form',[]))} / away {len(fm_h2h.get('away_form',[]))}")
                     db.commit()
                     logger.info(
-                        f"[FotMob] Fallback saved: "
+                        f"[FotMob] Fallback saved ({fm.get('lineup_type','?')}): "
                         f"{match.home_team} [{lineup.home_formation}] | "
                         f"{match.away_team} [{lineup.away_formation}]"
                     )
