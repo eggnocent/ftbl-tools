@@ -43,8 +43,18 @@ class SofascoreChallengeError(Exception):
 
 
 def make_session() -> Session:
-    """Session curl_cffi dengan TLS impersonation Chrome."""
-    return Session(impersonate=_IMPERSONATE)
+    """Session curl_cffi dengan TLS impersonation Chrome.
+
+    Force IPv4 (CurlOpt.IPRESOLVE=1): api.sofascore.com resolve ke IPv6 Fastly,
+    dan sebagian jaringan (mis. bridged VM IPv6 path rusak) bikin TLS handshake
+    IPv6 di-RESET → muncul sbg SSLError misterius, bukan 403 challenge → abort-on-
+    challenge gagal kerja + retry sia-sia. Paksa IPv4 = transport reliable + error
+    jujur (challenge ke-deteksi → abort benar)."""
+    try:
+        from curl_cffi import CurlOpt
+        return Session(impersonate=_IMPERSONATE, curl_options={CurlOpt.IPRESOLVE: 1})
+    except Exception:
+        return Session(impersonate=_IMPERSONATE)  # fallback bila API curl_cffi beda
 
 
 def _throttle() -> None:
