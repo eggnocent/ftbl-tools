@@ -1522,7 +1522,8 @@ onUnmounted(() => {
               <div class="space-y-1">
                 <p class="font-semibold">Belum ada data odds</p>
                 <p class="text-sm text-muted-foreground">
-                  Butuh lineup terlebih dahulu agar scraping odds bisa berjalan
+                  Klik "Scrape Odds" untuk ambil dari Sofascore (otomatis fallback ke
+                  The Odds API bila ke-flag). Sebagian match minor mungkin tak punya odds di sumber mana pun.
                 </p>
               </div>
               <button
