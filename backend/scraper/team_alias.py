@@ -13,21 +13,27 @@ Tambah entri bila ketemu nama yang gagal resolve — key & value lower-case.
 """
 from difflib import SequenceMatcher
 
-# our display name (ESPN) -> ejaan alternatif umum di situs odds/FotMob
+# Normalisasi nama tim ke bentuk kanonik bersama. KUNCI = ejaan apa pun yang
+# mungkin muncul (ESPN/FotMob/1xBet), NILAI = token kanonik. Semua varian satu
+# tim HARUS map ke nilai sama (jangan circular: cukup satu arah ke kanonik).
+# Diaudit thd 54 peserta WC 2026 — 5 nama beda lintas-sumber (lihat tabel commit).
 _ALIASES = {
+    # WC 2026 — terverifikasi beda ESPN vs FotMob/1xBet
     "united states": "usa",
+    "türkiye": "turkiye",
     "turkey": "turkiye",
+    "bosnia-herzegovina": "bosnia",
+    "bosnia and herzegovina": "bosnia",
+    "congo dr": "dr congo",
+    "ir iran": "iran",
+    # umum NT lain (jaga-jaga utk qualifier/Nations League)
     "south korea": "korea republic",
     "north korea": "korea dpr",
     "ivory coast": "cote d'ivoire",
     "czech republic": "czechia",
     "china pr": "china",
-    "china": "china pr",
-    "ir iran": "iran",
-    "iran": "ir iran",
     "cape verde": "cabo verde",
     "republic of ireland": "ireland",
-    "bosnia and herzegovina": "bosnia",
     "uae": "united arab emirates",
 }
 
