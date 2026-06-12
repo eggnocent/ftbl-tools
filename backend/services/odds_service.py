@@ -153,21 +153,37 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
         logger.error(f"Match {match_id} tidak ditemukan")
         return 0
 
+    # ── Tier 1: Sofascore (utama, coverage terluas saat IP sehat) ──
+    markets: list[dict] = []
     event_id = _resolve_event_id(match, db)
-    if not event_id:
-        logger.warning(f"[Odds] Match {match_id}: tak bisa resolve sofascore_event_id — skip odds")
+    if event_id:
+        markets = scrape_sofascore_odds(event_id)
+        if markets and _orientation_swapped(match, event_id):
+            markets = _flip_market_orientation(markets)
+            logger.warning(
+                f"[Odds] Match {match_id}: orientasi event Sofascore TERBALIK vs Match "
+                f"({match.home_team} vs {match.away_team}) → odds di-flip"
+            )
+
+    # ── Tier 2: The Odds API (API resmi, no-flag — fallback saat Sofascore
+    #    gagal/ke-flag/kosong). Orientasi sudah ditangani fetch_match_odds. ──
+    if not markets:
+        try:
+            from backend.scraper.odds_api import fetch_match_odds
+            markets = fetch_match_odds(match.home_team, match.away_team, match.league, match.match_date)
+            if markets:
+                logger.info(f"[Odds] Match {match_id}: FALLBACK The Odds API → {len(markets)} markets")
+        except Exception as e:
+            logger.warning(f"[Odds] The Odds API fallback gagal (non-critical): {e}")
+
+    # (Tier 3 future: API-Football saat RAPIDAPI_KEY valid — key saat ini mati)
+
+    if not markets:
+        logger.warning(f"[Odds] Match {match_id}: tak ada odds dari sumber mana pun — odds lama dipertahankan")
         return 0
 
-    # Hapus odds lama
+    # Hapus odds lama HANYA setelah ada markets baru (jangan kosongkan saat semua gagal)
     db.query(MatchOdds).filter(MatchOdds.match_id == match_id).delete()
-
-    markets = scrape_sofascore_odds(event_id)
-    if markets and _orientation_swapped(match, event_id):
-        markets = _flip_market_orientation(markets)
-        logger.warning(
-            f"[Odds] Match {match_id}: orientasi event Sofascore TERBALIK vs Match "
-            f"({match.home_team} vs {match.away_team}) → odds di-flip"
-        )
     saved = 0
     for mkt in markets:
         db.add(MatchOdds(
@@ -185,7 +201,8 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
         saved += 1
 
     db.commit()
-    logger.info(f"[Odds] Saved {saved} markets for match {match_id} (event {event_id})")
+    _src = markets[0].get("source", "?") if markets else "?"
+    logger.info(f"[Odds] Saved {saved} markets for match {match_id} (source={_src})")
     return saved
 
 

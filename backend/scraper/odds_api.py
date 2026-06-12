@@ -25,6 +25,19 @@ LEAGUE_MAP = {
     "Serie A":        "soccer_italy_serie_a",
     "Bundesliga":     "soccer_germany_bundesliga",
     "Ligue 1":        "soccer_france_ligue_one",
+    # Fallback NT/cup (saat Sofascore ke-flag). WC + Libertadores + Sudamericana
+    # diverifikasi aktif 2026-06 (70 events WC). Sisanya musiman — sport_key salah/
+    # tak aktif → fetch return [] graceful (tak merusak).
+    "FIFA World Cup":          "soccer_fifa_world_cup",
+    "CONMEBOL Libertadores":   "soccer_conmebol_copa_libertadores",
+    "CONMEBOL Sudamericana":   "soccer_conmebol_copa_sudamericana",
+    "Champions League":        "soccer_uefa_champs_league",
+    "Europa League":           "soccer_uefa_europa_league",
+    "Championship":            "soccer_efl_champ",
+    "Eredivisie":              "soccer_netherlands_eredivisie",
+    "Primeira Liga":           "soccer_portugal_primeira_liga",
+    "MLS":                     "soccer_usa_mls",
+    "Brasileirão Série A":     "soccer_brazil_campeonato",
 }
 
 # Bookmaker prioritas (EU region)
@@ -157,6 +170,102 @@ def fetch_odds(league: str) -> list[dict]:
 
     logger.info(f"The Odds API: {len(results)} events untuk {league}")
     return results
+
+
+_odds_cache: dict = {}        # {sport_key: (ts, events)}
+_CACHE_TTL = 900              # 15 menit — 1 call cover semua match satu turnamen
+
+
+def _fetch_odds_cached(league: str) -> list[dict]:
+    import time as _t
+    sk = LEAGUE_MAP.get(league)
+    if not sk:
+        return []
+    hit = _odds_cache.get(sk)
+    if hit and (_t.time() - hit[0]) < _CACHE_TTL:
+        return hit[1]
+    events = fetch_odds(league)
+    _odds_cache[sk] = (_t.time(), events)
+    return events
+
+
+def fetch_match_odds(home_team: str, away_team: str, league: str,
+                     match_date=None) -> list[dict]:
+    """Fallback per-match (saat Sofascore gagal). Fuzzy-match 1 event dari
+    turnamen (di-cache) lalu rata-ratakan odds antar bookmaker → list dict siap
+    MatchOdds (h2h/spreads/totals). Orientasi mengikuti home/away KITA.
+    Return [] bila liga tak ada di map / event tak ketemu / tak ada odds.
+    """
+    from difflib import SequenceMatcher
+    from datetime import timedelta
+
+    if league not in LEAGUE_MAP:
+        logger.info(f"[OddsAPI-fallback] '{league}' tak ada di LEAGUE_MAP — skip")
+        return []
+    events = _fetch_odds_cached(league)
+    if not events:
+        return []
+
+    def _sim(a, b):
+        a, b = (a or "").lower().strip(), (b or "").lower().strip()
+        r = SequenceMatcher(None, a, b).ratio()
+        return max(r, 0.85) if (a in b or b in a) else r
+
+    best, best_sc, best_swap = None, 0.0, False
+    for ev in events:
+        eh, ea = ev.get("home_team"), ev.get("away_team")
+        normal = _sim(home_team, eh) + _sim(away_team, ea)
+        swap = _sim(home_team, ea) + _sim(away_team, eh)
+        sc = max(normal, swap)
+        if match_date and ev.get("commence_time"):
+            try:
+                if abs((ev["commence_time"].replace(tzinfo=None) - match_date).days) > 2:
+                    continue  # tanggal jauh → bukan match yang sama
+            except Exception:
+                pass
+        if sc > best_sc:
+            best_sc, best, best_swap = sc, ev, (swap > normal)
+    if not best or best_sc < 1.5:   # rata-rata kedua tim ≥0.75
+        logger.info(f"[OddsAPI-fallback] event tak ketemu utk {home_team} vs {away_team} [{league}] (best={best_sc:.2f})")
+        return []
+
+    # Agregasi consensus per market (rata-rata antar bookmaker)
+    agg: dict[str, dict] = {}
+    for bk in best["bookmakers"]:
+        m = bk["market"]
+        agg.setdefault(m, {"home": [], "draw": [], "away": [], "line": []})
+        if bk.get("home_odds"): agg[m]["home"].append(bk["home_odds"])
+        if bk.get("draw_odds"): agg[m]["draw"].append(bk["draw_odds"])
+        if bk.get("away_odds"): agg[m]["away"].append(bk["away_odds"])
+        ln = bk.get("handicap_line") if bk.get("handicap_line") is not None else bk.get("over_under_line")
+        if ln is not None: agg[m]["line"].append(ln)
+
+    def _avg(xs): return round(sum(xs) / len(xs), 3) if xs else None
+    # Orientasi: bila event terbalik vs kita, tukar home↔away (line AH dinegasikan)
+    out = []
+    _MKT = {"h2h": "h2h", "spreads": "spreads", "totals": "totals"}
+    for m, d in agg.items():
+        if m not in _MKT:
+            continue
+        h, dr, a = _avg(d["home"]), _avg(d["draw"]), _avg(d["away"])
+        ln = round(sum(d["line"]) / len(d["line"]), 2) if d["line"] else None
+        if best_swap and m in ("h2h", "spreads"):
+            h, a = a, h
+            if m == "spreads" and ln is not None:
+                ln = -ln
+        row = {
+            "source": "the_odds_api", "bookmaker": "consensus", "market": _MKT[m],
+            "home_odds": h, "draw_odds": dr, "away_odds": a,
+            "handicap_line": ln if m == "spreads" else None,
+            "over_under_line": ln if m == "totals" else None,
+        }
+        if row["home_odds"]:
+            out.append(row)
+    logger.info(
+        f"[OddsAPI-fallback] {home_team} vs {away_team} [{league}]: {len(out)} markets "
+        f"(match='{best['home_team']} vs {best['away_team']}', swap={best_swap})"
+    )
+    return out
 
 
 def get_consensus_odds(league: str) -> dict:
