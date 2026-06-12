@@ -50,6 +50,7 @@ def _apply_unreliable_league_policy(
         if logical in block_markets:
             meta = block_markets[logical]
             mkt_result["confidence"] = 0.52
+            mkt_result["raw_confidence"] = 0.52   # mirror ke raw — block = sinyal struktural, bukan kalibrasi
             mkt_result["reasoning"] = (
                 (mkt_result.get("reasoning") or "")
                 + f" [BLOCKED: {league}/{logical} historical acc={meta['acc']:.1%} "
@@ -63,6 +64,8 @@ def _apply_unreliable_league_policy(
                     (mkt_result.get("reasoning") or "")
                     + f" [WARN: {league}/{logical} hist acc={meta['acc']:.1%}<baseline, conf capped 0.60]"
                 )
+            if mkt_result.get("raw_confidence") and mkt_result["raw_confidence"] > 0.60:
+                mkt_result["raw_confidence"] = 0.60
 
     if best_bet:
         bb_mkt = best_bet.get("market")
@@ -2687,6 +2690,13 @@ def _python_select_markets(
     # jujur (kalibrasi per-market dari AccuracyLog, fit via POST /api/calibration/fit).
     # No-op per market bila platt_coefficients.json belum punya market itu.
     # Hard caps + global floor di bawah me-rebound nilai terkalibrasi (lihat komentar).
+    # Simpan RAW confidence (pre-Platt) per market — dipersist ke kolom
+    # Prediction.raw_confidence; refit Platt fit di nilai ini (anti double-cal).
+    for _rres in [result_1x2, result_ou, result_ah, result_eu, result_btts]:
+        _rres["raw_confidence"] = _rres.get("confidence")
+    if best_bet:
+        best_bet["raw_confidence"] = best_bet.get("confidence")
+
     try:
         from backend.core.eval.calibration import load_platt_coeffs as _load_platt
         _platt = _load_platt()

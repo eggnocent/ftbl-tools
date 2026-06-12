@@ -65,23 +65,41 @@ def fit_platt_scaling(db, cutoff_date=None) -> dict:
         logger.error("[Platt] scipy/numpy not installed")
         return {"error": "scipy/numpy not installed"}
 
+    from datetime import datetime
+    from sqlalchemy import func, or_
     from backend.models.database import AccuracyLog, Prediction, Match
 
+    # Anti-circularity: fit di RAW confidence (pre-Platt), bukan `confidence`
+    # terkalibrasi. Korpus lama (pre 2026-06-09, sebelum Platt di-wire) menyimpan
+    # raw langsung di `confidence` → boleh dipakai. Window 2026-06-09 s/d fix
+    # dobel-Platt (2026-06-12) menyimpan confidence terkalibrasi (bahkan dobel)
+    # TANPA raw → wajib di-exclude dari fit.
+    _PLATT_WIRED_AT = datetime(2026, 6, 9)
     query = (
-        db.query(Prediction.prediction_type, Prediction.confidence, AccuracyLog.was_correct, Match.match_date)
+        db.query(
+            Prediction.prediction_type,
+            func.coalesce(Prediction.raw_confidence, Prediction.confidence),
+            AccuracyLog.was_correct,
+            Match.match_date,
+        )
         .join(AccuracyLog, AccuracyLog.prediction_id == Prediction.id)
         .join(Match, Prediction.match_id == Match.id)
         .filter(
             AccuracyLog.was_correct.isnot(None),
             Prediction.confidence.isnot(None),
             Match.match_date.isnot(None),
+            or_(
+                Prediction.raw_confidence.isnot(None),
+                Prediction.created_at < _PLATT_WIRED_AT,
+                Prediction.created_at.is_(None),  # baris lama tanpa created_at = era pre-Platt
+            ),
         )
     )
     if cutoff_date is not None:
         query = query.filter(Match.match_date < cutoff_date)
 
     rows = query.all()
-    logger.info(f"[Platt] {len(rows)} evaluated predictions found")
+    logger.info(f"[Platt] {len(rows)} evaluated predictions found (raw-confidence basis)")
 
     # Group by market
     by_market: dict[str, list] = {}

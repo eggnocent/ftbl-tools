@@ -312,7 +312,11 @@ class Prediction(Base):
     # Prediction types: 1x2, asian_handicap, over_under, btts, eu_handicap
     prediction_type = Column(String, nullable=False)
     prediction_value = Column(String, nullable=False)
-    confidence = Column(Float, nullable=True)  # 0.0 - 1.0
+    confidence = Column(Float, nullable=True)  # 0.0 - 1.0 (TERKALIBRASI Platt — yang dilaporkan)
+    # Raw confidence PRE-Platt (tier table + gates/caps, sebelum remap final).
+    # Refit Platt fit di kolom ini — kalau fit di `confidence` terkalibrasi,
+    # fit berikutnya belajar dari output kalibrasi sebelumnya (double-cal drift).
+    raw_confidence = Column(Float, nullable=True)
     reasoning = Column(Text, nullable=True)
     ollama_model = Column(String, nullable=True)
 
@@ -591,6 +595,7 @@ def init_db():
             ("match_statistics", "home_xg",               "REAL"),
             ("match_statistics", "away_xg",               "REAL"),
             ("standings",        "group_name",             "TEXT"),
+            ("predictions",      "raw_confidence",         "REAL"),
         ]:
             try:
                 conn.execute(

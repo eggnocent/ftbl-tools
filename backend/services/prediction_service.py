@@ -1788,6 +1788,9 @@ class PredictionService:
                 prediction_type=pred_type,
                 prediction_value=value_fn(pred_data).strip(),
                 confidence=pred_data.get("confidence"),
+                # pre-Platt (tier table + gates/caps) — sumber refit Platt;
+                # None utk jalur single-shot LLM (tak lewat _python_select_markets)
+                raw_confidence=pred_data.get("raw_confidence"),
                 reasoning=pred_data.get("reasoning"),
                 ollama_model=self.model,
             ))
