@@ -81,47 +81,24 @@ _OU_EDGE_FLOOR_CFG = float(os.environ.get("OU_EDGE_FLOOR", "1.5"))
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 
-# ── Platt coefficients (loaded once at module import) ──
-try:
-    from backend.core.eval.calibration import load_platt_coeffs as _load_platt_coeffs, _sigmoid
-    _PLATT_COEFFS: dict = _load_platt_coeffs()
-except Exception:
-    _PLATT_COEFFS = {}
-
-
-def _reload_platt_coeffs():
-    """Reload Platt coefficients from disk (call after POST /api/calibration/fit)."""
-    global _PLATT_COEFFS
-    try:
-        _PLATT_COEFFS = _load_platt_coeffs()
-        logger.info(f"[Platt] Reloaded: {list(_PLATT_COEFFS.keys())}")
-    except Exception as e:
-        logger.warning(f"[Platt] Reload failed: {e}")
-        _PLATT_COEFFS = {}
-
-
 # ─── Python-First Market Selection ─────────────────────────────────────────────
 
 def _calibrate_confidence(prob_pct: float, edge: float = 0.0, market: str = "") -> float:
-    """Map model probability % to calibrated confidence [0-1].
+    """Map model probability % + edge → RAW confidence (6-tier table).
 
-    Strategy:
-      1. If Platt coefficients exist for this market → sigmoid(a × conf + b)
-      2. Otherwise → fall back to hand-tuned 6-tier table
+    PENTING — jangan apply Platt di sini. Dulu ada jalur Platt
+    (sigmoid(a × prob + b)) di fungsi ini SEKALIGUS remap Platt final di akhir
+    _python_select_markets → dobel transformasi (koefisien di-fit utk SATU
+    pemetaan conf→P(benar), di domain stored-confidence BUKAN model-prob) +
+    parameter edge terbuang. Efek riil: 1x2 (a=0.913, b=-0.471) punya titik
+    tetap sigmoid ≈0.50 → hampir semua conf 1x2 kolaps ke floor 0.52.
+    Platt kini HANYA di remap final (satu kali, domain sesuai fit).
 
     Post-calibration caps (applied after this function, in _python_select_markets):
       Over lines:         max 0.73  (backtest: Over2.5 conf=0.76 = 56%, same as 0.73)
       AH quarter-ball:    max 0.70  (backtest: AH ±0.25/±0.75 conf=0.76 = 33%)
       Under lines:        no cap    (Under3.5 = 94%, Under2.5 = 72% — allow up to 0.76)
     """
-    # Platt path: coefficients loaded at module level
-    if market and _PLATT_COEFFS and market in _PLATT_COEFFS:
-        a = _PLATT_COEFFS[market].get("a", 1.0)
-        b = _PLATT_COEFFS[market].get("b", 0.0)
-        cal = _sigmoid(a * (prob_pct / 100.0) + b)
-        return max(0.52, min(0.76, round(cal, 3)))
-
-    # Fallback: hand-tuned 6-tier table
     if prob_pct >= 70 and edge >= 8: return 0.76
     if prob_pct >= 70:               return 0.73
     if prob_pct >= 62 and edge >= 6: return 0.70

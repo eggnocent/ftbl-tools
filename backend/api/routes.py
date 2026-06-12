@@ -4568,9 +4568,8 @@ def fit_platt_calibration(
         cutoff = get_cutoff_date() if train_only else None
         result = fit_platt_scaling(db, cutoff_date=cutoff)
         logger.info(f"[Platt] Fit complete: {list(result.keys())}")
-        # Reload coefficients ke market_service agar langsung dipakai
-        from backend.services.market_service import _reload_platt_coeffs
-        _reload_platt_coeffs()
+        # Tidak perlu reload cache: remap Platt final di market_service membaca
+        # koefisien fresh dari disk tiap prediksi (load_platt_coeffs()).
     background_tasks.add_task(_fit)
     return {"message": "Platt scaling calibration started in background", "train_only": train_only}
 
