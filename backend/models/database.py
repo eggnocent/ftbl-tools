@@ -317,6 +317,9 @@ class Prediction(Base):
     # Refit Platt fit di kolom ini — kalau fit di `confidence` terkalibrasi,
     # fit berikutnya belajar dari output kalibrasi sebelumnya (double-cal drift).
     raw_confidence = Column(Float, nullable=True)
+    # True bila confidence di-collapse 0.52 oleh gate struktural (excluded dari
+    # best-bet) — beda makna dgn 0.52 "memang lemah". Detail gate di reasoning [GATED: ...].
+    is_gated = Column(Boolean, nullable=True, default=False)
     reasoning = Column(Text, nullable=True)
     ollama_model = Column(String, nullable=True)
 
@@ -596,6 +599,7 @@ def init_db():
             ("match_statistics", "away_xg",               "REAL"),
             ("standings",        "group_name",             "TEXT"),
             ("predictions",      "raw_confidence",         "REAL"),
+            ("predictions",      "is_gated",               "BOOLEAN"),
         ]:
             try:
                 conn.execute(

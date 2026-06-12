@@ -31,6 +31,7 @@ interface Prediction {
   odds?: number | null
   is_value_bet?: boolean
   value_bet_edge?: number | null
+  is_gated?: boolean
 }
 
 interface BestBet {
@@ -1102,12 +1103,21 @@ onUnmounted(() => {
                     <span class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       {{ TYPE_LABELS[pred.type] ?? pred.type }}
                     </span>
-                    <span
-                      v-if="pred.is_value_bet"
-                      class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700"
-                    >
-                      VALUE +{{ pred.value_bet_edge != null ? Math.round(pred.value_bet_edge * 100) : '?' }}%
-                    </span>
+                    <div class="flex items-center gap-1.5">
+                      <span
+                        v-if="pred.is_gated"
+                        class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-red-100 text-red-700"
+                        title="Confidence di-collapse oleh gate sistem — market ini sengaja dikecualikan dari best bet; 52% bukan estimasi terkalibrasi. Detail di reasoning."
+                      >
+                        ⛔ GATED
+                      </span>
+                      <span
+                        v-if="pred.is_value_bet"
+                        class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700"
+                      >
+                        VALUE +{{ pred.value_bet_edge != null ? Math.round(pred.value_bet_edge * 100) : '?' }}%
+                      </span>
+                    </div>
                   </div>
 
                   <div class="flex items-center justify-between gap-3">

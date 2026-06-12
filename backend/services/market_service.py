@@ -51,6 +51,8 @@ def _apply_unreliable_league_policy(
             meta = block_markets[logical]
             mkt_result["confidence"] = 0.52
             mkt_result["raw_confidence"] = 0.52   # mirror ke raw — block = sinyal struktural, bukan kalibrasi
+            mkt_result["gated"] = True
+            mkt_result["gate_reason"] = f"Unreliable: {league}/{logical} hist acc {meta['acc']:.0%} < baseline"
             mkt_result["reasoning"] = (
                 (mkt_result.get("reasoning") or "")
                 + f" [BLOCKED: {league}/{logical} historical acc={meta['acc']:.1%} "
@@ -545,6 +547,14 @@ def _python_select_markets(
     _agree_tag = ("AGREE" if _llm_poi_agree else "SCENARIO_D" if _scenario_d
                   else "DRAW_OVERRIDE" if _draw_overrode
                   else "DISAGREE" if _llm_valid else "LLM_OFF")
+
+    # Gate tracking — pisahkan sentinel "di-gate ke 0.52" dari "memang lemah".
+    # Di-set di tiap titik collapse; flag final `gated` ditentukan sebelum Platt
+    # (reason ada DAN conf masih ≤0.52 — boost setelah gate membatalkan flag).
+    _gate_reason_ou: str | None = None
+    _gate_reason_ah: str | None = None
+    _gate_reason_eu: str | None = None
+
     result_1x2 = {
         "prediction": pick_1x2, "confidence": conf_1x2,
         "reasoning": (
@@ -1358,6 +1368,7 @@ def _python_select_markets(
     if edge_ou < _ou_edge_floor:
         conf_ou = 0.52
         _ou_edge_floored = True
+        _gate_reason_ou = f"OU-EdgeFloor: edge {edge_ou:+.1f}% < floor {_ou_edge_floor:+.1f}% (no genuine edge)"
         logger.info(
             f"[OU-EdgeFloor] {ou_dir} {best_ou_line}: edge={edge_ou:+.1f}% < floor={_ou_edge_floor:+.1f}% "
             f"({'exact_line' if _ou_line_exact_match else 'bk_line=' + str(totals_line_float) if _ou_has_any_odds else 'no_odds'}) "
@@ -1682,6 +1693,7 @@ def _python_select_markets(
     conf_ah = _calibrate_confidence(best_ah_pct, edge=edge_ah, market="asian_handicap")
     if edge_ah < 0:
         conf_ah = min(conf_ah, 0.52)
+        _gate_reason_ah = f"AH edge negatif vs pasar ({edge_ah:+.1f}%)"
 
     if _abs_margin < 0.10:
         # Near coin-flip — max uncertainty
@@ -1763,18 +1775,21 @@ def _python_select_markets(
             else:
                 conf_ah = 0.52
                 _ah_disagree_skip = True
+                _gate_reason_ah = "AH-FwB: flip abort (line sisi LLM absen di tabel)"
                 logger.info(
                     f"[AH-FwB] FLIP abort: ah_table missing LLM-side shallow line → skip BB"
                 )
         elif 3.0 <= edge_ah < 5.0:
             conf_ah = 0.52
             _ah_disagree_skip = True
+            _gate_reason_ah = "AH-FwB: LLM vs margin DISAGREE edge 3-5% (toss-up)"
             logger.info(
                 f"[AH-FwB] DISAGREE edge 3-5%: margin 40%/LLM 60% toss-up → skip BB (conf→0.52)"
             )
         elif edge_ah > 8.0:
             conf_ah = 0.52
             _ah_disagree_skip = True
+            _gate_reason_ah = "AH-FwB: LLM vs margin DISAGREE edge ≥8% (toss-up)"
             logger.info(
                 f"[AH-FwB] DISAGREE edge ≥8%: margin 50% (toss-up) → skip BB (conf→0.52)"
             )
@@ -1838,6 +1853,7 @@ def _python_select_markets(
             )
         else:
             conf_ah = 0.52
+            _gate_reason_ah = f"AH-Gate: tier MED/LOW collapsed (edge {edge_ah:+.1f}%/pct {best_ah_pct:.1f}% di bawah carve-out)"
             logger.info(
                 f"[AH-Gate] MED/LOW tier collapsed: {_old_conf_ah:.3f}→0.52 "
                 f"(edge={edge_ah:+.1f}% pct={best_ah_pct:.1f}% below carve-out threshold)"
@@ -1867,6 +1883,7 @@ def _python_select_markets(
             _old = conf_ah
             conf_ah = 0.52
             _ah_2b_hard_skip = True
+            _gate_reason_ah = f"AH-Gate-2B: 2.Bundesliga high-edge fav ({edge_ah:+.1f}%≥12%, OOS 0/3)"
             logger.info(
                 f"[AH-Gate-2B] 2.Bundesliga high-edge hard-exclude: edge={edge_ah:+.1f}%≥12% + fav "
                 f"→ conf {_old:.3f}→0.52, BB exclude (OOS pattern: edge ≥12% = 0/3)"
@@ -2120,6 +2137,7 @@ def _python_select_markets(
     conf_eu    = _calibrate_confidence(best_eu_pct_val, edge=edge_eu, market="eu_handicap")
     if edge_eu < 0:
         conf_eu = min(conf_eu, 0.52)
+        _gate_reason_eu = f"EU edge negatif vs pasar ({edge_eu:+.1f}%)"
     # EU Away 0 historically underperforms (41.6% accuracy). Hard cap at 0.55.
     if eu_side == "Away" and best_eu_n == 0:
         conf_eu = min(conf_eu, 0.55)
@@ -2690,6 +2708,19 @@ def _python_select_markets(
     # jujur (kalibrasi per-market dari AccuracyLog, fit via POST /api/calibration/fit).
     # No-op per market bila platt_coefficients.json belum punya market itu.
     # Hard caps + global floor di bawah me-rebound nilai terkalibrasi (lihat komentar).
+    # Flag `gated` terstruktur — bedakan "collapse 0.52 oleh gate" (sinyal
+    # struktural: excluded dari BB, angka BUKAN estimasi terkalibrasi) dari
+    # "memang lemah/floored". Hanya bila reason ada DAN conf masih ≤0.52
+    # (boost pasca-gate, mis. CAI/TCI, membatalkan flag).
+    for _gres, _greason in ((result_1x2, None), (result_ou, _gate_reason_ou),
+                            (result_ah, _gate_reason_ah), (result_eu, _gate_reason_eu),
+                            (result_btts, None)):
+        _is_g = bool(_greason) and (_gres.get("confidence") or 1.0) <= 0.521
+        _gres["gated"] = _is_g
+        if _is_g:
+            _gres["gate_reason"] = _greason
+            _gres["reasoning"] = (_gres.get("reasoning") or "") + f" [GATED: {_greason}]"
+
     # Simpan RAW confidence (pre-Platt) per market — dipersist ke kolom
     # Prediction.raw_confidence; refit Platt fit di nilai ini (anti double-cal).
     for _rres in [result_1x2, result_ou, result_ah, result_eu, result_btts]:

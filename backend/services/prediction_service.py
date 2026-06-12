@@ -1791,6 +1791,7 @@ class PredictionService:
                 # pre-Platt (tier table + gates/caps) — sumber refit Platt;
                 # None utk jalur single-shot LLM (tak lewat _python_select_markets)
                 raw_confidence=pred_data.get("raw_confidence"),
+                is_gated=bool(pred_data.get("gated")),
                 reasoning=pred_data.get("reasoning"),
                 ollama_model=self.model,
             ))

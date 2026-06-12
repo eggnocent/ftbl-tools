@@ -4156,6 +4156,7 @@ def _prediction_to_dict(p: Prediction) -> dict:
         "is_value_bet": p.is_value_bet,
         "value_bet_edge": p.value_bet_edge,
         "market_implied_prob": p.market_implied_prob,
+        "is_gated": bool(p.is_gated),
         "created_at": p.created_at.isoformat() if p.created_at else None,
     }
 
