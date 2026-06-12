@@ -90,21 +90,31 @@ def fetch_odds(league: str) -> list[dict]:
         "dateFormat":"iso",
     }
 
-    try:
-        resp = requests.get(
-            f"{BASE_URL}/sports/{sport_key}/odds",
-            params=params,
-            timeout=15,
-        )
-        # Log sisa quota
-        remaining = resp.headers.get("x-requests-remaining", "?")
-        used = resp.headers.get("x-requests-used", "?")
-        logger.info(f"The Odds API [{league}]: quota used={used}, remaining={remaining}")
-
-        resp.raise_for_status()
-        events = resp.json()
-    except requests.RequestException as e:
-        logger.error(f"The Odds API request error [{league}]: {e}")
+    # timeout=(connect, read): jaringan VM bisa lambat connect ke CDN the-odds-api
+    # (~10s observed) → connect 30s + read 30s, plus 2 retry. Quota TIDAK terbakar
+    # saat connect gagal (request belum sampai server).
+    import time as _t
+    events = None
+    last_err = None
+    for attempt in range(3):
+        try:
+            resp = requests.get(
+                f"{BASE_URL}/sports/{sport_key}/odds",
+                params=params,
+                timeout=(30, 30),
+            )
+            remaining = resp.headers.get("x-requests-remaining", "?")
+            used = resp.headers.get("x-requests-used", "?")
+            logger.info(f"The Odds API [{league}]: quota used={used}, remaining={remaining}")
+            resp.raise_for_status()
+            events = resp.json()
+            break
+        except requests.RequestException as e:
+            last_err = e
+            logger.warning(f"The Odds API [{league}] attempt {attempt+1}/3: {type(e).__name__}")
+            _t.sleep(2 * (attempt + 1))
+    if events is None:
+        logger.error(f"The Odds API request error [{league}] (3 attempts): {last_err}")
         return []
 
     results = []
