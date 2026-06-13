@@ -1232,18 +1232,31 @@ def _python_select_markets(
             totals_line_float = float(str(totals_odds.get("line", 2.5)))
         except (ValueError, TypeError):
             pass
+    # Ladder implied RIIL per-garis (1xBet/Sofascore kasih full ladder). Sumber
+    # SAMA dgn detect_value_bets → bikin edge market-selection konsisten.
+    _totals_lines = (market_odds or {}).get("totals_lines") or []
+
+    def _ou_implied_pct(lv: float, direction: str) -> tuple[float, bool]:
+        """Implied% (0-100) garis lv + arah. Prioritas: (1) ladder riil per-garis,
+        (2) main line exact, (3) hardcoded league-avg. Return (implied%, is_real).
+        FIX: dulu garis non-main pakai hardcoded walau ladder riil tersedia →
+        edge inflated (mis. Under 3.5 implied 76% hardcoded vs 80% riil = +4pp palsu)."""
+        key = "implied_over" if direction == "Over" else "implied_under"
+        for _t in _totals_lines:
+            try:
+                if abs(float(_t.get("line")) - lv) < 0.01 and _t.get(key) is not None:
+                    return round(float(_t[key]) * 100, 1), True
+            except (TypeError, ValueError):
+                continue
+        if totals_odds and totals_line_float and abs(lv - totals_line_float) < 0.01:
+            return float(totals_odds.get(key, 0.5)) * 100, True
+        base_over = _TYPICAL_IMPLIED_OVER.get(lv, 50.0)
+        return (base_over if direction == "Over" else 100.0 - base_over), False
 
     def _score_line(lv: float, pct: float) -> tuple[float, float]:
         """Return (model_pct, gap_vs_implied) untuk satu line."""
         mp = pct if ou_dir == "Over" else (100.0 - pct)
-        if totals_odds and totals_line_float and abs(lv - totals_line_float) < 0.01:
-            baseline = float(
-                totals_odds.get("implied_over" if ou_dir == "Over" else "implied_under", 0.5)
-            ) * 100
-        else:
-            baseline = _TYPICAL_IMPLIED_OVER.get(lv, 50.0) if ou_dir == "Over" else (
-                100.0 - _TYPICAL_IMPLIED_OVER.get(lv, 50.0)
-            )
+        baseline, _ = _ou_implied_pct(lv, ou_dir)
         return mp, mp - baseline
 
     best_ou_line, best_ou_model_pct, best_ou_gap = "2.5", float(ou_table.get("2.5", 50.0)), -999.0
@@ -1296,23 +1309,15 @@ def _python_select_markets(
             f"model P(U3.5)={best_ou_model_pct:.1f}%)"
         )
 
-    # _ou_has_real_odds: True jika model line = bookmaker line (exact implied tersedia)
+    # implied garis terpilih: prioritas ladder riil → main line → hardcoded.
+    implied_ou, _ou_implied_real = _ou_implied_pct(float(best_ou_line), ou_dir)
+    # _ou_has_real_odds: True jika implied garis terpilih dari odds RIIL (ladder/main)
+    _ou_has_real_odds = _ou_implied_real
     _ou_line_exact_match = bool(
         totals_odds and totals_line_float and abs(float(best_ou_line) - totals_line_float) < 0.01
     )
-    # _ou_has_any_odds: True jika bookmaker punya O/U odds di line MANAPUN
-    # → edge floor tetap aktif meskipun model pilih line berbeda (mis. 3.5 vs bk 2.5)
-    _ou_has_any_odds = bool(totals_odds and totals_line_float)
-    _ou_has_real_odds = _ou_line_exact_match  # backward compat for implied calc
-
-    if _ou_line_exact_match:
-        implied_ou = float(
-            totals_odds.get("implied_over" if ou_dir == "Over" else "implied_under", 0.5)
-        ) * 100
-    else:
-        implied_ou = _TYPICAL_IMPLIED_OVER.get(float(best_ou_line), 50.0) if ou_dir == "Over" else (
-            100.0 - _TYPICAL_IMPLIED_OVER.get(float(best_ou_line), 50.0)
-        )
+    # _ou_has_any_odds: bookmaker punya O/U odds (main ATAU ladder) → edge floor aktif
+    _ou_has_any_odds = bool((totals_odds and totals_line_float) or _totals_lines)
     edge_ou = round(best_ou_model_pct - implied_ou, 1)
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")
     # Backtest fix: Over 2.5 conf=0.76 dan conf=0.73 sama-sama 56% akurasi.
