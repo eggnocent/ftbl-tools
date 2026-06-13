@@ -469,6 +469,44 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
     predictions = db.query(Prediction).filter(Prediction.match_id == match_id).all()
     value_bets  = []
 
+    # ── NT x-confed market-divergence guard (audit 15769) ─────────────────────
+    # Suppress value-bet saat model 1x2 divergen jauh dari pasar di NT lintas-
+    # konfederasi (DC-NT over-correction → phantom edge). Arah pick tak diubah;
+    # confidence di-cap terpisah di market_service. Authoritative is_value_bet=False.
+    _nt_div_suppress = False
+    # Tag dari market_service guard (λ-anchor ATAU divergence) — authoritative:
+    # saat λ ter-anchor ke pasar, model di reasoning sudah agree pasar → recompute
+    # divergence di bawah balik False; tag inilah sinyal yang benar.
+    if any(any(t in (p.reasoning or "") for t in
+               ("[NT-MKT-ANCHOR", "[NT-MKT-DEFER", "[NT-XCONF-DIVERGENCE"))
+           for p in predictions):
+        _nt_div_suppress = True
+        logger.info(f"[NT-XConf] Match {match_id}: value-bet di-suppress (tag guard di reasoning)")
+    try:
+        from backend.services.market_service import nt_xconf_market_divergence
+        _match = db.query(Match).filter(Match.id == match_id).first()
+        _h2h_s = summary.get("h2h") if summary else None
+        if not _nt_div_suppress and _match and _h2h_s and _h2h_s.get("implied_home") is not None:
+            _p1x2 = next((p for p in predictions if p.prediction_type == "1x2"), None)
+            _mch = re.search(r"H=([\d.]+)%\s*D=([\d.]+)%\s*A=([\d.]+)%",
+                             (_p1x2.reasoning or "") if _p1x2 else "")
+            if _mch:
+                _model_hda = {"Home": float(_mch.group(1)), "Draw": float(_mch.group(2)),
+                              "Away": float(_mch.group(3))}
+                _mkt_hda = {"Home": _h2h_s["implied_home"] * 100,
+                            "Draw": _h2h_s.get("implied_draw", 0.0) * 100,
+                            "Away": _h2h_s["implied_away"] * 100}
+                _nt_div_suppress, _div_pp = nt_xconf_market_divergence(
+                    _match.home_team, _match.away_team, _match.league, _model_hda, _mkt_hda
+                )
+                if _nt_div_suppress:
+                    logger.info(
+                        f"[NT-XConf] Match {match_id}: value-bet di-suppress "
+                        f"(model-vs-pasar divergence {_div_pp:+.1f}pp, phantom edge)"
+                    )
+    except Exception as _e:
+        logger.warning(f"[NT-XConf] divergence guard skipped (non-critical): {_e}")
+
     for pred in predictions:
         implied_prob   = None
         pred_value     = (pred.prediction_value or "").lower()
@@ -554,7 +592,7 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             if model_prob is None:
                 model_prob = pred.confidence or 0.0  # fallback jika reasoning tidak ada
             edge = model_prob - implied_prob
-            is_value = edge >= VALUE_BET_THRESHOLD
+            is_value = edge >= VALUE_BET_THRESHOLD and not _nt_div_suppress
 
             pred.market_implied_prob = round(implied_prob, 4)
             pred.value_bet_edge      = round(edge, 4)

@@ -21,6 +21,109 @@ except Exception as _e:
     _UNRELIABLE_BLOCK, _UNRELIABLE_WARN = {}, {}
 
 
+# ── NT x-confed market-divergence guard ──────────────────────────────────────
+# Audit 15769 (USA-Paraguay): DC-NT opponent-adjustment dapat flip λ ke arah
+# BERLAWANAN dgn pasar likuid (model Paraguay 47% vs pasar 25% → USA menang 4-1).
+# validate_market_divergence.py (1056 match): di LIGA divergensi besar (>20pp)
+# model justru MENANG (48-53% vs pasar 20-30%) → JANGAN flip arah secara global.
+# Korpus NT punya odds n=15 → tak bisa divalidasi statistik; failure mode 15769
+# nyata & parah (X2/EU+1/Under semua +20% phantom edge dari prior yg ke-flip).
+# Kebijakan (user-approved, Option 1): scope NT lintas-konfederasi SAJA, TIDAK
+# mengubah arah pick (data tak dukung anchor-ke-pasar), HANYA cap confidence +
+# suppress value-bet saat model 1x2 divergen jauh dari pasar → matikan phantom
+# edge tanpa risiko nyakitin akurasi arah (yg di liga malah lebih baik di div besar).
+NT_XCONF_DIVERGENCE_PP = 15.0   # model overpredict fav-nya ≥ ini pp vs pasar (15769 = 21.5pp)
+_NT_DIV_CONF_CAP = 0.55         # cap confidence saat guard aktif
+
+
+def nt_xconf_market_divergence(
+    home_team: str, away_team: str, league: str | None,
+    model_hda: dict | None, mkt_hda: dict | None,
+    threshold: float = NT_XCONF_DIVERGENCE_PP,
+) -> tuple[bool, float]:
+    """Deteksi divergensi besar model-vs-pasar untuk NT lintas-konfederasi.
+
+    Return (fired, divergence_pp). Fired bila SEMUA terpenuhi:
+      - league ∈ NT competitions
+      - home/away beda konfederasi (x-confed — regime di mana DC-NT bisa over-correct)
+      - model_fav ≠ market_fav
+      - model overpredict fav-nya ≥ threshold pp vs implied pasar
+    model_hda/mkt_hda: {"Home","Draw","Away"} dalam PERSEN (0-100). TIDAK mengubah
+    arah — caller hanya cap confidence + suppress value-bet.
+    """
+    if not league or not model_hda or not mkt_hda:
+        return False, 0.0
+    try:
+        from backend.core.math.dc_ratings_nt import _NT_LEAGUES, confederation_of
+    except Exception:
+        return False, 0.0
+    if league not in _NT_LEAGUES:
+        return False, 0.0
+    hc, ac = confederation_of(home_team), confederation_of(away_team)
+    if not (hc and ac and hc != ac):
+        return False, 0.0
+    mf = max(model_hda, key=model_hda.get)
+    kf = max(mkt_hda, key=mkt_hda.get)
+    div = round(model_hda[mf] - mkt_hda.get(mf, 0.0), 1)
+    return (mf != kf and div >= threshold), div
+
+
+# ── Market-implied λ derivation (untuk NT x-confed market-anchor, cacat #1) ───
+# Bobot shrink λ DC-NT → λ pasar saat DC-NT lawan pasar likuid (lihat llm_service
+# [NT-MktAnchor]). 0.75 = pasar-dominan tapi pertahankan 25% DC-NT (sinyal
+# independen tervalidasi 54.5%). HARUS cukup tinggi utk meng-FLIP favorit Poisson
+# ke arah pasar (kalau tidak, stat_fav tetap arah DC-NT → AH/EU/DC ikut arah lama →
+# kartu incoherent — justru cacat #1 yang mau dibasmi). UNVALIDATED (NT-odds n≈5) — tunable.
+NT_MARKET_ANCHOR_W = float(os.getenv("NT_MARKET_ANCHOR_W", "0.75"))
+
+
+def _interp_x_at(points: list[tuple[float, float]], target_y: float) -> float | None:
+    """x di mana y=target_y via interpolasi linear (y monotonik thd x).
+
+    Return None bila <2 titik ATAU target tidak BENAR-BENAR di-bracket oleh ladder.
+    (Cacat #1 review): dulu clamp ke endpoint terdekat saat tak ada crossing →
+    ekstrapolasi tak reliable di ladder tipis/sepihak → λ pasar palsu yang dipercaya
+    penuh lalu di-anchor w=0.75 → arah semua market bisa kebalik. Lebih aman None →
+    caller (market_implied_lambdas) skip anchor (DC-NT dipertahankan)."""
+    pts = sorted(points)
+    if len(pts) < 2:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    for i in range(len(pts) - 1):
+        y0, y1 = ys[i], ys[i + 1]
+        if (y0 - target_y) * (y1 - target_y) <= 0 and y0 != y1:  # target di-bracket
+            t = (target_y - y0) / (y1 - y0)
+            return xs[i] + t * (xs[i + 1] - xs[i])
+    return None  # tak ada crossing → jangan extrapolate
+
+
+def market_implied_lambdas(market_odds: dict | None) -> tuple[float, float] | None:
+    """Turunkan (λ_home, λ_away) yang konsisten dgn pasar dari ladder odds.
+
+    - λ_sum  = totals line di mana implied_over = 0.5 (median total goals)
+    - supremacy = −(AH line di mana implied_home = 0.5)  (median margin home)
+    - λ_home = (λ_sum + supremacy)/2 ; λ_away = (λ_sum − supremacy)/2
+    Butuh ladder `totals_lines` + `spreads_lines` (≥2 titik). Return None bila absen.
+    """
+    if not market_odds:
+        return None
+    _tot = market_odds.get("totals_lines") or []
+    _spr = market_odds.get("spreads_lines") or []
+    _tot_pts = [(float(t["line"]), float(t["implied_over"]))
+                for t in _tot if t.get("line") is not None and t.get("implied_over") is not None]
+    _spr_pts = [(float(s["line"]), float(s["implied_home"]))
+                for s in _spr if s.get("line") is not None and s.get("implied_home") is not None]
+    lam_sum = _interp_x_at(_tot_pts, 0.5)
+    line_half = _interp_x_at(_spr_pts, 0.5)
+    if lam_sum is None or line_half is None or lam_sum <= 0:
+        return None
+    sup = -line_half
+    lam_home = max(0.1, round((lam_sum + sup) / 2, 3))
+    lam_away = max(0.1, round((lam_sum - sup) / 2, 3))
+    return lam_home, lam_away
+
+
 _MARKET_KEY_MAP = {
     "1x2":            "1x2",
     "asian_handicap": "asian_handicap",
@@ -374,6 +477,7 @@ def _python_select_markets(
     # == "nt" memastikan Poisson yang dipercaya memang versi terkoreksi (kalau
     # DC-NT gate menolak (minnow), Poisson masih raw → LLM tetap primary).
     _nt_xconf_override = False
+    _nt_label_deferred = False   # cacat #3: [0.6a] defer (no-ladder) → guard akhir suppress
     if (_llm_valid and not _llm_poi_agree and not _scenario_d
             and pick_1x2 != stat_fav
             and poisson_data.get("dc_source") == "nt"):
@@ -383,12 +487,55 @@ def _python_select_markets(
         except Exception:
             _hcf = _acf = None
         if _hcf and _acf and _hcf != _acf:
-            logger.info(
-                f"[PySelect] NT x-confed override: LLM={pick_1x2} → Poisson(adj)={stat_fav} "
-                f"({_hcf} vs {_acf}; PIT adj 53.5% vs raw 35.1%, n=202)"
-            )
-            pick_1x2 = stat_fav
-            _nt_xconf_override = True
+            # [0.6a] FALLBACK label-patch (cacat #1): jalur UTAMA kini λ-anchor di
+            # llm_service [NT-MktAnchor] — shrink λ DC-NT→pasar saat konsensus, bikin
+            # SEMUA market koheren. Bila λ-anchor fired, λ sudah Home-favored →
+            # _llm_poi_agree=True → blok override ini tak dimasuki (sub-cabang ini
+            # unreachable). Sub-cabang tetap ada utk kasus DEGRADASI: ladder
+            # totals/spreads absen (λ pasar tak bisa diturunkan) tapi h2h ada →
+            # patch arah 1x2 saja (EU/O-U/BTTS tetap DC-NT — incoherent, tapi lebih
+            # baik dari override flip ke arah salah).
+            # Defer ke konsensus LLM+pasar: kalau pick LLM == favorit pasar
+            # (argmax implied h2h) DAN pasar condong ke pick LLM ≥10pp di atas pick
+            # DC-NT → JANGAN override. Teori: 2 sinyal kurang-independen (pasar efisien
+            # + LLM kualitatif) vs 1 model. Validasi DC-NT 54.5% (n=303 PIT) berdiri di
+            # populasi UMUM; deferral hanya menyentuh sub-sel langka di mana market likuid
+            # ADA & LLM independen setuju dgn pasar (audit 15769: LLM=Home,strong +
+            # pasar USA 45.9% vs DC-NT Paraguay → override flip ke arah SALAH). Fires
+            # jarang (≈5/366 NT x-confed punya odds); co-fire dgn divergence guard
+            # (cap conf + suppress value-bet). UNVALIDATED (korpus NT-odds n≈5) →
+            # re-cek saat korpus numpuk.
+            _h2h_o = (market_odds or {}).get("h2h") or {}
+            _imp = {
+                "Home": _h2h_o.get("implied_home"),
+                "Draw": _h2h_o.get("implied_draw"),
+                "Away": _h2h_o.get("implied_away"),
+            }
+            _mkt_liquid = _imp["Home"] is not None and _imp["Away"] is not None
+            _mkt_fav = max((k for k in _imp if _imp[k] is not None),
+                           key=lambda k: _imp[k], default=None) if _mkt_liquid else None
+            _llm_pick = pick_1x2   # blm di-override → masih pick LLM
+            _lead_pp = ((_imp.get(_llm_pick) or 0.0) - (_imp.get(stat_fav) or 0.0)) * 100 \
+                if _mkt_liquid else 0.0
+            if _mkt_liquid and _llm_pick == _mkt_fav and _lead_pp >= 10.0:
+                # cacat #3: arah 1x2 di-defer ke LLM/pasar, TAPI ph/pd/pa + EU/O-U/BTTS
+                # masih DC-NT (incoherent). Tandai → guard akhir cap conf + suppress
+                # value-bet (tutup celah 10-15pp di jalur no-ladder; λ-anchor sudah
+                # menutupnya di jalur ladder).
+                _nt_label_deferred = True
+                logger.info(
+                    f"[PySelect] NT x-confed override SKIPPED — konsensus LLM+pasar: "
+                    f"LLM={_llm_pick}=mkt_fav (implied {(_imp[_llm_pick] or 0)*100:.1f}% vs "
+                    f"DC-NT {stat_fav} {(_imp.get(stat_fav) or 0)*100:.1f}%, lead {_lead_pp:+.1f}pp) "
+                    f"→ trust 2-vs-1, arah TAK di-flip, no-bet ({_hcf} vs {_acf})"
+                )
+            else:
+                logger.info(
+                    f"[PySelect] NT x-confed override: LLM={pick_1x2} → Poisson(adj)={stat_fav} "
+                    f"({_hcf} vs {_acf}; PIT adj 54.5% vs raw 42.9%, n=303)"
+                )
+                pick_1x2 = stat_fav
+                _nt_xconf_override = True
 
     # [0.5] Draw override — Python inject Draw ketika _draw_zone aktif + LLM conviction tidak kuat
     # Guard: LLM conviction "strong" → trust LLM direction, skip override.
@@ -1549,25 +1696,17 @@ def _python_select_markets(
     _ah_agree_tag = "AGREE" if _llm_ah_agree else ("DISAGREE" if _llm_ah_disagree else "LLM_OFF")
 
     if _llm_ah_disagree:
-        # LLM internally consistent? 1x2 direction matches AH side
-        _llm_1x2_ah_consistent = (
-            turn1_1x2 in ("Home", "Away") and turn1_1x2 == turn1_ah_side
+        # Arah LLM-AH ≠ arah margin. Keputusan FINAL dibuat DOWNSTREAM oleh routing
+        # data-driven per-bucket edge (~line 1962, backtest 100-match):
+        #   edge <3% → trust margin; 3-5% → toss-up skip; 5-8% → FLIP ke LLM
+        #   (margin 24%/LLM 76%); ≥8% → toss-up skip. Di sini cukup catat divergensi.
+        # (Blok SHADOW-FLIP lama "(disabled) pending ≥30 shadow samples" DIHAPUS —
+        # orphaned: tak ada kolektor sampel & sudah digantikan routing edge-bucket
+        # yang ENABLED. Lihat memory project_nt_xconf_divergence_gate.)
+        logger.info(
+            f"[AH-FwB] DISAGREE: LLM_ah={turn1_ah_side} vs margin={_margin_ah_side} "
+            f"(conv={_llm_conviction}) → routing per edge-bucket (downstream)"
         )
-        # FLIP disabled (backtest 15 match: 1W/2L/1P = 33%, n too small).
-        # Shadow-log what WOULD have happened for future analysis.
-        _would_flip = _llm_conviction == "strong" and _llm_1x2_ah_consistent
-        if _would_flip:
-            logger.info(
-                f"[AH-FwB] SHADOW-FLIP (disabled): margin_dir={_margin_ah_side} → "
-                f"would flip to LLM_dir={turn1_ah_side} "
-                f"(conv={_llm_conviction}, 1x2={turn1_1x2}=AH consistent) — "
-                f"margin wins pending ≥30 shadow samples"
-            )
-        else:
-            logger.info(
-                f"[AH-FwB] LLM DISAGREE: LLM_ah={turn1_ah_side} vs margin={_margin_ah_side} "
-                f"(conv={_llm_conviction}, consistent={_llm_1x2_ah_consistent}) → margin wins"
-            )
     elif _llm_ah_agree:
         logger.info(
             f"[AH-FwB] LLM+Margin AGREE: {ah_side} (conv={_llm_conviction})"
@@ -2965,6 +3104,69 @@ def _python_select_markets(
     _final_markets, best_bet = _apply_unreliable_league_policy(
         _final_markets, match_league, best_bet
     )
+
+    # ── NT x-confed market-divergence guard (audit 15769) ─────────────────────
+    # Dua pemicu, dua sebab, satu efek (cap conf + suppress value-bet + null BB):
+    #  (A) nt_market_anchored — λ DC-NT sudah di-shrink ke pasar (llm_service,
+    #      cacat #1): arah SEKARANG koheren (1x2/AH/EU/DC searah pasar), TAPI kita
+    #      sudah memvonis model tak reliabel utk fixture ini → tetap no-bet (residual
+    #      edge = noise, mis. BTTS cup-rho). Inilah jalur utama 15769.
+    #  (B) nt_label_deferred — [0.6a] defer arah 1x2 ke LLM+pasar di jalur NO-LADDER
+    #      (λ pasar tak bisa diturunkan): 1x2 koheren ke pasar tapi EU/O-U/BTTS masih
+    #      DC-NT → no-bet (cacat #3 review: tutup celah 10-15pp di jalur fallback).
+    #  (C) divergence fallback — λ TIDAK ter-anchor & 1x2 masih divergen ≥15pp dari
+    #      pasar (mis. LLM-off backtest) → phantom edge, suppress.
+    # Value-bet flag (is_value_bet) di-suppress terpisah di detect_value_bets via
+    # tag [NT-MKT-ANCHOR/NT-MKT-DEFER/NT-XCONF-DIVERGENCE] di reasoning (authoritative).
+    _nt_anchored = bool(poisson_data.get("nt_market_anchored"))
+    _mkt_hda = None
+    _h2h_imp = (market_odds or {}).get("h2h") or {}
+    if _h2h_imp.get("implied_home") is not None and _h2h_imp.get("implied_away") is not None:
+        _mkt_hda = {
+            "Home": float(_h2h_imp["implied_home"]) * 100,
+            "Draw": float(_h2h_imp.get("implied_draw", 0.0)) * 100,
+            "Away": float(_h2h_imp["implied_away"]) * 100,
+        }
+    _model_hda = {"Home": ph, "Draw": pd_, "Away": pa}
+    # Hanya hitung divergence kalau belum di-trigger anchor/defer (hindari kerja sia2)
+    _nt_div_fired, _nt_div_pp = (
+        (False, 0.0) if (_nt_anchored or _nt_label_deferred)
+        else nt_xconf_market_divergence(home_team, away_team, match_league, _model_hda, _mkt_hda)
+    )
+    if _nt_anchored or _nt_label_deferred or _nt_div_fired:
+        if _nt_anchored:
+            _note = (f" [NT-MKT-ANCHOR: λ di-anchor ke pasar (DC-NT lawan pasar likuid) → "
+                     f"arah koheren tapi model≈pasar/tak reliabel → no-bet, conf cap {_NT_DIV_CONF_CAP}]")
+            _why = "λ anchored to market"
+        elif _nt_label_deferred:
+            _note = (f" [NT-MKT-DEFER: 1x2 di-defer ke konsensus LLM+pasar (no-ladder) → "
+                     f"EU/O-U/BTTS masih DC-NT → no-bet, conf cap {_NT_DIV_CONF_CAP}]")
+            _why = "label-defer (no-ladder)"
+        else:
+            _mf = max(_model_hda, key=_model_hda.get)
+            _note = (f" [NT-XCONF-DIVERGENCE: model {_mf}={_model_hda[_mf]:.1f}% "
+                     f"{_nt_div_pp:+.1f}pp di atas pasar → phantom edge; conf cap "
+                     f"{_NT_DIV_CONF_CAP}, value-bet di-suppress (arah tak diubah)]")
+            _why = f"divergence {_nt_div_pp:+.1f}pp"
+        for _dres in _final_markets.values():
+            if not isinstance(_dres, dict):
+                continue
+            if (_dres.get("confidence") or 0.0) > _NT_DIV_CONF_CAP:
+                _dres["confidence"] = _NT_DIV_CONF_CAP
+            # Cacat #4: mirror cap ke raw_confidence (pola _apply_unreliable_league_policy)
+            # — no-bet struktural, BUKAN kalibrasi → korpus refit Platt jangan lihat raw
+            # uncapped (mis. 0.62) utk match yg sengaja kita distrust.
+            if (_dres.get("raw_confidence") or 0.0) > _NT_DIV_CONF_CAP:
+                _dres["raw_confidence"] = _NT_DIV_CONF_CAP
+            _dres["nt_xconf_divergence"] = True
+            _dres["reasoning"] = (_dres.get("reasoning") or "") + _note
+        if best_bet:
+            logger.info(f"[NT-XConf] Invalidating best_bet ({_why})")
+            best_bet = None
+        logger.info(
+            f"[NT-XConf] Guard FIRED {home_team} vs {away_team} [{match_league}]: "
+            f"{_why} → conf cap {_NT_DIV_CONF_CAP}, value-bet suppress, BB nulled"
+        )
 
     # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
     # Satu blok: tiap market pick | conf-final | edge | gated | gate-reason.

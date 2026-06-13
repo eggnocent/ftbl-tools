@@ -935,9 +935,67 @@ def predict_match(
             f"(dc={_dc_lh}) | away {_pre_a:.3f}→{lam_away:.3f} (dc={_dc_la})"
         )
 
+    # ── NT x-confed market-λ anchor (audit 15769, cacat #1) ──────────────────
+    # Ganti pendekatan lama "flip label 1x2 di market_service" (cuma menambal arah
+    # 1x2 → EU/O-U/BTTS tetap DC-NT-bias + celah threshold 10-15pp). Kini: shrink λ
+    # DC-NT → λ implied pasar SAAT DC-NT menentang PASAR LIKUID soal arah, di lintas-
+    # konfederasi → SATU titik sebelum ensemble → p1x2/ou/eu/btts SEMUA koheren.
+    # Trigger PASAR-saja (tanpa syarat LLM): pasar efisien adalah anchor yang tepat
+    # saat model kita kontradiksi harga likuid (lihat audit DC-NT 54.5% — gagal
+    # justru saat lawan pasar). Catatan arsitektur: titik ini SEBELUM LLM Turn 1
+    # (_react_predict) → t1_1x2 belum ada; deferral LLM+pasar [0.6a] di market_service
+    # jadi FALLBACK utk kasus no-ladder (λ pasar tak bisa diturunkan).
+    # Syarat: dc_source=="nt", x-confed, DC-NT favorit ≠ favorit pasar, pasar unggulin
+    # favoritnya ≥10pp di atas favorit DC-NT, ladder totals+spreads lengkap.
+    # Hanya nyala utk NT x-confed ber-odds penuh (≈5/366) → DC-NT (54.5%) utuh di sisanya.
+    _nt_market_anchored = False
+    _lam_pre_anchor = None   # (λ_home, λ_away) pra-anchor → skala variance NB (cacat #5)
+    if (_dc_w > 0 and _dc_lh and _dc_la
+            and home_stats.get("dc_source") == "nt"):
+        from backend.services.market_service import market_implied_lambdas, NT_MARKET_ANCHOR_W
+        from backend.core.math.dc_ratings_nt import confederation_of as _conf_of
+        _mlam = market_implied_lambdas(market_odds)
+        _h2h_o = (market_odds or {}).get("h2h") or {}
+        if _mlam and _h2h_o.get("implied_home") is not None and _h2h_o.get("implied_away") is not None:
+            _hc, _ac = _conf_of(home_team), _conf_of(away_team)
+            _imp = {"Home": _h2h_o.get("implied_home"), "Draw": _h2h_o.get("implied_draw"),
+                    "Away": _h2h_o.get("implied_away")}
+            _mkt_fav = max((k for k in _imp if _imp[k] is not None), key=lambda k: _imp[k])
+            _dc_fav = "Home" if lam_home >= lam_away else "Away"
+            _mlam_fav = "Home" if _mlam[0] >= _mlam[1] else "Away"  # arah λ-pasar (spreads/totals)
+            _lead_pp = ((_imp.get(_mkt_fav) or 0.0) - (_imp.get(_dc_fav) or 0.0)) * 100
+            if (_hc and _ac and _hc != _ac          # lintas-konfederasi
+                    and _dc_fav != _mkt_fav         # DC-NT menentang arah pasar (h2h)
+                    and _mkt_fav == _mlam_fav       # cacat #2: h2h & ladder SEPAKAT arah
+                    #   (cegah anchor ke arah SALAH saat sumber pasar konflik / ladder
+                    #   mis-orientasi; juga skip kasus _mkt_fav=Draw yg semantik anchornya murky)
+                    and _lead_pp >= 10.0):          # pasar unggulin favoritnya ≥10pp
+                _ah, _aw = lam_home, lam_away
+                lam_home = round((1 - NT_MARKET_ANCHOR_W) * lam_home + NT_MARKET_ANCHOR_W * _mlam[0], 3)
+                lam_away = round((1 - NT_MARKET_ANCHOR_W) * lam_away + NT_MARKET_ANCHOR_W * _mlam[1], 3)
+                _nt_market_anchored = True
+                _lam_pre_anchor = (_ah, _aw)
+                logger.info(
+                    f"[NT-MktAnchor] x-confed DC-NT={_dc_fav} lawan pasar={_mkt_fav} "
+                    f"(lead {_lead_pp:+.1f}pp): shrink λ w={NT_MARKET_ANCHOR_W} → mkt=({_mlam[0]:.2f},{_mlam[1]:.2f}); "
+                    f"home {_ah:.3f}→{lam_home:.3f} | away {_aw:.3f}→{lam_away:.3f}"
+                )
+
     # Variance untuk NB: venue-specific fallback ke overall
     var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")
     var_away = away_stats.get("var_goals_away") or away_stats.get("var_goals_overall")
+
+    # Cacat #5 (surgical): anchor bisa dorong λ sisi favorit > var historis → var<mean
+    # → NB diam-diam fallback ke Poisson. Pulihkan HANYA saat itu terjadi, dgn skala
+    # overdispersion pra-anchor (var/mean). JANGAN sentuh var yg sudah > mean — scaling
+    # tanpa syarat menggelembungkan var (mis. 15769 var 3.09 utuh) → geser ensemble →
+    # flip stat_fav di match near-balanced → EU/AH incoherent lagi (regresi cacat #1).
+    if _nt_market_anchored and _lam_pre_anchor:
+        _pre_h, _pre_a = _lam_pre_anchor
+        if var_home and _pre_h > 0 and lam_home >= var_home:
+            var_home = round(var_home * lam_home / _pre_h, 3)   # > lam_home (NB valid lagi)
+        if var_away and _pre_a > 0 and lam_away >= var_away:
+            var_away = round(var_away * lam_away / _pre_a, 3)
 
     # n_matches: minimum matches kedua tim → gate NB jika < 10 (variance tidak stabil)
     _n_mp_home = home_stats.get("matches_played") or None
@@ -959,6 +1017,7 @@ def predict_match(
     # "nt" sebagai syarat NT x-confed override (Poisson terkoreksi > LLM di situ).
     if _dc_w > 0 and _dc_lh and _dc_la:
         poisson_data["dc_source"] = home_stats.get("dc_source")
+    poisson_data["nt_market_anchored"] = _nt_market_anchored
     league = home_stats.get("league", "Unknown")
 
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──
