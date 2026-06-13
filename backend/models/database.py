@@ -464,6 +464,42 @@ class PlayerStats(Base):
     home_stats       = Column(Text, nullable=True)
     away_stats       = Column(Text, nullable=True)
 
+    # ── FotMob-specific (sumber utama PlayerStats sejak 2026-06) ──────────────
+    xgot                      = Column(Float, nullable=True)   # xG on target
+    npxg                      = Column(Float, nullable=True)   # non-penalty xG
+    xg_against_on_pitch       = Column(Float, nullable=True)   # xG conceded saat di lapangan
+    goals_conceded_on_pitch   = Column(Float, nullable=True)
+    shots_on_target_total     = Column(Float, nullable=True)
+    headed_shots_total        = Column(Float, nullable=True)
+    chances_created_total     = Column(Float, nullable=True)
+    big_chances_created_total = Column(Float, nullable=True)
+    passes_total              = Column(Float, nullable=True)
+    long_balls_total          = Column(Float, nullable=True)
+    dribbles_total            = Column(Float, nullable=True)
+    duels_won_total           = Column(Float, nullable=True)
+    duels_won_pct             = Column(Float, nullable=True)
+    aerials_won_total         = Column(Float, nullable=True)
+    touches_total             = Column(Float, nullable=True)
+    touches_opp_box_total     = Column(Float, nullable=True)
+    dispossessed_total        = Column(Float, nullable=True)
+    fouls_won_total           = Column(Float, nullable=True)
+    defensive_actions_total   = Column(Float, nullable=True)
+    blocks_total              = Column(Float, nullable=True)
+    recoveries_total          = Column(Float, nullable=True)
+    poss_won_final_third_total= Column(Float, nullable=True)
+    fouls_total               = Column(Float, nullable=True)
+    dribbled_past_total       = Column(Float, nullable=True)
+    clearances_total          = Column(Float, nullable=True)
+    height_cm                 = Column(Float, nullable=True)
+    preferred_foot            = Column(String, nullable=True)
+    market_value_eur          = Column(Float, nullable=True)
+    shirt_number              = Column(Integer, nullable=True)
+    # JSON mentah (ambil semua): deep stats + per-match log + info/karir/posisi
+    season_stats_json         = Column(Text, nullable=True)
+    recent_matches_json       = Column(Text, nullable=True)
+    info_json                 = Column(Text, nullable=True)
+    shotmap_json              = Column(Text, nullable=True)
+
     scraped_at       = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (
@@ -509,6 +545,39 @@ def init_db():
             ("player_stats", "pass_rating",           "REAL"),
             ("player_stats", "home_stats",            "TEXT"),
             ("player_stats", "away_stats",            "TEXT"),
+            ("player_stats", "xgot",                   "REAL"),
+            ("player_stats", "npxg",                   "REAL"),
+            ("player_stats", "xg_against_on_pitch",     "REAL"),
+            ("player_stats", "goals_conceded_on_pitch", "REAL"),
+            ("player_stats", "shots_on_target_total",   "REAL"),
+            ("player_stats", "headed_shots_total",      "REAL"),
+            ("player_stats", "chances_created_total",    "REAL"),
+            ("player_stats", "big_chances_created_total","REAL"),
+            ("player_stats", "passes_total",            "REAL"),
+            ("player_stats", "long_balls_total",        "REAL"),
+            ("player_stats", "dribbles_total",          "REAL"),
+            ("player_stats", "duels_won_total",         "REAL"),
+            ("player_stats", "duels_won_pct",           "REAL"),
+            ("player_stats", "aerials_won_total",       "REAL"),
+            ("player_stats", "touches_total",           "REAL"),
+            ("player_stats", "touches_opp_box_total",   "REAL"),
+            ("player_stats", "dispossessed_total",      "REAL"),
+            ("player_stats", "fouls_won_total",         "REAL"),
+            ("player_stats", "defensive_actions_total", "REAL"),
+            ("player_stats", "blocks_total",            "REAL"),
+            ("player_stats", "recoveries_total",        "REAL"),
+            ("player_stats", "poss_won_final_third_total","REAL"),
+            ("player_stats", "fouls_total",             "REAL"),
+            ("player_stats", "dribbled_past_total",     "REAL"),
+            ("player_stats", "clearances_total",        "REAL"),
+            ("player_stats", "height_cm",               "REAL"),
+            ("player_stats", "preferred_foot",          "TEXT"),
+            ("player_stats", "market_value_eur",        "REAL"),
+            ("player_stats", "shirt_number",            "INTEGER"),
+            ("player_stats", "season_stats_json",       "TEXT"),
+            ("player_stats", "recent_matches_json",     "TEXT"),
+            ("player_stats", "info_json",               "TEXT"),
+            ("player_stats", "shotmap_json",            "TEXT"),
             ("team_stats",   "xg_last5",               "REAL"),
             ("team_stats",   "xga_last5",              "REAL"),
             ("team_stats",   "goals_for_last5",        "REAL"),

@@ -16,6 +16,8 @@ const props = defineProps<{
   awayDotClass?: string
 }>()
 
+const emit = defineEmits<{ (e: 'playerClick', name: string, side: 'home' | 'away'): void }>()
+
 // Parse "4-2-3-1" → [1, 4, 2, 3, 1]
 function parseRows(formation: string): number[] {
   const parts = formation.split('-').map(Number).filter(n => !isNaN(n) && n > 0)
@@ -121,12 +123,13 @@ function shortName(fullName: string): string {
         <div
           v-for="(player, colIdx) in row"
           :key="player.name || colIdx"
-          class="absolute flex flex-col items-center"
+          class="absolute flex flex-col items-center cursor-pointer"
           :style="{
             left: `${homeX(rowIdx, homeRows.length)}%`,
             top:  `${playerY(colIdx, row.length)}%`,
             transform: 'translate(-50%, -50%)',
           }"
+          @click="emit('playerClick', player.name, 'home')"
         >
           <div
             :class="[
@@ -147,12 +150,13 @@ function shortName(fullName: string): string {
         <div
           v-for="(player, colIdx) in row"
           :key="player.name || colIdx"
-          class="absolute flex flex-col items-center"
+          class="absolute flex flex-col items-center cursor-pointer"
           :style="{
             left: `${awayX(rowIdx, awayRows.length)}%`,
             top:  `${playerY(colIdx, row.length)}%`,
             transform: 'translate(-50%, -50%)',
           }"
+          @click="emit('playerClick', player.name, 'away')"
         >
           <div
             :class="[

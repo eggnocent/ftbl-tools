@@ -551,10 +551,10 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Lineup load failed (non-critical): {e}")
 
-        # 8b. Load player stats + mark is_starting
+        # 8b. Load player stats — FotMob primary, NAME-JOIN. Lineup tersimpan hanya
+        #     simpan nama+posisi (TANPA player_id) → join by-id mustahil; cocokkan
+        #     nama pemain lineup ke PlayerStats per-tim (prioritas source='fotmob').
         home_players, away_players = None, None
-        home_starting_pids: set = set()
-        away_starting_pids: set = set()
         try:
             lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
             if lineup_row:
@@ -562,40 +562,12 @@ class PredictionService:
                 away_starting = _json.loads(lineup_row.away_starting or "[]")
                 home_missing  = _json.loads(lineup_row.home_missing  or "[]")
                 away_missing  = _json.loads(lineup_row.away_missing  or "[]")
-
-                def _collect_pids(player_list):
-                    return [p["player_id"] for p in player_list if p.get("player_id")]
-
-                home_starting_pids = set(_collect_pids(home_starting))
-                away_starting_pids = set(_collect_pids(away_starting))
-                home_pids = list(home_starting_pids) + _collect_pids(home_missing)
-                away_pids = list(away_starting_pids) + _collect_pids(away_missing)
-
-                if home_pids:
-                    rows = self.db.query(PlayerStats).filter(
-                        PlayerStats.player_id.in_(home_pids)
-                    ).order_by(PlayerStats.avg_rating.desc()).all()
-                    if rows:
-                        home_players = [
-                            {c.name: getattr(r, c.name) for c in PlayerStats.__table__.columns}
-                            for r in rows
-                        ]
-                        for p in home_players:
-                            p["is_starting"] = p.get("player_id") in home_starting_pids
-                        logger.info(f"       Player stats → {match.home_team}: {len(home_players)} pemain")
-
-                if away_pids:
-                    rows = self.db.query(PlayerStats).filter(
-                        PlayerStats.player_id.in_(away_pids)
-                    ).order_by(PlayerStats.avg_rating.desc()).all()
-                    if rows:
-                        away_players = [
-                            {c.name: getattr(r, c.name) for c in PlayerStats.__table__.columns}
-                            for r in rows
-                        ]
-                        for p in away_players:
-                            p["is_starting"] = p.get("player_id") in away_starting_pids
-                        logger.info(f"       Player stats → {match.away_team}: {len(away_players)} pemain")
+                home_players = self._join_lineup_player_stats(home_starting, home_missing, match.home_team)
+                away_players = self._join_lineup_player_stats(away_starting, away_missing, match.away_team)
+                if home_players:
+                    logger.info(f"       Player stats → {match.home_team}: {len(home_players)} pemain (name-join)")
+                if away_players:
+                    logger.info(f"       Player stats → {match.away_team}: {len(away_players)} pemain (name-join)")
         except Exception as e:
             logger.warning(f"       Player stats load failed (non-critical): {e}")
 
@@ -1331,6 +1303,60 @@ class PredictionService:
         seasoned = [r for r in domestic if r.season == self._resolve_season(r.league)]
         pool = seasoned or domestic
         return max(pool, key=lambda r: r.matches_played or 0)
+
+    def _join_lineup_player_stats(self, starting: list, missing: list, team_name: str) -> "list[dict] | None":
+        """Cocokkan nama pemain lineup → PlayerStats by fuzzy nama dalam tim.
+
+        Lineup hanya simpan nama (tanpa player_id) → join by-id mustahil. Prioritas
+        source='fotmob' (sumber utama); fallback ke sumber lain. Return list dict
+        kolom PlayerStats + is_starting, atau None.
+        """
+        from difflib import SequenceMatcher
+        names = [(p.get("name"), True) for p in (starting or []) if p.get("name")] + \
+                [(p.get("name"), False) for p in (missing or []) if p.get("name")]
+        if not names:
+            return None
+
+        def _norm(s):
+            return (s or "").lower().strip()
+
+        tn = _norm(team_name)
+
+        def _team_aligned(rt):
+            r = _norm(rt)
+            return bool(r and tn and (r == tn or tn in r or r in tn))
+
+        # NAME-GLOBAL: untuk NT, player.team_name = nama tim match (di-override saat
+        # scrape) ATAU klub → jangan pre-filter per tim (bisa gagal). Cocokkan tiap
+        # nama lineup ke SELURUH rows by fuzzy nama; kesamaan tim sbg tiebreaker (+0.05).
+        for src in ("fotmob", None):   # fotmob dulu, lalu sumber apa pun
+            q = self.db.query(PlayerStats)
+            if src:
+                q = q.filter(PlayerStats.source == src)
+            rows = q.all()
+            if not rows:
+                continue
+            out = []
+            for nm, is_start in names:
+                nn = _norm(nm)
+                bn, br = None, 0.0
+                for r in rows:
+                    sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
+                    if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
+                        sc = max(sc, 0.9)
+                    if sc >= 0.8 and _team_aligned(r.team_name):
+                        sc += 0.05   # tiebreaker tim (soft)
+                    if sc > br:
+                        bn, br = r, sc
+                if bn and br >= 0.86:   # nama match (diakritik/typo lolos; agak ketat krn global)
+                    d = {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
+                    d["is_starting"] = is_start
+                    out.append(d)
+            if out:
+                logger.info(f"       [PlayerJoin] {team_name}: {len(out)}/{len(names)} pemain "
+                            f"(name-global, src={src or 'any'})")
+                return out
+        return None
 
     def _get_enriched_stats(self, team_name: str, league: str) -> dict:
         stats = self._query_team_stats(team_name, league)

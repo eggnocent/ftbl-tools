@@ -715,6 +715,17 @@ interface PlayerStatsData {
   away: PlayerStat[]
 }
 
+// Player detail sheet (klik pemain di lineup → halaman detail ala FotMob)
+const playerDetailOpen = ref(false)
+const playerDetailName = ref<string | null>(null)
+const playerDetailTeam = ref<string | null>(null)
+function openPlayerDetail(name: string, team: string) {
+  if (!name) return
+  playerDetailName.value = name
+  playerDetailTeam.value = team
+  playerDetailOpen.value = true
+}
+
 const playerStatsData   = ref<PlayerStatsData | null>(null)
 const playerStatsLoaded = ref(false)
 const playerStatsScraping = ref(false)
@@ -1884,6 +1895,7 @@ onUnmounted(() => {
                 :away-formation="lineup!.away_formation"
                 :away-players="lineup!.away_starting ?? []"
                 away-dot-class="bg-[#53CBF3]"
+                @player-click="(name, side) => openPlayerDetail(name, side === 'home' ? match!.home_team : match!.away_team)"
               />
             </div>
 
@@ -1906,7 +1918,8 @@ onUnmounted(() => {
                   <div
                     v-for="(player, i) in lineup!.home_starting"
                     :key="player.name"
-                    class="flex items-center gap-2 py-1.5 border-b border-border/40 last:border-0"
+                    class="flex items-center gap-2 py-1.5 border-b border-border/40 last:border-0 cursor-pointer hover:bg-muted/50 rounded px-1 -mx-1"
+                    @click="openPlayerDetail(player.name, match!.home_team)"
                   >
                     <!-- Nomor punggung -->
                     <span class="text-[11px] text-muted-foreground/60 w-5 text-right tabular-nums shrink-0">
@@ -1934,7 +1947,8 @@ onUnmounted(() => {
                   <div
                     v-for="p in lineup!.home_missing"
                     :key="p.name"
-                    class="flex items-center gap-2 py-1"
+                    class="flex items-center gap-2 py-1 cursor-pointer hover:bg-muted/50 rounded px-1 -mx-1"
+                    @click="openPlayerDetail(p.name, match!.home_team)"
                   >
                     <XCircle
                       :class="[
@@ -1977,7 +1991,8 @@ onUnmounted(() => {
                   <div
                     v-for="(player, i) in lineup!.away_starting"
                     :key="player.name"
-                    class="flex items-center gap-2 py-1.5 border-b border-border/40 last:border-0"
+                    class="flex items-center gap-2 py-1.5 border-b border-border/40 last:border-0 cursor-pointer hover:bg-muted/50 rounded px-1 -mx-1"
+                    @click="openPlayerDetail(player.name, match!.away_team)"
                   >
                     <span class="text-[11px] text-muted-foreground/60 w-5 text-right tabular-nums shrink-0">
                       {{ player.number ?? (i + 1) }}
@@ -2002,7 +2017,8 @@ onUnmounted(() => {
                   <div
                     v-for="p in lineup!.away_missing"
                     :key="p.name"
-                    class="flex items-center gap-2 py-1"
+                    class="flex items-center gap-2 py-1 cursor-pointer hover:bg-muted/50 rounded px-1 -mx-1"
+                    @click="openPlayerDetail(p.name, match!.away_team)"
                   >
                     <XCircle
                       :class="[
@@ -2386,7 +2402,7 @@ onUnmounted(() => {
           <div class="flex items-center justify-between flex-wrap gap-3">
             <div>
               <h2 class="font-semibold text-foreground">Statistik Pemain</h2>
-              <p class="text-xs text-muted-foreground mt-0.5">Data musim ini dari WhoScored / Sofascore</p>
+              <p class="text-xs text-muted-foreground mt-0.5">Data musim ini dari FotMob</p>
             </div>
             <button
               :disabled="playerStatsScraping"
@@ -2412,7 +2428,7 @@ onUnmounted(() => {
           >
             <User2 class="w-10 h-10 mx-auto mb-3 opacity-40" />
             <p>Belum ada data pemain</p>
-            <p class="text-xs mt-1">Klik "Scrape Player Stats" untuk mengambil data dari WhoScored</p>
+            <p class="text-xs mt-1">Klik "Scrape Player Stats" untuk mengambil data dari FotMob</p>
           </div>
 
           <template v-else>
@@ -2616,5 +2632,13 @@ onUnmounted(() => {
       </div>
       <!-- /tab content -->
     </template>
+
+    <!-- Player detail (klik pemain di lineup) -->
+    <PlayerDetailSheet
+      :open="playerDetailOpen"
+      :name="playerDetailName"
+      :team="playerDetailTeam"
+      @close="playerDetailOpen = false"
+    />
   </div>
 </template>

@@ -456,6 +456,38 @@ def trigger_scrape_all(background_tasks: BackgroundTasks, db: Session = Depends(
     return {"message": f"Scraping all {len(LEAGUES)} leagues started (sequential)"}
 
 
+@router.post("/scrape/fotmob/players")
+def scrape_fotmob_players(
+    background_tasks: BackgroundTasks,
+    team_id: int | None = None,
+    team: str | None = None,
+    delay: float = 1.0,
+):
+    """Scrape seluruh skuad FotMob → PlayerStats (source='fotmob', SUMBER UTAMA).
+    Beri `team_id` (id FotMob) langsung, atau `team` (nama, resolve fuzzy via
+    fotmob.TEAMS). Background — cek hasil di PlayerStats source=fotmob."""
+    from backend.scraper.fotmob_player import scrape_and_save_team
+    from backend.scraper.fotmob import _find_team_id
+    from backend.models.database import SessionLocal as _SL
+    tid = team_id
+    if tid is None and team:
+        tid = _find_team_id(team)
+    if not tid:
+        raise HTTPException(status_code=404,
+                            detail="team_id FotMob tak ditemukan — beri ?team_id= eksplisit")
+
+    def _job(tid_: int, delay_: float):
+        _db = _SL()
+        try:
+            scrape_and_save_team(tid_, _db, delay=delay_)
+        finally:
+            _db.close()
+
+    background_tasks.add_task(_job, tid, delay)
+    return {"status": "scraping", "team_id": tid, "source": "fotmob",
+            "note": "background — cek PlayerStats source=fotmob beberapa saat lagi"}
+
+
 # ─── ESPN Scraping ────────────────────────────────────────────────────────────
 
 @router.post("/scrape/espn/fixtures")
@@ -1987,7 +2019,9 @@ def scrape_player_stats(match_id: int, background_tasks: BackgroundTasks, db: Se
         raise HTTPException(status_code=404, detail="Match tidak ditemukan")
     task_id = str(uuid.uuid4())
     _player_tasks[task_id] = {"status": "processing", "match_id": match_id, "started_at": time.time()}
-    background_tasks.add_task(_run_player_stats_scrape, match_id, task_id)
+    # FotMob jadi sumber utama (lihat _run_player_stats_scrape_fotmob). Versi lama
+    # WhoScored/Sofascore (_run_player_stats_scrape) dibiarkan dormant.
+    background_tasks.add_task(_run_player_stats_scrape_fotmob, match_id, task_id)
     return {"task_id": task_id, "status": "processing", "match_id": match_id}
 
 
@@ -2433,6 +2467,51 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
 
 
 
+@router.get("/players/detail")
+def get_player_detail(name: str, team: str | None = None, db: Session = Depends(get_db)):
+    """Detail satu pemain (FotMob) by NAMA (+ tim opsional tiebreaker) untuk halaman
+    detail ala FotMob. Return: info+traits, ringkasan musim, season stats
+    (value+per90+percentile), match log, shotmap. Name-global match (lineup tak simpan id)."""
+    import json as _json
+    from difflib import SequenceMatcher
+
+    def _norm(s):
+        return (s or "").lower().strip()
+
+    nn = _norm(name)
+    rows = (db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+            or db.query(PlayerStats).all())
+    best, br = None, 0.0
+    for r in rows:
+        sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
+        if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
+            sc = max(sc, 0.9)
+        if sc >= 0.8 and team:
+            t = _norm(r.team_name)
+            if t and (t == _norm(team) or _norm(team) in t or t in _norm(team)):
+                sc += 0.05
+        if sc > br:
+            best, br = r, sc
+    if not best or br < 0.86:
+        raise HTTPException(status_code=404, detail=f"Player '{name}' tidak ada di PlayerStats")
+
+    def _pj(s):
+        try:
+            return _json.loads(s) if s else None
+        except Exception:
+            return None
+
+    base = {c.name: getattr(best, c.name) for c in PlayerStats.__table__.columns
+            if not c.name.endswith("_json")}
+    return {
+        **base,
+        "season_stats":   _pj(best.season_stats_json) or {},
+        "recent_matches": _pj(best.recent_matches_json) or [],
+        "shotmap":        _pj(best.shotmap_json) or [],
+        "info":           _pj(best.info_json) or {},
+    }
+
+
 @router.get("/players/match/{match_id}")
 def get_player_stats(match_id: int, db: Session = Depends(get_db)):
     """Ambil player stats dari DB untuk semua pemain di lineup match ini."""
@@ -2545,9 +2624,71 @@ def get_player_stats(match_id: int, db: Session = Depends(get_db)):
     }
 
 
+def _run_player_stats_scrape_fotmob(match_id: int, task_id: str | None = None):
+    """Background task: scrape player stats dari FotMob (SUMBER UTAMA).
+
+    Resolve match FotMob → lineup (XI+bench+missing, player_id FotMob) → fetch tiap
+    pemain (HTML __NEXT_DATA__) → upsert PlayerStats source='fotmob'. Read-path predict
+    join by NAMA (lineup tak simpan player_id). Reliable utk match apa pun incl NT —
+    tak perlu resolve team_id."""
+    import time as _t
+    from backend.models.database import SessionLocal
+    from backend.scraper.fotmob_match import scrape_match_by_teams
+    from backend.scraper.fotmob_player import fetch_player_stats, save_player_record
+
+    db = SessionLocal()
+    try:
+        match = db.query(Match).filter(Match.id == match_id).first()
+        if not match:
+            if task_id in _player_tasks:
+                _player_tasks[task_id].update(status="error", error="match not found")
+            return
+
+        res = scrape_match_by_teams(match.home_team, match.away_team, match.match_date)
+        lus = (res or {}).get("lineups") or {}
+        # pid → nama tim MATCH (bukan klub). Penting utk NT: player.primaryTeam =
+        # klub (Embolo→Rennes), bukan timnas → tanpa override, display & join gagal.
+        pid_team: dict = {}
+        for side, tname in (("home", match.home_team), ("away", match.away_team)):
+            s = lus.get(side) or {}
+            for grp in ("starting", "bench", "missing"):
+                for p in (s.get(grp) or []):
+                    if p.get("player_id") and p["player_id"] not in pid_team:
+                        pid_team[p["player_id"]] = tname
+        pids = list(pid_team.keys())
+
+        if not pids:
+            logger.warning(f"[PlayerStats] match {match_id}: FotMob lineup kosong → tak ada player_id")
+            if task_id in _player_tasks:
+                _player_tasks[task_id].update(status="done", saved=0,
+                                              note="FotMob belum punya lineup match ini — coba lagi mendekati kickoff")
+            return
+
+        saved = 0
+        for i, pid in enumerate(pids):
+            rec = fetch_player_stats(pid)
+            if rec:
+                rec["team_name"] = pid_team.get(pid) or rec.get("team_name")  # override → nama tim match
+                if save_player_record(rec, db):
+                    saved += 1
+            if i < len(pids) - 1:
+                _t.sleep(0.8)
+        db.commit()
+        logger.info(f"[PlayerStats] match {match_id}: FotMob {saved}/{len(pids)} pemain disimpan")
+        if task_id in _player_tasks:
+            _player_tasks[task_id].update(status="done", saved=saved, source="fotmob")
+    except Exception as e:
+        logger.error(f"[PlayerStats] FotMob error match {match_id}: {e}", exc_info=True)
+        if task_id in _player_tasks:
+            _player_tasks[task_id].update(status="error", error=str(e))
+    finally:
+        db.close()
+
+
 def _run_player_stats_scrape(match_id: int, task_id: str | None = None):
     """
-    Background task: WhoScored per tim (WHOSCORED_TEAMS auto-lookup) → upsert.
+    [DORMANT — digantikan _run_player_stats_scrape_fotmob] Background task:
+    WhoScored per tim (WHOSCORED_TEAMS auto-lookup) → upsert.
     Jika whoscored_url tersimpan → gunakan match URL flow.
     """
     import json as _json
