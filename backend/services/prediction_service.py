@@ -1,4 +1,5 @@
 import logging
+import os
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
@@ -571,8 +572,27 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Player stats load failed (non-critical): {e}")
 
-        # 8c. Compute team metrics from starters + blend lineup xG into adj_lambda
-        BLEND_LINEUP = 0.30
+        # 8c. Lineup-xG blend ke adj_lambda — FotMob-only, DI-GATE (audit 2026-06-14).
+        # Blend ini TAK PERNAH jalan di korpus historis (namespace id Sofascore-lineup
+        # vs WhoScored-stats; max 1 pemain ke-match) & BELUM tervalidasi → aktivasi
+        # pertama (via name-join + FotMob) HARUS aman. Gate cegah noise dari XI-tebakan/
+        # data sparse:
+        #   - ≥10 starter ter-join (XI hampir penuh, bukan parsial),
+        #   - ≥8 starter ber-xG RELIABEL (appearances≥3) — otomatis nge-skip musim WC
+        #     (xg_pg=None) & liga tanpa xG.
+        # Proyeksi = Σ xG/90 starter reliabel (konservatif, no extrapolasi → cenderung
+        # under, aman). Bobot env-tunable, default KONSERVATIF 0.15 (turun dari 0.30 yg
+        # tak pernah teruji). Net-positif belum terbukti → validasi forward-PIT (snapshot
+        # pre-KO leak-free). Catatan: gate "confirmed vs predicted lineup" belum bisa —
+        # MatchLineup tak simpan lineup_type (TODO: simpan dari fotmob_match).
+        # Tahap 1 (2026-06-14): blend MENTAH dimatikan (default 0). Uji leak-free n=9
+        # → raw Σ xg double-count team-xG → MAE naik. Diganti player_module (delta-vs-
+        # baseline) yg λ-nya BELUM diaktifkan (report-only). Set BLEND_LINEUP>0 hanya
+        # utk eksperimen lama.
+        BLEND_LINEUP   = float(os.getenv("BLEND_LINEUP", "0"))
+        _MIN_STARTERS  = 10
+        _MIN_RELIABLE  = 8
+        _RELIABLE_APP  = 3
         try:
             from backend.core.formatters.lineup import _compute_player_team_metrics
             for side, players, stats, label in [
@@ -586,26 +606,35 @@ class PredictionService:
                 if not starters:
                     continue
                 metrics = _compute_player_team_metrics(starters, venue)
-                stats.update(metrics)
-                # Log which metrics were populated vs None
+                stats.update(metrics)   # tetap → dipakai prompt LLM
                 populated = [k.replace("lineup_", "") for k, v in metrics.items() if v is not None]
                 logger.info(f"       LineupMetrics → {label} ({venue}) [{len(starters)} starters]: {', '.join(populated) or 'none'}")
 
-                l_xg = metrics.get("lineup_xg_projection")
-                if l_xg is not None and "adj_lambda" in stats:
-                    xg_diff = metrics.get("lineup_xg_diff") or 0.0
-                    if xg_diff > 2:
-                        reg = max(0.92, 1 - (xg_diff - 2) * 0.015)
-                    elif xg_diff < -2:
-                        reg = min(1.04, 1 + (-xg_diff - 2) * 0.01)
-                    else:
-                        reg = 1.0
-                    blended = round((1 - BLEND_LINEUP) * stats["adj_lambda"] + BLEND_LINEUP * (l_xg * reg), 3)
-                    stats["adj_lambda"] = max(0.3, min(4.5, blended))
-                    logger.info(
-                        f"       Lineup xG blend → {label} ({venue}): "
-                        f"adj_λ={stats['adj_lambda']} (lineup_xg={l_xg}, reg={reg:.3f}, xg_diff={xg_diff:.2f})"
-                    )
+                if "adj_lambda" not in stats:
+                    continue
+                # Gate aktivasi blend
+                xgs = [float(p["xg_pg"]) for p in starters
+                       if p.get("xg_pg") is not None and (p.get("appearances") or 0) >= _RELIABLE_APP]
+                n_rel = len(xgs)
+                if len(starters) < _MIN_STARTERS or n_rel < _MIN_RELIABLE:
+                    logger.info(f"       Lineup xG blend SKIP → {label} ({venue}): "
+                                f"starters={len(starters)} reliable_xg={n_rel} "
+                                f"(butuh ≥{_MIN_STARTERS}/≥{_MIN_RELIABLE}) — gate")
+                    continue
+                proj = round(sum(xgs), 3)   # Σ xG/90 starter reliabel
+                xg_diff = metrics.get("lineup_xg_diff") or 0.0
+                if xg_diff > 2:
+                    reg = max(0.92, 1 - (xg_diff - 2) * 0.015)
+                elif xg_diff < -2:
+                    reg = min(1.04, 1 + (-xg_diff - 2) * 0.01)
+                else:
+                    reg = 1.0
+                blended = round((1 - BLEND_LINEUP) * stats["adj_lambda"] + BLEND_LINEUP * (proj * reg), 3)
+                stats["adj_lambda"] = max(0.3, min(4.5, blended))
+                logger.info(
+                    f"       Lineup xG blend → {label} ({venue}): adj_λ={stats['adj_lambda']} "
+                    f"(proj={proj} dari {n_rel} reliabel, w={BLEND_LINEUP}, reg={reg:.3f}, xg_diff={xg_diff:.2f})"
+                )
         except Exception as e:
             logger.warning(f"       Lineup xG blend failed (non-critical): {e}")
 
@@ -623,6 +652,42 @@ class PredictionService:
                     )
         except Exception as e:
             logger.warning(f"       Missing player adjustment failed (non-critical): {e}")
+
+        # 8e. Player module (TAHAP 1, report-only — λ TIDAK disentuh). Delta-vs-baseline
+        # (XI hari ini vs normal-XI tim), missing-loss, coverage. Output auditable utk
+        # prompt/log + persistensi → validasi forward (Tahap 2 baru aktifkan ke λ).
+        player_module = None
+        try:
+            if home_players or away_players:
+                from backend.core.math.player_module import compute_player_module
+                _h_sq = self.db.query(PlayerStats).filter(
+                    PlayerStats.source == "fotmob", PlayerStats.team_name == match.home_team).all()
+                _a_sq = self.db.query(PlayerStats).filter(
+                    PlayerStats.source == "fotmob", PlayerStats.team_name == match.away_team).all()
+                player_module = compute_player_module(
+                    match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq)
+                _h, _a = player_module["home"], player_module["away"]
+                logger.info(
+                    f"       [PlayerModule] (report-only, λ tak disentuh) "
+                    f"H att_δz={_h['att_delta_z']} miss_att={_h['missing_att_loss']} "
+                    f"miss_def={_h['missing_def_loss']} cov={_h['coverage_minutes_pct']} "
+                    f"would_mult={_h['would_be_multiplier']} | "
+                    f"A att_δz={_a['att_delta_z']} miss_att={_a['missing_att_loss']} "
+                    f"miss_def={_a['missing_def_loss']} cov={_a['coverage_minutes_pct']} "
+                    f"would_mult={_a['would_be_multiplier']}")
+                for _r in player_module["main_reasons"]:
+                    logger.info(f"       [PlayerModule]   • {_r}")
+                # Persist snapshot (forward validation) — hanya saat persist
+                if persist:
+                    import json as _jpm
+                    from backend.models.database import PlayerModuleSnapshot
+                    self.db.add(PlayerModuleSnapshot(
+                        match_id=match_id,
+                        report_json=_jpm.dumps(player_module, ensure_ascii=False, default=str),
+                    ))
+                    self.db.commit()
+        except Exception as e:
+            logger.warning(f"       Player module failed (non-critical): {e}")
 
         # Rest days quantitative adjustment (Lago-Peñas 2011)
         self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
@@ -698,6 +763,7 @@ class PredictionService:
             away_lineup=away_lineup,
             home_players=home_players,
             away_players=away_players,
+            player_module=player_module,
             model=self.model,
             match_league=match.league,
             cup_context=cup_context,
@@ -713,6 +779,8 @@ class PredictionService:
         if "error" in result:
             logger.error(f"✗ PREDICT FAILED {tag}: {result['error']}")
             return result
+
+        result["player_module"] = player_module   # Tahap 1: report-only (λ tak disentuh)
 
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")
@@ -811,6 +879,7 @@ class PredictionService:
             "data_quality": self._assess_data_quality(
                 home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
             ),
+            "player_module": player_module,   # Tahap 1: report-only (λ tak disentuh)
         }
         _dq = out["data_quality"]
         logger.info(
@@ -1305,11 +1374,12 @@ class PredictionService:
         return max(pool, key=lambda r: r.matches_played or 0)
 
     def _join_lineup_player_stats(self, starting: list, missing: list, team_name: str) -> "list[dict] | None":
-        """Cocokkan nama pemain lineup → PlayerStats by fuzzy nama dalam tim.
+        """Cocokkan nama pemain lineup → PlayerStats by fuzzy nama (name-global).
 
-        Lineup hanya simpan nama (tanpa player_id) → join by-id mustahil. Prioritas
-        source='fotmob' (sumber utama); fallback ke sumber lain. Return list dict
-        kolom PlayerStats + is_starting, atau None.
+        FOTMOB-ONLY (keputusan user 2026-06-14): sumber lama whoscored/sofascore TIDAK
+        dipakai lagi. Lineup hanya simpan nama (tanpa player_id) → join by-id mustahil;
+        cocokkan nama lineup ke rows source='fotmob', kesamaan tim sbg tiebreaker.
+        Return list dict kolom PlayerStats + is_starting, atau None.
         """
         from difflib import SequenceMatcher
         names = [(p.get("name"), True) for p in (starting or []) if p.get("name")] + \
@@ -1326,36 +1396,28 @@ class PredictionService:
             r = _norm(rt)
             return bool(r and tn and (r == tn or tn in r or r in tn))
 
-        # NAME-GLOBAL: untuk NT, player.team_name = nama tim match (di-override saat
-        # scrape) ATAU klub → jangan pre-filter per tim (bisa gagal). Cocokkan tiap
-        # nama lineup ke SELURUH rows by fuzzy nama; kesamaan tim sbg tiebreaker (+0.05).
-        for src in ("fotmob", None):   # fotmob dulu, lalu sumber apa pun
-            q = self.db.query(PlayerStats)
-            if src:
-                q = q.filter(PlayerStats.source == src)
-            rows = q.all()
-            if not rows:
-                continue
-            out = []
-            for nm, is_start in names:
-                nn = _norm(nm)
-                bn, br = None, 0.0
-                for r in rows:
-                    sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
-                    if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
-                        sc = max(sc, 0.9)
-                    if sc >= 0.8 and _team_aligned(r.team_name):
-                        sc += 0.05   # tiebreaker tim (soft)
-                    if sc > br:
-                        bn, br = r, sc
-                if bn and br >= 0.86:   # nama match (diakritik/typo lolos; agak ketat krn global)
-                    d = {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
-                    d["is_starting"] = is_start
-                    out.append(d)
-            if out:
-                logger.info(f"       [PlayerJoin] {team_name}: {len(out)}/{len(names)} pemain "
-                            f"(name-global, src={src or 'any'})")
-                return out
+        rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+        if not rows:
+            return None
+        out = []
+        for nm, is_start in names:
+            nn = _norm(nm)
+            bn, br = None, 0.0
+            for r in rows:
+                sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
+                if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
+                    sc = max(sc, 0.9)
+                if sc >= 0.8 and _team_aligned(r.team_name):
+                    sc += 0.05   # tiebreaker tim (soft)
+                if sc > br:
+                    bn, br = r, sc
+            if bn and br >= 0.86:   # nama match (diakritik/typo lolos; agak ketat krn global)
+                d = {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
+                d["is_starting"] = is_start
+                out.append(d)
+        if out:
+            logger.info(f"       [PlayerJoin] {team_name}: {len(out)}/{len(names)} pemain (fotmob, name-global)")
+            return out
         return None
 
     def _get_enriched_stats(self, team_name: str, league: str) -> dict:

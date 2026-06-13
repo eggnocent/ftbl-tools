@@ -519,6 +519,18 @@ class AccuracyLog(Base):
     prediction = relationship("Prediction", back_populates="accuracy")
 
 
+class PlayerModuleSnapshot(Base):
+    """Snapshot player-module (Tahap 1, report-only) saat predict — utk validasi forward
+    leak-free (dibanding hasil aktual setelah match). report_json = output
+    compute_player_module (delta/missing/coverage/would-be-multiplier)."""
+    __tablename__ = "player_module_snapshot"
+
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    match_id    = Column(Integer, nullable=False, index=True)
+    report_json = Column(Text, nullable=True)
+    computed_at = Column(DateTime, default=datetime.utcnow)
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     PlayerStats.__table__.create(bind=engine, checkfirst=True)

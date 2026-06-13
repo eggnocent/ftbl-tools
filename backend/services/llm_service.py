@@ -78,6 +78,32 @@ def _format_cup_context(cup_context: dict | None, home_team: str, away_team: str
     return "\n".join(lines)
 
 
+def _format_player_module_section(pm: dict | None) -> str:
+    """Player module (Tahap 1, report-only) → blok KONTEKS prompt: apakah XI hari ini
+    menyimpang dari kekuatan NORMAL tim. Tegas: model λ BELUM pakai ini."""
+    if not pm:
+        return ""
+
+    def _side(rep: dict, label: str) -> str:
+        z = rep.get("att_delta_z")
+        if z is None:
+            return ""
+        tag = "≈ normal" if -0.5 < z < 0.5 else ("DI ATAS normal" if z >= 0.5 else "DI BAWAH normal")
+        s = f"  {label} XI vs baseline serang tim: z={z:+.2f} ({tag}); coverage={rep.get('coverage_minutes_pct')}"
+        if rep.get("missing_key"):
+            s += f"; absen kunci: {', '.join(rep['missing_key'][:3])}"
+        return s + "\n"
+
+    body = _side(pm.get("home", {}), "Home") + _side(pm.get("away", {}), "Away")
+    if not body.strip():
+        return ""
+    reasons = "; ".join(pm.get("main_reasons") or [])
+    return ("\n── LINEUP DELTA (modul pemain — KONTEKS saja, model λ BELUM pakai) ──\n"
+            + body
+            + (f"  Ringkas: {reasons}\n" if reasons else "")
+            + "  (Sinyal apakah XI hari ini menyimpang dari kekuatan NORMAL tim — bukan kekuatan absolut.)\n")
+
+
 def _build_turn1_prompt(
     home_team: str,
     away_team: str,
@@ -96,6 +122,7 @@ def _build_turn1_prompt(
     cup_context: dict | None = None,
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
+    player_module: dict | None = None,
 ) -> str:
     home_section   = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
     away_section   = _format_team_section(away_team, away_stats, away_record, away_streaks, "AWAY")
@@ -106,6 +133,7 @@ def _build_turn1_prompt(
         home_lineup_xg=home_stats.get("lineup_xg_projection"),
         away_lineup_xg=away_stats.get("lineup_xg_projection"),
     )
+    player_module_section = _format_player_module_section(player_module)
     cup_section = _format_cup_context(cup_context, home_team, away_team)
     ah_form_section = _format_ah_form_section(home_team, away_team, home_ah_form or [], away_ah_form or [])
 
@@ -134,7 +162,7 @@ def _build_turn1_prompt(
 
 {away_section}
 
-{lineup_section}{player_section}{h2h_section}
+{lineup_section}{player_section}{player_module_section}{h2h_section}
 {ah_form_section}
 ANALYSIS GUIDE (use numbers from data above):
 1. ATTACK/DEFENSE: Compare venue-level xG/M and xGA/M. Who is sharper / more vulnerable?
@@ -268,6 +296,7 @@ def _react_predict(
     league: str,
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
+    player_module: dict | None = None,
     cup_context: dict | None = None,
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
@@ -350,6 +379,7 @@ def _react_predict(
             cup_context=cup_context,
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
+            player_module=player_module,
         )
         if _momentum_prefix:
             t1_content = _momentum_prefix + t1_content
@@ -580,6 +610,7 @@ def _build_prompt(
     away_lineup: dict | None = None,
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
+    player_module: dict | None = None,
 ) -> str:
 
     home_section    = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
@@ -595,6 +626,7 @@ def _build_prompt(
         home_lineup_xg=home_stats.get("lineup_xg_projection"),
         away_lineup_xg=away_stats.get("lineup_xg_projection"),
     )
+    player_module_section = _format_player_module_section(player_module)
 
     league = home_stats.get("league", "Unknown")
 
@@ -606,7 +638,7 @@ MATCH: {home_team} vs {away_team} | {league}
 
 {away_section}
 
-{lineup_section}{player_section}{h2h_section}
+{lineup_section}{player_section}{player_module_section}{h2h_section}
 
 {poisson_sec}
 
@@ -793,6 +825,7 @@ def predict_match(
     away_lineup: dict | None = None,
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
+    player_module: dict | None = None,
     model: str = DEFAULT_MODEL,
     match_league: str | None = None,
     cup_context: dict | None = None,
@@ -1103,6 +1136,7 @@ def predict_match(
             league=league,
             home_players=home_players,
             away_players=away_players,
+            player_module=player_module,
             cup_context=cup_context,
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
@@ -1149,6 +1183,7 @@ def predict_match(
         away_lineup,
         home_players,
         away_players,
+        player_module=player_module,
     )
 
     # Qwen3: think=False skip think block, JSON output ~1000-1200 token cukup
