@@ -1805,6 +1805,7 @@ class PredictionService:
             "over_under": lambda d: f"{d.get('prediction', '')} {d.get('line', '')}",
             "btts": lambda d: d.get("prediction", ""),
             "eu_handicap": lambda d: f"{d.get('side', '')} {d.get('line', '')}",
+            "double_chance": lambda d: d.get("prediction", ""),   # "1X"/"X2"/"12"
         }
         rows = []
         for pred_type, value_fn in mapping.items():
@@ -1833,7 +1834,7 @@ class PredictionService:
         return [r.prediction_type for r in rows]
 
     def _extract_predictions(self, result: dict) -> dict:
-        keys = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap"]
+        keys = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "double_chance"]
         return {k: result[k] for k in keys if k in result}
 
     def get_backtest_summary(self, league: str | None = None) -> dict:
@@ -1974,6 +1975,13 @@ class PredictionService:
 
         if pred.prediction_type == "btts":
             return (pred.prediction_value == "Yes") == btts_actual
+
+        if pred.prediction_type == "double_chance":
+            # 1X = Home∪Draw, X2 = Draw∪Away, 12 = Home∪Away
+            sel = (pred.prediction_value or "").strip()
+            covered = {"1X": {"Home", "Draw"}, "X2": {"Draw", "Away"},
+                       "12": {"Home", "Away"}}.get(sel)
+            return (actual_1x2 in covered) if covered else None
 
         if pred.prediction_type in ("asian_handicap", "eu_handicap"):
             # Format: "Home -1" / "Away +0.5" / "Home -0.75" / "Away +0.25"

@@ -510,6 +510,19 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             elif "no" in pred_value:
                 implied_prob = btts["implied_no"]
 
+        elif pred.prediction_type == "double_chance" and "double_chance" in summary:
+            # odds mentah {1X,X2,12} → de-vig sum-2 (3 selection overlap, Σ=2)
+            _dc = summary["double_chance"]
+            _sel = (pred.prediction_value or "").strip().upper()
+            _want = _dc.get(_sel)
+            if _want:
+                _vals = [_dc.get(k) for k in ("1X", "X2", "12")]
+                if all(_vals):
+                    _bsum = sum(1.0 / v for v in _vals)
+                    implied_prob = (1.0 / _want) * 2.0 / _bsum if _bsum > 0 else 1.0 / _want
+                else:
+                    implied_prob = 1.0 / _want
+
         if implied_prob is not None:
             # Gunakan model probability (P(pick) dari PySelect), bukan confidence (calibrated score)
             model_prob = _parse_model_prob(pred)

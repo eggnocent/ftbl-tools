@@ -504,13 +504,21 @@ const hasPredictions = computed(
   () => (match.value?.predictions?.length ?? 0) > 0
 )
 
-const MARKET_ORDER = ['1x2', 'asian_handicap', 'over_under', 'btts', 'eu_handicap']
+const MARKET_ORDER = ['1x2', 'asian_handicap', 'over_under', 'btts', 'eu_handicap', 'double_chance']
 const TYPE_LABELS: Record<string, string> = {
   '1x2': '1X2',
   asian_handicap: 'Asian Handicap',
   over_under: 'Over/Under',
   btts: 'BTTS',
   eu_handicap: 'EU Handicap',
+  double_chance: 'Double Chance',
+}
+
+// Label ramah utk selection double chance (1X/X2/12)
+const DC_LABELS: Record<string, string> = {
+  '1X': '1X (Home/Seri)',
+  'X2': 'X2 (Seri/Away)',
+  '12': '12 (Home/Away)',
 }
 
 const sortedPredictions = computed(() => {
@@ -1127,7 +1135,7 @@ onUnmounted(() => {
                         outcomeClass(pred.prediction),
                       ]"
                     >
-                      {{ pred.prediction }}
+                      {{ pred.type === 'double_chance' ? (DC_LABELS[pred.prediction] ?? pred.prediction) : pred.prediction }}
                       <span v-if="pred.line != null">{{ formatLine(pred.line) }}</span>
                     </span>
                     <div class="text-right">

@@ -2310,6 +2310,51 @@ def _python_select_markets(
         result_eu["confidence"]  = conf_eu
         result_btts["confidence"] = conf_btts
 
+    # ── Double Chance (DERIVED dari matriks 1x2; market terpisah) ─────────────
+    # 3 selection: 1X (home∪draw), X2 (draw∪away), 12 (home∪away). Model prob
+    # langsung dari p1x2. Pick = EDGE tertinggi vs implied de-vig sum-2 (odds
+    # 1xBet G8 / Sofascore; sama mesin yg anchor EU+1). Low-variance (hit-rate
+    # tinggi). DISIPLIN: GATED OUT dari best-bet (tak masuk market_confs) sampai
+    # ada prior tervalidasi (bb_prior_audit) — sama spt market lain dulu.
+    _dc_model = {"1X": round(ph + pd_, 1), "X2": round(pd_ + pa, 1), "12": round(ph + pa, 1)}
+
+    def _dc_imp_all(sel: str) -> float | None:
+        o = {"1X": _dc_odds.get("1X"), "X2": _dc_odds.get("X2"), "12": _dc_odds.get("12")}
+        want = o.get(sel)
+        if not want:
+            return None
+        if all(o.values()):   # de-vig sum-2 (3 selection overlap → Σ=2)
+            booksum = sum(1.0 / x for x in o.values())
+            if booksum > 0:
+                return round((1.0 / want) * 2.0 / booksum * 100, 1)
+        return round(1.0 / want * 100, 1)
+
+    _dc_scored = [(s, _dc_model[s], _dc_imp_all(s)) for s in ("1X", "X2", "12")]
+    _dc_with_edge = [(s, m, i, round(m - i, 1)) for s, m, i in _dc_scored if i is not None]
+    if _dc_with_edge:
+        _dc_pick, _dc_mpct, _dc_imp, _dc_edge = max(_dc_with_edge, key=lambda x: x[3])
+        _dc_src = "mkt"
+    else:
+        # tanpa odds → DC selaras pick_1x2 (versi aman dari arah model)
+        _dc_pick = {"Home": "1X", "Away": "X2",
+                    "Draw": "1X" if ph >= pa else "X2"}.get(pick_1x2, "1X")
+        _dc_mpct, _dc_imp, _dc_edge, _dc_src = _dc_model[_dc_pick], None, 0.0, "model"
+    conf_dc = _calibrate_confidence(_dc_mpct, edge=(_dc_edge or 0.0), market="double_chance")
+    # warisi cap induk (DC turunan 1x2 — jangan lebih PD dari 1x2)
+    if _min_matches is not None and _min_matches < 10:
+        conf_dc = min(conf_dc, 0.60)
+    if _nt_cap is not None:
+        conf_dc = min(conf_dc, _nt_cap)
+    _dc_imp_str = f"{_dc_imp:.1f}%" if _dc_imp is not None else "n/a"
+    result_double_chance = {
+        "prediction": _dc_pick, "confidence": conf_dc,
+        "reasoning": (
+            f"Double Chance dari 1x2 (H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%); "
+            f"pick={_dc_pick} model={_dc_mpct:.1f}% vs implied={_dc_imp_str}[{_dc_src}] "
+            f"→ edge={_dc_edge:+.1f}% (info; tak masuk best-bet sampai prior tervalidasi)"
+        ),
+    }
+
     # ── Best Bet ──
     # [HA-Penalty] Direction-dependent confidence penalty for low-HA leagues.
     # When league HA ratio < 1.10, direction-dependent markets (AH, EU) are less reliable.
@@ -2741,7 +2786,7 @@ def _python_select_markets(
     # (boost pasca-gate, mis. CAI/TCI, membatalkan flag).
     for _gres, _greason in ((result_1x2, None), (result_ou, _gate_reason_ou),
                             (result_ah, _gate_reason_ah), (result_eu, _gate_reason_eu),
-                            (result_btts, None)):
+                            (result_btts, None), (result_double_chance, None)):
         _is_g = bool(_greason) and (_gres.get("confidence") or 1.0) <= 0.521
         _gres["gated"] = _is_g
         if _is_g:
@@ -2750,7 +2795,7 @@ def _python_select_markets(
 
     # Simpan RAW confidence (pre-Platt) per market — dipersist ke kolom
     # Prediction.raw_confidence; refit Platt fit di nilai ini (anti double-cal).
-    for _rres in [result_1x2, result_ou, result_ah, result_eu, result_btts]:
+    for _rres in [result_1x2, result_ou, result_ah, result_eu, result_btts, result_double_chance]:
         _rres["raw_confidence"] = _rres.get("confidence")
     if best_bet:
         best_bet["raw_confidence"] = best_bet.get("confidence")
@@ -2769,7 +2814,7 @@ def _python_select_markets(
             return round(1.0 / (1.0 + math.exp(-_z)), 3)
         for _pm, _pres in (("1x2", result_1x2), ("over_under", result_ou),
                            ("asian_handicap", result_ah), ("eu_handicap", result_eu),
-                           ("btts", result_btts)):
+                           ("btts", result_btts), ("double_chance", result_double_chance)):
             _pres["confidence"] = _platt_cal(_pres.get("confidence"), _pm)
         if best_bet and best_mkt:
             best_bet["confidence"] = _platt_cal(best_bet.get("confidence"), best_mkt)
@@ -2787,7 +2832,7 @@ def _python_select_markets(
     elif _min_matches is not None and _min_matches < 10:
         _hard_cap_val = 0.60
     if _hard_cap_val is not None:
-        for _hres in [result_1x2, result_ou, result_ah, result_eu, result_btts]:
+        for _hres in [result_1x2, result_ou, result_ah, result_eu, result_btts, result_double_chance]:
             if _hres.get("confidence", 0) > _hard_cap_val:
                 _hres["confidence"] = _hard_cap_val
         if best_bet and best_bet.get("confidence", 0) > _hard_cap_val:
@@ -2798,7 +2843,7 @@ def _python_select_markets(
     # Phase D validation (980 match): conf<0.50 won 61% — systematic under-confidence.
     # No prediction should report confidence below 0.52 (≈ barely predictive).
     _GLOBAL_CONF_FLOOR = 0.52
-    for _fres in [result_1x2, result_ou, result_ah, result_eu, result_btts]:
+    for _fres in [result_1x2, result_ou, result_ah, result_eu, result_btts, result_double_chance]:
         if _fres.get("confidence", 1.0) < _GLOBAL_CONF_FLOOR:
             _fres["confidence"] = _GLOBAL_CONF_FLOOR
     if best_bet and best_bet.get("confidence", 1.0) < _GLOBAL_CONF_FLOOR:
@@ -2810,6 +2855,7 @@ def _python_select_markets(
         "over_under":     result_ou,
         "asian_handicap": result_ah,
         "eu_handicap":    result_eu,
+        "double_chance":  result_double_chance,
     }
     _final_markets, best_bet = _apply_unreliable_league_policy(
         _final_markets, match_league, best_bet
