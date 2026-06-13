@@ -1610,6 +1610,43 @@ def _python_select_markets(
     ah_candidates = [(lk, pct) for lk, pct in ah_candidates if abs(float(lk)) <= _ah_depth_cap]
     logger.info(f"[PySelect] AH candidates after -{_ah_depth_cap} cap: {[(lk, round(pct,1)) for lk, pct in ah_candidates]}")
     spreads_odds = (market_odds or {}).get("spreads", {})
+    _spreads_lines_ah = (market_odds or {}).get("spreads_lines") or []
+
+    def _ah_implied_at(line_str: str, side: str) -> float | None:
+        """Implied% (0-100) utk bet (side, line) di GARIS PILIHAN, interpolasi dari
+        ladder spreads_lines (monotonik di home-line). FIX: dulu implied_ah pakai
+        spreads_lines[0] (garis paling negatif, mis. −2.5) → edge bandingin model di
+        garis pilihan vs implied di garis ekstrem → sampah (15768: −33.7%).
+        Konvensi: ladder.line = home-perspective. 'Away +L' ≡ home-line −L, field
+        implied_away. Return None bila ladder absen → caller fallback main line."""
+        try:
+            L = float(line_str)
+        except (TypeError, ValueError):
+            return None
+        target = L if side == "Home" else -L
+        field = "implied_home" if side == "Home" else "implied_away"
+        pts = sorted(
+            (float(s["line"]), float(s[field])) for s in _spreads_lines_ah
+            if s.get("line") is not None and s.get(field) is not None
+        )
+        if not pts:
+            return None
+        for lv, val in pts:
+            if abs(lv - target) < 0.01:
+                return round(val * 100, 1)
+        if target <= pts[0][0]:
+            return round(pts[0][1] * 100, 1)
+        if target >= pts[-1][0]:
+            return round(pts[-1][1] * 100, 1)
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i]; x1, y1 = pts[i + 1]
+            if x0 <= target <= x1:
+                t = (target - x0) / (x1 - x0) if x1 != x0 else 0.0
+                return round((y0 + t * (y1 - y0)) * 100, 1)
+        return None
+
+    # implied_ah awal = main line (fallback). Di-OVERRIDE ke implied garis PILIHAN
+    # setelah best_ah_line ditentukan (sebelum edge_ah).
     if spreads_odds:
         implied_ah = float(
             spreads_odds.get("implied_home" if ah_side == "Home" else "implied_away", 0.5)
@@ -1721,6 +1758,10 @@ def _python_select_markets(
     # ── Margin-aware confidence scaling (replaces draw gate) ────────────────
     # With margin-based side selection, |margin| < 0.15 already backs underdog.
     # No need for draw gate flip. Instead, scale confidence by margin magnitude.
+    # FIX: implied di GARIS PILIHAN (interpolasi ladder), bukan main line ekstrem.
+    _impl_picked = _ah_implied_at(best_ah_line, ah_side)
+    if _impl_picked is not None:
+        implied_ah = _impl_picked
     edge_ah = round(best_ah_pct - implied_ah, 1)
     conf_ah = _calibrate_confidence(best_ah_pct, edge=edge_ah, market="asian_handicap")
     if edge_ah < 0:
@@ -1792,7 +1833,11 @@ def _python_select_markets(
                 best_ah_line = _flip_line_key
                 best_ah_pct = float(_flip_pct)
                 _ah_flipped = True
-                if spreads_odds:
+                # implied di garis flip (ladder) → fallback main line
+                _impl_flip = _ah_implied_at(best_ah_line, ah_side)
+                if _impl_flip is not None:
+                    implied_ah = _impl_flip
+                elif spreads_odds:
                     implied_ah = float(spreads_odds.get(
                         "implied_home" if ah_side == "Home" else "implied_away", 0.5
                     )) * 100
