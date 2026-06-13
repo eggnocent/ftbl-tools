@@ -904,12 +904,24 @@ def _python_select_markets(
             f"[PySelect] BTTS No skeptic: p_yes={_p_btts_yes:.1f}% > baseline={_btts_league_baseline:.0f}% tapi pick No → conf capped"
         )
     model_pct_btts = _p_btts_yes if pick_btts == "Yes" else (100.0 - _p_btts_yes)
+    # Implied BTTS per-pick: odds RIIL (Shin de-vig) bila ada, else baseline liga/tim.
+    # FIX (2 bug): (1) dulu implied=baseline → abaikan odds riil (inkonsisten
+    # detect_value_bets); (2) utk pick No, baseline=P(Yes) dipakai langsung →
+    # edge No salah (bandingin P(No) model vs P(Yes) baseline, meleset bila
+    # baseline≠50) → fallback No kini komplemen 100−baseline.
+    _btts_real = (market_odds or {}).get("btts") or {}
+
+    def _btts_implied(pk: str) -> float:
+        _k = "implied_yes" if pk == "Yes" else "implied_no"
+        if _btts_real.get(_k) is not None:
+            return round(float(_btts_real[_k]) * 100, 1)
+        return _btts_league_baseline if pk == "Yes" else round(100.0 - _btts_league_baseline, 1)
+
+    implied_btts = _btts_implied(pick_btts)
     # Borderline zone (50-57%): turunkan confidence mencerminkan ketidakpastian
-    _edge_btts_raw = round(model_pct_btts - _btts_league_baseline, 1)
+    _edge_btts_raw = round(model_pct_btts - implied_btts, 1)
     conf_btts = 0.57 if 50.0 <= _p_btts_yes <= 57.0 else _calibrate_confidence(model_pct_btts, edge=_edge_btts_raw, market="btts")
-    # Per-league implied baseline (menggantikan flat 50%)
-    implied_btts = _btts_league_baseline
-    edge_btts = round(model_pct_btts - implied_btts, 1)
+    edge_btts = _edge_btts_raw
     # Jika edge BTTS < 5% vs league baseline → tidak ada conviction, paksa confidence ke minimum
     if abs(edge_btts) < 5.0:
         conf_btts = 0.57
@@ -939,7 +951,9 @@ def _python_select_markets(
         "prediction": pick_btts, "confidence": conf_btts,
         "reasoning": (
             f"Ensemble BTTS={p_btts_yes:.1f}%{_btts_xga_blend_note}; home xGA={h_xga:.2f} away xGA={a_xga:.2f}; "
-            f"pick={pick_btts} model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}%(league) → edge={edge_btts:+.1f}%"
+            f"pick={pick_btts} model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}%"
+            f"[{'mkt' if _btts_real.get('implied_yes' if pick_btts == 'Yes' else 'implied_no') is not None else 'league'}]"
+            f" → edge={edge_btts:+.1f}%"
         ),
     }
 
@@ -1436,7 +1450,8 @@ def _python_select_markets(
                 # BTTS edge lebih lemah → flip BTTS Yes → No
                 pick_btts = "No"
                 model_pct_btts = round(100.0 - _p_btts_yes, 1)
-                edge_btts = round(model_pct_btts - _btts_league_baseline, 1)
+                implied_btts = _btts_implied("No")   # implied No (real odds / komplemen baseline)
+                edge_btts = round(model_pct_btts - implied_btts, 1)
                 conf_btts = 0.55
                 result_btts.update({
                     "prediction": "No",
