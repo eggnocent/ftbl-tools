@@ -497,11 +497,36 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                     implied_prob = _tl["implied_under"]
 
         elif pred.prediction_type in ("asian_handicap", "eu_handicap") and "spreads" in summary:
-            spreads = summary["spreads"]
-            if "home" in pred_value:
-                implied_prob = spreads["implied_home"]
-            elif "away" in pred_value:
-                implied_prob = spreads["implied_away"]
+            # Implied di GARIS PILIHAN (interpolasi ladder spreads_lines), bukan main
+            # line ekstrem (spreads_lines[0]). Konsisten dgn market_service._ah_implied_at.
+            _side = "Home" if "home" in pred_value else ("Away" if "away" in pred_value else None)
+            _m = re.search(r'([+-]?\d+\.?\d*)', pred.prediction_value or "")
+            _ladder = summary.get("spreads_lines") or []
+            if _side and _m and _ladder:
+                _L = float(_m.group(1))
+                _target = _L if _side == "Home" else -_L
+                _field = "implied_home" if _side == "Home" else "implied_away"
+                _pts = sorted(
+                    (float(s["line"]), float(s[_field])) for s in _ladder
+                    if s.get("line") is not None and s.get(_field) is not None
+                )
+                if _pts:
+                    if _target <= _pts[0][0]:
+                        implied_prob = _pts[0][1]
+                    elif _target >= _pts[-1][0]:
+                        implied_prob = _pts[-1][1]
+                    else:
+                        implied_prob = _pts[-1][1]
+                        for _i in range(len(_pts) - 1):
+                            _x0, _y0 = _pts[_i]; _x1, _y1 = _pts[_i + 1]
+                            if abs(_x0 - _target) < 0.01:
+                                implied_prob = _y0; break
+                            if _x0 <= _target <= _x1:
+                                _t = (_target - _x0) / (_x1 - _x0) if _x1 != _x0 else 0.0
+                                implied_prob = _y0 + _t * (_y1 - _y0); break
+            elif _side:  # fallback main line
+                spreads = summary["spreads"]
+                implied_prob = spreads["implied_home"] if _side == "Home" else spreads["implied_away"]
 
         elif pred.prediction_type == "btts" and "btts" in summary:
             btts = summary["btts"]
