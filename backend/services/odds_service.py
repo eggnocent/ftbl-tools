@@ -2,7 +2,8 @@
 OddsService — orchestrate fetching, saving, dan value bet detection.
 
 Flow:
-  1. fetch_and_save_odds(match_id) → ambil dari The Odds API (utama) + API-Football (fallback)
+  1. fetch_and_save_odds(match_id) → ambil dari 1xBet (sumber TUNGGAL; Sofascore-odds
+     & The Odds API dinonaktifkan/dormant). fetch_closing_odds juga 1xBet (CLV).
   2. get_odds_summary(match_id)    → return ringkasan odds untuk prompt Ollama
   3. detect_value_bets(match_id)   → bandingkan Ollama confidence vs implied prob
 """
@@ -142,50 +143,32 @@ def _resolve_event_id(match, db: Session) -> int | None:
 
 def fetch_and_save_odds(match_id: int, db: Session) -> int:
     """
-    Fetch odds dari Sofascore dan simpan ke tabel match_odds.
-    event_id di-resolve via _resolve_event_id (tak butuh lineup discrape dulu).
+    Fetch odds dari 1xBet (SATU-SATUNYA sumber) dan simpan ke tabel match_odds.
+    1xBet self-resolve game_id (fuzzy team+tanggal via Web_SearchZip) + handle
+    orientasi internal → tak butuh Sofascore event_id maupun orientation-flip.
     Return jumlah baris yang disimpan.
+
+    Catatan: jalur Sofascore-odds (scrape_sofascore_odds + _orientation_swapped/
+    _flip_market_orientation/_resolve_event_id) dan The Odds API sengaja DI-
+    NONAKTIFKAN (dormant) — kode disisakan tapi tak dipanggil. No fallback by design.
     """
-    from backend.scraper.sofascore_odds import scrape_sofascore_odds
+    from backend.scraper.oneXbet_odds import fetch_match_odds as _1xbet_odds
 
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         logger.error(f"Match {match_id} tidak ditemukan")
         return 0
 
-    # ── Tier 1: Sofascore (utama, coverage terluas saat IP sehat) ──
+    # ── Sumber tunggal: 1xBet (HTTP JSON LineFeed, no-signing/no-flag; market:
+    #    1X2 + AH/EU-HDP ladder + total ladder + BTTS + double-chance). Orientasi
+    #    ditangani internal di fetch_match_odds (swap saat resolve game_id). ──
     markets: list[dict] = []
-    event_id = _resolve_event_id(match, db)
-    if event_id:
-        markets = scrape_sofascore_odds(event_id)
-        if markets and _orientation_swapped(match, event_id):
-            markets = _flip_market_orientation(markets)
-            logger.warning(
-                f"[Odds] Match {match_id}: orientasi event Sofascore TERBALIK vs Match "
-                f"({match.home_team} vs {match.away_team}) → odds di-flip"
-            )
-
-    # ── Tier 2: 1xBet (HTTP JSON LineFeed, no-signing/no-flag, market terkaya:
-    #    1X2 + EU-HDP + total ladder + BTTS). Coverage seluas Sofascore. Orientasi
-    #    ditangani di fetch_match_odds (swap saat resolve). ──
-    if not markets:
-        try:
-            from backend.scraper.oneXbet_odds import fetch_match_odds as _1xbet_odds
-            markets = _1xbet_odds(match.home_team, match.away_team, match.league, match.match_date)
-            if markets:
-                logger.info(f"[Odds] Match {match_id}: FALLBACK 1xBet → {len(markets)} markets")
-        except Exception as e:
-            logger.warning(f"[Odds] 1xBet fallback gagal (non-critical): {e}")
-
-    # ── Tier 3: The Odds API (API resmi konsensus, coverage turnamen besar). ──
-    if not markets:
-        try:
-            from backend.scraper.odds_api import fetch_match_odds
-            markets = fetch_match_odds(match.home_team, match.away_team, match.league, match.match_date)
-            if markets:
-                logger.info(f"[Odds] Match {match_id}: FALLBACK The Odds API → {len(markets)} markets")
-        except Exception as e:
-            logger.warning(f"[Odds] The Odds API fallback gagal (non-critical): {e}")
+    try:
+        markets = _1xbet_odds(match.home_team, match.away_team, match.league, match.match_date)
+        if markets:
+            logger.info(f"[Odds] Match {match_id}: 1xBet → {len(markets)} markets")
+    except Exception as e:
+        logger.warning(f"[Odds] 1xBet fetch gagal (non-critical): {e}")
 
     if not markets:
         logger.warning(f"[Odds] Match {match_id}: tak ada odds dari sumber mana pun — odds lama dipertahankan")
@@ -737,22 +720,17 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
     Return jumlah prediction rows yang di-update.
     """
     import json as _json
-    from backend.scraper.sofascore_odds import scrape_sofascore_odds
+    from backend.scraper.oneXbet_odds import fetch_match_odds as _1xbet_odds
 
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         return 0
-    event_id = _resolve_event_id(match, db)
-    if not event_id:
-        logger.warning(f"[CLV] Match {match_id}: tak bisa resolve event_id untuk closing odds")
-        return 0
-    markets = scrape_sofascore_odds(event_id)
+    # Sumber tunggal 1xBet (orientasi self-handled). Open & close kini sama-sama
+    # 1xBet → CLV line-to-line konsisten (dulu open bisa 1xBet, close Sofascore).
+    markets = _1xbet_odds(match.home_team, match.away_team, match.league, match.match_date)
     if not markets:
-        logger.warning(f"[CLV] Match {match_id}: no closing odds returned")
+        logger.warning(f"[CLV] Match {match_id}: no closing odds returned (1xBet)")
         return 0
-    if _orientation_swapped(match, event_id):
-        markets = _flip_market_orientation(markets)
-        logger.warning(f"[CLV] Match {match_id}: orientasi TERBALIK → closing odds di-flip")
 
     # Simpan ke MatchOdds juga (baris baru, beda fetched_at)
     for mkt in markets:

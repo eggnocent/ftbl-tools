@@ -20,18 +20,23 @@ import logging
 import os
 import time
 
-import requests
+from curl_cffi import requests as creq
 
 from backend.scraper.team_alias import search_terms, team_fuzzy
 
 logger = logging.getLogger(__name__)
 
-ONEXBET_BASE = os.getenv("ONEXBET_BASE", "https://1xlite-06790.pro")
+# Default mirror: domain UTAMA (1xbet.ng) di-Cloudflare → WAJIB curl_cffi impersonate
+# (requests biasa kena 403). Mirror 'lite' lama (1xlite-*.pro) sering mati/di-block ISP
+# (ConnectTimeout). Override via env ONEXBET_BASE bila domain ini ikut di-block.
+ONEXBET_BASE = os.getenv("ONEXBET_BASE", "https://1xbet.ng")
 _LINEFEED = "/service-api/LineFeed"
-_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0",
-            "Accept": "application/json"}
-_TIMEOUT = (30, 30)   # (connect, read) — VM bisa lambat connect
+# Header minimal — impersonate=chrome124 yang set UA + TLS fingerprint Chrome (nembus
+# Cloudflare). JANGAN set User-Agent manual (mismatch dgn TLS fingerprint → ke-flag).
+_HEADERS = {"Accept": "application/json"}
+_TIMEOUT = 30
 _RETRIES = 4
+_IMPERSONATE = "chrome124"
 
 
 def _get(path: str, params: dict) -> dict | None:
@@ -39,7 +44,8 @@ def _get(path: str, params: dict) -> dict | None:
     headers = {**_HEADERS, "Referer": ONEXBET_BASE + "/"}
     for attempt in range(_RETRIES):
         try:
-            r = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
+            r = creq.get(url, params=params, headers=headers,
+                         impersonate=_IMPERSONATE, timeout=_TIMEOUT)
             if r.status_code == 200:
                 return r.json()
             logger.warning(f"[1xBet] {path} → {r.status_code}")
@@ -142,13 +148,23 @@ def _parse_game(value: dict, swapped: bool) -> list[dict]:
             r["home_odds"], r["away_odds"] = (ao, ho) if swapped else (ho, ao)
             rows.append(r)
 
-    # btts (G62: T13 yes, T14 no @ P0.5)
-    btts = {(e.get("T"), e.get("P")): e.get("C") for e in _events(62)}
-    yes, no = btts.get((13, 0.5)), btts.get((14, 0.5))
+    # btts — G19: T180=Yes, T181=No. BUKAN G62! (G62 = Total Goals Over/Under,
+    # T13=Over/T14=Under @P=garis — dulu SALAH dikira BTTS → garbage di match timpang,
+    # mis. 15770 G62@(13,0.5)=Over0.5=1.03, bukan BTTS). Diverifikasi vs JSON live:
+    # Qatar-Switzerland G19=(180:2.36, 181:1.535) ✓ cocok pasar yg dilihat user.
+    btts = {e.get("T"): e.get("C") for e in _events(19)}
+    yes, no = btts.get(180), btts.get(181)
     if yes and no:
-        r = _row("btts")
-        r["home_odds"], r["away_odds"] = yes, no   # yes→home_odds, no→away_odds (konsisten Sofascore)
-        rows.append(r)
+        # Backstop plausibilitas: BTTS riil tak pernah implied >~83% sesisi. Dgn G19
+        # benar ini praktis tak pernah trigger; disisakan sbg jaring bila schema berubah.
+        if yes < 1.20 or no < 1.20:
+            logger.warning(
+                f"[1xBet] BTTS ditolak (implausible @ G19): yes={yes} no={no} → drop, fallback baseline"
+            )
+        else:
+            r = _row("btts")
+            r["home_odds"], r["away_odds"] = yes, no   # yes→home_odds, no→away_odds (konsisten Sofascore)
+            rows.append(r)
 
     # double_chance (G8: T4=1X, T5=12, T6=X2) — anchor EU +1 (market_service).
     # Format konsisten Sofascore: home_odds=1X, away_odds=X2, draw_odds=12.
