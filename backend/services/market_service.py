@@ -2316,8 +2316,8 @@ def _python_select_markets(
     # (Home→1X, Away→X2, Draw→sisi non-draw terkuat) → tak pernah berlawanan arah
     # dgn 1x2 (hindari output membingungkan). Edge dihitung utk display/value vs
     # implied de-vig sum-2 (odds 1xBet G8 / Sofascore; mesin sama anchor EU+1).
-    # DISIPLIN: GATED OUT dari best-bet (tak masuk market_confs) sampai ada prior
-    # tervalidasi (bb_prior_audit).
+    # Best-bet: MASUK kompetisi tapi di-gate EDGE≥5% (prior tervalidasi
+    # bb_prior_dc.py; floor ketat krn low-odds, lihat blok BB eligibility).
     _dc_model = {"1X": round(ph + pd_, 1), "X2": round(pd_ + pa, 1), "12": round(ph + pa, 1)}
 
     def _dc_imp_all(sel: str) -> float | None:
@@ -2349,7 +2349,8 @@ def _python_select_markets(
         "reasoning": (
             f"Double Chance dari 1x2 (H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%); "
             f"pick={_dc_pick} model={_dc_mpct:.1f}% vs implied={_dc_imp_str}[{_dc_src}] "
-            f"→ edge={_dc_edge:+.1f}% (info; tak masuk best-bet sampai prior tervalidasi)"
+            f"→ edge={_dc_edge:+.1f}% (best-bet hanya bila edge≥5%: low-odds, hit-rate "
+            f"tinggi≠+EV; prior 1X 0.80/X2 0.68 dari bb_prior_dc.py)"
         ),
     }
 
@@ -2376,6 +2377,7 @@ def _python_select_markets(
         "asian_handicap": edge_ah,
         "eu_handicap":    edge_eu,
         "btts":           edge_btts,
+        "double_chance":  _dc_edge,
     }
     market_confs = {
         "1x2":            conf_1x2,
@@ -2383,6 +2385,7 @@ def _python_select_markets(
         "asian_handicap": conf_ah,
         "eu_handicap":    conf_eu,
         "btts":           conf_btts,
+        "double_chance":  conf_dc,
     }
     market_selections = {
         "1x2":            pick_1x2,
@@ -2390,6 +2393,7 @@ def _python_select_markets(
         "asian_handicap": f"{ah_side} {best_ah_line}",
         "eu_handicap":    f"{eu_side} {best_eu_line_fmt}",
         "btts":           pick_btts,
+        "double_chance":  _dc_pick,
     }
     # ── BB Score System ─────────────────────────────────────────────────────
     # Best Bet dipilih dengan score = confidence × accuracy_prior.
@@ -2600,9 +2604,26 @@ def _python_select_markets(
     if not _btts_bb_eligible:
         _BB_HARD_EXCLUDED.add("btts")
 
+    # ── Double Chance BB eligibility ──────────────────────────────────────────
+    # Prior empiris dari replay 1x2 (bb_prior_dc.py, n~1.6k/selection, Wilson LB):
+    #   1X (saat pick Home) = 82.1% → LB 0.80; X2 (saat pick Away) = 69.7% → LB 0.68.
+    # TAPI hit-rate tinggi ≠ +EV (DC cover 2/3 outcome → odds rendah). EDGE FLOOR
+    # KETAT 5% (vs O/U ~1.5%): low-odds butuh edge lebih besar utk +EV. DC coherent
+    # biasanya edge rendah/negatif (versi-aman favorit dihargai mahal) → praktis
+    # hanya masuk BB saat DC benar-benar underpriced (rare, tapi di situ genuine kuat).
+    _DC_PRIOR = {"1X": 0.80, "X2": 0.68, "12": 0.62}
+    _DC_EDGE_FLOOR = 5.0
+    _dc_prior = _DC_PRIOR.get(_dc_pick, 0.60)
+    if _dc_edge < _DC_EDGE_FLOOR:
+        _BB_HARD_EXCLUDED.add("double_chance")
+        logger.info(
+            f"[BB-Score] DoubleChance hard-excluded: edge={_dc_edge:+.1f}% < floor "
+            f"{_DC_EDGE_FLOOR:.1f}% (hit-rate tinggi tapi tak underpriced → bukan +EV)"
+        )
+
     # ── Compute BB scores ────────────────────────────────────────────────────
     _bb_scores = {}
-    for _mk in ("over_under", "asian_handicap", "btts"):
+    for _mk in ("over_under", "asian_handicap", "btts", "double_chance"):
         if _mk in _BB_HARD_EXCLUDED:
             continue
         _conf = market_confs.get(_mk, 0)
@@ -2610,6 +2631,8 @@ def _python_select_markets(
             _prior = _ou_prior
         elif _mk == "asian_handicap":
             _prior = _ah_prior
+        elif _mk == "double_chance":
+            _prior = _dc_prior
         else:
             _prior = _btts_prior
         _bb_scores[_mk] = _conf * _prior
