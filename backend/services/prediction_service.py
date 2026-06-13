@@ -391,6 +391,7 @@ class PredictionService:
                 if _dcres:
                     home_stats["dc_lambda"], away_stats["dc_lambda"] = _dcres[0], _dcres[1]
                     home_stats["dc_blend_w"] = away_stats["dc_blend_w"] = _eff_dc_w
+                    home_stats["dc_source"] = "league"
                     logger.info(
                         f"       λ DC-ratings → {match.home_team}: {_dcres[0]} | "
                         f"{match.away_team}: {_dcres[1]} "
@@ -416,6 +417,7 @@ class PredictionService:
                 if _ntres:
                     home_stats["dc_lambda"], away_stats["dc_lambda"] = _ntres[0], _ntres[1]
                     home_stats["dc_blend_w"] = away_stats["dc_blend_w"] = _eff_nt_w
+                    home_stats["dc_source"] = "nt"   # gate hilir: NT x-confed override (market_service)
                     logger.info(
                         f"       λ DC-NT → {match.home_team}: {_ntres[0]} | "
                         f"{match.away_team}: {_ntres[1]} (n={_ntres[2]['n_matches']}, "

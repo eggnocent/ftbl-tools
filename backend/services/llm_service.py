@@ -955,6 +955,10 @@ def predict_match(
         is_nt=_is_nt_match,
         match_league=match_league,
     )
+    # Flag sumber λ DC ("league"/"nt") utk gate hilir — market_service pakai
+    # "nt" sebagai syarat NT x-confed override (Poisson terkoreksi > LLM di situ).
+    if _dc_w > 0 and _dc_lh and _dc_la:
+        poisson_data["dc_source"] = home_stats.get("dc_source")
     league = home_stats.get("league", "Unknown")
 
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──

@@ -364,6 +364,32 @@ def _python_select_markets(
             pick_1x2 = stat_fav
             logger.info(f"[PySelect] LLM off → Poisson: {stat_fav}")
 
+    # [0.6] NT lintas-konfederasi: trust Poisson opponent-adjusted saat DISAGREE.
+    # Deep-dive 2026-06-13 (620 match NT): pipeline LLM-primary menang tipis di
+    # disagreement keseluruhan (61:54) → override menyeluruh DITOLAK. TAPI di
+    # lintas-konfederasi: pipeline 40% (n=20), 1/9 di beda-pick vs Poisson DC-NT
+    # 55%, 4/9; harness PIT independen (n=202): adj 53.5% vs raw 35.1%. Bias
+    # strength-of-schedule = fenomena lintas-konfederasi by definition → override
+    # SEMPIT di situ saja; intra-konfederasi tetap LLM-primary. Syarat dc_source
+    # == "nt" memastikan Poisson yang dipercaya memang versi terkoreksi (kalau
+    # DC-NT gate menolak (minnow), Poisson masih raw → LLM tetap primary).
+    _nt_xconf_override = False
+    if (_llm_valid and not _llm_poi_agree and not _scenario_d
+            and pick_1x2 != stat_fav
+            and poisson_data.get("dc_source") == "nt"):
+        try:
+            from backend.core.math.dc_ratings_nt import confederation_of as _conf_of
+            _hcf, _acf = _conf_of(home_team), _conf_of(away_team)
+        except Exception:
+            _hcf = _acf = None
+        if _hcf and _acf and _hcf != _acf:
+            logger.info(
+                f"[PySelect] NT x-confed override: LLM={pick_1x2} → Poisson(adj)={stat_fav} "
+                f"({_hcf} vs {_acf}; PIT adj 53.5% vs raw 35.1%, n=202)"
+            )
+            pick_1x2 = stat_fav
+            _nt_xconf_override = True
+
     # [0.5] Draw override — Python inject Draw ketika _draw_zone aktif + LLM conviction tidak kuat
     # Guard: LLM conviction "strong" → trust LLM direction, skip override.
     # Kondisi override identik dengan jalur LLM-off di atas (pd >= 26%, draw tertinggi, tak ada dominasi).
@@ -546,6 +572,7 @@ def _python_select_markets(
 
     _agree_tag = ("AGREE" if _llm_poi_agree else "SCENARIO_D" if _scenario_d
                   else "DRAW_OVERRIDE" if _draw_overrode
+                  else "NT_XCONF_POI" if _nt_xconf_override
                   else "DISAGREE" if _llm_valid else "LLM_OFF")
 
     # Gate tracking — pisahkan sentinel "di-gate ke 0.52" dari "memang lemah".
