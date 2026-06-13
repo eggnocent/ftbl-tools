@@ -418,11 +418,21 @@ class PredictionService:
                     home_stats["dc_lambda"], away_stats["dc_lambda"] = _ntres[0], _ntres[1]
                     home_stats["dc_blend_w"] = away_stats["dc_blend_w"] = _eff_nt_w
                     home_stats["dc_source"] = "nt"   # gate hilir: NT x-confed override (market_service)
+                    _nm = _ntres[2]
                     logger.info(
                         f"       λ DC-NT → {match.home_team}: {_ntres[0]} | "
-                        f"{match.away_team}: {_ntres[1]} (n={_ntres[2]['n_matches']}, "
-                        f"neutral={_ntres[2]['is_neutral']}, apps={_ntres[2]['home_apps']}/"
-                        f"{_ntres[2]['away_apps']}, w={_eff_nt_w})"
+                        f"{match.away_team}: {_ntres[1]} (n={_nm['n_matches']}, "
+                        f"neutral={_nm['is_neutral']}, apps={_nm['home_apps']}/"
+                        f"{_nm['away_apps']}, w={_eff_nt_w})"
+                    )
+                    # breakdown: KENAPA λ begini (rating att/def + konfederasi).
+                    # mis. 15769: USA(CONCACAF) att/def < Paraguay(CONMEBOL) → λ flip
+                    # ke Paraguay walau gol mentah USA lebih tinggi (opponent-adjustment).
+                    logger.info(
+                        f"       └ DC-NT rating: {match.home_team}[{_nm['home_conf']}]"
+                        f" att/def={_nm['home_rating']} (apps={_nm['home_apps']}) | "
+                        f"{match.away_team}[{_nm['away_conf']}] att/def={_nm['away_rating']} "
+                        f"(apps={_nm['away_apps']}) | μ={_nm['mu']} HA={_nm['home_adv']}"
                     )
         except Exception as _e:
             logger.warning(f"       DC-NT skipped (non-critical): {_e}")

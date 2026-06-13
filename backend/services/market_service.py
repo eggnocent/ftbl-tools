@@ -2966,6 +2966,23 @@ def _python_select_markets(
         _final_markets, match_league, best_bet
     )
 
+    # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
+    # Satu blok: tiap market pick | conf-final | edge | gated | gate-reason.
+    # edge sumber: market_edges (1x2/ou/ah/eu/btts) + _dc_edge (DC).
+    _edge_map = {"1x2": edge_1x2, "over_under": edge_ou, "asian_handicap": edge_ah,
+                 "eu_handicap": edge_eu, "btts": edge_btts, "double_chance": _dc_edge}
+    logger.info("[PredTrace] === FINAL per-market (pick | conf | edge | gated) ===")
+    for _mk in ("1x2", "over_under", "asian_handicap", "eu_handicap", "btts", "double_chance"):
+        _r = _final_markets.get(_mk, {})
+        _pk = _r.get("prediction") or f"{_r.get('side', '')} {_r.get('line', '')}".strip()
+        _gr = f" gate={_r.get('gate_reason')}" if _r.get("gated") else ""
+        logger.info(
+            f"[PredTrace]   {_mk:14s} {str(_pk):12s} conf={_r.get('confidence')} "
+            f"edge={_edge_map.get(_mk, 0):+.1f}% gated={bool(_r.get('gated'))}{_gr}"
+        )
+    logger.info(f"[PredTrace]   BEST_BET={best_mkt or 'None'}"
+                + (f" ({market_selections.get(best_mkt, '')}, edge={market_edges.get(best_mkt, 0):+.1f}%)" if best_mkt else ""))
+
     return {
         **_final_markets,
         "best_bet":       best_bet,

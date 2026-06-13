@@ -419,8 +419,16 @@ def get_nt_lambdas(db, home: str, away: str, cutoff: datetime,
     lam = nt_lambdas_from_fit(fit, home_c, away_c, is_neutral)
     if lam is None:
         return None
+    # rating breakdown (att,def) + konfederasi → log: jelaskan KENAPA λ begini
+    # (mis. CONMEBOL di-rate > CONCACAF krn opponent-adjustment, kasus 15769).
+    _hr = fit["teams"].get(home_c) or fit.get("conf_means", {}).get(confederation_of(home) or "")
+    _ar = fit["teams"].get(away_c) or fit.get("conf_means", {}).get(confederation_of(away) or "")
     meta = {"is_neutral": is_neutral,
             "home_apps": _apps.get(home_c, 0), "away_apps": _apps.get(away_c, 0),
             "home_in_fit": home_c in fit["teams"], "away_in_fit": away_c in fit["teams"],
+            "home_rating": tuple(round(v, 3) for v in _hr) if _hr else None,
+            "away_rating": tuple(round(v, 3) for v in _ar) if _ar else None,
+            "home_conf": confederation_of(home), "away_conf": confederation_of(away),
+            "mu": round(fit["mu"], 3), "home_adv": round(fit["home_adv"], 3),
             "n_matches": fit["n_matches"]}
     return lam[0], lam[1], meta
