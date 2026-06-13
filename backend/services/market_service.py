@@ -2080,10 +2080,29 @@ def _python_select_markets(
         return round(1 / want * 100, 1)  # raw = konservatif (overstate implied → edge mengecil)
 
     def _ah_line_implied(side: str, line_home: float) -> float | None:
-        for sl in _spreads_all:
-            if sl.get("line") == line_home:
-                v = sl.get("implied_home" if side == "Home" else "implied_away")
-                return round(float(v) * 100, 1) if v is not None else None
+        """Implied% di home-line tertentu dari ladder spreads_lines, INTERPOLASI
+        linear (ladder monotonik di line). FIX: dulu exact-match only → garis .5
+        absen (EU −1↔AH −1.5, EU −2↔AH −2.5) jatuh ke fallback implied_eu_base
+        (= main line terdalam = garbage) → phantom edge + edge-max EU over-select −1/−2."""
+        field = "implied_home" if side == "Home" else "implied_away"
+        pts = sorted(
+            (float(s["line"]), float(s[field])) for s in _spreads_all
+            if s.get("line") is not None and s.get(field) is not None
+        )
+        if not pts:
+            return None
+        for lv, val in pts:
+            if abs(lv - line_home) < 0.01:
+                return round(val * 100, 1)
+        if line_home <= pts[0][0]:
+            return round(pts[0][1] * 100, 1)
+        if line_home >= pts[-1][0]:
+            return round(pts[-1][1] * 100, 1)
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i]; x1, y1 = pts[i + 1]
+            if x0 <= line_home <= x1:
+                t = (line_home - x0) / (x1 - x0) if x1 != x0 else 0.0
+                return round((y0 + t * (y1 - y0)) * 100, 1)
         return None
 
     def _eu_implied_fn(side: str, n: int) -> tuple[float, str]:
