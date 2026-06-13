@@ -4603,6 +4603,7 @@ def eval_toggle(
     ou_edge_floor: float | None = None,
     ah_shallow_gate: int | None = None,
     dc_ratings_weight: float | None = None,
+    dc_nt_weight: float | None = None,
 ):
     """
     Update runtime toggle vars untuk backtest sweep.
@@ -4610,10 +4611,12 @@ def eval_toggle(
 
     ou_edge_floor : minimum edge (%) for O/U to compete as BB (default 1.5)
     ah_shallow_gate: 1=on (block Away +0.50 / Away -0.25), 0=off
-    dc_ratings_weight: bobot blend λ DC-ratings (0=off … 1=full DC), env DC_RATINGS_WEIGHT
+    dc_ratings_weight: bobot blend λ DC-ratings liga (0=off … 1=full DC), env DC_RATINGS_WEIGHT
+    dc_nt_weight: bobot blend λ DC-ratings NT (0=off … 1=full), env DC_NT_WEIGHT (default 0.75)
     """
     import backend.services.market_service as _ms
     from backend.core.math import dc_ratings as _dcr
+    from backend.core.math import dc_ratings_nt as _dcnt
     changes = {}
     if ou_edge_floor is not None:
         _ms._OU_EDGE_FLOOR_CFG = ou_edge_floor
@@ -4624,10 +4627,14 @@ def eval_toggle(
     if dc_ratings_weight is not None:
         _dcr.DC_RATINGS_WEIGHT = dc_ratings_weight
         changes["dc_ratings_weight"] = dc_ratings_weight
+    if dc_nt_weight is not None:
+        _dcnt.DC_NT_WEIGHT = dc_nt_weight
+        changes["dc_nt_weight"] = dc_nt_weight
     current = {
         "ou_edge_floor":   _ms._OU_EDGE_FLOOR_CFG,
         "ah_shallow_gate": _ms._AH_SHALLOW_GATE_CFG,
         "dc_ratings_weight": _dcr.DC_RATINGS_WEIGHT,
+        "dc_nt_weight": _dcnt.DC_NT_WEIGHT,
     }
     return {"changed": changes, "current": current}
 

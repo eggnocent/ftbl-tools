@@ -399,6 +399,32 @@ class PredictionService:
         except Exception as _e:
             logger.warning(f"       DC-ratings skipped (non-critical): {_e}")
 
+        # 3c-NT. DC team-ratings NT (opponent-adjusted lintas-konfederasi). NT
+        # di-skip jalur liga (di _CUP_LEAGUES) → jalur terpisah dgn pool NT.
+        # Fix bias strength-of-schedule (Fase 1-4): koreksi lawan + neutral-venue.
+        # blend pakai DC_NT_WEIGHT (default 0.75, blend-sweep PIT). Leak-free cutoff.
+        try:
+            from backend.core.math import dc_ratings_nt as _dcnt
+            _eff_nt_w = _dcnt.DC_NT_WEIGHT
+            if (_eff_nt_w > 0 and match.match_date
+                    and match.league in _NT_COMPETITIONS
+                    and not home_stats.get("dc_lambda")):   # jangan timpa jalur liga
+                _ntres = _dcnt.get_nt_lambdas(
+                    self.db, match.home_team, match.away_team,
+                    match.match_date, match.league
+                )
+                if _ntres:
+                    home_stats["dc_lambda"], away_stats["dc_lambda"] = _ntres[0], _ntres[1]
+                    home_stats["dc_blend_w"] = away_stats["dc_blend_w"] = _eff_nt_w
+                    logger.info(
+                        f"       λ DC-NT → {match.home_team}: {_ntres[0]} | "
+                        f"{match.away_team}: {_ntres[1]} (n={_ntres[2]['n_matches']}, "
+                        f"neutral={_ntres[2]['is_neutral']}, apps={_ntres[2]['home_apps']}/"
+                        f"{_ntres[2]['away_apps']}, w={_eff_nt_w})"
+                    )
+        except Exception as _e:
+            logger.warning(f"       DC-NT skipped (non-critical): {_e}")
+
         # 5. Ambil H2H
         logger.info(f"  [4/8] Loading H2H...")
         h2h = self._get_h2h(match.home_team, match.away_team)

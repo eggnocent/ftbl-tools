@@ -34,15 +34,21 @@ logger = logging.getLogger(__name__)
 DC_XI_NT: float = float(os.getenv("DC_XI_NT", "0.0015"))
 # Prior global (identifiability, anchor mean→0). Sama skala ridge liga.
 _RHO_GLOBAL_NT: float = float(os.getenv("DC_RHO_GLOBAL_NT", "5e-3"))
-# Prior hierarkis: kekuatan shrink att/def → mean konfederasi. KNOB UTAMA
-# (tune Fase 3). Tinggi = tim tipis ditarik kuat ke rata-rata konfederasi
-# (fix 15768: Bosnia→UEFA-mean); rendah = lebih percaya data tim sendiri.
-_RHO_CONF_NT: float = float(os.getenv("DC_RHO_CONF_NT", "0.05"))
+# Prior hierarkis: kekuatan shrink att/def → mean konfederasi. Default 0.0:
+# Fase 3 (1014 match) menunjukkan prior TAK menambah vs unified MLE (B≈C);
+# appearance gate yang tangani tim tipis. Env-tunable utk eksperimen lanjutan.
+_RHO_CONF_NT: float = float(os.getenv("DC_RHO_CONF_NT", "0.0"))
 _MIN_MATCHES_NT = 200    # pool NT ~2600 → longgar
 _MIN_TEAM_APPS_NT = 3    # tim diprediksi harus tampil ≥3× di pool
 
-# Blend λ_nt vs λ existing (NT path). Default 0 = OPT-IN sampai tervalidasi Fase 3.
-DC_NT_WEIGHT: float = float(os.getenv("DC_NT_WEIGHT", "0"))
+# Blend λ_nt vs λ existing (NT path). Default 0.75 dari blend-sweep PIT Fase 3-4
+# (1014 match NT 2025-26, leak-free): w=0.75 menang akurasi di SEMUA stratum +
+# terbaik lintas-konfederasi (53.5% vs raw 35.1%, log-loss 0.984 vs 1.170).
+# Log-loss overall kalah tipis vs w=1.0 (0.870 vs 0.863) tapi 0.75 simpan 25%
+# sinyal raw (robust, mirror filosofi blend liga DC_RATINGS_WEIGHT=0.5).
+# rho_conf=0 (prior hierarkis tak menambah; appearance gate yg tangani tim tipis).
+# Runtime-settable: POST /api/eval/toggle?dc_nt_weight=
+DC_NT_WEIGHT: float = float(os.getenv("DC_NT_WEIGHT", "0.75"))
 
 _nt_cache: dict = {}     # {cutoff_date_iso: fit_result | None}
 _NT_CACHE_MAX = 64
