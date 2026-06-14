@@ -319,6 +319,12 @@ class PredictionService:
         home_stats["form"] = home_form
         away_stats["form"] = away_form
         logger.info(f"       Form → {match.home_team}: {home_form or '—'} | {match.away_team}: {away_form or '—'}")
+        # L5 adjusted form (recency+competition) → confidence/report ONLY (bukan λ)
+        if os.getenv("L5_ADJUSTED_FORM_ENABLED", "true").lower() in ("1", "true", "yes"):
+            from backend.services.form_calculator import calculate_l5_adjusted
+            _is_nt = bool(match.league and match.league in _NT_COMPETITIONS)   # NT → lintas kompetisi
+            home_stats["l5_adjusted"] = calculate_l5_adjusted(match.home_team, match.league, self.db, cross_competition=_is_nt)
+            away_stats["l5_adjusted"] = calculate_l5_adjusted(match.away_team, match.league, self.db, cross_competition=_is_nt)
 
         # Venue-specific form
         home_stats["form_home"] = calculate_venue_form(match.home_team, match.league, self.db, venue="home")
@@ -691,7 +697,51 @@ class PredictionService:
                 for _r in player_module["player_module_reasons"]:
                     logger.info(f"       [PlayerModule]   • {_r}")
                 # Persist snapshot (forward validation) — hanya saat persist
-                if persist:
+                # Persist DIPINDAH ke setelah 8f (biar snapshot memuat variant terpilih +
+                # lambda_applied + production_with_player/shadow_without_player).
+        except Exception as e:
+            logger.warning(f"       Player module failed (non-critical): {e}")
+
+        # 8f. Terapkan multiplier player-module ke adj_lambda — CONDITIONAL per-tim + MODE.
+        # Hanya tim ACTIVE (coverage≥75% + reliability≥0.5 + ≥4 data serang) yang λ-nya
+        # dimodifikasi. Cap env PLAYER_MODULE_CAP (default 0.05). Kill-switch env
+        # PLAYER_MODULE_LAMBDA (legacy: 0=off). PLAYER_MODULE_MODE pilih varian yg diterapkan:
+        #   off/prompt_only/shadow → tidak inject; missing_only/lineup_only/full → varian terkait.
+        # Variant disimpan utk snapshot (production_with_player vs shadow_without_player).
+        if player_module:
+            try:
+                _pm_mode = os.getenv("PLAYER_MODULE_MODE", "full").lower()
+                _pm_killed = float(os.getenv("PLAYER_MODULE_LAMBDA", "1")) <= 0 or _pm_mode == "off"
+                _pm_cap = float(os.getenv("PLAYER_MODULE_CAP", "0.05"))
+                _variant_key = {"missing_only": "missing_only", "lineup_only": "lineup_delta",
+                                "full": "full_player_module"}.get(_pm_mode)
+                _apply = (not _pm_killed) and _pm_mode not in ("prompt_only", "shadow") and _variant_key is not None
+                player_module["player_module_mode"] = _pm_mode
+                player_module["player_module_cap"] = _pm_cap
+                applied = []
+                for side, stats in (("home", home_stats), ("away", away_stats)):
+                    sv = (player_module[side].get("shadow_variants") or {})
+                    _full_mult = player_module[f"{side}_player_lambda_multiplier"]
+                    _chosen = sv.get(_variant_key, _full_mult) if _variant_key else 1.0
+                    _chosen = round(max(1 - _pm_cap, min(1 + _pm_cap, _chosen)), 4)   # env cap
+                    player_module[side]["production_with_player"] = _chosen
+                    player_module[side]["shadow_without_player"] = 1.0
+                    if _apply and player_module[side]["status"] == "ACTIVE" and "adj_lambda" in stats:
+                        stats["adj_lambda"] = round(max(0.3, min(4.5, stats["adj_lambda"] * _chosen)), 3)
+                        player_module["lambda_applied"][side] = True
+                        applied.append(f"{side}×{_chosen}({_variant_key})")
+                logger.info(
+                    f"       [PlayerModule→λ] mode={_pm_mode} cap=±{_pm_cap} status "
+                    f"H={player_module['home']['status']}/A={player_module['away']['status']} | "
+                    + (f"APPLIED {', '.join(applied)} → adj_λ H={home_stats.get('adj_lambda')} "
+                       f"A={away_stats.get('adj_lambda')}" if applied
+                       else f"tak inject (mode={_pm_mode} / tak ada tim ACTIVE) → report-only"))
+            except Exception as e:
+                logger.warning(f"       Player module λ-apply failed (non-critical): {e}")
+
+            # Persist snapshot (forward validation) — setelah varian + lambda_applied terisi
+            if persist:
+                try:
                     import json as _jpm
                     from backend.models.database import PlayerModuleSnapshot
                     self.db.add(PlayerModuleSnapshot(
@@ -699,37 +749,8 @@ class PredictionService:
                         report_json=_jpm.dumps(player_module, ensure_ascii=False, default=str),
                     ))
                     self.db.commit()
-        except Exception as e:
-            logger.warning(f"       Player module failed (non-critical): {e}")
-
-        # 8f. Terapkan multiplier player-module ke adj_lambda — CONDITIONAL per-tim.
-        # Hanya tim ber-status ACTIVE (coverage≥75% + reliability≥0.5 + ≥4 data serang)
-        # yang λ-nya dimodifikasi; LOW_CONFIDENCE/PROMPT_ONLY tetap di-output (prompt/
-        # audit) TAPI tidak masuk λ. Cap ±5% (di player_module). Kill-switch global
-        # env PLAYER_MODULE_LAMBDA (default "1" = ON; "0" = matikan total).
-        # CATATAN: validasi leak-free (goals-PIT n=20) masih null/negatif → ini di-ON
-        # atas permintaan user dgn cap kecil+gate; pantau via PlayerModuleSnapshot.
-        if player_module and float(os.getenv("PLAYER_MODULE_LAMBDA", "1")) > 0:
-            try:
-                applied = []
-                if player_module["home"]["status"] == "ACTIVE" and "adj_lambda" in home_stats:
-                    _m = player_module["home_player_lambda_multiplier"]
-                    home_stats["adj_lambda"] = round(max(0.3, min(4.5, home_stats["adj_lambda"] * _m)), 3)
-                    player_module["lambda_applied"]["home"] = True
-                    applied.append(f"home×{_m}(ACTIVE)")
-                if player_module["away"]["status"] == "ACTIVE" and "adj_lambda" in away_stats:
-                    _m = player_module["away_player_lambda_multiplier"]
-                    away_stats["adj_lambda"] = round(max(0.3, min(4.5, away_stats["adj_lambda"] * _m)), 3)
-                    player_module["lambda_applied"]["away"] = True
-                    applied.append(f"away×{_m}(ACTIVE)")
-                logger.info(
-                    f"       [PlayerModule→λ] status H={player_module['home']['status']}/"
-                    f"A={player_module['away']['status']} | "
-                    + (f"APPLIED {', '.join(applied)} → adj_λ H={home_stats.get('adj_lambda')} "
-                       f"A={away_stats.get('adj_lambda')}" if applied
-                       else "tak ada tim ACTIVE → λ tak disentuh (report-only)"))
-            except Exception as e:
-                logger.warning(f"       Player module λ-apply failed (non-critical): {e}")
+                except Exception as e:
+                    logger.warning(f"       PlayerModuleSnapshot persist failed (non-critical): {e}")
 
         # Rest days quantitative adjustment (Lago-Peñas 2011)
         self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
@@ -922,7 +943,8 @@ class PredictionService:
                 home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
             ),
             "player_module": player_module,   # Tahap 1: report-only (λ tak disentuh)
-            "l5_debug": self._assess_l5(home_stats, away_stats, match.league),  # report-only audit L5
+            "l5_debug": self._assess_l5(home_stats, away_stats, match.league,
+                                        runtime=result.get("poisson_probs")),  # report audit L5 + runtime
         }
         _dq = out["data_quality"]
         logger.info(
@@ -1857,7 +1879,8 @@ class PredictionService:
         ]
 
     @staticmethod
-    def _assess_l5(home_stats: dict, away_stats: dict, league: str | None) -> dict:
+    def _assess_l5(home_stats: dict, away_stats: dict, league: str | None,
+                   runtime: dict | None = None) -> dict:
         """REPORT-ONLY (audit L5, 2026-06-14): pisahkan L5 PROCESS (xG/xGA) vs L5 RESULT
         (W/D/L). Tidak mengubah λ/conf — cuma transparansi: apa yg masuk λ vs confidence.
 
@@ -1887,29 +1910,53 @@ class PredictionService:
 
         hp, ap = _proc(home_stats), _proc(away_stats)
         hr, ar = _res(home_stats), _res(away_stats)
+        rt = runtime or {}
+        _l5def = rt.get("l5_def") or {}
+        _fdis = rt.get("l5_form_disagreement") or {}
+        _ladj = rt.get("l5_adjusted") or {}
+        _ha = (home_stats.get("l5_adjusted") or {})
+        _aa = (away_stats.get("l5_adjusted") or {})
+        _def_on = bool(_l5def.get("enabled"))
         # L5 result tipis (≤1 menang) = komponen _bad_form_flag (confidence cap, BUKAN λ)
         _conf_component = {"home_l5_wins": home_stats.get("form", "").count("W"),
                            "away_l5_wins": away_stats.get("form", "").count("W")}
         return {
             "l5_process_score": {"home": hp, "away": ap},
             "l5_result_score": {"home": hr, "away": ar},
+            # L5 defensive xGA → opponent λ (PRODUCTION capped)
+            "l5_xga_defensive_score": {"home": hp.get("def_momentum_pct"), "away": ap.get("def_momentum_pct")},
+            "l5_def_multiplier_home": _l5def.get("home_mult", 1.0),
+            "l5_def_multiplier_away": _l5def.get("away_mult", 1.0),
+            "l5_def_used_in_lambda": _def_on,
+            "lambda_before_l5_def": {"home": _l5def.get("lam_home_before"), "away": _l5def.get("lam_away_before")},
+            "lambda_after_l5_def": {"home": _l5def.get("lam_home_after"), "away": _l5def.get("lam_away_after")},
+            # L5 adjusted form (confidence/report only)
+            "l5_adjusted_form_score_home": _ha.get("adjusted_l5_points"),
+            "l5_adjusted_form_score_away": _aa.get("adjusted_l5_points"),
+            "l5_form_opponent_adjusted": bool(_ha.get("opponent_adjusted")),
+            "form_disagreement_flag": bool(_fdis.get("flag")),
+            "form_disagreement_haircut": _fdis.get("haircut", 0.0),
             "l5_used_in_lambda": {
                 "xg_last5_attacking": {"used": True, "weight": _l5w, "cap_pct": 20,
                                       "via": "_apply_l5_momentum (venue-split)"},
-                "xga_last5_defensive": {"used": False, "note": "hanya base-λ xGA season + prompt"},
+                "xga_last5_defensive": {"used": _def_on, "cap": "±0.03 (NT ±0.02)",
+                                        "via": "opponent λ multiplier"},
                 "wdl_result": {"used": False, "note": "W/D/L tak masuk λ (by design)"},
                 "opponent_adjusted_recency": {"used": True, "via": "DC-ratings (goals MLE+decay), "
                                               "NT comp-weighted — bukan W/D/L"},
             },
             "l5_used_in_confidence": {
                 "wdl_bad_form_cap": {"applies_to": "1x2", "component": _conf_component,
-                                     "note": "cap 0.57 bila Home fav & home_l5_wins≤1 & match ketat (market_service)"},
+                                     "note": "cap 0.57 bila Home fav & home_l5_wins≤1 & match ketat"},
+                "adjusted_form": {"applies_to": "report/disagreement", "source": _ha.get("form_adjustment_source")},
+                "form_disagreement_haircut": {"applies_to": "1x2", "value": _fdis.get("haircut", 0.0)},
             },
             "l5_reason": (
-                f"L5 PROCESS xG→λ (w={_l5w}, cap±20%); L5 xGA defensif & W/D/L TIDAK→λ. "
-                f"W/D/L→confidence(_bad_form) + prompt. Opponent-adj+recency via DC-ratings (goals). "
-                f"Home L5 {hr['wdl']} ppg={hr['ppg']} off_mom={hp['off_momentum_pct']}% | "
-                f"Away L5 {ar['wdl']} ppg={ar['ppg']} off_mom={ap['off_momentum_pct']}%"
+                f"L5 PROCESS xG→λ (w={_l5w}, cap±20%); L5 xGA defensif→OPPONENT λ "
+                f"(used={_def_on}, mult H={_l5def.get('home_mult',1.0)}/A={_l5def.get('away_mult',1.0)}); "
+                f"W/D/L→confidence(_bad_form)+report (adj form H={_ha.get('adjusted_l5_points')}/"
+                f"A={_aa.get('adjusted_l5_points')}, disagreement={bool(_fdis.get('flag'))}); "
+                f"opponent-adj result via DC-ratings (goals)."
             ),
         }
 

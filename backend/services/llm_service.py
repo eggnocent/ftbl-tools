@@ -1,4 +1,6 @@
 import re
+import os
+import math
 import time
 import json
 import logging
@@ -952,6 +954,40 @@ def predict_match(
             f"λ away {lam_away_raw:.3f}→{lam_away:.3f} (l5_w={_l5_w})"
         )
 
+    # ── L5 DEFENSIVE xGA momentum → OPPONENT λ (production capped, env kill-switch) ──
+    # xGA L5 tim NAIK vs baseline season → pertahanan bocor → λ LAWAN naik (& sebaliknya).
+    # Efek ke OPPONENT lambda (bukan λ tim sendiri). Cap ±3% (NT ±2%). Shadow before/after
+    # disimpan. Belum terbukti naikkan akurasi — forward eval wajib.
+    _l5def = {"enabled": False, "home_mult": 1.0, "away_mult": 1.0,
+              "lam_home_before": lam_home, "lam_away_before": lam_away,
+              "lam_home_after": lam_home, "lam_away_after": lam_away}
+    if os.getenv("L5_DEF_MOMENTUM_ENABLED", "true").lower() in ("1", "true", "yes"):
+        _is_nt_l5 = bool(match_league and match_league in _NT_COMPETITIONS)
+        _cap = float(os.getenv("L5_DEF_MOMENTUM_NT_CAP", "0.02") if _is_nt_l5
+                     else os.getenv("L5_DEF_MOMENTUM_CAP", "0.03"))
+        _beta = 0.03
+
+        def _def_mult(xga_l5, xga_base):
+            if not xga_l5 or not xga_base or xga_base <= 0:
+                return 1.0
+            ratio = max(-1.0, min(1.0, (xga_l5 - xga_base) / max(xga_base, 0.25)))
+            return max(1 - _cap, min(1 + _cap, math.exp(_beta * ratio)))
+
+        # home defense (xGA home L5 vs baseline) → AWAY λ ; away defense → HOME λ
+        _hd = _def_mult(home_stats.get("xga_home_last5") or home_stats.get("xga_last5"),
+                        home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or home_stats.get("xga_pm"))
+        _ad = _def_mult(away_stats.get("xga_away_last5") or away_stats.get("xga_last5"),
+                        away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or away_stats.get("xga_pm"))
+        _lh_b, _la_b = lam_home, lam_away
+        lam_away = round(lam_away * _hd, 3)   # home leaking → away scores more
+        lam_home = round(lam_home * _ad, 3)   # away leaking → home scores more
+        _l5def.update(enabled=True, home_mult=round(_ad, 4), away_mult=round(_hd, 4),
+                      lam_home_after=lam_home, lam_away_after=lam_away)
+        if abs(_hd - 1) > 1e-6 or abs(_ad - 1) > 1e-6:
+            logger.info(
+                f"[L5DefMomentum] cap=±{_cap}: home_def×{_hd:.4f}→away λ {_la_b:.3f}→{lam_away:.3f} | "
+                f"away_def×{_ad:.4f}→home λ {_lh_b:.3f}→{lam_home:.3f}")
+
     # ── DC team-ratings blend (opponent-adjusted MLE, leak-free by construction) ──
     # SATU titik blend sebelum ensemble → semua hilir (NB+DC tau, tabel market,
     # market_service, GAP anchor) otomatis konsisten. dc_lambda diisi
@@ -990,20 +1026,45 @@ def predict_match(
     _nt_market_anchored = False
     _lam_pre_anchor = None   # (λ_home, λ_away) pra-anchor → skala variance NB (cacat #5)
     _anchor_comp = None      # #8: pre/post-anchor prob+edge+compression (SINGLE_BOOK observasi)
+    _market_lambda_meta = None   # #5: joint_lambda_1xbet fit meta (di-set ke poisson_data post-ensemble)
     if (_dc_w > 0 and _dc_lh and _dc_la
             and home_stats.get("dc_source") == "nt"):
         from backend.services.market_service import (
-            market_implied_lambdas, market_implied_lambdas_joint, NT_MARKET_ANCHOR_W)
+            market_implied_lambdas, market_implied_lambdas_joint_fit, NT_MARKET_ANCHOR_W)
         from backend.core.math.dc_ratings_nt import confederation_of as _conf_of
-        _mlam = market_implied_lambdas(market_odds)
-        # #4 SHADOW: joint fit (+1X2) di-LOG buat dibandingkan, TIDAK dipakai produksi
-        _mlam_joint = market_implied_lambdas_joint(market_odds)
-        if _mlam and _mlam_joint:
+        _mlam_base = market_implied_lambdas(market_odds)
+        # #5 PRODUCTION terbatas: joint_lambda_1xbet jadi anchor utama bila fit OK; fallback
+        # ke base (totals+spreads) saat fit BAD / data tak lengkap. Shadow comparison disimpan.
+        _jf = market_implied_lambdas_joint_fit(market_odds)
+        _joint_on = (os.getenv("JOINT_LAMBDA_1X2_ENABLED", "true").lower() in ("1", "true", "yes")
+                     and os.getenv("JOINT_LAMBDA_1X2_MODE", "production") == "production")
+        _fb_on_bad = os.getenv("JOINT_LAMBDA_FALLBACK_ON_BAD_FIT", "true").lower() in ("1", "true", "yes")
+        _fallback_used, _fallback_reason = False, None
+        if _joint_on and _jf and (_jf["market_fit_quality"] != "BAD" or not _fb_on_bad):
+            _mlam = (_jf["lambda_home"], _jf["lambda_away"])
+        else:
+            _mlam = _mlam_base
+            _fallback_used = True
+            _fallback_reason = ("fit_BAD" if (_jf and _jf["market_fit_quality"] == "BAD")
+                                else "joint_unavailable" if not _jf else "joint_disabled")
+        _market_lambda_meta = {
+            "market_lambda_method": (_jf["market_lambda_method"] if (_jf and not _fallback_used)
+                                     else "base_totals_spread"),
+            "market_lambda_home": (_mlam[0] if _mlam else None),
+            "market_lambda_away": (_mlam[1] if _mlam else None),
+            "fit_error_1x2": (_jf or {}).get("fit_error_1x2"),
+            "fit_error_totals": (_jf or {}).get("fit_error_totals"),
+            "fit_error_spread": (_jf or {}).get("fit_error_spread"),
+            "market_fit_quality": (_jf or {}).get("market_fit_quality"),
+            "fallback_used": _fallback_used, "fallback_reason": _fallback_reason,
+            "shadow_base_lambda": list(_mlam_base) if _mlam_base else None,
+        }
+        if _mlam_base and _jf:
             logger.info(
-                f"[joint_lambda_1xbet_shadow] base(totals+spreads)=({_mlam[0]},{_mlam[1]}) vs "
-                f"joint(+1X2)=({_mlam_joint[0]},{_mlam_joint[1]}) "
-                f"Δ=({_mlam_joint[0]-_mlam[0]:+.3f},{_mlam_joint[1]-_mlam[1]:+.3f}) — shadow (1xBet), produksi pakai base"
-            )
+                f"[joint_lambda_1xbet] quality={_jf['market_fit_quality']} "
+                f"fit(1x2={_jf['fit_error_1x2']},tot={_jf['fit_error_totals']},spr={_jf['fit_error_spread']}) "
+                f"→ anchor=({_mlam[0]},{_mlam[1]}) {'FALLBACK('+str(_fallback_reason)+')' if _fallback_used else 'JOINT'} "
+                f"| shadow base=({_mlam_base[0]},{_mlam_base[1]})")
         _h2h_o = (market_odds or {}).get("h2h") or {}
         if _mlam and _h2h_o.get("implied_home") is not None and _h2h_o.get("implied_away") is not None:
             _hc, _ac = _conf_of(home_team), _conf_of(away_team)
@@ -1093,6 +1154,10 @@ def predict_match(
         poisson_data["dc_source"] = home_stats.get("dc_source")
     poisson_data["nt_market_anchored"] = _nt_market_anchored
     poisson_data["anchor_compression"] = _anchor_comp   # #8 SINGLE_BOOK observasi
+    poisson_data["l5_def"] = _l5def                       # L5 defensive xGA momentum (shadow before/after)
+    poisson_data["l5_adjusted"] = {"home": home_stats.get("l5_adjusted"),
+                                   "away": away_stats.get("l5_adjusted")}   # form adj → disagreement flag (conf only)
+    poisson_data["market_lambda_joint"] = _market_lambda_meta   # #5 joint_lambda_1xbet fit + fallback meta
     league = home_stats.get("league", "Unknown")
 
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──

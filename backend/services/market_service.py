@@ -179,13 +179,13 @@ def _poisson_over25(lh: float, la: float, kmax: int = 12) -> float:
     return 1.0 - under
 
 
-def market_implied_lambdas_joint(market_odds: dict | None) -> tuple[float, float] | None:
-    """SHADOW (#4 review eksternal): joint fit λ ke 1X2 + totals + spreads.
+def market_implied_lambdas_joint_fit(market_odds: dict | None) -> dict | None:
+    """#5 PRODUCTION terbatas: joint fit λ ke 1X2 + totals + spreads (SINGLE_BOOK 1xBet).
 
-    `market_implied_lambdas` cuma pakai totals+spreads (median sum & supremacy).
-    Versi joint ini ALSO fit ke implied 1X2 (h2h) → (λ_home,λ_away) yg paling konsisten
-    lintas-market. Init dari versi base. Return None bila h2h/base absen / scipy gagal.
-    BELUM dipakai produksi — cuma di-log buat dibandingkan (apakah lebih baik OOS).
+    `market_implied_lambdas` cuma totals+spreads. Joint ALSO fit implied 1X2 (h2h) →
+    (λ_home,λ_away) paling konsisten lintas-market. Return dict dgn fit_error per market +
+    market_fit_quality (OK/WARN/BAD) → caller fallback ke base saat BAD. BUKAN sharp
+    consensus — tetap single-book 1xBet reference. None bila base/h2h absen / scipy gagal.
     """
     base = market_implied_lambdas(market_odds)
     if base is None or not market_odds:
@@ -195,7 +195,6 @@ def market_implied_lambdas_joint(market_odds: dict | None) -> tuple[float, float
     if ih is None or ia is None:
         return None
     id_ = id_ or max(0.0, 1.0 - ih - ia)
-    # implied over 2.5 (ladder per-line → main → None)
     _tot = market_odds.get("totals_lines") or []
     _o25 = next((float(t["implied_over"]) for t in _tot
                  if abs(float(t.get("line", -9)) - 2.5) < 0.01 and t.get("implied_over") is not None), None)
@@ -216,11 +215,36 @@ def market_implied_lambdas_joint(market_odds: dict | None) -> tuple[float, float
         res = minimize(_obj, [base[0], base[1]], method="Nelder-Mead",
                        options={"xatol": 1e-3, "fatol": 1e-5, "maxiter": 300})
         lh, la = max(0.1, round(float(res.x[0]), 3)), max(0.1, round(float(res.x[1]), 3))
-        if lh > 6 or la > 6:   # divergen tak masuk akal → tolak
-            return None
-        return lh, la
     except Exception:
         return None
+    # fit errors (prob-scale utk 1x2/totals; spread = konsistensi supremasi goals-scale)
+    H, D, A = _poisson_hda(lh, la)
+    fit_1x2 = round((abs(H - ih) + abs(D - id_) + abs(A - ia)) / 3, 4)
+    fit_tot = round(abs(_poisson_over25(lh, la) - _o25), 4) if _o25 is not None else None
+    fit_spr = round(abs((lh - la) - (base[0] - base[1])), 4)   # joint vs spread-implied supremasi
+    _qerr = max(fit_1x2, fit_tot or 0.0)
+    _thr = float(os.getenv("JOINT_LAMBDA_MAX_FIT_ERROR", "0.08"))
+    if lh > 6 or la > 6:
+        quality = "BAD"
+    elif _qerr <= _thr:
+        quality = "OK"
+    elif _qerr <= 2 * _thr:
+        quality = "WARN"
+    else:
+        quality = "BAD"
+    return {
+        "market_lambda_method": "joint_1xbet_1x2_totals_spread",
+        "lambda_home": lh, "lambda_away": la,
+        "base_lambda_home": base[0], "base_lambda_away": base[1],
+        "fit_error_1x2": fit_1x2, "fit_error_totals": fit_tot, "fit_error_spread": fit_spr,
+        "market_fit_quality": quality,
+    }
+
+
+def market_implied_lambdas_joint(market_odds: dict | None) -> tuple[float, float] | None:
+    """Wrapper back-compat → (λ_home, λ_away) dari joint fit, atau None."""
+    d = market_implied_lambdas_joint_fit(market_odds)
+    return (d["lambda_home"], d["lambda_away"]) if d else None
 
 
 _MARKET_KEY_MAP = {
@@ -779,15 +803,17 @@ def _python_select_markets(
     # [4] Confidence calibration dengan agreement-based modifiers:
     conf_1x2 = _calibrate_confidence(model_pct_1x2, edge=edge_1x2, market="1x2")
 
-    # ── Agreement-based modifiers (Framework B) → SHADOW ONLY (review eksternal) ──
-    # Boost +0.03 (AGREE) / penalty −0.015..0.025 (DISAGREE) BELUM terbukti nambah skill
-    # OOS — "LLM+Poisson sepakat → lebih yakin" terlalu lemah dasarnya vs keketatan bagian
-    # statistik. ARAH-LLM (primary direction) TETAP produksi (sudah OOS-valid, Framework B).
-    # Yang dipindah shadow CUMA modifier CONFIDENCE: simpan DELTA-nya (_fwb_delta) → conf
-    # produksi TIDAK di-boost/penalti; #3 rekonstruksi shadow = clamp(conf_final + delta)
-    # utk uji apakah boost nambah kalibrasi. Caps DOWNSIDE (extreme-fav 0.70, scenario-D
-    # 0.62) TETAP produksi = proteksi, bukan boost.
+    # ── Agreement-based modifiers (Framework B) → PRODUCTION TERBATAS (review eksternal) ──
+    # AGREE boost +0.03 = PRODUCTION tapi ketat: hanya saat LLM arah == model arah; tak flip
+    # pick; tak menembus cap (caps min() jalan SETELAH → auto-clamp); guard/suppressed nanti
+    # batalkan (di-track blocked_reason). DISAGREE penalty TETAP shadow (tak diterapkan).
+    # _fwb_delta = nilai shadow (intent); _fwb_applied_intent = boost ditambahkan ke conf.
+    # BELUM terbukti nambah skill OOS → forward eval (shadow vs production) wajib.
+    _LLM_BOOST_ON = os.getenv("LLM_CONFIDENCE_BOOST_ENABLED", "true").lower() in ("1", "true", "yes")
+    _LLM_BOOST_MAX = float(os.getenv("LLM_CONFIDENCE_BOOST_MAX", "0.03"))
     _fwb_delta = 0.0
+    _fwb_applied_intent = False
+    _conf_pre_fwb = conf_1x2
     if _llm_valid:
         if _llm_poi_agree:
             if model_pct_1x2 >= 80.0:
@@ -795,12 +821,15 @@ def _python_select_markets(
                 # semua market kalah). Cap TETAP produksi; boost diserap cap → delta 0.
                 conf_1x2 = min(conf_1x2, 0.70)
             else:
-                _fwb_delta = 0.03                      # shadow: AGREE boost
+                _fwb_delta = min(_LLM_BOOST_MAX, 0.03)    # AGREE boost
+                if _LLM_BOOST_ON:
+                    conf_1x2 = min(conf_1x2 + _fwb_delta, 0.76)   # PRODUCTION apply
+                    _fwb_applied_intent = True
         elif _scenario_d:
             # Scenario D override → modest confidence (cap, bukan boost) → TETAP produksi
             conf_1x2 = min(conf_1x2, 0.62)
         else:
-            # Disagreement penalty → shadow delta (produksi tak di-penalti)
+            # Disagreement penalty → SHADOW (produksi tak di-penalti)
             _fwb_delta = -(0.025 if _llm_conviction == "weak" else 0.015)
 
     # ── Generic caps (tetap berlaku setelah agreement modifiers) ──
@@ -822,6 +851,28 @@ def _python_select_markets(
                   else "NT_XCONF_POI" if _nt_xconf_override
                   else "DISAGREE" if _llm_valid else "LLM_OFF")
 
+    # ── Form-vs-λ DISAGREEMENT flag → conf haircut kecil (PRODUCTION; bukan λ/flip) ──
+    # Adjusted L5 form (recency+competition) berlawanan arah dgn pick model → turunkan
+    # kepercayaan SEDIKIT. Aturan keras: TIDAK flip pick, TIDAK ubah λ, TIDAK suppress VB.
+    _form_disagree = False
+    _form_hc = 0.0
+    _l5adj = (poisson_data.get("l5_adjusted") or {})
+    _ha = (_l5adj.get("home") or {}).get("adjusted_l5_points")
+    _aa = (_l5adj.get("away") or {}).get("adjusted_l5_points")
+    if (os.environ.get("L5_FORM_DISAGREEMENT_ENABLED", "true").lower() in ("1", "true", "yes")
+            and _ha is not None and _aa is not None and pick_1x2 in ("Home", "Away")):
+        _form_dir = "Home" if _ha - _aa >= 1.0 else ("Away" if _aa - _ha >= 1.0 else None)
+        if _form_dir and _form_dir != pick_1x2:
+            _form_hc = float(os.environ.get("L5_FORM_DISAGREEMENT_HAIRCUT", "0.02"))
+            _old_cf = conf_1x2
+            conf_1x2 = round(max(0.52, conf_1x2 - _form_hc), 4)
+            _form_disagree = True
+            logger.info(
+                f"[Form-Disagree] adj-form condong {_form_dir} (H={_ha} A={_aa}) lawan pick "
+                f"{pick_1x2} → conf {_old_cf:.3f}→{conf_1x2:.3f} (haircut {_form_hc}, no flip/λ)")
+    poisson_data["l5_form_disagreement"] = {"flag": _form_disagree, "haircut": _form_hc,
+                                            "home_adj_pts": _ha, "away_adj_pts": _aa}
+
     # Gate tracking — pisahkan sentinel "di-gate ke 0.52" dari "memang lemah".
     # Di-set di tiap titik collapse; flag final `gated` ditentukan sebelum Platt
     # (reason ada DAN conf masih ≤0.52 — boost setelah gate membatalkan flag).
@@ -831,15 +882,18 @@ def _python_select_markets(
 
     # shadow tag: DELTA modifier FwB yg di-shadow-kan (#3 rekonstruksi dari conf final)
     _shadow_tag = f" [fwb_delta={_fwb_delta:+.3f}]" if abs(_fwb_delta) > 1e-6 else ""
+    _fdis_tag = f" [form-disagree {_form_hc:.2f}]" if _form_disagree else ""
     result_1x2 = {
         "prediction": pick_1x2, "confidence": conf_1x2,
         "fwb_shadow_delta": round(_fwb_delta, 4),
+        "form_disagreement_flag": _form_disagree,
+        "form_disagreement_haircut": _form_hc,
         "reasoning": (
             f"LLM={turn1_1x2 or 'n/a'} Poi={stat_fav} [{_agree_tag}] conv={_llm_conviction} → final={pick_1x2}; "
             f"Poisson: H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%; "
             f"λ_gap={lam_gap:.2f}; "
             f"model={model_pct_1x2:.1f}% vs implied={implied_1x2:.1f}% → edge={edge_1x2:+.1f}%"
-            + _shadow_tag
+            + _shadow_tag + _fdis_tag
         ),
     }
 
@@ -3334,6 +3388,32 @@ def _python_select_markets(
             f"(anchored={_nt_anchored} ou_dis={_ou_dis_lvl} btts_dis={_btts_dis_lvl}), "
             f"conf cap {_NT_DIV_CONF_CAP}"
         )
+
+    # ── LLM boost reconciliation (#5 production-limited): blocked_reason + applied ──
+    # Boost ditambahkan early (AGREE) lalu di-clamp caps. Di sini tentukan apakah ke-block
+    # oleh guard / market-family-suppress / totals-hard-disagree → llm_boost_applied=false.
+    _guard_fired_flag = bool(_nt_anchored or _nt_label_deferred or _nt_div_fired)
+    _boost_blocked = None
+    if _guard_fired_flag:
+        _boost_blocked = "guard_fired"            # 1x2 = SIDE family → selalu suppressed
+    elif _ou_dis_lvl >= 2 or _btts_dis_lvl >= 2:
+        _boost_blocked = "totals_hard_disagreement"
+    _boost_applied = bool(_fwb_applied_intent and _boost_blocked is None)
+    _r1x2 = _final_markets.get("1x2")
+    if isinstance(_r1x2, dict):
+        _conf_after = _r1x2.get("confidence")
+        _conf_before = round(_conf_after - _fwb_delta, 4) if _boost_applied else _conf_after
+        _r1x2["llm_boost"] = {
+            "llm_direction": (turn1_1x2 or None),
+            "llm_agrees_with_model": bool(_llm_poi_agree),
+            "llm_boost_shadow": round(_fwb_delta, 4),
+            "llm_boost_applied": _boost_applied,
+            "confidence_before_llm": _conf_before,
+            "confidence_after_llm": _conf_after,
+            "llm_boost_blocked_reason": _boost_blocked,
+        }
+        if _fwb_applied_intent and _boost_blocked:
+            _r1x2["reasoning"] = (_r1x2.get("reasoning") or "") + f" [llm-boost BLOCKED: {_boost_blocked}]"
 
     # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
     # Satu blok: tiap market pick | conf-final | edge | gated | gate-reason.

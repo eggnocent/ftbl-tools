@@ -1,3 +1,4 @@
+import math
 from datetime import datetime
 from sqlalchemy.orm import Session
 from backend.models.database import Match, Prediction
@@ -41,6 +42,73 @@ def calculate_form(team_name: str, league: str, db: Session, last_n: int = 5) ->
 
     # Balik supaya oldest → newest
     return " ".join(reversed(form)) if form else "N/A"
+
+
+# ── L5 adjusted form (recency + competition weighted) — CONFIDENCE/REPORT ONLY ──
+# Bukan untuk lambda. Friendly bobot rendah, qualifier sedang, tournament/league tinggi.
+# Opponent-strength: best-effort; bila tak ada sumber → fallback raw + label (leak-safe:
+# semua dari match finished < sekarang).
+def _competition_weight(league: str | None) -> float:
+    lg = (league or "").lower()
+    if "friendl" in lg:
+        return 0.35
+    if "nations league" in lg:
+        return 0.75
+    if "qualif" in lg:
+        return 0.80
+    return 1.0   # tournament (WC/EURO/Copa/...) + liga domestik
+
+
+def calculate_l5_adjusted(team_name: str, league: str, db: Session,
+                          last_n: int = 5, cross_competition: bool = False) -> dict:
+    """L5 form ter-adjust → confidence/report (BUKAN lambda).
+
+    cross_competition=True (NT): tarik N terakhir lintas kompetisi NT (friendly+qualifier+
+    tournament campur) lalu bobot per-kompetisi. False: filter ke `league` (domestik).
+    """
+    q = db.query(Match).filter(
+        Match.status == "finished",
+        Match.home_score.isnot(None), Match.away_score.isnot(None),
+        (Match.home_team == team_name) | (Match.away_team == team_name),
+    )
+    if not cross_competition:
+        q = q.filter(Match.league == league)
+    matches = q.order_by(Match.match_date.desc()).limit(last_n).all()
+    if not matches:
+        return {"n": 0, "wdl": "N/A", "raw_l5_points": 0, "recency_weighted_l5_points": 0.0,
+                "competition_weighted_l5_points": 0.0, "adjusted_l5_points": 0.0,
+                "form_adjustment_source": "no_data", "opponent_adjusted": False}
+
+    w = d = l = 0
+    raw_pts = 0
+    rec_num = rec_den = 0.0       # recency-weighted (newest=index0)
+    comp_num = comp_den = 0.0     # recency × competition
+    for i, m in enumerate(matches):   # i=0 newest
+        gf, ga = (m.home_score, m.away_score) if m.home_team == team_name else (m.away_score, m.home_score)
+        pts = 3 if gf > ga else (1 if gf == ga else 0)
+        if pts == 3: w += 1
+        elif pts == 1: d += 1
+        else: l += 1
+        raw_pts += pts
+        rw = math.exp(-0.15 * i)            # recency decay
+        cw = _competition_weight(m.league)
+        rec_num += pts * rw; rec_den += 3 * rw
+        comp_num += pts * rw * cw; comp_den += 3 * rw * cw
+    n = len(matches)
+    recency_pts = round(rec_num / rec_den * (3 * n), 2) if rec_den else 0.0   # skala ke poin (max 3n)
+    comp_pts = round(comp_num / comp_den * (3 * n), 2) if comp_den else 0.0
+    return {
+        "n": n, "wdl": f"{w}W-{d}D-{l}L",
+        "raw_l5_points": raw_pts,
+        "recency_weighted_l5_points": recency_pts,
+        "competition_weighted_l5_points": comp_pts,
+        "adjusted_l5_points": comp_pts,                       # dipakai disagreement flag
+        "ppg_adjusted": round(comp_pts / n, 2) if n else None,
+        # opponent-strength: belum ada sumber per-match reliabel (Standing tak cover NT) →
+        # fallback ke recency+competition, di-label jujur.
+        "form_adjustment_source": "recency+competition" if not cross_competition else "recency+competition(NT)",
+        "opponent_adjusted": False,
+    }
 
 
 def calculate_record(team_name: str, league: str, db: Session) -> dict:
