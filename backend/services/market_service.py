@@ -58,6 +58,15 @@ def _totals_disagree_level(div_pp: "float | None") -> tuple[int, float]:
     return 1, round(_TOTALS_DISAGREE_HAIRCUT, 4)
 
 
+# ── Market families utk guard NT-XConf (#1, review eksternal) ──────────────────
+# Guard divergence = sinyal ARAH (1x2). Famili SIDE bergantung arah → selalu suppress
+# saat guard nyala. Famili TOTAL (shot/goal-process) bisa punya sinyal sendiri
+# (Wheatcroft: GAP unggul di total-goals) → suppress HANYA kalau totals juga rapuh
+# (submodel disagree #2) ATAU λ-totals masih DC-NT un-anchored (case B/C).
+_SIDE_FAMILY = {"1x2", "asian_handicap", "eu_handicap", "double_chance"}
+_TOTAL_FAMILY = {"over_under", "btts"}
+
+
 def nt_xconf_market_divergence(
     home_team: str, away_team: str, league: str | None,
     model_hda: dict | None, mkt_hda: dict | None,
@@ -3200,24 +3209,44 @@ def _python_select_markets(
                      f"{_nt_div_pp:+.1f}pp di atas pasar → phantom edge; conf cap "
                      f"{_NT_DIV_CONF_CAP}, value-bet di-suppress (arah tak diubah)]")
             _why = f"divergence {_nt_div_pp:+.1f}pp"
-        for _dres in _final_markets.values():
+        # #1 MARKET-FAMILY-SPECIFIC: divergence = sinyal ARAH → SIDE selalu suppress.
+        # TOTAL per-market: suppress bila (a) λ-totals masih DC-NT un-anchored (case
+        # B/C = phantom-edge risk), ATAU (b) submodel totals MARKET ITU rapuh (#2).
+        # Case A (anchored) + submodel agree → sinyal totals bisa genuine (GAP shot-
+        # process, Wheatcroft) → PERTAHANKAN. O/U & BTTS dinilai TERPISAH (decoupled).
+        _suppressed = set(_SIDE_FAMILY)
+        if (not _nt_anchored) or _ou_dis_lvl > 0:
+            _suppressed.add("over_under")
+        if (not _nt_anchored) or _btts_dis_lvl > 0:
+            _suppressed.add("btts")
+        _suppress_totals = bool(_TOTAL_FAMILY & _suppressed)
+        _retained = _TOTAL_FAMILY - _suppressed
+        _retain_note = (" [NT-GUARD: totals DIPERTAHANKAN — λ anchored & submodel "
+                        "(Poisson/GAP) agree → sinyal totals bukan phantom arah]")
+        for _mk, _dres in _final_markets.items():
             if not isinstance(_dres, dict):
                 continue
-            if (_dres.get("confidence") or 0.0) > _NT_DIV_CONF_CAP:
-                _dres["confidence"] = _NT_DIV_CONF_CAP
-            # Cacat #4: mirror cap ke raw_confidence (pola _apply_unreliable_league_policy)
-            # — no-bet struktural, BUKAN kalibrasi → korpus refit Platt jangan lihat raw
-            # uncapped (mis. 0.62) utk match yg sengaja kita distrust.
-            if (_dres.get("raw_confidence") or 0.0) > _NT_DIV_CONF_CAP:
-                _dres["raw_confidence"] = _NT_DIV_CONF_CAP
-            _dres["nt_xconf_divergence"] = True
-            _dres["reasoning"] = (_dres.get("reasoning") or "") + _note
-        if best_bet:
-            logger.info(f"[NT-XConf] Invalidating best_bet ({_why})")
+            if _mk in _suppressed:
+                if (_dres.get("confidence") or 0.0) > _NT_DIV_CONF_CAP:
+                    _dres["confidence"] = _NT_DIV_CONF_CAP
+                # Cacat #4: mirror cap ke raw_confidence (pola _apply_unreliable_league_policy)
+                # — no-bet struktural, BUKAN kalibrasi → korpus refit Platt jangan lihat raw
+                # uncapped (mis. 0.62) utk match yg sengaja kita distrust.
+                if (_dres.get("raw_confidence") or 0.0) > _NT_DIV_CONF_CAP:
+                    _dres["raw_confidence"] = _NT_DIV_CONF_CAP
+                _dres["nt_xconf_divergence"] = True   # → detect_value_bets suppress per-market
+                _dres["reasoning"] = (_dres.get("reasoning") or "") + _note
+            elif _mk in _retained:
+                _dres["reasoning"] = (_dres.get("reasoning") or "") + _retain_note
+        # BB di-null HANYA bila target market-nya di-suppress (totals retained boleh jadi BB)
+        if best_bet and best_bet.get("market") in _suppressed:
+            logger.info(f"[NT-XConf] Invalidating best_bet ({_why}, market={best_bet.get('market')})")
             best_bet = None
         logger.info(
-            f"[NT-XConf] Guard FIRED {home_team} vs {away_team} [{match_league}]: "
-            f"{_why} → conf cap {_NT_DIV_CONF_CAP}, value-bet suppress, BB nulled"
+            f"[NT-XConf] Guard FIRED {home_team} vs {away_team} [{match_league}]: {_why} → "
+            f"suppress={sorted(_suppressed)} retained={sorted(_retained) or '∅'} "
+            f"(anchored={_nt_anchored} ou_dis={_ou_dis_lvl} btts_dis={_btts_dis_lvl}), "
+            f"conf cap {_NT_DIV_CONF_CAP}"
         )
 
     # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
