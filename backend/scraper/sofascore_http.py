@@ -12,6 +12,7 @@ Fitur anti-flag:
   pola request tidak terlalu agresif.
 """
 import logging
+import os
 import random
 import threading
 import time
@@ -21,6 +22,36 @@ from curl_cffi.requests import Session
 logger = logging.getLogger(__name__)
 
 _API_BASE = "https://api.sofascore.com/api/v1"
+
+# ── IP-pin (Fastly edge) — OPT-IN, DEFAULT OFF ───────────────────────────────
+# Sofascore di belakang Fastly CDN. Pin host→IP via CURLOPT_RESOLVE: curl connect ke
+# IP terpilih TAPI SNI/Host tetap hostname asli (cert TLS + Host header cocok).
+#
+# TEMUAN (2026-06-14, diuji dari VM ini): pin ke edge Fastly TIDAK mem-bypass 403
+# challenge `api.sofascore.com` — challenge di-kunci ke EGRESS IP (source) kita, bukan
+# edge tujuan. `www.sofascore.com` via edge = 200 (frontend tak di-challenge) tapi API
+# tetap 403. Dari jaringan ini hanya 151.101.3.52 yang reachable (lain reset/timeout).
+# → Pin BUKAN solusi flag (solusi nyata = ganti egress IP / proxy). Disediakan sbg
+#   opt-in tool (mis. force edge reachable saat IPv6/DNS bermasalah), DEFAULT OFF.
+#
+# Aktifkan: SOFASCORE_PIN_IPS="auto" (pakai _KNOWN_PIN_IPS) atau "ip1,ip2" (custom).
+# Default (env unset) / "-"/""/off → DNS normal.
+_KNOWN_PIN_IPS = [
+    "151.101.3.52", "151.101.67.52", "151.101.131.52", "151.101.195.52",  # Fastly v4 (found)
+]
+_PIN_HOSTS = ("api.sofascore.com", "www.sofascore.com")
+_PIN_PORT = 443
+
+
+def _pin_ips() -> list[str]:
+    raw = (os.getenv("SOFASCORE_PIN_IPS") or "").strip()
+    if raw in ("", "-", "0", "off"):
+        return []                       # default / nonaktif → DNS normal
+    if raw == "auto":
+        return list(_KNOWN_PIN_IPS)
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
 _HEADERS = {
     "Referer": "https://www.sofascore.com/",
     "Accept":  "application/json, text/plain, */*",
@@ -49,12 +80,27 @@ def make_session() -> Session:
     dan sebagian jaringan (mis. bridged VM IPv6 path rusak) bikin TLS handshake
     IPv6 di-RESET → muncul sbg SSLError misterius, bukan 403 challenge → abort-on-
     challenge gagal kerja + retry sia-sia. Paksa IPv4 = transport reliable + error
-    jujur (challenge ke-deteksi → abort benar)."""
+    jujur (challenge ke-deteksi → abort benar).
+
+    IP-pin (opsional): bila SOFASCORE_PIN_IPS aktif, CURLOPT_RESOLVE map host→edge
+    Fastly terpilih (acak) → connect ke edge yg tak nge-challenge, SNI/Host tetap asli."""
+    # Proxy (env SOFASCORE_PROXY, default none) — SOLUSI NYATA saat egress IP ke-flag:
+    # ganti source IP (challenge API di-kunci ke source, bukan edge). Format curl_cffi:
+    # "http://user:pass@host:port" / "socks5://host:port".
+    _proxy = (os.getenv("SOFASCORE_PROXY") or "").strip()
+    _kw = {"proxies": {"http": _proxy, "https": _proxy}} if _proxy else {}
     try:
         from curl_cffi import CurlOpt
-        return Session(impersonate=_IMPERSONATE, curl_options={CurlOpt.IPRESOLVE: 1})
-    except Exception:
-        return Session(impersonate=_IMPERSONATE)  # fallback bila API curl_cffi beda
+        opts = {CurlOpt.IPRESOLVE: 1}
+        pins = _pin_ips()
+        if pins:
+            ip = random.choice(pins)
+            opts[CurlOpt.RESOLVE] = [f"{h}:{_PIN_PORT}:{ip}" for h in _PIN_HOSTS]
+            logger.debug(f"[Sofascore] IP-pin → {ip} (hosts={','.join(_PIN_HOSTS)})")
+        return Session(impersonate=_IMPERSONATE, curl_options=opts, **_kw)
+    except Exception as e:
+        logger.debug(f"[Sofascore] make_session opts gagal ({e}) → fallback plain")
+        return Session(impersonate=_IMPERSONATE, **_kw)  # fallback bila API curl_cffi beda
 
 
 def _throttle() -> None:
