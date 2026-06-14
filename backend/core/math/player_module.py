@@ -17,8 +17,10 @@ import math
 _W_MIN_DENOM = 900.0          # w_minutes = min/(min+900) → shrinkage reliability
 _TOUCHES_SCALE = 50.0         # normalisasi touches_opp_box/90 ke skala gol
 _SCALE_ATT_DELTA = 0.45       # delta att (gol-unit) → z (≈ 1 starter top hilang)
-_BETA_ATT = 0.05             # would-be (TIDAK diterapkan Tahap 1)
-_CLAMP = (0.95, 1.05)
+_BETA_ATT = 0.05             # att-delta XI sendiri → λ sendiri
+_BETA_MISS_ATT = 0.04        # missing attacker sendiri → TURUNkan λ sendiri
+_BETA_OPP_DEF = 0.04         # opponent missing defender → NAIKkan λ sendiri
+_CLAMP = (0.95, 1.05)        # cap awal ±5% (Tahap 2). Buka ±10% hanya stlh validasi besar.
 # Baseline att_impact/90 per grup posisi (utk shrinkage pemain low-minutes)
 _POS_BASELINE = {"FWD": 0.40, "MID": 0.15, "DEF": 0.05, "GK": 0.01}
 # Bobot "loss" defensif per grup saat pemain absen (CB/DM/GK paling berdampak ke λ lawan)
@@ -153,10 +155,24 @@ def compute_player_module(home_team, away_team, home_players, away_players,
     a = _team_report(away_team, away_players or [], away_squad_rows or [])
 
     def _gate(rep):
-        # Gate "would-activate" (Tahap 2 nanti pakai ini). Sekarang report-only.
+        # Gate "would-activate" (Tahap 2). coverage + reliability + cukup data serang.
         return (rep["coverage_minutes_pct"] >= 0.75
                 and rep["starters_min450"] >= 7
                 and rep["n_att_data"] >= 4)
+
+    def _lambda_mult(own_att_z, own_miss_att, opp_miss_def):
+        """Multiplier λ tim (cross-team, formula doc). att-delta sendiri (+),
+        missing-att sendiri (−), opp missing-def (+). Clamp ±5%."""
+        z = max(-1.0, min(1.0, own_att_z or 0.0))
+        m = math.exp(_BETA_ATT * z
+                     - _BETA_MISS_ATT * (own_miss_att or 0.0)
+                     + _BETA_OPP_DEF * (opp_miss_def or 0.0))
+        return round(max(_CLAMP[0], min(_CLAMP[1], m)), 4)
+
+    # Multiplier final (DIHITUNG; diterapkan ke λ HANYA bila env PLAYER_MODULE_LAMBDA
+    # aktif + gate lolos — lihat prediction_service step 8f). Tahap 1/default: TIDAK dipakai.
+    home_mult = _lambda_mult(h["att_delta_z"], h["missing_att_loss"], a["missing_def_loss"])
+    away_mult = _lambda_mult(a["att_delta_z"], a["missing_att_loss"], h["missing_def_loss"])
 
     reasons = []
     for side, rep in (("Home", h), ("Away", a)):
@@ -169,10 +185,12 @@ def compute_player_module(home_team, away_team, home_players, away_players,
             reasons.append(f"{side} absen kunci: {', '.join(rep['missing_key'][:4])}")
 
     return {
-        "lineup_module_active": False,   # Tahap 1: SELALU report-only
+        "lineup_module_active": False,   # di-set True oleh prediction_service bila env+gate aktif
         "lambda_adjustment": 0,
         "would_activate_home": _gate(h),
         "would_activate_away": _gate(a),
+        "home_lambda_multiplier": home_mult,
+        "away_lambda_multiplier": away_mult,
         "home": h,
         "away": a,
         "main_reasons": reasons,

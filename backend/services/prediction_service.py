@@ -689,6 +689,31 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Player module failed (non-critical): {e}")
 
+        # 8f. TAHAP 2 — terapkan multiplier player-module ke adj_lambda. DEFAULT OFF.
+        # Master switch env PLAYER_MODULE_LAMBDA (default "0"). Aktif HANYA bila >0 DAN
+        # gate per-tim lolos (coverage≥75% + ≥7 starter min450 + ≥4 data serang). Cap ±5%
+        # (di compute_player_module). JANGAN aktifkan sblm validasi forward POSITIF
+        # (uji n=9 leak-free msh negatif/nol; korpus forward baru terkumpul). Audit:
+        # snapshot 8e + flag lineup_module_active.
+        if player_module and float(os.getenv("PLAYER_MODULE_LAMBDA", "0")) > 0:
+            try:
+                applied = []
+                if player_module.get("would_activate_home") and "adj_lambda" in home_stats:
+                    _m = player_module["home_lambda_multiplier"]
+                    home_stats["adj_lambda"] = round(max(0.3, min(4.5, home_stats["adj_lambda"] * _m)), 3)
+                    applied.append(f"home×{_m}")
+                if player_module.get("would_activate_away") and "adj_lambda" in away_stats:
+                    _m = player_module["away_lambda_multiplier"]
+                    away_stats["adj_lambda"] = round(max(0.3, min(4.5, away_stats["adj_lambda"] * _m)), 3)
+                    applied.append(f"away×{_m}")
+                if applied:
+                    player_module["lineup_module_active"] = True
+                    player_module["lambda_adjustment"] = 1
+                    logger.info(f"       [PlayerModule→λ] AKTIF (env): {', '.join(applied)} "
+                                f"→ adj_λ H={home_stats.get('adj_lambda')} A={away_stats.get('adj_lambda')}")
+            except Exception as e:
+                logger.warning(f"       Player module λ-apply failed (non-critical): {e}")
+
         # Rest days quantitative adjustment (Lago-Peñas 2011)
         self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
 
