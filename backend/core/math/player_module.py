@@ -218,12 +218,24 @@ def _expected_minutes(f: dict, is_confirmed: bool) -> tuple[float, str]:
 
 
 def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
-                 lineup_confirmed: bool = False) -> dict:
+                 lineup_confirmed: bool = False, bench_players: list | None = None) -> dict:
     starters = [p for p in lineup_players if p.get("is_starting")]
     missing = [p for p in lineup_players if not p.get("is_starting")]
 
     feats = [player_features(p) for p in starters]
     feats = [f for f in feats if f]
+
+    # bench (pengganti hari ini) → replacement-level per posisi (pemain absen/ditarik
+    # diganti dari bangku, bukan rata-rata skuad). Best att-impact bench per posisi.
+    bench_feats = [player_features(p) for p in (bench_players or [])]
+    bench_feats = [f for f in bench_feats if f]
+    bench_by_pos: dict[str, float] = {}
+    for bf in bench_feats:
+        cur = bench_by_pos.get(bf["pos"])
+        if cur is None or bf["adjusted_player_impact"] > cur:
+            bench_by_pos[bf["pos"]] = bf["adjusted_player_impact"]
+    bench_strength = round(sum(f["adjusted_player_impact"] for f in bench_feats) / len(bench_feats), 4) \
+        if bench_feats else None
 
     # baseline per-posisi dari skuad (replacement baseline) — pakai adjusted_player_impact
     squad_feats = [player_features({
@@ -261,7 +273,9 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
         mf = player_features(p)
         grp = mf["pos"]; rel = mf["reliability"]
         base = pos_baseline.get(grp, _POS_BASELINE[grp])
-        miss_att += max(0.0, mf["adjusted_player_impact"] - base * 0.5) * rel   # att di atas pengganti
+        # pengganti = bench di posisi sama bila ada (lebih akurat); else baseline×0.5 (kasar)
+        replacement = bench_by_pos.get(grp, base * 0.5)
+        miss_att += max(0.0, mf["adjusted_player_impact"] - replacement) * rel   # att di atas pengganti
         miss_def += _DEF_WEIGHT.get(grp, 0.0) * rel
         if grp == "GK" and rel >= 0.4:
             gk_absence = 1
@@ -297,6 +311,8 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
         "missing_def_z": round(miss_def / _SCALE_MISS_DEF, 3),
         "gk_absence_flag": gk_absence, "missing_key": miss_names,
         "replacement_baseline": pos_baseline,
+        "n_bench": len(bench_feats), "bench_strength": bench_strength,
+        "bench_by_pos": {k: round(v, 4) for k, v in bench_by_pos.items()},
         "top_positive": contribs_sorted[:3],
         "top_negative": contribs_sorted[-3:][::-1] if len(contribs_sorted) >= 1 else [],
         "features": feats,
@@ -330,9 +346,13 @@ def _multiplier(own, opp):
 def compute_player_module(home_team, away_team, home_players, away_players,
                           home_squad_rows, away_squad_rows,
                           home_lineup_confirmed: bool = False,
-                          away_lineup_confirmed: bool = False) -> dict:
-    h = _team_report(home_team, home_players or [], home_squad_rows or [], home_lineup_confirmed)
-    a = _team_report(away_team, away_players or [], away_squad_rows or [], away_lineup_confirmed)
+                          away_lineup_confirmed: bool = False,
+                          home_bench_players: list | None = None,
+                          away_bench_players: list | None = None) -> dict:
+    h = _team_report(home_team, home_players or [], home_squad_rows or [], home_lineup_confirmed,
+                     bench_players=home_bench_players)
+    a = _team_report(away_team, away_players or [], away_squad_rows or [], away_lineup_confirmed,
+                     bench_players=away_bench_players)
     h_var, a_var = _variant_mults(h, a), _variant_mults(a, h)
     h_mult, a_mult = h_var["full_player_module"], a_var["full_player_module"]
     h["player_lambda_multiplier"], a["player_lambda_multiplier"] = h_mult, a_mult
@@ -365,6 +385,7 @@ def compute_player_module(home_team, away_team, home_players, away_players,
                 "lineup_confirmed": rep["lineup_confirmed"],
                 "multiplier": mult, "shadow_variants": rep["shadow_variants"],
                 "replacement_baseline": rep["replacement_baseline"],
+                "n_bench": rep["n_bench"], "bench_strength": rep["bench_strength"],
                 "contributors_note": note,
                 "top_positive": [f"{c['name']}({c['pos']}) Δ{c['delta']:+.2f}" for c in rep["top_positive"]],
                 "top_negative": [f"{c['name']}({c['pos']}) Δ{c['delta']:+.2f}" for c in rep["top_negative"]],

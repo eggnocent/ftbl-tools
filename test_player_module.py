@@ -165,5 +165,32 @@ check("exp_min ∈ [0,90] selalu (tak ada nilai > 90)", 0 <= em_rot_pred <= 90 a
 # leak-safe: tak ada field yg mengintip menit match yg diprediksi (hanya season agg + log NT historis)
 
 
+# ── 7. BENCH REPLACEMENT TEST ────────────────────────────────────────────────────
+print("\n[7] bench — missing-loss diukur vs pengganti bangku (bench kuat → loss kecil)")
+xi_b = full_xi()
+star_out = mk("STAR2", "FWD", 2700, 30, npxg90=1.2, xa90=0.4)
+star_out["is_starting"] = False
+sq_b = squad(full_xi() + [star_out])
+# tanpa bench info
+pm_nobench = compute_player_module("H", "A", as_lineup(xi_b, [star_out]), as_lineup(full_xi()),
+                                   sq_b, squad(full_xi()))
+# dengan bench: striker pengganti KUAT
+strong_sub = mk("SUPERSUB", "FWD", 1800, 25, npxg90=1.0, xa90=0.3)
+strong_sub["is_starting"] = False
+pm_bench = compute_player_module("H", "A", as_lineup(xi_b, [star_out]), as_lineup(full_xi()),
+                                 sq_b, squad(full_xi()),
+                                 home_bench_players=[strong_sub])
+loss_nb = pm_nobench["missing_att_loss"]["home"]
+loss_b = pm_bench["missing_att_loss"]["home"]
+check(f"bench kuat → missing-loss lebih kecil ({loss_b} < {loss_nb})", loss_b < loss_nb,
+      f"bench={loss_b} nobench={loss_nb}")
+check("n_bench tercatat (=1)", pm_bench["home"]["n_bench"] == 1, pm_bench["home"]["n_bench"])
+check("bench_strength terisi", pm_bench["home"]["bench_strength"] is not None)
+check("bench_by_pos punya FWD", "FWD" in pm_bench["home"]["bench_by_pos"])
+# λ tim turun lebih sedikit saat bench kuat (loss kecil → penalti kecil)
+check(f"λ HOME bench-kuat ≥ λ HOME tanpa-bench ({pm_bench['home_player_lambda_multiplier']} ≥ {pm_nobench['home_player_lambda_multiplier']})",
+      pm_bench["home_player_lambda_multiplier"] >= pm_nobench["home_player_lambda_multiplier"])
+
+
 print(f"\n{'='*50}\nHASIL: {_PASS} PASS / {_FAIL} FAIL")
 raise SystemExit(1 if _FAIL else 0)

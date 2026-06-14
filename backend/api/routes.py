@@ -1182,6 +1182,10 @@ def get_sofascore_lineup(match_id: int, db: Session = Depends(get_db)):
         "away_starting":  _json.loads(lineup.away_starting  or "[]"),
         "home_missing":   _json.loads(lineup.home_missing   or "[]"),
         "away_missing":   _json.loads(lineup.away_missing   or "[]"),
+        "home_bench":     _json.loads(lineup.home_bench     or "[]"),
+        "away_bench":     _json.loads(lineup.away_bench     or "[]"),
+        "home_form":      _json.loads(lineup.home_form) if lineup.home_form else None,
+        "away_form":      _json.loads(lineup.away_form) if lineup.away_form else None,
         "home_manager":   lineup.home_manager,
         "away_manager":   lineup.away_manager,
         "h2h":            _json.loads(lineup.h2h_data) if lineup.h2h_data else None,
@@ -1331,11 +1335,19 @@ def _run_sofascore_scrape(match_id: int):
                     if fb_h.get("starting"):
                         lu.home_formation = fb_h.get("formation")
                         lu.home_starting = _json.dumps(fb_h["starting"], ensure_ascii=False)
+                        lu.home_bench = _json.dumps(fb_h.get("bench", []), ensure_ascii=False)
+                        lu.home_missing = _json.dumps(fb_h.get("missing", []), ensure_ascii=False)
                     if fb_a.get("starting"):
                         lu.away_formation = fb_a.get("formation")
                         lu.away_starting = _json.dumps(fb_a["starting"], ensure_ascii=False)
+                        lu.away_bench = _json.dumps(fb_a.get("bench", []), ensure_ascii=False)
+                        lu.away_missing = _json.dumps(fb_a.get("missing", []), ensure_ascii=False)
                     if fm_h2h.get("home_form") or fm_h2h.get("away_form"):
                         lu.h2h_data = _json.dumps(fm_h2h, ensure_ascii=False)
+                        if fm_h2h.get("home_form"):
+                            lu.home_form = _json.dumps(fm_h2h["home_form"], ensure_ascii=False)
+                        if fm_h2h.get("away_form"):
+                            lu.away_form = _json.dumps(fm_h2h["away_form"], ensure_ascii=False)
                         _save_h2h_to_headtohead(fm_h2h, db)
                     lu.scraped_at = datetime.utcnow()
                     db.commit()
@@ -1370,6 +1382,13 @@ def _run_sofascore_scrape(match_id: int):
         lineup.away_starting  = _json.dumps(away_l.get("starting", []),  ensure_ascii=False)
         lineup.home_missing   = _json.dumps(home_l.get("missing",  []),  ensure_ascii=False)
         lineup.away_missing   = _json.dumps(away_l.get("missing",  []),  ensure_ascii=False)
+        lineup.home_bench     = _json.dumps(home_l.get("bench",    []),  ensure_ascii=False)
+        lineup.away_bench     = _json.dumps(away_l.get("bench",    []),  ensure_ascii=False)
+        _h2h_d = data.get("h2h", {}) or {}
+        if _h2h_d.get("home_form"):
+            lineup.home_form  = _json.dumps(_h2h_d.get("home_form"), ensure_ascii=False)
+        if _h2h_d.get("away_form"):
+            lineup.away_form  = _json.dumps(_h2h_d.get("away_form"), ensure_ascii=False)
         lineup.home_manager   = home_l.get("manager")
         lineup.away_manager   = away_l.get("manager")
         lineup.h2h_data       = _json.dumps(data.get("h2h", {}), ensure_ascii=False)
@@ -1408,13 +1427,21 @@ def _run_sofascore_scrape(match_id: int):
                     if fb_home.get("starting"):
                         lineup.home_formation = fb_home.get("formation")
                         lineup.home_starting  = _json.dumps(fb_home["starting"], ensure_ascii=False)
+                        lineup.home_bench = _json.dumps(fb_home.get("bench", []), ensure_ascii=False)
+                        lineup.home_missing = _json.dumps(fb_home.get("missing", []), ensure_ascii=False)
                     if fb_away.get("starting"):
                         lineup.away_formation = fb_away.get("formation")
                         lineup.away_starting  = _json.dumps(fb_away["starting"], ensure_ascii=False)
+                        lineup.away_bench = _json.dumps(fb_away.get("bench", []), ensure_ascii=False)
+                        lineup.away_missing = _json.dumps(fb_away.get("missing", []), ensure_ascii=False)
                     # H2H form fallback (FotMob teamForm) bila Sofascore h2h kosong
                     fm_h2h = (fm or {}).get("h2h") or {}
                     if _h2h_empty and (fm_h2h.get("home_form") or fm_h2h.get("away_form")):
                         lineup.h2h_data = _json.dumps(fm_h2h, ensure_ascii=False)
+                        if fm_h2h.get("home_form"):
+                            lineup.home_form = _json.dumps(fm_h2h["home_form"], ensure_ascii=False)
+                        if fm_h2h.get("away_form"):
+                            lineup.away_form = _json.dumps(fm_h2h["away_form"], ensure_ascii=False)
                         _save_h2h_to_headtohead(fm_h2h, db)
                         logger.info(f"[FotMob] H2H form fallback: home {len(fm_h2h.get('home_form',[]))} / away {len(fm_h2h.get('away_form',[]))}")
                     db.commit()
@@ -2230,10 +2257,14 @@ def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None
                     if fb_home and fb_home.get("starting"):
                         ml.home_formation = fb_home.get("formation")
                         ml.home_starting  = _json.dumps(fb_home["starting"], ensure_ascii=False)
+                        if fb_home.get("bench"):
+                            ml.home_bench = _json.dumps(fb_home["bench"], ensure_ascii=False)
                         changed = True
                     if fb_away and fb_away.get("starting"):
                         ml.away_formation = fb_away.get("formation")
                         ml.away_starting  = _json.dumps(fb_away["starting"], ensure_ascii=False)
+                        if fb_away.get("bench"):
+                            ml.away_bench = _json.dumps(fb_away["bench"], ensure_ascii=False)
                         changed = True
                     if changed:
                         fotmob_filled += 1
@@ -2479,8 +2510,7 @@ def get_player_detail(name: str, team: str | None = None, db: Session = Depends(
         return (s or "").lower().strip()
 
     nn = _norm(name)
-    rows = (db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
-            or db.query(PlayerStats).all())
+    rows = db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()  # FOTMOB-ONLY
     best, br = None, 0.0
     for r in rows:
         sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
@@ -2547,8 +2577,9 @@ def get_player_stats(match_id: int, db: Session = Depends(get_db)):
             return []
         return (
             db.query(PlayerStats)
+            .filter(PlayerStats.source == "fotmob")   # FOTMOB-ONLY
             .filter(or_(*filters))
-            .order_by(PlayerStats.source.desc(), PlayerStats.avg_rating.desc())
+            .order_by(PlayerStats.avg_rating.desc())
             .all()
         )
 

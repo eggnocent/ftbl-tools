@@ -556,6 +556,7 @@ class PredictionService:
         #     simpan nama+posisi (TANPA player_id) → join by-id mustahil; cocokkan
         #     nama pemain lineup ke PlayerStats per-tim (prioritas source='fotmob').
         home_players, away_players = None, None
+        home_bench_players, away_bench_players = None, None
         try:
             lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
             if lineup_row:
@@ -563,10 +564,17 @@ class PredictionService:
                 away_starting = _json.loads(lineup_row.away_starting or "[]")
                 home_missing  = _json.loads(lineup_row.home_missing  or "[]")
                 away_missing  = _json.loads(lineup_row.away_missing  or "[]")
+                home_bench    = _json.loads(lineup_row.home_bench    or "[]")
+                away_bench    = _json.loads(lineup_row.away_bench     or "[]")
                 home_players = self._join_lineup_player_stats(home_starting, home_missing, match.home_team)
                 away_players = self._join_lineup_player_stats(away_starting, away_missing, match.away_team)
+                # bench → join terpisah (is_starting=False, dipakai sbg replacement-level
+                # di player module: missing-loss diukur vs pengganti bangku, bukan baseline kasar)
+                home_bench_players = self._join_lineup_player_stats([], home_bench, match.home_team) if home_bench else None
+                away_bench_players = self._join_lineup_player_stats([], away_bench, match.away_team) if away_bench else None
                 if home_players:
-                    logger.info(f"       Player stats → {match.home_team}: {len(home_players)} pemain (name-join)")
+                    logger.info(f"       Player stats → {match.home_team}: {len(home_players)} pemain (name-join)"
+                                + (f" +{len(home_bench_players)} bench" if home_bench_players else ""))
                 if away_players:
                     logger.info(f"       Player stats → {match.away_team}: {len(away_players)} pemain (name-join)")
         except Exception as e:
@@ -665,7 +673,8 @@ class PredictionService:
                 _a_sq = self.db.query(PlayerStats).filter(
                     PlayerStats.source == "fotmob", PlayerStats.team_name == match.away_team).all()
                 player_module = compute_player_module(
-                    match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq)
+                    match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq,
+                    home_bench_players=home_bench_players, away_bench_players=away_bench_players)
                 # base λ (post-DC, PRE player-module) → snapshot self-contained utk harness #9
                 player_module["base_lambda"] = {
                     "home": home_stats.get("adj_lambda"), "away": away_stats.get("adj_lambda")}

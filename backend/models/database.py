@@ -371,6 +371,10 @@ class MatchLineup(Base):
     away_starting  = Column(Text, nullable=True)
     home_missing   = Column(Text, nullable=True)   # JSON: [{name, type, reason}]
     away_missing   = Column(Text, nullable=True)
+    home_bench     = Column(Text, nullable=True)   # JSON: [{name, position, number, player_id?}] (pengganti)
+    away_bench     = Column(Text, nullable=True)
+    home_form      = Column(Text, nullable=True)   # JSON: ["W","D","L",...] 5-terakhir (FotMob teamForm / Sofascore)
+    away_form      = Column(Text, nullable=True)
     home_manager   = Column(String, nullable=True)
     away_manager   = Column(String, nullable=True)
     h2h_data       = Column(Text, nullable=True)   # JSON: {home_wins, away_wins, draws, events:[...]}
@@ -547,6 +551,10 @@ def init_db():
             ("matches",      "forebet_data",           "TEXT"),
             ("matches",      "whoscored_url",          "TEXT"),
             ("match_lineups", "h2h_data",              "TEXT"),
+            ("match_lineups", "home_bench",            "TEXT"),
+            ("match_lineups", "away_bench",            "TEXT"),
+            ("match_lineups", "home_form",             "TEXT"),
+            ("match_lineups", "away_form",             "TEXT"),
             ("player_stats", "motm",                  "REAL"),
             ("player_stats", "pass_accuracy",         "REAL"),
             ("player_stats", "fouled_pg",             "REAL"),
