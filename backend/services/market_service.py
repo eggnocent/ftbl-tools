@@ -155,6 +155,74 @@ def market_implied_lambdas(market_odds: dict | None) -> tuple[float, float] | No
     return lam_home, lam_away
 
 
+def _poisson_hda(lh: float, la: float, kmax: int = 10) -> tuple[float, float, float]:
+    """P(Home win), P(Draw), P(Away win) dari dua Poisson independen."""
+    import math as _m
+    ph = [_m.exp(-lh) * lh ** k / _m.factorial(k) for k in range(kmax + 1)]
+    pa = [_m.exp(-la) * la ** k / _m.factorial(k) for k in range(kmax + 1)]
+    H = D = A = 0.0
+    for i in range(kmax + 1):
+        for j in range(kmax + 1):
+            p = ph[i] * pa[j]
+            H += p if i > j else 0.0
+            D += p if i == j else 0.0
+            A += p if i < j else 0.0
+    return H, D, A
+
+
+def _poisson_over25(lh: float, la: float, kmax: int = 12) -> float:
+    """P(total > 2.5) dari dua Poisson independen."""
+    import math as _m
+    ph = [_m.exp(-lh) * lh ** k / _m.factorial(k) for k in range(kmax + 1)]
+    pa = [_m.exp(-la) * la ** k / _m.factorial(k) for k in range(kmax + 1)]
+    under = sum(ph[i] * pa[j] for i in range(kmax + 1) for j in range(kmax + 1) if i + j <= 2)
+    return 1.0 - under
+
+
+def market_implied_lambdas_joint(market_odds: dict | None) -> tuple[float, float] | None:
+    """SHADOW (#4 review eksternal): joint fit λ ke 1X2 + totals + spreads.
+
+    `market_implied_lambdas` cuma pakai totals+spreads (median sum & supremacy).
+    Versi joint ini ALSO fit ke implied 1X2 (h2h) → (λ_home,λ_away) yg paling konsisten
+    lintas-market. Init dari versi base. Return None bila h2h/base absen / scipy gagal.
+    BELUM dipakai produksi — cuma di-log buat dibandingkan (apakah lebih baik OOS).
+    """
+    base = market_implied_lambdas(market_odds)
+    if base is None or not market_odds:
+        return None
+    _h2h = market_odds.get("h2h") or {}
+    ih, id_, ia = _h2h.get("implied_home"), _h2h.get("implied_draw"), _h2h.get("implied_away")
+    if ih is None or ia is None:
+        return None
+    id_ = id_ or max(0.0, 1.0 - ih - ia)
+    # implied over 2.5 (ladder per-line → main → None)
+    _tot = market_odds.get("totals_lines") or []
+    _o25 = next((float(t["implied_over"]) for t in _tot
+                 if abs(float(t.get("line", -9)) - 2.5) < 0.01 and t.get("implied_over") is not None), None)
+    try:
+        from scipy.optimize import minimize
+    except Exception:
+        return None
+
+    def _obj(x):
+        lh, la = max(0.1, x[0]), max(0.1, x[1])
+        H, D, A = _poisson_hda(lh, la)
+        err = (H - ih) ** 2 + (D - id_) ** 2 + (A - ia) ** 2
+        if _o25 is not None:
+            err += (_poisson_over25(lh, la) - _o25) ** 2
+        return err
+
+    try:
+        res = minimize(_obj, [base[0], base[1]], method="Nelder-Mead",
+                       options={"xatol": 1e-3, "fatol": 1e-5, "maxiter": 300})
+        lh, la = max(0.1, round(float(res.x[0]), 3)), max(0.1, round(float(res.x[1]), 3))
+        if lh > 6 or la > 6:   # divergen tak masuk akal → tolak
+            return None
+        return lh, la
+    except Exception:
+        return None
+
+
 _MARKET_KEY_MAP = {
     "1x2":            "1x2",
     "asian_handicap": "asian_handicap",

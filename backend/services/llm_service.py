@@ -991,9 +991,18 @@ def predict_match(
     _lam_pre_anchor = None   # (λ_home, λ_away) pra-anchor → skala variance NB (cacat #5)
     if (_dc_w > 0 and _dc_lh and _dc_la
             and home_stats.get("dc_source") == "nt"):
-        from backend.services.market_service import market_implied_lambdas, NT_MARKET_ANCHOR_W
+        from backend.services.market_service import (
+            market_implied_lambdas, market_implied_lambdas_joint, NT_MARKET_ANCHOR_W)
         from backend.core.math.dc_ratings_nt import confederation_of as _conf_of
         _mlam = market_implied_lambdas(market_odds)
+        # #4 SHADOW: joint fit (+1X2) di-LOG buat dibandingkan, TIDAK dipakai produksi
+        _mlam_joint = market_implied_lambdas_joint(market_odds)
+        if _mlam and _mlam_joint:
+            logger.info(
+                f"[JointΛ-Shadow] base(totals+spreads)=({_mlam[0]},{_mlam[1]}) vs "
+                f"joint(+1X2)=({_mlam_joint[0]},{_mlam_joint[1]}) "
+                f"Δ=({_mlam_joint[0]-_mlam[0]:+.3f},{_mlam_joint[1]-_mlam[1]:+.3f}) — shadow, produksi pakai base"
+            )
         _h2h_o = (market_odds or {}).get("h2h") or {}
         if _mlam and _h2h_o.get("implied_home") is not None and _h2h_o.get("implied_away") is not None:
             _hc, _ac = _conf_of(home_team), _conf_of(away_team)
