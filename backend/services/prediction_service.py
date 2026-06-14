@@ -668,14 +668,15 @@ class PredictionService:
                     match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq)
                 _h, _a = player_module["home"], player_module["away"]
                 logger.info(
-                    f"       [PlayerModule] (report-only, λ tak disentuh) "
-                    f"H att_δz={_h['att_delta_z']} miss_att={_h['missing_att_loss']} "
-                    f"miss_def={_h['missing_def_loss']} cov={_h['coverage_minutes_pct']} "
-                    f"would_mult={_h['would_be_multiplier']} | "
-                    f"A att_δz={_a['att_delta_z']} miss_att={_a['missing_att_loss']} "
-                    f"miss_def={_a['missing_def_loss']} cov={_a['coverage_minutes_pct']} "
-                    f"would_mult={_a['would_be_multiplier']}")
-                for _r in player_module["main_reasons"]:
+                    f"       [PlayerModule] H[{_h['status']}] att_δz={_h['att_delta_z']} "
+                    f"miss_att={_h['missing_att_loss']} miss_def={_h['missing_def_loss']} "
+                    f"gk_abs={_h['gk_absence_flag']} cov={_h['coverage_score']} "
+                    f"mult={_h['player_lambda_multiplier']} | "
+                    f"A[{_a['status']}] att_δz={_a['att_delta_z']} "
+                    f"miss_att={_a['missing_att_loss']} miss_def={_a['missing_def_loss']} "
+                    f"gk_abs={_a['gk_absence_flag']} cov={_a['coverage_score']} "
+                    f"mult={_a['player_lambda_multiplier']}")
+                for _r in player_module["player_module_reasons"]:
                     logger.info(f"       [PlayerModule]   • {_r}")
                 # Persist snapshot (forward validation) — hanya saat persist
                 if persist:
@@ -689,28 +690,32 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Player module failed (non-critical): {e}")
 
-        # 8f. TAHAP 2 — terapkan multiplier player-module ke adj_lambda. DEFAULT OFF.
-        # Master switch env PLAYER_MODULE_LAMBDA (default "0"). Aktif HANYA bila >0 DAN
-        # gate per-tim lolos (coverage≥75% + ≥7 starter min450 + ≥4 data serang). Cap ±5%
-        # (di compute_player_module). JANGAN aktifkan sblm validasi forward POSITIF
-        # (uji n=9 leak-free msh negatif/nol; korpus forward baru terkumpul). Audit:
-        # snapshot 8e + flag lineup_module_active.
-        if player_module and float(os.getenv("PLAYER_MODULE_LAMBDA", "0")) > 0:
+        # 8f. Terapkan multiplier player-module ke adj_lambda — CONDITIONAL per-tim.
+        # Hanya tim ber-status ACTIVE (coverage≥75% + reliability≥0.5 + ≥4 data serang)
+        # yang λ-nya dimodifikasi; LOW_CONFIDENCE/PROMPT_ONLY tetap di-output (prompt/
+        # audit) TAPI tidak masuk λ. Cap ±5% (di player_module). Kill-switch global
+        # env PLAYER_MODULE_LAMBDA (default "1" = ON; "0" = matikan total).
+        # CATATAN: validasi leak-free (goals-PIT n=20) masih null/negatif → ini di-ON
+        # atas permintaan user dgn cap kecil+gate; pantau via PlayerModuleSnapshot.
+        if player_module and float(os.getenv("PLAYER_MODULE_LAMBDA", "1")) > 0:
             try:
                 applied = []
-                if player_module.get("would_activate_home") and "adj_lambda" in home_stats:
-                    _m = player_module["home_lambda_multiplier"]
+                if player_module["home"]["status"] == "ACTIVE" and "adj_lambda" in home_stats:
+                    _m = player_module["home_player_lambda_multiplier"]
                     home_stats["adj_lambda"] = round(max(0.3, min(4.5, home_stats["adj_lambda"] * _m)), 3)
-                    applied.append(f"home×{_m}")
-                if player_module.get("would_activate_away") and "adj_lambda" in away_stats:
-                    _m = player_module["away_lambda_multiplier"]
+                    player_module["lambda_applied"]["home"] = True
+                    applied.append(f"home×{_m}(ACTIVE)")
+                if player_module["away"]["status"] == "ACTIVE" and "adj_lambda" in away_stats:
+                    _m = player_module["away_player_lambda_multiplier"]
                     away_stats["adj_lambda"] = round(max(0.3, min(4.5, away_stats["adj_lambda"] * _m)), 3)
-                    applied.append(f"away×{_m}")
-                if applied:
-                    player_module["lineup_module_active"] = True
-                    player_module["lambda_adjustment"] = 1
-                    logger.info(f"       [PlayerModule→λ] AKTIF (env): {', '.join(applied)} "
-                                f"→ adj_λ H={home_stats.get('adj_lambda')} A={away_stats.get('adj_lambda')}")
+                    player_module["lambda_applied"]["away"] = True
+                    applied.append(f"away×{_m}(ACTIVE)")
+                logger.info(
+                    f"       [PlayerModule→λ] status H={player_module['home']['status']}/"
+                    f"A={player_module['away']['status']} | "
+                    + (f"APPLIED {', '.join(applied)} → adj_λ H={home_stats.get('adj_lambda')} "
+                       f"A={away_stats.get('adj_lambda')}" if applied
+                       else "tak ada tim ACTIVE → λ tak disentuh (report-only)"))
             except Exception as e:
                 logger.warning(f"       Player module λ-apply failed (non-critical): {e}")
 

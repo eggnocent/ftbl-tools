@@ -79,29 +79,35 @@ def _format_cup_context(cup_context: dict | None, home_team: str, away_team: str
 
 
 def _format_player_module_section(pm: dict | None) -> str:
-    """Player module (Tahap 1, report-only) → blok KONTEKS prompt: apakah XI hari ini
-    menyimpang dari kekuatan NORMAL tim. Tegas: model λ BELUM pakai ini."""
+    """Player module → blok KONTEKS prompt: apakah XI hari ini menyimpang dari kekuatan
+    NORMAL tim (delta). Tunjukkan status per-tim + apakah masuk λ."""
     if not pm:
         return ""
 
-    def _side(rep: dict, label: str) -> str:
+    def _side(rep: dict, label: str, applied: bool) -> str:
         z = rep.get("att_delta_z")
-        if z is None:
-            return ""
-        tag = "≈ normal" if -0.5 < z < 0.5 else ("DI ATAS normal" if z >= 0.5 else "DI BAWAH normal")
-        s = f"  {label} XI vs baseline serang tim: z={z:+.2f} ({tag}); coverage={rep.get('coverage_minutes_pct')}"
+        if z is None and rep.get("status") == "SKIPPED":
+            return f"  {label}: data pemain tak tersedia (SKIPPED)\n"
+        tag = "≈ normal" if (z is None or -0.5 < z < 0.5) else ("DI ATAS normal" if z >= 0.5 else "DI BAWAH normal")
+        s = (f"  {label} [{rep.get('status')}] XI vs baseline serang: z={z:+.2f} ({tag}); "
+             f"coverage={rep.get('coverage_score')}; mult={rep.get('player_lambda_multiplier')}"
+             f"{' (MASUK λ)' if applied else ' (tidak masuk λ)'}") if z is not None else \
+            f"  {label} [{rep.get('status')}] coverage={rep.get('coverage_score')} (tidak masuk λ)"
+        if rep.get("gk_absence_flag"):
+            s += "; GK utama absen"
         if rep.get("missing_key"):
-            s += f"; absen kunci: {', '.join(rep['missing_key'][:3])}"
+            s += f"; absen: {', '.join(rep['missing_key'][:3])}"
         return s + "\n"
 
-    body = _side(pm.get("home", {}), "Home") + _side(pm.get("away", {}), "Away")
+    _ap = pm.get("lambda_applied") or {}
+    body = _side(pm.get("home", {}), "Home", _ap.get("home")) + _side(pm.get("away", {}), "Away", _ap.get("away"))
     if not body.strip():
         return ""
-    reasons = "; ".join(pm.get("main_reasons") or [])
-    return ("\n── LINEUP DELTA (modul pemain — KONTEKS saja, model λ BELUM pakai) ──\n"
+    reasons = "; ".join(pm.get("player_module_reasons") or [])
+    return ("\n── LINEUP DELTA (modul pemain — delta vs kekuatan NORMAL tim, capped ±5%) ──\n"
             + body
             + (f"  Ringkas: {reasons}\n" if reasons else "")
-            + "  (Sinyal apakah XI hari ini menyimpang dari kekuatan NORMAL tim — bukan kekuatan absolut.)\n")
+            + "  (Delta XI hari ini vs normal tim — BUKAN kekuatan absolut. Hanya tim status ACTIVE yg masuk λ.)\n")
 
 
 def _build_turn1_prompt(
