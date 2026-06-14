@@ -718,6 +718,18 @@ def _ah_implied_prob(home_avg: float, away_avg: float, line_value: float) -> tup
 
 
 # ── CLV (Closing Line Value) ─────────────────────────────────────────────────
+# SINGLE_BOOK mode (keputusan user 2026-06-14): odds full dari 1xBet, tak ada sumber
+# sharp/consensus independen. CLV = book_CLV (gerak harga 1xBet entry→close), BUKAN sharp CLV.
+ODDS_REFERENCE_MODE = "SINGLE_BOOK"
+ODDS_REFERENCE_META = {
+    "odds_reference_mode": ODDS_REFERENCE_MODE,
+    "independent_anchor_available": False,
+    "anchor_source": "1xBet",
+    "execution_source": "1xBet",
+    "clv_caveat": ("book_CLV = line movement di 1xBet (entry→close), BUKAN bukti mengalahkan "
+                   "sharp/consensus market — tak ada sumber sharp."),
+}
+
 
 def fetch_closing_odds(match_id: int, db: Session) -> int:
     """
@@ -809,17 +821,21 @@ def compute_clv(match_id: int, db: Session) -> dict | None:
         imp_close = _get_relevant_implied(pred.prediction_type, pred.prediction_value, snap_close)
 
         if imp_open is not None and imp_close is not None:
-            # CLV in percentage points: positive = closing line moved toward our pick
+            # SINGLE_BOOK book_CLV: gerak harga 1xBet entry→close (BUKAN sharp CLV — tak ada
+            # sumber sharp/consensus). >0 = entry kita lebih baik dari closing 1xBet sendiri.
             clv_pp = round((imp_close - imp_open) * 100, 2)
             result[pred.prediction_type] = {
-                "clv_pp": clv_pp,
+                "book_clv_pp": clv_pp,      # SINGLE_BOOK (1xBet entry→close)
+                "clv_pp": clv_pp,           # alias back-compat
                 "implied_open": round(imp_open * 100, 2),
                 "implied_close": round(imp_close * 100, 2),
                 "prediction_value": pred.prediction_value,
                 "positive": clv_pp > 0,
             }
 
-    return result if result else None
+    if not result:
+        return None
+    return {**result, "_meta": ODDS_REFERENCE_META}
 
 
 def _get_relevant_implied(pred_type: str, pred_value: str, snap: dict) -> float | None:
@@ -902,6 +918,8 @@ def compute_clv_summary(db: Session, lookback_days: int = 90) -> dict:
 
     return {
         "lookback_days": lookback_days,
+        "metric": "book_CLV",   # SINGLE_BOOK (1xBet entry→close), bukan sharp CLV
+        **ODDS_REFERENCE_META,
         "total_predictions": len(all_clvs),
         "overall": _stats(all_clvs),
         "per_market": {k: _stats(v) for k, v in per_market.items()},

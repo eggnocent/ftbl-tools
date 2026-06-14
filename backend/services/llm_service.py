@@ -989,6 +989,7 @@ def predict_match(
     # Hanya nyala utk NT x-confed ber-odds penuh (≈5/366) → DC-NT (54.5%) utuh di sisanya.
     _nt_market_anchored = False
     _lam_pre_anchor = None   # (λ_home, λ_away) pra-anchor → skala variance NB (cacat #5)
+    _anchor_comp = None      # #8: pre/post-anchor prob+edge+compression (SINGLE_BOOK observasi)
     if (_dc_w > 0 and _dc_lh and _dc_la
             and home_stats.get("dc_source") == "nt"):
         from backend.services.market_service import (
@@ -999,9 +1000,9 @@ def predict_match(
         _mlam_joint = market_implied_lambdas_joint(market_odds)
         if _mlam and _mlam_joint:
             logger.info(
-                f"[JointΛ-Shadow] base(totals+spreads)=({_mlam[0]},{_mlam[1]}) vs "
+                f"[joint_lambda_1xbet_shadow] base(totals+spreads)=({_mlam[0]},{_mlam[1]}) vs "
                 f"joint(+1X2)=({_mlam_joint[0]},{_mlam_joint[1]}) "
-                f"Δ=({_mlam_joint[0]-_mlam[0]:+.3f},{_mlam_joint[1]-_mlam[1]:+.3f}) — shadow, produksi pakai base"
+                f"Δ=({_mlam_joint[0]-_mlam[0]:+.3f},{_mlam_joint[1]-_mlam[1]:+.3f}) — shadow (1xBet), produksi pakai base"
             )
         _h2h_o = (market_odds or {}).get("h2h") or {}
         if _mlam and _h2h_o.get("implied_home") is not None and _h2h_o.get("implied_away") is not None:
@@ -1028,6 +1029,31 @@ def predict_match(
                     f"(lead {_lead_pp:+.1f}pp): shrink λ w={NT_MARKET_ANCHOR_W} → mkt=({_mlam[0]:.2f},{_mlam[1]:.2f}); "
                     f"home {_ah:.3f}→{lam_home:.3f} | away {_aw:.3f}→{lam_away:.3f}"
                 )
+                # #8 anchor-compression: lacak pick PRE-anchor (arah model asli=_dc_fav) —
+                # berapa edge-nya ditelan anchor? (jawab "model punya sinyal / cuma dikompres")
+                try:
+                    from backend.services.market_service import _poisson_hda as _phda
+                    _idx = {"Home": 0, "Draw": 1, "Away": 2}[_dc_fav]
+                    _pre_p = _phda(_ah, _aw)[_idx]
+                    _post_p = _phda(lam_home, lam_away)[_idx]
+                    _imp_dc = _imp.get(_dc_fav) or 0.0
+                    _anchor_comp = {
+                        "pick_pre_anchor": _dc_fav,
+                        "pre_anchor_model_prob": round(_pre_p * 100, 2),
+                        "post_anchor_model_prob": round(_post_p * 100, 2),
+                        "pre_anchor_edge": round((_pre_p - _imp_dc) * 100, 2),
+                        "post_anchor_edge": round((_post_p - _imp_dc) * 100, 2),
+                        "anchor_compression": round((_pre_p - _post_p) * 100, 2),
+                    }
+                    logger.info(
+                        f"[Anchor-Compression] pick_pre={_dc_fav} "
+                        f"pre_edge={_anchor_comp['pre_anchor_edge']:+.1f}pp → "
+                        f"post_edge={_anchor_comp['post_anchor_edge']:+.1f}pp "
+                        f"(compression={_anchor_comp['anchor_compression']:+.1f}pp) — "
+                        f"forward: cek apakah pick pre-anchor menang (sinyal nyata) atau kalah (phantom)"
+                    )
+                except Exception as _ace:
+                    logger.warning(f"[Anchor-Compression] skip (non-critical): {_ace}")
 
     # Variance untuk NB: venue-specific fallback ke overall
     var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")
@@ -1066,6 +1092,7 @@ def predict_match(
     if _dc_w > 0 and _dc_lh and _dc_la:
         poisson_data["dc_source"] = home_stats.get("dc_source")
     poisson_data["nt_market_anchored"] = _nt_market_anchored
+    poisson_data["anchor_compression"] = _anchor_comp   # #8 SINGLE_BOOK observasi
     league = home_stats.get("league", "Unknown")
 
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──

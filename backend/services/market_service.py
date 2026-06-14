@@ -3311,6 +3311,19 @@ def _python_select_markets(
                 _dres["reasoning"] = (_dres.get("reasoning") or "") + _note
             elif _mk in _retained:
                 _dres["reasoning"] = (_dres.get("reasoning") or "") + _retain_note
+        # #8 anchor-compression → catat di 1x2 (parseable dashboard: edge pre vs post anchor)
+        _ac = poisson_data.get("anchor_compression")
+        if _ac and isinstance(_final_markets.get("1x2"), dict):
+            _r1 = _final_markets["1x2"]
+            _r1["pre_anchor_model_prob"] = _ac["pre_anchor_model_prob"]
+            _r1["post_anchor_model_prob"] = _ac["post_anchor_model_prob"]
+            _r1["pre_anchor_edge"] = _ac["pre_anchor_edge"]
+            _r1["post_anchor_edge"] = _ac["post_anchor_edge"]
+            _r1["anchor_compression"] = _ac["anchor_compression"]
+            _r1["reasoning"] = (_r1.get("reasoning") or "") + (
+                f" [anchor-comp pick_pre={_ac['pick_pre_anchor']} "
+                f"pre_edge={_ac['pre_anchor_edge']:+.1f} post_edge={_ac['post_anchor_edge']:+.1f} "
+                f"comp={_ac['anchor_compression']:+.1f}]")
         # BB di-null HANYA bila target market-nya di-suppress (totals retained boleh jadi BB)
         if best_bet and best_bet.get("market") in _suppressed:
             logger.info(f"[NT-XConf] Invalidating best_bet ({_why}, market={best_bet.get('market')})")

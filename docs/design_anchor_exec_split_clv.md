@@ -1,86 +1,92 @@
-# Desain: Anchor/Execution Source Split + CLV Schema (review eksternal #4)
+# Desain: SINGLE_BOOK Anchor/Execution + CLV (review eksternal #4, revisi 2026-06-14)
 
-Status: **DESIGN** (belum diimplementasi — butuh keputusan sumber dari user).
-Tanggal: 2026-06-14.
+Status: **DESIGN (SINGLE_BOOK mode)**. Keputusan user: **TIDAK pakai The Odds API.
+Odds full dari 1xBet.** Tak ada sumber sharp/consensus independen.
 
-## Masalah (dari review eksternal)
+## Prinsip (revisi dari draft sebelumnya)
 
-Sekarang **1xBet dipakai untuk SEMUA peran**:
-1. **Anchor/kalibrasi** — λ NT guard di-shrink ke market-implied dari 1xBet (`market_implied_lambdas`); Platt + de-vig (Shin) juga berbasis 1xBet.
-2. **Eksekusi & edge** — `detect_value_bets` ukur edge = model_prob − implied(1xBet); CLV = implied_close − implied_open (dua-duanya 1xBet).
+Draft awal mengasumsikan ada sumber **sharp/consensus terpisah** (The Odds API) sebagai
+anchor. **Asumsi itu DIHAPUS.** Sekarang:
 
-**Konsekuensi (sirkularitas):** saat λ di-anchor ke 1xBet lalu edge diukur vs 1xBet juga →
-edge sisi yg di-anchor mekanis ≈ 0. "Value discovery" jadi terkompresi by-design. Plus CLV
-sekarang = gerak harga 1xBet sendiri (open→close), bukan "apakah kita ngalahin sharp close".
-
-## Prinsip desain
-
-Pisahkan DUA PERAN sumber odds:
-
-| Peran | Sumber | Dipakai untuk |
-|-------|--------|---------------|
-| **ANCHOR / REFERENCE** (sharp) | konsensus/closing — kandidat: **The Odds API** (consensus lintas-bookmaker) atau closing line | anchor λ NT guard, benchmark kalibrasi, "true prob" reference, sharp-CLV |
-| **EXECUTION** (where we bet) | **1xBet** (harga yg benar-benar bisa dimainkan) | edge value-bet, entry price, CLV eksekusi |
-
-Edge sejati = `model/anchor_prob − implied(EXECUTION)`. Kalau anchor (sharp) bilang prob 50%
-tapi 1xBet kasih harga implied 45% → ada value 5% di EXECUTION yg nyata (1xBet mispriced vs
-sharp). Itu yg mau kita tangkap, bukan model-vs-dirinya-sendiri.
-
-## Constraint NYATA (harus disadari)
-
-**The Odds API coverage TERBATAS**: cuma turnamen besar + 5 liga top (lihat CLAUDE.md
-`LEAGUE_MAP`). Untuk liga lain / NT minor → **tak ada sumber anchor terpisah** → fallback ke
-single-source (1xBet) → split TAK BISA diterapkan di situ. Jadi split ini **per-match
-conditional**: aktif hanya bila kedua sumber tersedia; else degrade ke mode sekarang (jujur
-ditandai). Ini bukan kelemahan desain — ini batas data.
-
-## Perubahan Schema (minimal, di atas yg sudah ada)
-
-`MatchOdds` SUDAH punya kolom `source` → bisa simpan banyak sumber per match (1xbet +
-the_odds_api). **Tak perlu kolom baru di MatchOdds.**
-
-`Prediction` (tambah kolom, ALTER idempotent — pola init_db existing):
 ```
-exec_implied_prob    REAL   # implied di EXECUTION book (1xBet) utk pick — dasar edge
-anchor_implied_prob  REAL   # implied di ANCHOR/sharp (The Odds API consensus) utk pick
-exec_odds_close      TEXT   # snapshot closing EXECUTION (rename konseptual odds_at_close)
-anchor_odds_open     TEXT   # snapshot anchor saat prediksi (utk sharp-CLV)
-anchor_odds_close    TEXT   # snapshot anchor closing
+odds_reference_mode        = SINGLE_BOOK
+independent_anchor_available = false
+anchor_source              = 1xBet
+execution_source           = 1xBet
 ```
-(`odds_at_prediction`/`odds_at_close` existing tetap = EXECUTION open/close; dua kolom anchor
-baru = sharp. Tak ada breaking change.)
 
-## CLV semantics baru
+Anchor source == execution source == **1xBet**. Yang membedakan hanya **SNAPSHOT WAKTU**:
+- **entry snapshot** — odds 1xBet saat prediksi dibuat (`odds_at_prediction`).
+- **closing snapshot** — odds 1xBet mendekati kickoff (`odds_at_close`).
 
-Tiga metrik (semua per pick, pp):
-1. **exec_CLV** = implied(exec_close) − implied(exec_open) — gerak harga di book kita (yg lama).
-2. **sharp_CLV** = implied(sharp_close) − implied(exec_open) — **apakah entry kita ngalahin
-   sharp closing line** (gold standard CLV; bukti edge paling kuat per literatur).
-3. **edge_at_entry** = anchor_implied(open) − exec_implied(open) — value vs sharp saat masuk.
+## Konsekuensi jujur (tidak boleh di-overclaim)
 
-Eval forward: korelasi sharp_CLV>0 konsisten = bukti edge nyata terlepas hasil. `compute_clv`
-+ `compute_clv_summary` di-extend hitung ketiganya (degrade graceful bila anchor absen).
+Karena cuma satu book:
+1. **TIDAK ADA "sharp CLV".** Istilah "sharp" DILARANG di kode/dok — tak ada sharp source.
+2. **book_CLV / single_book_CLV** = `implied_1xbet_close − implied_1xbet_entry` untuk pick kita.
+   Ini **HANYA line-movement di 1xBet** — bukan bukti mengalahkan pasar tajam. Berguna
+   sebagai sinyal lemah (1xBet gerak ke arah kita = harga entry kita lebih baik dari closing-
+   nya sendiri), TAPI bukan closing-line-value gold-standard (yg butuh sharp/consensus).
+3. **Sirkularitas anchor TAK BISA dihindari via source-split** (tak ada source lain). Maka
+   ditangani via **kebijakan**: kalau λ di-anchor ke 1xBet untuk suatu market family →
+   value-bet family itu **di-suppress** atau dilabeli **risk-policy-only** (BUKAN value
+   discovery). Ini SUDAH diimplementasi: NT-XConf guard family-specific (#1) — SIDE selalu
+   suppress saat anchored, TOTAL per-market.
 
-## Yang TIDAK berubah (penting)
+## Schema (Prediction — ALTER idempotent, no breaking change)
 
-- Arah pick, λ pipeline (kecuali anchor source utk NT guard bisa pindah ke sharp — opsi).
-- Mode single-source (1xBet) tetap fallback default untuk liga tanpa coverage The Odds API.
-- de-vig (Shin) — sudah dibenchmark setara (lihat `benchmark_devig.py`).
+```
+odds_reference_mode      TEXT     # "SINGLE_BOOK"
+# CLV (book-only; odds_at_prediction/odds_at_close existing = 1xBet entry/close)
+# book_CLV dihitung on-the-fly dari dua snapshot itu — tak perlu kolom.
+# Anchor-compression capture (#8 — jawab "model punya sinyal atau cuma dikompres anchor?"):
+pre_anchor_model_prob    REAL     # P(pick) model SEBELUM λ di-anchor ke 1xBet
+post_anchor_model_prob   REAL     # P(pick) model SESUDAH anchor
+pre_anchor_edge          REAL     # pre_anchor_model_prob − implied_1xbet
+post_anchor_edge         REAL     # post_anchor_model_prob − implied_1xbet
+anchor_compression       REAL     # pre_anchor_edge − post_anchor_edge (berapa edge ditelan anchor)
+```
+(`odds_at_prediction`/`odds_at_close` existing tetap = 1xBet entry/close. Tak perlu kolom
+anchor terpisah karena anchor = book yg sama.)
 
-## Decision points (BUTUH input user)
+## CLV semantics (SINGLE_BOOK)
 
-1. **Sumber ANCHOR**: The Odds API consensus? (satu-satunya yg realistis kita punya, tapi
-   coverage terbatas + kuota 500/bln). Atau pakai 1xBet closing sebagai proxy sharp (lebih
-   luas tapi bukan konsensus)?
-2. **Anchor λ NT guard pindah ke sharp?** Sekarang anchor ke 1xBet. Kalau sharp tersedia,
-   anchor ke sharp lebih bener (1xBet bisa jadi yg mispriced). Tapi nambah dependency The
-   Odds API di jalur λ.
-3. **Kuota**: The Odds API 500 req/bln. Closing-snapshot per match = +1 call. OK utk turnamen
-   besar (WC), tapi perlu budget. Batasi ke match high-stakes?
+- **book_CLV** = `implied_1xbet_close − implied_1xbet_entry` (pp), per pick.
+  - >0 konsisten = entry kita lebih baik dari closing 1xBet (sinyal lemah harga, bukan edge vs sharp).
+  - Caveat WAJIB di output: "line movement di 1xBet, bukan bukti mengalahkan sharp market".
+- `compute_clv`/`compute_clv_summary` existing SUDAH menghitung ini (open vs close 1xBet) —
+  cukup **rename label** ke `book_CLV` + tambah `odds_reference_mode` di output. Tak ada
+  perubahan matematis.
 
-## Rollout (forward-only, konsisten disiplin proyek)
+## Anchor-compression (#8) — observasi inti
 
-Fase 1: tambah kolom + snapshot anchor saat prediksi & close (dual-source capture).
-Fase 2: extend CLV compute (3 metrik) + dashboard.
-Fase 3: setelah korpus sharp-CLV numpuk → validasi apakah split mengungkap value yg
-single-source sembunyikan. Baru (opsional) pindahkan anchor λ NT guard ke sharp.
+Saat NT guard meng-anchor λ ke 1xBet, simpan per-market (minimal 1x2):
+- `pre_anchor_model_prob` (dari λ pra-anchor `_lam_pre_anchor`),
+- `post_anchor_model_prob` (dari λ pasca-anchor),
+- `pre_anchor_edge`, `post_anchor_edge` vs implied 1xBet,
+- `anchor_compression = pre_anchor_edge − post_anchor_edge`.
+
+**Gunanya:** jawab pertanyaan friend — "pre-anchor model benar-benar punya sinyal, atau cuma
+dikompres anchor?" Forward eval: kelompokkan match anchored berdasar `pre_anchor_edge` besar →
+cek apakah pick pre-anchor (arah model asli) MENANG. Kalau menang → anchor mungkin terlalu
+agresif (buang edge nyata). Kalau kalah → anchor benar (edge itu phantom). Tanpa capture ini,
+pertanyaan tak terjawab.
+
+## Joint-λ shadow (#9)
+
+`market_implied_lambdas_joint` tetap **shadow**, dinamai **`joint_lambda_1xbet_shadow`** di
+log/field (semua dari 1xBet, bukan multi-source). Tak dipakai produksi.
+
+## Dashboard evaluasi (#10) — yang HARUS dinilai
+
+`/api/eval/calibration-by-regime` + CLV summary, forward:
+1. **Apakah guard mengurangi loss di regime bahaya?** Bandingkan kalibrasi/akurasi
+   `guard_fired` on-vs-off (x_confed). Guard sukses bila on-regime loss/ignorance ≤ off saat
+   guard aktif (bukan malah buang pick benar).
+2. **Apakah book_CLV positif konsisten?** Per market/regime — sinyal lemah harga 1xBet.
+3. **Apakah pre-anchor model punya sinyal atau cuma dikompres?** Via `anchor_compression` +
+   forward outcome pick pre-anchor (lihat #8).
+
+## Yang TIDAK berubah
+- Arah pick, λ pipeline. Single book = mode operasi sekarang (cuma di-EKSPLISIT-kan + di-capture).
+- Item 7 (suppress/label saat anchored) sudah jalan via guard family-specific #1.
