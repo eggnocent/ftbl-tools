@@ -4760,6 +4760,24 @@ def get_reliability_diagram(
     return reliability_diagram(db, n_bins=n_bins)
 
 
+@router.get("/eval/calibration-by-regime")
+def get_calibration_by_regime(
+    db: Session = Depends(get_db),
+    lookback_days: int | None = None,
+    train_only: bool = False,
+):
+    """Kalibrasi (log-loss + ignorance + Brier + reliability) di-SPLIT per rezim:
+    guard_fired, totals_disagree, x_confed, neutral_venue — plus overall + per-market.
+    #3 review eksternal: measure-before-mutate. train_only=True → pakai cutoff split
+    (hindari kontaminasi test set saat menilai gate/haircut)."""
+    from backend.core.eval.regime import calibration_by_regime
+    cutoff = None
+    if train_only:
+        from backend.core.eval.split import get_cutoff_date
+        cutoff = get_cutoff_date()
+    return calibration_by_regime(db, cutoff_date=cutoff, lookback_days=lookback_days)
+
+
 @router.get("/calibration/coefficients")
 def get_platt_coefficients():
     """Lihat Platt scaling coefficients saat ini (dari platt_coefficients.json)."""
