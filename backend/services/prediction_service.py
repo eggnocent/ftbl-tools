@@ -922,6 +922,7 @@ class PredictionService:
                 home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
             ),
             "player_module": player_module,   # Tahap 1: report-only (λ tak disentuh)
+            "l5_debug": self._assess_l5(home_stats, away_stats, match.league),  # report-only audit L5
         }
         _dq = out["data_quality"]
         logger.info(
@@ -1854,6 +1855,63 @@ class PredictionService:
             }
             for r in matched
         ]
+
+    @staticmethod
+    def _assess_l5(home_stats: dict, away_stats: dict, league: str | None) -> dict:
+        """REPORT-ONLY (audit L5, 2026-06-14): pisahkan L5 PROCESS (xG/xGA) vs L5 RESULT
+        (W/D/L). Tidak mengubah λ/conf — cuma transparansi: apa yg masuk λ vs confidence.
+
+        Fakta pipeline (di-audit): L5 PROCESS xG (venue-split) MASUK λ via _apply_l5_momentum
+        (weight 0.30, atau 0.50 PL/SerieA/LaLiga; cap ±20%). L5 xGA defensif TIDAK masuk λ
+        (cuma base-λ pakai xGA season + prompt). L5 RESULT (W/D/L) TIDAK masuk λ — hanya
+        confidence cap (_bad_form_flag di market_service) + prompt. Opponent-adjusted result
+        + recency-decay ditangani DC-ratings (goals MLE, NT comp-weighted), bukan W/D/L.
+        """
+        _HV = {"Premier League", "Serie A", "La Liga"}
+        _l5w = 0.50 if league in _HV else 0.30
+
+        def _proc(s):
+            xg5, xgpm = s.get("xg_last5"), s.get("xg_pm") or s.get("xg_per_match")
+            xga5, xgapm = s.get("xga_last5"), s.get("xga_pm") or s.get("xga_per_match")
+            off = round((xg5 / xgpm - 1) * 100, 1) if xg5 and xgpm and xgpm > 0 else None
+            deff = round((xgapm / xga5 - 1) * 100, 1) if xga5 and xgapm and xga5 > 0 else None  # +=improving
+            return {"xg_last5": xg5, "xga_last5": xga5,
+                    "off_momentum_pct": off, "def_momentum_pct": deff}
+
+        def _res(s):
+            form = (s.get("form") or "").replace(" ", "")
+            w = form.count("W"); d = form.count("D"); l = form.count("L")
+            n = w + d + l
+            return {"wdl": f"{w}W-{d}D-{l}L", "n": n, "points": w * 3 + d,
+                    "ppg": round((w * 3 + d) / n, 2) if n else None}
+
+        hp, ap = _proc(home_stats), _proc(away_stats)
+        hr, ar = _res(home_stats), _res(away_stats)
+        # L5 result tipis (≤1 menang) = komponen _bad_form_flag (confidence cap, BUKAN λ)
+        _conf_component = {"home_l5_wins": home_stats.get("form", "").count("W"),
+                           "away_l5_wins": away_stats.get("form", "").count("W")}
+        return {
+            "l5_process_score": {"home": hp, "away": ap},
+            "l5_result_score": {"home": hr, "away": ar},
+            "l5_used_in_lambda": {
+                "xg_last5_attacking": {"used": True, "weight": _l5w, "cap_pct": 20,
+                                      "via": "_apply_l5_momentum (venue-split)"},
+                "xga_last5_defensive": {"used": False, "note": "hanya base-λ xGA season + prompt"},
+                "wdl_result": {"used": False, "note": "W/D/L tak masuk λ (by design)"},
+                "opponent_adjusted_recency": {"used": True, "via": "DC-ratings (goals MLE+decay), "
+                                              "NT comp-weighted — bukan W/D/L"},
+            },
+            "l5_used_in_confidence": {
+                "wdl_bad_form_cap": {"applies_to": "1x2", "component": _conf_component,
+                                     "note": "cap 0.57 bila Home fav & home_l5_wins≤1 & match ketat (market_service)"},
+            },
+            "l5_reason": (
+                f"L5 PROCESS xG→λ (w={_l5w}, cap±20%); L5 xGA defensif & W/D/L TIDAK→λ. "
+                f"W/D/L→confidence(_bad_form) + prompt. Opponent-adj+recency via DC-ratings (goals). "
+                f"Home L5 {hr['wdl']} ppg={hr['ppg']} off_mom={hp['off_momentum_pct']}% | "
+                f"Away L5 {ar['wdl']} ppg={ar['ppg']} off_mom={ap['off_momentum_pct']}%"
+            ),
+        }
 
     @staticmethod
     def _assess_data_quality(home_stats: dict, away_stats: dict, market_odds: dict | None,
