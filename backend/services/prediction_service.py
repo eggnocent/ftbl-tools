@@ -666,6 +666,9 @@ class PredictionService:
                     PlayerStats.source == "fotmob", PlayerStats.team_name == match.away_team).all()
                 player_module = compute_player_module(
                     match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq)
+                # base λ (post-DC, PRE player-module) → snapshot self-contained utk harness #9
+                player_module["base_lambda"] = {
+                    "home": home_stats.get("adj_lambda"), "away": away_stats.get("adj_lambda")}
                 _h, _a = player_module["home"], player_module["away"]
                 logger.info(
                     f"       [PlayerModule] H[{_h['status']}] att_δz={_h['att_delta_z']} "
