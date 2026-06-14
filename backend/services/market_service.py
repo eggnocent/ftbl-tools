@@ -711,28 +711,29 @@ def _python_select_markets(
     # [4] Confidence calibration dengan agreement-based modifiers:
     conf_1x2 = _calibrate_confidence(model_pct_1x2, edge=edge_1x2, market="1x2")
 
-    # ── Agreement-based modifiers (Framework B) ──
+    # ── Agreement-based modifiers (Framework B) → SHADOW ONLY (review eksternal) ──
+    # Boost +0.03 (AGREE) / penalty −0.015..0.025 (DISAGREE) BELUM terbukti nambah skill
+    # OOS — "LLM+Poisson sepakat → lebih yakin" terlalu lemah dasarnya vs keketatan bagian
+    # statistik. ARAH-LLM (primary direction) TETAP produksi (sudah OOS-valid, Framework B).
+    # Yang dipindah shadow CUMA modifier CONFIDENCE: simpan DELTA-nya (_fwb_delta) → conf
+    # produksi TIDAK di-boost/penalti; #3 rekonstruksi shadow = clamp(conf_final + delta)
+    # utk uji apakah boost nambah kalibrasi. Caps DOWNSIDE (extreme-fav 0.70, scenario-D
+    # 0.62) TETAP produksi = proteksi, bukan boost.
+    _fwb_delta = 0.0
     if _llm_valid:
         if _llm_poi_agree:
-            # Agreement 69.2% acc → boost +0.03
-            conf_1x2 = min(conf_1x2 + 0.03, 0.76)
-            # Extreme-favourite variance cap: when model_pct_1x2 >= 80%, AGREE
-            # boost + 6-tier table can push conf to 0.76. But backtest shows
-            # AGREE accuracy is flat (~62%) across probability bands, not
-            # higher at extremes. High Poisson prob on a rare match-up
-            # (e.g. top side vs relegation-bound) masks variance.
-            # Case study: Coventry 0-0 Sheff Wed (2026-04-11), AGREE strong,
-            # ph=87%, conf=0.76 → score 0-0, all 5 markets on same side lost.
             if model_pct_1x2 >= 80.0:
+                # Extreme-favourite variance cap (Coventry 0-0 Sheff Wed: ph=87% → 0-0,
+                # semua market kalah). Cap TETAP produksi; boost diserap cap → delta 0.
                 conf_1x2 = min(conf_1x2, 0.70)
+            else:
+                _fwb_delta = 0.03                      # shadow: AGREE boost
         elif _scenario_d:
-            # Scenario D override → modest confidence
+            # Scenario D override → modest confidence (cap, bukan boost) → TETAP produksi
             conf_1x2 = min(conf_1x2, 0.62)
         else:
-            # Disagreement → conviction-aware penalty
-            # Tier 1 relax (gpt-4o-mini DISAGREE rate 45% vs qwen 25%): penalty dihalvekan.
-            _disagree_pen = 0.025 if _llm_conviction == "weak" else 0.015
-            conf_1x2 = max(conf_1x2 - _disagree_pen, 0.57)
+            # Disagreement penalty → shadow delta (produksi tak di-penalti)
+            _fwb_delta = -(0.025 if _llm_conviction == "weak" else 0.015)
 
     # ── Generic caps (tetap berlaku setelah agreement modifiers) ──
     if lam_gap < 0.3:
@@ -760,13 +761,17 @@ def _python_select_markets(
     _gate_reason_ah: str | None = None
     _gate_reason_eu: str | None = None
 
+    # shadow tag: DELTA modifier FwB yg di-shadow-kan (#3 rekonstruksi dari conf final)
+    _shadow_tag = f" [fwb_delta={_fwb_delta:+.3f}]" if abs(_fwb_delta) > 1e-6 else ""
     result_1x2 = {
         "prediction": pick_1x2, "confidence": conf_1x2,
+        "fwb_shadow_delta": round(_fwb_delta, 4),
         "reasoning": (
             f"LLM={turn1_1x2 or 'n/a'} Poi={stat_fav} [{_agree_tag}] conv={_llm_conviction} → final={pick_1x2}; "
             f"Poisson: H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%; "
             f"λ_gap={lam_gap:.2f}; "
             f"model={model_pct_1x2:.1f}% vs implied={implied_1x2:.1f}% → edge={edge_1x2:+.1f}%"
+            + _shadow_tag
         ),
     }
 

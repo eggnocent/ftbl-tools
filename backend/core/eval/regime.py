@@ -16,8 +16,11 @@ kolom baru. Confidence = P(pick benar) yg dilaporkan; was_correct = outcome bine
 from __future__ import annotations
 
 import math
+import re
 
 _EPS = 1e-6
+_SHADOW_RE = re.compile(r"\[fwb_delta=([+\-][\d.]+)\]")
+_SHADOW_FLOOR, _SHADOW_CAP = 0.52, 0.78
 
 
 def _clamp01(p: float) -> float:
@@ -119,6 +122,9 @@ def calibration_by_regime(db, cutoff_date=None, lookback_days: int | None = None
     # dimensi rezim biner → {True:[samples], False:[samples]}
     dims = ["guard_fired", "totals_disagree", "x_confed", "neutral_venue"]
     by_dim: dict[str, dict[str, list]] = {d: {"on": [], "off": []} for d in dims}
+    # shadow LLM-boost: 1x2 dgn tag [shadow1x2=] → bandingkan produksi vs shadow
+    llm_prod: list[tuple[float, int]] = []
+    llm_shadow: list[tuple[float, int]] = []
 
     for ptype, conf, reasoning, correct, league, home, away in rows:
         s = (float(conf), int(correct))
@@ -127,6 +133,13 @@ def calibration_by_regime(db, cutoff_date=None, lookback_days: int | None = None
         reg = _derive_regimes(reasoning, league, home, away)
         for d in dims:
             by_dim[d]["on" if reg[d] else "off"].append(s)
+        if ptype == "1x2":
+            _m = _SHADOW_RE.search(reasoning or "")
+            if _m:
+                # shadow = conf produksi FINAL + delta FwB (rekonstruksi, clamp)
+                _sc = max(_SHADOW_FLOOR, min(_SHADOW_CAP, float(conf) + float(_m.group(1))))
+                llm_prod.append(s)
+                llm_shadow.append((_sc, int(correct)))
 
     return {
         "n_total": len(overall_samples),
@@ -135,6 +148,12 @@ def calibration_by_regime(db, cutoff_date=None, lookback_days: int | None = None
         "by_regime": {
             d: {"on": _metrics(by_dim[d]["on"]), "off": _metrics(by_dim[d]["off"])}
             for d in dims
+        },
+        "llm_boost_shadow": {
+            "production": _metrics(llm_prod), "shadow": _metrics(llm_shadow),
+            "note": ("1x2 di mana FwB modifier ±0.03 BEDA dari produksi. Bandingkan "
+                     "logloss/ignorance: shadow < production → boost layak di-produksi-kan; "
+                     "shadow ≥ production → boost tak nambah skill, tetap shadow."),
         },
         "note": ("calib_gap>0=overconfident. ignorance_bits (Wheatcroft) lower=better. "
                  "Bandingkan on-vs-off per rezim: kalau 'on' jauh lebih buruk kalibrasinya, "
