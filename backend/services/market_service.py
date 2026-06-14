@@ -35,6 +35,28 @@ except Exception as _e:
 NT_XCONF_DIVERGENCE_PP = 15.0   # model overpredict fav-nya ≥ ini pp vs pasar (15769 = 21.5pp)
 _NT_DIV_CONF_CAP = 0.55         # cap confidence saat guard aktif
 
+# ── Totals submodel-disagreement flag (#2, review eksternal 2026-06-14) ────────
+# Saat dua submodel totals (Poisson goal-rate vs GAP shot-process; Ensemble vs
+# GAP-BTTS) berbeda jauh, pick O/U & BTTS jadi rapuh — bukan cuma "salah satu lebih
+# Under". Mesin lama HANYA nurunin bobot GAP saat Δ≥20pp (blend), TANPA flag/haircut
+# confidence. Di sini: emit FLAG (selalu, observasional → dashboard kalibrasi per-rezim
+# #3 bisa split disagreement on/off) + haircut confidence kecil, env-tunable.
+# v1 BELUM dikalibrasi: besar haircut dipilih konservatif, divalidasi via #3 (kalau
+# disagreement TIDAK memprediksi miskalibrasi → set TOTALS_DISAGREE_HAIRCUT=0 = pure flag).
+_TOTALS_DISAGREE_PP1 = 15.0     # "notable" disagreement
+_TOTALS_DISAGREE_PP2 = 25.0     # "severe" disagreement
+import os as _os_md
+_TOTALS_DISAGREE_HAIRCUT = float(_os_md.getenv("TOTALS_DISAGREE_HAIRCUT", "0.03"))  # 0 = flag-only
+
+
+def _totals_disagree_level(div_pp: "float | None") -> tuple[int, float]:
+    """div_pp → (level 0/1/2, haircut). level0=none, 1=notable, 2=severe."""
+    if div_pp is None or div_pp < _TOTALS_DISAGREE_PP1:
+        return 0, 0.0
+    if div_pp >= _TOTALS_DISAGREE_PP2:
+        return 2, round(_TOTALS_DISAGREE_HAIRCUT * 2, 4)
+    return 1, round(_TOTALS_DISAGREE_HAIRCUT, 4)
+
 
 def nt_xconf_market_divergence(
     home_team: str, away_team: str, league: str | None,
@@ -784,6 +806,9 @@ def _python_select_markets(
     # Untuk liga dengan xGA (PL, Bundesliga, dll), xGA-blend di bawah sudah cukup.
     # Blend 50/50 Ensemble + GAP jika divergensi > 10pp dan GAP valid (> 0).
     _gap_btts_pct = float(poisson_data.get("gap_btts_pct") or -1)
+    # #2: magnitude disagreement BTTS (Ensemble goal-rate vs GAP-BTTS shot-process).
+    # Pakai p_btts_yes ASLI (pre-blend) vs GAP. None bila GAP-BTTS absen.
+    _btts_disagreement = round(abs(_gap_btts_pct - p_btts_yes), 1) if _gap_btts_pct > 0 else None
     _has_xga_btts = h_xga >= 0.5 and a_xga >= 0.5  # sama dengan _has_xga di bawah
     if _gap_btts_pct > 0 and not _has_xga_btts and not has_drought:
         if abs(_gap_btts_pct - p_btts_yes) > 10.0:
@@ -1094,13 +1119,26 @@ def _python_select_markets(
                 f"→ conf {_old_btts:.3f}→{conf_btts:.3f} (+{_spt_total:.3f})"
             )
 
+    # #2: BTTS submodel-disagreement flag + haircut (Ensemble vs GAP-BTTS)
+    _btts_disagree_note = ""
+    _btts_dis_lvl, _btts_dis_cut = _totals_disagree_level(_btts_disagreement)
+    if _btts_dis_lvl > 0:
+        _old_cb = conf_btts
+        conf_btts = round(max(0.52, conf_btts - _btts_dis_cut), 4)
+        _lbl = "severe" if _btts_dis_lvl == 2 else "notable"
+        _btts_disagree_note = f" [Totals-Disagree {_lbl} Δ={_btts_disagreement:.1f}pp conf-{_btts_dis_cut:.2f}]"
+        logger.info(
+            f"[Totals-Disagree] BTTS Ensemble={p_btts_yes:.1f}% vs GAP={_gap_btts_pct:.1f}% "
+            f"Δ={_btts_disagreement:.1f}pp ({_lbl}) → conf {_old_cb:.3f}→{conf_btts:.3f}"
+        )
+
     result_btts = {
         "prediction": pick_btts, "confidence": conf_btts,
         "reasoning": (
             f"Ensemble BTTS={p_btts_yes:.1f}%{_btts_xga_blend_note}; home xGA={h_xga:.2f} away xGA={a_xga:.2f}; "
             f"pick={pick_btts} model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}%"
             f"[{'mkt' if _btts_real.get('implied_yes' if pick_btts == 'Yes' else 'implied_no') is not None else 'league'}]"
-            f" → edge={edge_btts:+.1f}%"
+            f" → edge={edge_btts:+.1f}%{_btts_disagree_note}"
         ),
     }
 
@@ -1153,6 +1191,7 @@ def _python_select_markets(
 
     _gap_ou_pct = float(poisson_data.get("gap_ou_pct") or -1)
     _gap_blend_note = ""
+    _poi_gap_divergence = None   # #2: di-hoist (dipakai utk disagreement flag/haircut O/U)
     if _gap_ou_pct >= 0:
         _p_poisson_o25 = float(ou_table.get("2.5", 50.0))
         # Divergence-aware blend: ketika Poisson & GAP berbeda signifikan (|Δ| ≥ 20pp),
@@ -1568,6 +1607,19 @@ def _python_select_markets(
             f"→ conf capped 0.52, excluded from best_bet"
         )
 
+    # #2: O/U submodel-disagreement flag + haircut (Poisson goal-rate vs GAP shot-process)
+    _ou_disagree_note = ""
+    _ou_dis_lvl, _ou_dis_cut = _totals_disagree_level(_poi_gap_divergence)
+    if _ou_dis_lvl > 0:
+        _old_co = conf_ou
+        conf_ou = round(max(0.52, conf_ou - _ou_dis_cut), 4)
+        _lbl = "severe" if _ou_dis_lvl == 2 else "notable"
+        _ou_disagree_note = f" [Totals-Disagree {_lbl} Δ={_poi_gap_divergence:.1f}pp conf-{_ou_dis_cut:.2f}]"
+        logger.info(
+            f"[Totals-Disagree] O/U Poisson vs GAP Δ={_poi_gap_divergence:.1f}pp ({_lbl}) "
+            f"→ conf {_old_co:.3f}→{conf_ou:.3f}"
+        )
+
     result_ou = {
         "prediction": ou_dir, "line": best_ou_line,
         "confidence": conf_ou,
@@ -1577,7 +1629,7 @@ def _python_select_markets(
         "reasoning": (
             f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}{_dci_note}; "
             f"{ou_dir} {best_ou_line} model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% → edge={edge_ou:+.1f}%"
-            + (" [FLOORED]" if _ou_edge_floored else "")
+            + (" [FLOORED]" if _ou_edge_floored else "") + _ou_disagree_note
         ),
     }
 
