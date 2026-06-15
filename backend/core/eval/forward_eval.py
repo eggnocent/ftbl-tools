@@ -53,6 +53,53 @@ _LEAGUE_SLUG: dict[str, str] = {
 _RATE_MODES = ("every_x_minute", "per_game", "per90", "total")
 _SCOPES = ("Overall", "Home", "Away")
 
+# ESPN team name → WhoScored team name (covers cases where word overlap fails)
+_TEAM_NAME_ALIAS: dict[str, str] = {
+    # Bundesliga
+    "FC Cologne": "FC Koln",
+    "Borussia Mönchengladbach": "Borussia M.Gladbach",
+    "Hamburg SV": "Hamburger SV",
+    "1. FC Heidenheim 1846": "FC Heidenheim",
+    "1. FC Union Berlin": "Union Berlin",
+    "TSG Hoffenheim": "Hoffenheim",
+    "SC Freiburg": "Freiburg",
+    "VfL Wolfsburg": "Wolfsburg",
+    "1. FC Kaiserslautern": "Kaiserslautern",
+    "1. FSV Mainz 05": "Mainz 05",
+    "FC Schalke 04": "Schalke",
+    # EPL
+    "Brighton & Hove Albion": "Brighton",
+    "West Bromwich Albion": "West Brom",
+    "Manchester City": "Man City",
+    "Manchester United": "Man Utd",
+    "Nottingham Forest": "Nott'm Forest",
+    "Wolverhampton Wanderers": "Wolves",
+    "Sheffield United": "Sheffield Utd",
+    "Leicester City": "Leicester",
+    "Luton Town": "Luton",
+    # La Liga
+    "Athletic Bilbao": "Ath Bilbao",
+    "Atlético de Madrid": "Atletico Madrid",
+    "Real Betis": "Real Betis",
+    "Rayo Vallecano": "Rayo Vallecano",
+    # Serie A
+    "AC Milan": "Milan",
+    "AS Roma": "Roma",
+    "Hellas Verona": "Verona",
+    "Monza": "Monza",
+}
+
+# Generic football club prefixes/suffixes to strip before word-overlap scoring
+_GENERIC_WORDS = frozenset({
+    "fc", "sc", "ac", "bc", "sv", "fsv", "vfb", "vfl", "tsg", "1.", "cf",
+    "afc", "bfc", "rfc", "utd", "united", "city", "town", "athletic",
+})
+
+
+def _meaningful_words(name: str) -> frozenset[str]:
+    """Return non-generic words from a team name for fuzzy matching."""
+    return frozenset(w for w in name.lower().split() if w not in _GENERIC_WORDS)
+
 
 # ── ws_cache loading ──────────────────────────────────────────────────────────
 
@@ -174,22 +221,41 @@ def _find_team_canonical(
     team_name: str,
 ) -> Any | None:
     """Fuzzy match team_name → CanonicalTeamStats. Returns None if not found."""
-    team_lower = team_name.lower().strip()
-    # Exact match
+    # 1. Alias lookup (handles ESPN→WhoScored name divergence, e.g. "FC Cologne"→"FC Koln")
+    resolved = _TEAM_NAME_ALIAS.get(team_name, team_name)
+
+    team_lower = resolved.lower().strip()
+
+    # 2. Exact match (case-insensitive)
     for s in canonical:
         if s.team_name.lower().strip() == team_lower:
             return s
-    # Partial word overlap
-    team_words = set(team_lower.split())
+
+    # 3. Meaningful-word overlap (exclude generic club prefixes like "FC", "SC")
+    team_words = _meaningful_words(resolved)
+    if team_words:
+        best, best_overlap = None, 0
+        for s in canonical:
+            ws_words = _meaningful_words(s.team_name)
+            overlap = len(team_words & ws_words)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best = s
+        if best_overlap >= 1:
+            return best
+
+    # 4. Fallback: full word overlap (including generic words) — catches single-token names
+    team_words_full = frozenset(team_lower.split())
     best, best_overlap = None, 0
     for s in canonical:
-        ws_words = set(s.team_name.lower().split())
-        overlap = len(team_words & ws_words)
+        ws_words_full = frozenset(s.team_name.lower().split())
+        overlap = len(team_words_full & ws_words_full)
         if overlap > best_overlap:
             best_overlap = overlap
             best = s
     if best_overlap >= 1:
         return best
+
     return None
 
 
@@ -356,6 +422,13 @@ def run_forward_eval_snapshot(
         "lambda_source_away": away_stats.get("lambda_source"),
     }
 
+    _p1x2  = poisson.get("p1x2") or {}
+    _pbtts = poisson.get("p_btts") or {}
+    _ou25  = poisson.get("ou_table", {}).get("2.5")   # float or None
+
+    def _pct(v: float | None) -> float | None:
+        return round(v / 100.0, 5) if v is not None else None
+
     prod_snap = ForwardEvalSnapshot(
         match_id      = match_id,
         snapshot_type = "production_current",
@@ -367,11 +440,11 @@ def run_forward_eval_snapshot(
                         if _is_pre_kickoff(match, computed_at) else "BACKFILL_DIAGNOSTIC_ONLY",
         lambda_home   = prod_lambda_home,
         lambda_away   = prod_lambda_away,
-        prob_home     = poisson.get("prob_home"),
-        prob_draw     = poisson.get("prob_draw"),
-        prob_away     = poisson.get("prob_away"),
-        prob_over25   = poisson.get("prob_over_25"),
-        prob_btts_yes = poisson.get("prob_btts_yes"),
+        prob_home     = _pct(_p1x2.get("home")),
+        prob_draw     = _pct(_p1x2.get("draw")),
+        prob_away     = _pct(_p1x2.get("away")),
+        prob_over25   = _pct(_ou25),
+        prob_btts_yes = _pct(_pbtts.get("yes")),
         pick_1x2      = picks.get("1x2", {}).get("pick"),
         conf_1x2      = picks.get("1x2", {}).get("confidence"),
         pick_ah       = picks.get("asian_handicap", {}).get("pick"),
@@ -450,11 +523,21 @@ def run_forward_eval_snapshot(
 
         lambda_home   = cand_lh,
         lambda_away   = cand_la,
-        prob_home     = cand_poisson.get("prob_home") or poisson.get("prob_home"),
-        prob_draw     = cand_poisson.get("prob_draw") or poisson.get("prob_draw"),
-        prob_away     = cand_poisson.get("prob_away") or poisson.get("prob_away"),
-        prob_over25   = cand_poisson.get("prob_over_25") or poisson.get("prob_over_25"),
-        prob_btts_yes = cand_poisson.get("prob_btts_yes") or poisson.get("prob_btts_yes"),
+        prob_home     = (
+            _pct((cand_poisson.get("p1x2") or {}).get("home")) or _pct(_p1x2.get("home"))
+        ),
+        prob_draw     = (
+            _pct((cand_poisson.get("p1x2") or {}).get("draw")) or _pct(_p1x2.get("draw"))
+        ),
+        prob_away     = (
+            _pct((cand_poisson.get("p1x2") or {}).get("away")) or _pct(_p1x2.get("away"))
+        ),
+        prob_over25   = (
+            _pct(cand_poisson.get("ou_table", {}).get("2.5")) or _pct(_ou25)
+        ),
+        prob_btts_yes = (
+            _pct((cand_poisson.get("p_btts") or {}).get("yes")) or _pct(_pbtts.get("yes"))
+        ),
 
         # Market picks are the same as production (candidate probs only differ in λ)
         pick_1x2  = picks.get("1x2", {}).get("pick"),

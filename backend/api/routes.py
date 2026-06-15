@@ -5138,3 +5138,50 @@ def fwd_eval_config():
             "forward eval summary shows READY_TO_PROMOTE"
         ),
     }
+
+
+class WhoScoredBacktestRequest(BaseModel):
+    league:        str   = "Bundesliga"
+    season:        str   = "2025-2026"
+    provider:      str   = "whoscored"
+    disable_llm:   bool  = True
+    validity_label: str  = "BACKFILL_DIAGNOSTIC_ONLY"
+    data_validity:  str  = "LEAKY_FULL_SEASON_STATS"
+    ws_blend_alpha: float = 0.25
+
+
+@router.post("/eval/whoscored-backtest")
+def run_whoscored_backtest(
+    req: WhoScoredBacktestRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """
+    Run WhoScored diagnostic backtest for a finished league season.
+
+    WARNING — BACKFILL_DIAGNOSTIC_ONLY:
+      Uses full-season WhoScored stats (look-ahead bias).
+      Does NOT modify production data.
+      Does NOT affect forward eval promotion gates.
+      LLM is never called (disable_llm=true enforced).
+      Output status is always DIAGNOSTIC_BACKTEST_COMPLETE.
+    """
+    from backend.core.eval.whoscored_backtest import (
+        BacktestConfig, run_backtest, format_report, run_to_dict
+    )
+
+    if not req.disable_llm:
+        return {"error": "disable_llm must be true for diagnostic backtest"}
+
+    config = BacktestConfig(
+        league=req.league,
+        season=req.season,
+        ws_blend_alpha=req.ws_blend_alpha,
+        validity_label=req.validity_label,
+        data_validity=req.data_validity,
+    )
+
+    run = run_backtest(config, db)
+    result = run_to_dict(run)
+    result["report"] = format_report(run)
+    return result
