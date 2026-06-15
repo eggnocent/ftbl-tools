@@ -49,9 +49,9 @@ _EXPECTED_TEAMS = {
     "serie-a": 20,
     "serie_a": 20,
     "ita.1": 20,
-    "ligue-1": 20,
-    "ligue_1": 20,
-    "fra.1": 20,
+    "ligue-1": 18,
+    "ligue_1": 18,
+    "fra.1": 18,
 }
 
 _TEAM_LINK_RE = re.compile(r"/teams/(\d+)/show/([^\"'?#\s<>]+)", re.IGNORECASE)
@@ -525,6 +525,20 @@ class WhoscoredIdScanner:
             })
 
         stage_id = str(stage.stage_id) if stage and stage.stage_id is not None else None
+        current_season_id = str(season_id) if season_id is not None else None
+        if stage_id and current_season_id:
+            for model in (WhoScoredStage, WhoScoredTeam, WhoScoredMatch):
+                db.query(model).filter(
+                    model.provider == _PROVIDER,
+                    model.league_key_internal == seed.league_key_internal,
+                    model.stage_id == stage_id,
+                    model.season_id != current_season_id,
+                ).update({
+                    "scan_status": "STALE",
+                    "scan_error": "superseded_by_provider_season_id",
+                    "updated_at": now,
+                }, synchronize_session=False)
+
         for team in result.get("teams", []):
             aliases = generate_team_aliases(team.team_name)
             _upsert(db, WhoScoredTeam, {
@@ -867,7 +881,9 @@ def _match_from_payload_item(item: Any, team_by_name: dict[str, TeamCandidate]) 
 # ----------------------------- audit ---------------------------------------
 
 def audit_id_scan(db: Session, league_key_internal: str | None = None, season: str | None = None) -> dict[str, Any]:
-    q = db.query(WhoScoredStage)
+    q = db.query(WhoScoredStage).filter(
+        (WhoScoredStage.scan_status.is_(None)) | (WhoScoredStage.scan_status != "STALE")
+    )
     if league_key_internal:
         q = q.filter(WhoScoredStage.league_key_internal == league_key_internal)
     stages_all = q.order_by(WhoScoredStage.league_key_internal, WhoScoredStage.season_id).all()
