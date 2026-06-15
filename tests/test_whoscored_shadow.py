@@ -22,9 +22,22 @@ from backend.core.shadow.whoscored_shadow import (
     compute_shadow_gap,
     compute_shadow_dci,
     compare_vs_existing,
+    field_map_audit,
     _f,
     _div,
     _sum2,
+    # Field name constants — test correctness of actual server names
+    _F_TACKLE_ATTEMPTED,
+    _F_TACKLE_WON,
+    _F_CHALLENGE_LOST,
+    _F_INTERCEPT,
+    _F_FOUL_COMMITTED,
+    _F_CLEARANCE,
+    _F_AERIAL_TOTAL,
+    _F_AERIAL_WON,
+    _F_PASSES_TOTAL,
+    _F_KP_TOTAL,
+    _F_ASSIST_TOTAL,
 )
 
 
@@ -67,97 +80,107 @@ def _shot_records(scope: str = "Overall") -> list[dict]:
 
 
 def _tackle_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: tackleTotalAttempted, tackleWonTotal, challengeLost
     teams = [
         _make_team("Arsenal", tackleTotalAttempted=20.1, tackleWonTotal=15.3, challengeLost=4.8),
         _make_team("Chelsea", tackleTotalAttempted=18.5, tackleWonTotal=13.0, challengeLost=5.5),
         _make_team("Everton", tackleTotalAttempted=22.0, tackleWonTotal=14.5, challengeLost=7.5),
         _make_team("Burnley", tackleTotalAttempted=25.0, tackleWonTotal=16.0, challengeLost=9.0),
     ]
-    return [_make_record("tackles", "success", teams, scope)]
+    return [_make_record("tackles", "default", teams, scope)]
 
 
 def _pass_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: passTotal, passLongBallAccurate, passLongBallInaccurate,
+    #                             shortPassAccurate, shortPassInaccurate
     teams = [
-        _make_team("Arsenal", totalPasses=550, accurateLongBalls=28, inaccurateLongBalls=12,
-                   accurateShortPasses=420, inaccurateShortPasses=45),
-        _make_team("Chelsea", totalPasses=490, accurateLongBalls=35, inaccurateLongBalls=18,
-                   accurateShortPasses=360, inaccurateShortPasses=55),
-        _make_team("Everton", totalPasses=380, accurateLongBalls=42, inaccurateLongBalls=25,
-                   accurateShortPasses=260, inaccurateShortPasses=70),
-        _make_team("Burnley", totalPasses=340, accurateLongBalls=55, inaccurateLongBalls=30,
-                   accurateShortPasses=210, inaccurateShortPasses=85),
+        _make_team("Arsenal", passTotal=550, passLongBallAccurate=28, passLongBallInaccurate=12,
+                   shortPassAccurate=420, shortPassInaccurate=45),
+        _make_team("Chelsea", passTotal=490, passLongBallAccurate=35, passLongBallInaccurate=18,
+                   shortPassAccurate=360, shortPassInaccurate=55),
+        _make_team("Everton", passTotal=380, passLongBallAccurate=42, passLongBallInaccurate=25,
+                   shortPassAccurate=260, shortPassInaccurate=70),
+        _make_team("Burnley", passTotal=340, passLongBallAccurate=55, passLongBallInaccurate=30,
+                   shortPassAccurate=210, shortPassInaccurate=85),
     ]
-    return [_make_record("passes", "length", teams, scope)]
+    return [_make_record("passes", "default", teams, scope)]
 
 
 def _kp_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: keyPassesTotal (not keyPassTotal), keyPassLong, keyPassShort
     teams = [
-        _make_team("Arsenal", keyPassTotal=3.8, keyPassLong=0.8, keyPassShort=3.0),
-        _make_team("Chelsea", keyPassTotal=3.1, keyPassLong=1.0, keyPassShort=2.1),
-        _make_team("Everton", keyPassTotal=2.5, keyPassLong=1.2, keyPassShort=1.3),
-        _make_team("Burnley", keyPassTotal=2.0, keyPassLong=1.5, keyPassShort=0.5),
+        _make_team("Arsenal", keyPassesTotal=3.8, keyPassLong=0.8, keyPassShort=3.0),
+        _make_team("Chelsea", keyPassesTotal=3.1, keyPassLong=1.0, keyPassShort=2.1),
+        _make_team("Everton", keyPassesTotal=2.5, keyPassLong=1.2, keyPassShort=1.3),
+        _make_team("Burnley", keyPassesTotal=2.0, keyPassLong=1.5, keyPassShort=0.5),
     ]
     return [_make_record("key-passes", "default", teams, scope)]
 
 
 def _assist_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: assist (not assistsTotal), assistThroughball, assistCross
     teams = [
-        _make_team("Arsenal", assistsTotal=0.9, assistsThroughball=0.3, assistsCross=0.2),
-        _make_team("Chelsea", assistsTotal=0.8, assistsThroughball=0.2, assistsCross=0.3),
-        _make_team("Everton", assistsTotal=0.6, assistsThroughball=0.1, assistsCross=0.2),
-        _make_team("Burnley", assistsTotal=0.5, assistsThroughball=0.0, assistsCross=0.3),
+        _make_team("Arsenal", assist=0.9, assistThroughball=0.3, assistCross=0.2),
+        _make_team("Chelsea", assist=0.8, assistThroughball=0.2, assistCross=0.3),
+        _make_team("Everton", assist=0.6, assistThroughball=0.1, assistCross=0.2),
+        _make_team("Burnley", assist=0.5, assistThroughball=0.0, assistCross=0.3),
     ]
     return [_make_record("assists", "default", teams, scope)]
 
 
 def _dribble_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: dribbleWon, dribbleLost, dribbleTotal (not totalDribbles)
     teams = [
-        _make_team("Arsenal", dribbleWon=4.5, dribbleLost=2.0, totalDribbles=6.5),
-        _make_team("Chelsea", dribbleWon=3.8, dribbleLost=2.5, totalDribbles=6.3),
-        _make_team("Everton", dribbleWon=3.0, dribbleLost=2.8, totalDribbles=5.8),
-        _make_team("Burnley", dribbleWon=2.5, dribbleLost=2.2, totalDribbles=4.7),
+        _make_team("Arsenal", dribbleWon=4.5, dribbleLost=2.0, dribbleTotal=6.5),
+        _make_team("Chelsea", dribbleWon=3.8, dribbleLost=2.5, dribbleTotal=6.3),
+        _make_team("Everton", dribbleWon=3.0, dribbleLost=2.8, dribbleTotal=5.8),
+        _make_team("Burnley", dribbleWon=2.5, dribbleLost=2.2, dribbleTotal=4.7),
     ]
     return [_make_record("dribbles", "default", teams, scope)]
 
 
 def _aerial_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: duelAerialTotal, duelAerialWon, duelAerialLost
     teams = [
-        _make_team("Arsenal", totalAerials=18.0, aerialWon=9.5,  aerialLost=8.5),
-        _make_team("Chelsea", totalAerials=20.0, aerialWon=10.0, aerialLost=10.0),
-        _make_team("Everton", totalAerials=22.0, aerialWon=12.0, aerialLost=10.0),
-        _make_team("Burnley", totalAerials=28.0, aerialWon=16.0, aerialLost=12.0),
+        _make_team("Arsenal", duelAerialTotal=18.0, duelAerialWon=9.5,  duelAerialLost=8.5),
+        _make_team("Chelsea", duelAerialTotal=20.0, duelAerialWon=10.0, duelAerialLost=10.0),
+        _make_team("Everton", duelAerialTotal=22.0, duelAerialWon=12.0, duelAerialLost=10.0),
+        _make_team("Burnley", duelAerialTotal=28.0, duelAerialWon=16.0, duelAerialLost=12.0),
     ]
     return [_make_record("aerial", "default", teams, scope)]
 
 
 def _intercept_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field name: interceptionAll (not totalInterception)
     teams = [
-        _make_team("Arsenal", totalInterception=12.0),
-        _make_team("Chelsea", totalInterception=10.5),
-        _make_team("Everton", totalInterception=11.0),
-        _make_team("Burnley", totalInterception=9.0),
+        _make_team("Arsenal", interceptionAll=12.0),
+        _make_team("Chelsea", interceptionAll=10.5),
+        _make_team("Everton", interceptionAll=11.0),
+        _make_team("Burnley", interceptionAll=9.0),
     ]
-    return [_make_record("interception", "success", teams, scope)]
+    return [_make_record("interception", "default", teams, scope)]
 
 
 def _clearance_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field name: clearanceTotal (not totalClearance)
     teams = [
-        _make_team("Arsenal", totalClearance=15.0),
-        _make_team("Chelsea", totalClearance=18.0),
-        _make_team("Everton", totalClearance=22.0),
-        _make_team("Burnley", totalClearance=30.0),  # high clearances — under heavy pressure
+        _make_team("Arsenal", clearanceTotal=15.0),
+        _make_team("Chelsea", clearanceTotal=18.0),
+        _make_team("Everton", clearanceTotal=22.0),
+        _make_team("Burnley", clearanceTotal=30.0),  # high clearances — under heavy pressure
     ]
     return [_make_record("clearances", "default", teams, scope)]
 
 
 def _foul_records(scope: str = "Overall") -> list[dict]:
+    # Actual server field names: foulGiven (not fouled), foulCommitted (not foulsCommitted)
     teams = [
-        _make_team("Arsenal", fouled=9.5, foulsCommitted=8.0),
-        _make_team("Chelsea", fouled=8.0, foulsCommitted=9.5),
-        _make_team("Everton", fouled=7.5, foulsCommitted=11.0),
-        _make_team("Burnley", fouled=6.0, foulsCommitted=13.0),
+        _make_team("Arsenal", foulGiven=9.5, foulCommitted=8.0),
+        _make_team("Chelsea", foulGiven=8.0, foulCommitted=9.5),
+        _make_team("Everton", foulGiven=7.5, foulCommitted=11.0),
+        _make_team("Burnley", foulGiven=6.0, foulCommitted=13.0),
     ]
-    return [_make_record("fouls", "type", teams, scope)]
+    return [_make_record("fouls", "default", teams, scope)]
 
 
 def _card_records(scope: str = "Overall") -> list[dict]:
@@ -551,6 +574,155 @@ class TestProductionSafety:
         result_p90 = compute_shadow_gap(records, rate_mode="per90")
         assert result_pg["n_teams"] == 4
         assert result_p90["n_teams"] == 0
+
+
+# ── Field name correctness tests ─────────────────────────────────────────────
+
+class TestActualServerFieldNames:
+    """
+    Safety gate: field name constants must match actual WhoScored server fields.
+    Verified via probe_ws_field_names.py 2026-06-15 (16/16 OK, 20 EPL teams).
+    These tests will FAIL if constants are reverted to old doc-based names.
+    """
+
+    def test_tackle_field_names_actual(self):
+        assert _F_TACKLE_ATTEMPTED == "tackleTotalAttempted",   "should NOT be totalAttemptedTackles"
+        assert _F_TACKLE_WON == "tackleWonTotal",               "should NOT be totalTackles"
+        assert _F_CHALLENGE_LOST == "challengeLost"
+
+    def test_interception_field_name_actual(self):
+        assert _F_INTERCEPT == "interceptionAll",               "should NOT be totalInterception"
+
+    def test_foul_field_name_actual(self):
+        assert _F_FOUL_COMMITTED == "foulCommitted",            "should NOT be foulsCommitted"
+
+    def test_clearance_field_name_actual(self):
+        assert _F_CLEARANCE == "clearanceTotal",                "should NOT be totalClearance"
+
+    def test_aerial_field_names_actual(self):
+        assert _F_AERIAL_TOTAL == "duelAerialTotal",            "should NOT be totalAerials"
+        assert _F_AERIAL_WON == "duelAerialWon",               "should NOT be aerialWon"
+
+    def test_passes_total_field_name_actual(self):
+        assert _F_PASSES_TOTAL == "passTotal",                  "should NOT be totalPasses"
+
+    def test_key_passes_total_field_name_actual(self):
+        assert _F_KP_TOTAL == "keyPassesTotal",                 "should NOT be keyPassTotal"
+
+    def test_assist_total_field_name_actual(self):
+        assert _F_ASSIST_TOTAL == "assist",                     "should NOT be assistsTotal"
+
+    def test_tackle_records_use_actual_names(self):
+        records = _tackle_records()
+        fm = build_team_field_map(records)
+        assert "Arsenal" in fm
+        # Actual server names must be present; old doc-based names must NOT be
+        assert "tackleWonTotal" in fm["Arsenal"],       "actual server field missing"
+        assert "tackleTotalAttempted" in fm["Arsenal"], "actual server field missing"
+        assert "challengeLost" in fm["Arsenal"],        "actual server field missing"
+        assert "totalTackles" not in fm["Arsenal"],     "old wrong name should not appear"
+        assert "dribbledPast" not in fm["Arsenal"],     "old wrong name should not appear"
+        assert "totalAttemptedTackles" not in fm["Arsenal"], "old wrong name should not appear"
+
+    def test_pass_records_use_actual_names(self):
+        records = _pass_records()
+        fm = build_team_field_map(records)
+        assert "passTotal" in fm["Arsenal"],                "actual server field missing"
+        assert "passLongBallAccurate" in fm["Arsenal"],     "actual server field missing"
+        assert "shortPassAccurate" in fm["Arsenal"],        "actual server field missing"
+        assert "totalPasses" not in fm["Arsenal"],          "old wrong name should not appear"
+        assert "accurateLongBalls" not in fm["Arsenal"],    "old wrong name should not appear"
+
+    def test_aerial_records_use_actual_names(self):
+        records = _aerial_records()
+        fm = build_team_field_map(records)
+        assert "duelAerialWon" in fm["Arsenal"],    "actual server field missing"
+        assert "duelAerialTotal" in fm["Arsenal"],  "actual server field missing"
+        assert "aerialWon" not in fm["Arsenal"],    "old wrong name should not appear"
+        assert "totalAerials" not in fm["Arsenal"], "old wrong name should not appear"
+
+    def test_assists_use_actual_names(self):
+        records = _assist_records()
+        fm = build_team_field_map(records)
+        assert "assist" in fm["Arsenal"],           "actual server field missing"
+        assert "assistThroughball" in fm["Arsenal"],"actual server field missing"
+        assert "assistsTotal" not in fm["Arsenal"], "old wrong name should not appear"
+
+
+class TestTackleFieldInDCI:
+    """DCI resistance must use actual tackle field names — not produce all-null."""
+
+    def test_tackles_not_null_in_dci(self):
+        records = _tackle_records() + _intercept_records() + _clearance_records() + \
+                  _foul_records() + _card_records()
+        result = compute_shadow_dci(records)
+        for team, data in result["teams"].items():
+            resist = data["resistance"]["z_score"]
+            # With tackle records present, resistance should not ALL be None
+            # (at least some teams will have non-null inputs)
+        # Check that at least one team has a resistance score
+        non_null = [d["resistance"]["z_score"] for d in result["teams"].values()
+                    if d["resistance"]["z_score"] is not None]
+        assert len(non_null) > 0, "DCI resistance all-null — tackle field mapping broken"
+
+    def test_challenge_lost_feeds_pressure_allowed(self):
+        records = _tackle_records()
+        result = compute_shadow_dci(records)
+        teams = result["teams"]
+        # Burnley has highest challengeLost (9.0) → highest pressure_allowed z
+        burnley_pa = teams.get("Burnley", {}).get("pressure_allowed", {}).get("z_score")
+        arsenal_pa = teams.get("Arsenal", {}).get("pressure_allowed", {}).get("z_score")
+        assert burnley_pa is not None and arsenal_pa is not None
+        assert burnley_pa > arsenal_pa
+
+    def test_dci_resistance_not_all_null_with_intercept(self):
+        records = _tackle_records() + _intercept_records()
+        result = compute_shadow_dci(records)
+        resist_scores = [
+            data["resistance"]["z_score"]
+            for data in result["teams"].values()
+        ]
+        assert any(s is not None for s in resist_scores), \
+            "resistance all-null — interceptionAll or tackleWonTotal mapping broken"
+
+
+class TestFieldMapAudit:
+    def test_audit_returns_shadow_only(self):
+        result = field_map_audit(_all_records())
+        assert result["shadow_only"] is True
+
+    def test_audit_finds_known_fields(self):
+        result = field_map_audit(_all_records())
+        ok_fields = {e["expected_field"] for e in result["per_field"] if e["status"] == "OK"}
+        # Key fields we verified from probe
+        assert "tackleTotalAttempted" in ok_fields
+        assert "tackleWonTotal" in ok_fields
+        assert "challengeLost" in ok_fields
+        assert "shotsTotal" in ok_fields
+        assert "interceptionAll" in ok_fields
+        assert "duelAerialWon" in ok_fields
+        assert "passTotal" in ok_fields
+        assert "keyPassesTotal" in ok_fields
+        assert "assist" in ok_fields
+
+    def test_audit_counts_are_consistent(self):
+        result = field_map_audit(_all_records())
+        total = result["n_ok"] + result["n_missing"] + result["n_all_null"]
+        assert total == result["n_fields_checked"]
+
+    def test_audit_empty_records(self):
+        result = field_map_audit([])
+        assert result["n_teams"] == 0
+        assert result["n_ok"] == 0
+        assert result["n_missing"] == result["n_fields_checked"]
+
+    def test_missing_module_inputs_reported(self):
+        # Only shot records → tackle/pass/aerial fields will be missing
+        result = field_map_audit(_shot_records())
+        missing = result["module_missing_inputs"]
+        # dci should report missing since no tackle/clearance/intercept records
+        assert "dci" in missing
+        assert len(missing["dci"]) > 0
 
 
 # ── Numeric helper tests ──────────────────────────────────────────────────────

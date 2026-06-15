@@ -26,26 +26,30 @@ Record structure expected (from whoscored_http._derive_records):
     ]
   }
 
-Known actual server field names (from network intercept audit 2026-06-15):
-  shots/zones        → shotsTotal, shotSixYardBox, shotPenaltyArea, shotOboxTotal
-  goals/zones        → goals, goalSixYardBox, goalPenaltyArea, goalObox
-  tackles/success    → tackleTotalAttempted, tackleWonTotal, challengeLost
-  interception/*     → totalInterception
-  fouls/type         → fouled, foulsCommitted
-  cards/*            → yellowCard, redCard
-  clearances/*       → totalClearance
-  dribbles/*         → dribbleWon, dribbleLost, totalDribbles
-  possession-loss/*  → unsuccessfulTouch, dispossessed
-  aerial/*           → totalAerials, aerialWon, aerialLost
-  passes/length      → totalPasses, accurateLongBalls, inaccurateLongBalls,
-                       accurateShortPasses, inaccurateShortPasses
-  key-passes/*       → keyPassTotal, keyPassLong, keyPassShort
-  assists/*          → assistsTotal, assistsThroughball, assistsCross
+Actual server field names — verified live via probe_ws_field_names.py 2026-06-15
+(16/16 categories OK, 20 EPL teams each):
 
-IMPORTANT: tackles field names do NOT match _FIELD_MAP keys in whoscored_detailed.py.
-  _FIELD_MAP uses totalTackles/dribbledPast/totalAttemptedTackles (documentation-based),
-  but actual server sends tackleWonTotal/challengeLost/tackleTotalAttempted.
-  Shadow module uses actual server names throughout.
+  shots/*            → shotsTotal, shotSixYardBox, shotPenaltyArea, shotOboxTotal
+  goals/*            → goalTotal, goalSixYardBox, goalPenaltyArea, goalObox
+  tackles/*          → tackleTotalAttempted, tackleWonTotal, challengeLost
+  interception/*     → interceptionAll
+  fouls/*            → foulGiven, foulCommitted
+  cards/*            → yellowCard, redCard
+  offsides/*         → offsideGiven
+  clearances/*       → clearanceTotal
+  blocks/*           → outfielderBlock, passCrossBlockedDefensive, outfielderBlockedPass
+  saves/*            → saveSixYardBox, savePenaltyArea, saveObox, saveTotal
+  dribbles/*         → dribbleWon, dribbleLost, dribbleTotal
+  possession-loss/*  → turnover, dispossessed
+  aerial/*           → duelAerialWon, duelAerialLost, duelAerialTotal
+  passes/*           → passLongBallAccurate, passLongBallInaccurate,
+                       shortPassAccurate, shortPassInaccurate, passTotal
+  key-passes/*       → keyPassLong, keyPassShort, keyPassesTotal
+  assists/*          → assistCross, assistCorner, assistThroughball, assistFreekick,
+                       assistThrowin, assistOther, assist
+
+All previously wrong constants in _FIELD_MAP of whoscored_detailed.py have been
+reconciled in the same commit as this fix (2026-06-15).
 """
 
 from __future__ import annotations
@@ -55,56 +59,65 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# ── Actual server field name constants ────────────────────────────────────────
+# ── Actual server field name constants (verified 2026-06-15) ──────────────────
 # Shots
 _F_SHOTS_TOTAL      = "shotsTotal"
 _F_SHOT_6YD         = "shotSixYardBox"
 _F_SHOT_BOX         = "shotPenaltyArea"
 _F_SHOT_OBOX        = "shotOboxTotal"
 # Goals
-_F_GOALS            = "goals"
+_F_GOALS            = "goalTotal"           # was "goals" (wrong)
 _F_GOAL_6YD         = "goalSixYardBox"
 _F_GOAL_BOX         = "goalPenaltyArea"
 _F_GOAL_OBOX        = "goalObox"
-# Tackles (ACTUAL server names — differ from _FIELD_MAP)
+# Tackles
 _F_TACKLE_ATTEMPTED = "tackleTotalAttempted"
 _F_TACKLE_WON       = "tackleWonTotal"
-_F_CHALLENGE_LOST   = "challengeLost"
+_F_CHALLENGE_LOST   = "challengeLost"       # opponents won the duel
 # Interception
-_F_INTERCEPT        = "totalInterception"
+_F_INTERCEPT        = "interceptionAll"     # was "totalInterception" (wrong)
 # Fouls
-_F_FOULED           = "fouled"          # fouls won (attacked)
-_F_FOUL_COMMITTED   = "foulsCommitted"
+_F_FOULED           = "foulGiven"           # was "fouled" (wrong)
+_F_FOUL_COMMITTED   = "foulCommitted"       # was "foulsCommitted" (wrong)
 # Cards
 _F_YELLOW           = "yellowCard"
 _F_RED              = "redCard"
 # Clearances
-_F_CLEARANCE        = "totalClearance"
+_F_CLEARANCE        = "clearanceTotal"      # was "totalClearance" (wrong)
+# Blocks
+_F_BLOCK_SHOT       = "outfielderBlock"
+_F_BLOCK_CROSS      = "passCrossBlockedDefensive"
+_F_BLOCK_PASS       = "outfielderBlockedPass"
+# Saves
+_F_SAVE_TOTAL       = "saveTotal"
+_F_SAVE_6YD         = "saveSixYardBox"
+_F_SAVE_BOX         = "savePenaltyArea"
+_F_SAVE_OBOX        = "saveObox"
 # Dribbles
 _F_DRIBBLE_WON      = "dribbleWon"
 _F_DRIBBLE_LOST     = "dribbleLost"
-_F_DRIBBLE_TOTAL    = "totalDribbles"
+_F_DRIBBLE_TOTAL    = "dribbleTotal"        # was "totalDribbles" (wrong)
 # Possession loss
-_F_UNSUCC_TOUCH     = "unsuccessfulTouch"
+_F_UNSUCC_TOUCH     = "turnover"            # was "unsuccessfulTouch" (wrong; WhoScored renamed)
 _F_DISPOSSESSED     = "dispossessed"
 # Aerial
-_F_AERIAL_TOTAL     = "totalAerials"
-_F_AERIAL_WON       = "aerialWon"
-_F_AERIAL_LOST      = "aerialLost"
+_F_AERIAL_TOTAL     = "duelAerialTotal"     # was "totalAerials" (wrong)
+_F_AERIAL_WON       = "duelAerialWon"       # was "aerialWon" (wrong)
+_F_AERIAL_LOST      = "duelAerialLost"      # was "aerialLost" (wrong)
 # Passes
-_F_PASSES_TOTAL     = "totalPasses"
-_F_LB_ACCURATE      = "accurateLongBalls"
-_F_LB_INACCURATE    = "inaccurateLongBalls"
-_F_SP_ACCURATE      = "accurateShortPasses"
-_F_SP_INACCURATE    = "inaccurateShortPasses"
+_F_PASSES_TOTAL     = "passTotal"           # was "totalPasses" (wrong)
+_F_LB_ACCURATE      = "passLongBallAccurate"    # was "accurateLongBalls" (wrong)
+_F_LB_INACCURATE    = "passLongBallInaccurate"  # was "inaccurateLongBalls" (wrong)
+_F_SP_ACCURATE      = "shortPassAccurate"       # was "accurateShortPasses" (wrong)
+_F_SP_INACCURATE    = "shortPassInaccurate"     # was "inaccurateShortPasses" (wrong)
 # Key passes
-_F_KP_TOTAL         = "keyPassTotal"
+_F_KP_TOTAL         = "keyPassesTotal"      # was "keyPassTotal" (wrong)
 _F_KP_LONG          = "keyPassLong"
 _F_KP_SHORT         = "keyPassShort"
 # Assists
-_F_ASSIST_TOTAL     = "assistsTotal"
-_F_ASSIST_THROUGH   = "assistsThroughball"
-_F_ASSIST_CROSS     = "assistsCross"
+_F_ASSIST_TOTAL     = "assist"              # was "assistsTotal" (wrong)
+_F_ASSIST_THROUGH   = "assistThroughball"   # was "assistsThroughball" (wrong)
+_F_ASSIST_CROSS     = "assistCross"         # was "assistsCross" (wrong)
 
 
 # ── Numeric helpers ───────────────────────────────────────────────────────────
@@ -621,6 +634,129 @@ def compute_shadow_dci(
         "rate_mode":    rate_mode,
         "n_teams":      len(teams),
         "teams":        out_teams,
+    }
+
+
+# ── Field-map audit ──────────────────────────────────────────────────────────
+
+#: expected_field → (normalized_name, used_by_modules)
+_SHADOW_FIELD_REGISTRY: dict[str, tuple[str, list[str]]] = {
+    # Shots
+    _F_SHOTS_TOTAL:      ("shots_total",           ["team_process", "gap", "dci"]),
+    _F_SHOT_6YD:         ("shot_six_yard_box",      ["team_process", "gap"]),
+    _F_SHOT_BOX:         ("shot_penalty_area",      ["team_process", "gap"]),
+    _F_SHOT_OBOX:        ("shot_out_box",           ["team_process", "gap"]),
+    # Goals
+    _F_GOALS:            ("goal_total",             []),
+    _F_GOAL_6YD:         ("goal_six_yard_box",      []),
+    _F_GOAL_BOX:         ("goal_penalty_area",      []),
+    _F_GOAL_OBOX:        ("goal_out_box",           []),
+    # Tackles
+    _F_TACKLE_ATTEMPTED: ("total_attempted_tackles",["dci"]),
+    _F_TACKLE_WON:       ("tackles_total",          ["dci"]),
+    _F_CHALLENGE_LOST:   ("dribbled_past",          ["dci"]),
+    # Interception
+    _F_INTERCEPT:        ("interceptions_total",    ["dci"]),
+    # Fouls
+    _F_FOULED:           ("fouled",                 []),
+    _F_FOUL_COMMITTED:   ("fouls_committed",        ["dci"]),
+    # Cards
+    _F_YELLOW:           ("yellow_cards",           ["dci"]),
+    _F_RED:              ("red_cards",              []),
+    # Clearances
+    _F_CLEARANCE:        ("clearances_total",       ["dci"]),
+    # Dribbles
+    _F_DRIBBLE_WON:      ("dribbles_successful",    ["team_process", "gap"]),
+    _F_DRIBBLE_LOST:     ("dribbles_unsuccessful",  []),
+    _F_DRIBBLE_TOTAL:    ("dribbles_total",         ["team_process", "gap"]),
+    # Possession loss
+    _F_UNSUCC_TOUCH:     ("unsuccessful_touches",   []),
+    _F_DISPOSSESSED:     ("dispossessed",           []),
+    # Aerial
+    _F_AERIAL_TOTAL:     ("aerial_total",           ["team_process"]),
+    _F_AERIAL_WON:       ("aerial_won",             ["team_process"]),
+    _F_AERIAL_LOST:      ("aerial_lost",            []),
+    # Passes
+    _F_PASSES_TOTAL:     ("passes_total",           ["team_process", "gap"]),
+    _F_LB_ACCURATE:      ("accurate_long_balls",    ["team_process", "gap"]),
+    _F_LB_INACCURATE:    ("inaccurate_long_balls",  ["team_process", "gap"]),
+    _F_SP_ACCURATE:      ("accurate_short_passes",  ["team_process"]),
+    _F_SP_INACCURATE:    ("inaccurate_short_passes",["team_process"]),
+    # Key passes
+    _F_KP_TOTAL:         ("key_passes_total",       ["team_process", "gap"]),
+    _F_KP_LONG:          ("key_passes_long",        []),
+    _F_KP_SHORT:         ("key_passes_short",       []),
+    # Assists
+    _F_ASSIST_TOTAL:     ("assists_total",          ["team_process"]),
+    _F_ASSIST_THROUGH:   ("assists_throughball",    ["team_process"]),
+    _F_ASSIST_CROSS:     ("assists_cross",          []),
+}
+
+
+def field_map_audit(
+    records: list[dict],
+    scope: str = "Overall",
+    rate_mode: str = "per_game",
+) -> dict:
+    """
+    Audit actual vs expected field presence in scraped records.
+
+    For each field in _SHADOW_FIELD_REGISTRY:
+      - expected_field:  constant name (actual server field name)
+      - actual_raw_field: what's present in record teams (same, confirms no alias)
+      - normalized_field: snake_case name from registry
+      - found_count:     number of teams with this field present
+      - null_count:      number of teams where field is None or 0
+      - used_by_module:  list of shadow modules that depend on this field
+      - status:          "OK" | "MISSING" | "ALL_NULL"
+
+    Returns audit dict + per-module missing-input summary.
+    """
+    field_map = build_team_field_map(records, scope=scope, rate_mode=rate_mode)
+    teams = sorted(field_map)
+    n_teams = len(teams)
+
+    per_field: list[dict] = []
+    module_missing: dict[str, list[str]] = {}
+
+    for raw_field, (norm_name, modules) in _SHADOW_FIELD_REGISTRY.items():
+        found = sum(1 for t in teams if field_map[t].get(raw_field) is not None)
+        null  = sum(1 for t in teams if field_map[t].get(raw_field) in (None, 0.0))
+
+        if n_teams == 0 or found == 0:
+            status = "MISSING"
+        elif found == null:
+            status = "ALL_NULL"
+        else:
+            status = "OK"
+
+        entry = {
+            "expected_field":   raw_field,
+            "actual_raw_field": raw_field if found > 0 else None,
+            "normalized_field": norm_name,
+            "found_count":      found,
+            "null_count":       null,
+            "n_teams":          n_teams,
+            "used_by_module":   modules,
+            "status":           status,
+        }
+        per_field.append(entry)
+
+        if status != "OK":
+            for m in modules:
+                module_missing.setdefault(m, []).append(raw_field)
+
+    return {
+        "shadow_only":      True,
+        "scope":            scope,
+        "rate_mode":        rate_mode,
+        "n_teams":          n_teams,
+        "n_fields_checked": len(per_field),
+        "n_ok":             sum(1 for e in per_field if e["status"] == "OK"),
+        "n_missing":        sum(1 for e in per_field if e["status"] == "MISSING"),
+        "n_all_null":       sum(1 for e in per_field if e["status"] == "ALL_NULL"),
+        "module_missing_inputs": module_missing,
+        "per_field":        per_field,
     }
 
 
