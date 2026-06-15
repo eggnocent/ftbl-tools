@@ -1512,6 +1512,23 @@ class WhoScoredUrlBody(BaseModel):
     url: str
 
 
+class WhoScoredIdScanLeagueBody(BaseModel):
+    provider: str = "whoscored"
+    league_key_internal: str
+    country: str | None = None
+    competition_name: str | None = None
+    season: str | None = None
+    seed_url: str
+    scan_matches: bool = True
+    scan_teams: bool = True
+    scan_stages: bool = True
+    expected_teams: int | None = None
+
+
+class WhoScoredIdScanBatchBody(BaseModel):
+    leagues: list[WhoScoredIdScanLeagueBody]
+
+
 @router.post("/scrape/odds/{match_id}")
 def scrape_odds_for_match(match_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Fetch + simpan odds Sofascore untuk satu match (background task — butuh browser)."""
@@ -2232,6 +2249,90 @@ def scrape_whoscored_team_stats(
         "n_records": len(records),
         "records": records,
     }
+
+
+@router.post("/whoscored/id-scan/league")
+def whoscored_id_scan_league_endpoint(
+    body: WhoScoredIdScanLeagueBody,
+    db: Session = Depends(get_db),
+):
+    """Run WhoScored ID-only discovery for one league/season seed URL."""
+    from backend.services.whoscored_id_scanner import LeagueScanSeed, WhoscoredIdScanner
+
+    if body.provider != "whoscored":
+        raise HTTPException(400, detail="Only provider='whoscored' is supported")
+    try:
+        scanner = WhoscoredIdScanner()
+        result = scanner.scan_league(
+            db,
+            LeagueScanSeed(
+                league_key_internal=body.league_key_internal,
+                country=body.country,
+                competition_name=body.competition_name,
+                season=body.season,
+                seed_url=body.seed_url,
+                provider=body.provider,
+                scan_matches=body.scan_matches,
+                scan_teams=body.scan_teams,
+                scan_stages=body.scan_stages,
+                expected_teams=body.expected_teams,
+            ),
+        )
+        return result.__dict__
+    except ValueError as e:
+        raise HTTPException(400, detail=str(e))
+    except Exception as e:
+        logger.exception("WhoScored ID scan failed")
+        raise HTTPException(503, detail=f"WhoScored ID scan failed: {e}")
+
+
+@router.post("/whoscored/id-scan/batch")
+def whoscored_id_scan_batch_endpoint(
+    body: WhoScoredIdScanBatchBody,
+    db: Session = Depends(get_db),
+):
+    """Run WhoScored ID-only discovery for multiple league seed URLs."""
+    from backend.services.whoscored_id_scanner import LeagueScanSeed, WhoscoredIdScanner
+
+    scanner = WhoscoredIdScanner()
+    results = []
+    for league in body.leagues:
+        if league.provider != "whoscored":
+            results.append({"league_key_internal": league.league_key_internal, "ok": False, "error": "unsupported_provider"})
+            continue
+        try:
+            result = scanner.scan_league(
+                db,
+                LeagueScanSeed(
+                    league_key_internal=league.league_key_internal,
+                    country=league.country,
+                    competition_name=league.competition_name,
+                    season=league.season,
+                    seed_url=league.seed_url,
+                    provider=league.provider,
+                    scan_matches=league.scan_matches,
+                    scan_teams=league.scan_teams,
+                    scan_stages=league.scan_stages,
+                    expected_teams=league.expected_teams,
+                ),
+            )
+            results.append(result.__dict__)
+        except Exception as e:
+            logger.exception("WhoScored ID scan failed for %s", league.league_key_internal)
+            results.append({"league_key_internal": league.league_key_internal, "ok": False, "error": str(e)})
+    return {"results": results}
+
+
+@router.get("/whoscored/id-scan/audit")
+def whoscored_id_scan_audit_endpoint(
+    league_key_internal: str | None = None,
+    season: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Audit WhoScored ID-only discovery completeness."""
+    from backend.services.whoscored_id_scanner import audit_id_scan
+
+    return audit_id_scan(db, league_key_internal=league_key_internal, season=season)
 
 
 @router.post("/scrape/sofascore/batch-stats/{league}")

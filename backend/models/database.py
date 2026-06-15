@@ -512,6 +512,272 @@ class PlayerStats(Base):
     )
 
 
+class WhoScoredCompetition(Base):
+    """WhoScored competition/season identity discovered from provider URLs/API."""
+    __tablename__ = "whoscored_competitions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    league_key_internal = Column(String, nullable=False, index=True)
+    country = Column(String, nullable=True)
+    region_id = Column(Integer, nullable=True)
+    region_name = Column(String, nullable=True)
+    tournament_id = Column(Integer, nullable=True)
+    tournament_name = Column(String, nullable=True)
+    tournament_slug = Column(String, nullable=True)
+    season_id = Column(String, nullable=True, index=True)
+    season_name = Column(String, nullable=True)
+    season_label = Column(String, nullable=True)
+    raw_url = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    raw_payload_excerpt = Column(Text, nullable=True)
+    discovery_source = Column(String, nullable=True)
+    scan_status = Column(String, nullable=True)
+    scan_error = Column(Text, nullable=True)
+    status = Column(String, default="OK")
+    discovered_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "league_key_internal", "season_id",
+            name="uq_ws_comp_provider_league_season",
+        ),
+    )
+
+
+class WhoScoredStage(Base):
+    """WhoScored stage ID; team statistics endpoints are stage-scoped."""
+    __tablename__ = "whoscored_stages"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    league_key_internal = Column(String, nullable=False, index=True)
+    season_id = Column(String, nullable=True, index=True)
+    stage_id = Column(String, nullable=True, index=True)
+    stage_name = Column(String, nullable=True)
+    stage_slug = Column(String, nullable=True)
+    region_id = Column(Integer, nullable=True)
+    tournament_id = Column(Integer, nullable=True)
+    raw_url = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    raw_payload_excerpt = Column(Text, nullable=True)
+    discovery_source = Column(String, nullable=True)
+    scan_status = Column(String, nullable=True)
+    scan_error = Column(Text, nullable=True)
+    status = Column(String, default="OK")
+    discovered_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "league_key_internal", "season_id", "stage_id",
+            name="uq_ws_stage_provider_league_season_stage",
+        ),
+    )
+
+
+class WhoScoredTeam(Base):
+    """WhoScored team identity; never use team name as final primary key."""
+    __tablename__ = "whoscored_teams"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    whoscored_team_id = Column(Integer, nullable=False, index=True)
+    team_name = Column(String, nullable=False)
+    team_slug = Column(String, nullable=True)
+    team_country = Column(String, nullable=True)
+    league_key_internal = Column(String, nullable=False, index=True)
+    season_id = Column(String, nullable=True, index=True)
+    stage_id = Column(String, nullable=True, index=True)
+    canonical_team_name = Column(String, nullable=True)
+    aliases = Column(Text, nullable=True)
+    team_url = Column(Text, nullable=True)
+    raw_url = Column(Text, nullable=True)
+    raw_payload = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    raw_payload_excerpt = Column(Text, nullable=True)
+    discovery_source = Column(String, nullable=True)
+    scan_status = Column(String, nullable=True)
+    scan_error = Column(Text, nullable=True)
+    status = Column(String, default="OK")
+    discovered_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "whoscored_team_id", "season_id", "stage_id",
+            name="uq_ws_team_provider_team_season_stage",
+        ),
+    )
+
+
+class WhoScoredTeamAlias(Base):
+    __tablename__ = "whoscored_team_aliases"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    whoscored_team_id = Column(Integer, nullable=False, index=True)
+    alias = Column(String, nullable=False, index=True)
+    canonical_team_name = Column(String, nullable=True)
+    league_key_internal = Column(String, nullable=True, index=True)
+    season_id = Column(String, nullable=True)
+    stage_id = Column(String, nullable=True)
+    source = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "whoscored_team_id", "alias",
+            name="uq_ws_team_alias_provider_team_alias",
+        ),
+    )
+
+
+class WhoScoredMatch(Base):
+    __tablename__ = "whoscored_matches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    whoscored_match_id = Column(Integer, nullable=True, index=True)
+    league_key_internal = Column(String, nullable=False, index=True)
+    season_id = Column(String, nullable=True, index=True)
+    stage_id = Column(String, nullable=True, index=True)
+    home_team_id = Column(Integer, nullable=True)
+    away_team_id = Column(Integer, nullable=True)
+    home_team_name = Column(String, nullable=True)
+    away_team_name = Column(String, nullable=True)
+    kickoff_time = Column(DateTime, nullable=True)
+    status = Column(String, nullable=True)
+    home_score = Column(Integer, nullable=True)
+    away_score = Column(Integer, nullable=True)
+    actual_1x2 = Column(String, nullable=True)
+    actual_over_2_5 = Column(Boolean, nullable=True)
+    actual_btts = Column(Boolean, nullable=True)
+    match_url = Column(Text, nullable=True)
+    raw_url = Column(Text, nullable=True)
+    raw_payload = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    raw_payload_excerpt = Column(Text, nullable=True)
+    discovery_source = Column(String, nullable=True)
+    scan_status = Column(String, nullable=True)
+    scan_error = Column(Text, nullable=True)
+    discovered_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "whoscored_match_id",
+            name="uq_ws_match_provider_match",
+        ),
+    )
+
+
+class WhoScoredFieldRegistry(Base):
+    __tablename__ = "whoscored_field_registry"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    stage_id = Column(String, nullable=True, index=True)
+    scope = Column(String, nullable=True)
+    category_group = Column(String, nullable=True)
+    category_label = Column(String, nullable=True)
+    category_key = Column(String, nullable=True, index=True)
+    subcategory_label = Column(String, nullable=True)
+    subcategory_key = Column(String, nullable=True)
+    xg_mode = Column(String, nullable=True)
+    rate_mode = Column(String, nullable=True)
+    raw_field_name = Column(String, nullable=False)
+    normalized_field_name = Column(String, nullable=False)
+    metric_type = Column(String, nullable=True)
+    used_by_module = Column(Boolean, default=False)
+    raw_url = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    discovered_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "stage_id", "scope", "category_key", "subcategory_key",
+            "xg_mode", "rate_mode", "raw_field_name",
+            name="uq_ws_field_registry_identity",
+        ),
+    )
+
+
+class WhoScoredTeamStatsRaw(Base):
+    __tablename__ = "whoscored_team_stats_raw"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    cache_key = Column(String, nullable=False, index=True)
+    league_key_internal = Column(String, nullable=False, index=True)
+    season_id = Column(String, nullable=True, index=True)
+    stage_id = Column(String, nullable=True, index=True)
+    scope = Column(String, nullable=False)
+    category_group = Column(String, nullable=True)
+    category_key = Column(String, nullable=True)
+    subcategory_key = Column(String, nullable=True)
+    xg_mode = Column(String, nullable=True)
+    rate_mode = Column(String, nullable=True)
+    endpoint_param_against = Column(Boolean, nullable=True)
+    team_id = Column(Integer, nullable=True, index=True)
+    team_name = Column(String, nullable=True)
+    raw_field_name = Column(String, nullable=False)
+    raw_value = Column(Float, nullable=True)
+    metric_type = Column(String, nullable=True)
+    raw_url = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    raw_payload = Column(Text, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "cache_key", "team_id", "rate_mode", "raw_field_name",
+            name="uq_ws_raw_cache_team_field",
+        ),
+    )
+
+
+class WhoScoredTeamStatsCanonical(Base):
+    __tablename__ = "whoscored_team_stats_canonical"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String, default="whoscored", nullable=False, index=True)
+    cache_key = Column(String, nullable=False, index=True)
+    league_key_internal = Column(String, nullable=False, index=True)
+    season_id = Column(String, nullable=True, index=True)
+    stage_id = Column(String, nullable=True, index=True)
+    scope = Column(String, nullable=False)
+    team_id = Column(Integer, nullable=False, index=True)
+    team_name = Column(String, nullable=False)
+    apps = Column(Float, nullable=True)
+    stats_json = Column(Text, nullable=True)
+    xg_for_total = Column(Float, nullable=True)
+    xg_for_pm = Column(Float, nullable=True)
+    xg_for_per_shot = Column(Float, nullable=True)
+    xga_total = Column(Float, nullable=True)
+    xga_pm = Column(Float, nullable=True)
+    xga_per_shot = Column(Float, nullable=True)
+    shots_total = Column(Float, nullable=True)
+    goals_total = Column(Float, nullable=True)
+    xg_diff = Column(Float, nullable=True)
+    field_completeness = Column(Float, nullable=True)
+    tab_availability = Column(Text, nullable=True)
+    valid_apps_per_metric = Column(Text, nullable=True)
+    raw_url = Column(Text, nullable=True)
+    raw_request_params = Column(Text, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "provider", "league_key_internal", "season_id", "stage_id", "scope", "team_id",
+            name="uq_ws_canonical_provider_league_season_stage_scope_team",
+        ),
+    )
+
+
 class AccuracyLog(Base):
     __tablename__ = "accuracy_log"
 
@@ -771,6 +1037,28 @@ def init_db():
             ("standings",        "group_name",             "TEXT"),
             ("predictions",      "raw_confidence",         "REAL"),
             ("predictions",      "is_gated",               "BOOLEAN"),
+            ("whoscored_field_registry", "rate_mode",        "TEXT"),
+            ("whoscored_team_stats_raw", "rate_mode",        "TEXT"),
+            ("whoscored_competitions", "raw_payload_excerpt", "TEXT"),
+            ("whoscored_competitions", "discovery_source",    "TEXT"),
+            ("whoscored_competitions", "scan_status",         "TEXT"),
+            ("whoscored_competitions", "scan_error",          "TEXT"),
+            ("whoscored_stages", "raw_payload_excerpt",       "TEXT"),
+            ("whoscored_stages", "discovery_source",          "TEXT"),
+            ("whoscored_stages", "scan_status",               "TEXT"),
+            ("whoscored_stages", "scan_error",                "TEXT"),
+            ("whoscored_teams", "team_url",                   "TEXT"),
+            ("whoscored_teams", "raw_request_params",         "TEXT"),
+            ("whoscored_teams", "raw_payload_excerpt",        "TEXT"),
+            ("whoscored_teams", "discovery_source",           "TEXT"),
+            ("whoscored_teams", "scan_status",                "TEXT"),
+            ("whoscored_teams", "scan_error",                 "TEXT"),
+            ("whoscored_matches", "match_url",                "TEXT"),
+            ("whoscored_matches", "raw_request_params",       "TEXT"),
+            ("whoscored_matches", "raw_payload_excerpt",      "TEXT"),
+            ("whoscored_matches", "discovery_source",         "TEXT"),
+            ("whoscored_matches", "scan_status",              "TEXT"),
+            ("whoscored_matches", "scan_error",               "TEXT"),
             # forward_eval_snapshots — added via create_all, but ALTER for safety
             ("forward_eval_snapshots", "close_snapshot_status",       "TEXT"),
             ("forward_eval_snapshots", "ws_field_completeness_home",  "REAL"),

@@ -1,0 +1,26 @@
+{
+  "leagues": [
+    {
+      "league_key_internal": "bundesliga",
+      "country": "Germany",
+      "competition_name": "Bundesliga",
+      "season": "2025-2026",
+      "seed_url": "https://www.whoscored.com/Regions/81/Tournaments/3/Germany-Bundesliga",
+      "expected_teams": 18,
+      "scan_teams": true,
+      "scan_matches": true,
+      "scan_stages": true
+    },
+    {
+      "league_key_internal": "premier-league",
+      "country": "England",
+      "competition_name": "Premier League",
+      "season": "2025-2026",
+      "seed_url": "https://www.whoscored.com/Regions/252/Tournaments/2/England-Premier-League",
+      "expected_teams": 20,
+      "scan_teams": true,
+      "scan_matches": true,
+      "scan_stages": true
+    }
+  ]
+}
