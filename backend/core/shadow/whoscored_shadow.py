@@ -766,39 +766,74 @@ def compare_vs_existing(
     shadow: dict,
     existing: dict[str, dict[str, float | None]],
     z_outlier_threshold: float = 2.0,
+    canonical_stats: list | None = None,
 ) -> dict:
     """
     Compare shadow component z-scores vs existing source values.
 
-    Args:
-        shadow:    output from compute_shadow_*() — must have 'teams' key
-        existing:  {team_name: {metric: value}} from existing DB source
-                   (e.g. Sofascore sc_* cols, Understat xG, TeamStats)
-        z_outlier_threshold: absolute z-score delta flagged as outlier
+    When LEGACY_SOURCE_COMPARISON_ENABLED=false (default) or existing is empty,
+    skips the cross-source comparison and runs an internal sanity audit instead
+    (requires canonical_stats from WhoscoredTeamStatsProvider.get_all()).
 
-    Returns:
+    Args:
+        shadow:           output from compute_shadow_*() — must have 'teams' key
+        existing:         {team_name: {metric: value}} from existing DB source
+                          (e.g. Sofascore sc_* cols); may be empty (legacy absent)
+        z_outlier_threshold: absolute z-score delta flagged as outlier
+        canonical_stats:  list[CanonicalTeamStats] for internal audit fallback;
+                          only used when legacy comparison is skipped
+
+    Returns when legacy enabled and data present:
         {
           "shadow_only": True,
+          "legacy_comparison_status": "COMPLETED",
           "module": str,
-          "teams": {
-            team: {
-              shadow_component: {
-                "shadow_z": float|None,
-                "existing_val": float|None,
-                "delta_z": float|None,       # |shadow_z - z(existing_val)|
-                "is_outlier": bool,
-              }
-            }
-          },
-          "n_teams_matched": int,
-          "n_teams_missing": int,
+          "teams": {team: {component: {shadow_z, existing_val, delta_z, is_outlier}}},
+          "n_teams_matched": int, "n_teams_missing": int,
+        }
+
+    Returns when legacy skipped:
+        {
+          "shadow_only": True,
+          "legacy_comparison_status": "SKIPPED_LEGACY_SOURCE_MISSING",
+          "primary_provider": "whoscored",
+          "internal_audit_status": "PASS"|"WARN"|"FAIL"|"SKIPPED",
+          "internal_audit": {…},   # only if canonical_stats provided
         }
     """
-    shadow_teams: dict[str, dict] = shadow.get("teams", {})
+    from backend.core.shadow.provider_config import LEGACY_SOURCE_COMPARISON_ENABLED
+
     module = shadow.get("module", "unknown")
 
-    # Z-score the existing metric values across teams (for fair comparison)
-    # Collect all existing metric names first
+    # ── Legacy skip path ──────────────────────────────────────────────────────
+    if not LEGACY_SOURCE_COMPARISON_ENABLED or not existing:
+        result: dict = {
+            "shadow_only":              True,
+            "module":                   module,
+            "legacy_comparison_status": "SKIPPED_LEGACY_SOURCE_MISSING",
+            "primary_provider":         "whoscored",
+        }
+        if canonical_stats is not None:
+            from backend.core.shadow.internal_audit import run_internal_sanity_audit
+            audit = run_internal_sanity_audit(
+                canonical_stats,
+                scope=shadow.get("scope", "Overall"),
+                legacy_comparison_status="SKIPPED_LEGACY_SOURCE_MISSING",
+                provider="whoscored",
+            )
+            result["internal_audit_status"] = audit["internal_audit_status"]
+            result["internal_audit"] = audit
+        else:
+            result["internal_audit_status"] = "SKIPPED"
+            result["note"] = (
+                "Pass canonical_stats=WhoscoredTeamStatsProvider.get_all() "
+                "to enable internal sanity audit."
+            )
+        return result
+
+    # ── Legacy comparison path ────────────────────────────────────────────────
+    shadow_teams: dict[str, dict] = shadow.get("teams", {})
+
     all_existing_metrics: set[str] = set()
     for vals in existing.values():
         all_existing_metrics.update(vals.keys())
@@ -825,27 +860,27 @@ def compare_vs_existing(
 
         for comp_name, comp_data in components.items():
             shadow_z = comp_data.get("z_score") if isinstance(comp_data, dict) else None
-            # Match component name to existing metric heuristically
             ex_val = existing.get(team, {}).get(comp_name)
             ez = ex_z.get(comp_name)
             delta = abs(shadow_z - ez) if (shadow_z is not None and ez is not None) else None
             team_out[comp_name] = {
-                "shadow_z":    shadow_z,
+                "shadow_z":     shadow_z,
                 "existing_val": ex_val,
-                "existing_z":  ez,
-                "delta_z":     delta,
-                "is_outlier":  (delta is not None and delta > z_outlier_threshold),
+                "existing_z":   ez,
+                "delta_z":      delta,
+                "is_outlier":   (delta is not None and delta > z_outlier_threshold),
             }
 
         result_teams[team] = team_out
 
     return {
-        "shadow_only":       True,
-        "module":            module,
-        "n_teams_matched":   matched,
-        "n_teams_missing":   missing,
-        "z_outlier_threshold": z_outlier_threshold,
-        "teams":             result_teams,
+        "shadow_only":              True,
+        "legacy_comparison_status": "COMPLETED",
+        "module":                   module,
+        "n_teams_matched":          matched,
+        "n_teams_missing":          missing,
+        "z_outlier_threshold":      z_outlier_threshold,
+        "teams":                    result_teams,
     }
 
 

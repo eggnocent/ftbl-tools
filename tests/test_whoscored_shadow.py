@@ -468,7 +468,10 @@ class TestCompareVsExisting:
     def _get_shadow(self):
         return compute_shadow_gap(_all_records())
 
-    def test_basic_comparison(self):
+    def test_basic_comparison(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
         shadow = self._get_shadow()
         existing = {
             "Arsenal": {"shots_total": 4.5},
@@ -481,14 +484,20 @@ class TestCompareVsExisting:
         assert result["n_teams_matched"] == 4
         assert result["n_teams_missing"] == 0
 
-    def test_missing_teams_counted(self):
+    def test_missing_teams_counted(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
         shadow = self._get_shadow()
         existing = {"Arsenal": {"shots_total": 4.5}}
         result = compare_vs_existing(shadow, existing)
         assert result["n_teams_matched"] == 1
         assert result["n_teams_missing"] == 3
 
-    def test_outlier_flagged(self):
+    def test_outlier_flagged(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
         shadow = self._get_shadow()
         # Arsenal volume z is highest; give existing a very different value
         existing = {
@@ -509,11 +518,14 @@ class TestCompareVsExisting:
         # (could be 0 if both z=0 due to degenerate existing)
         assert isinstance(outliers, list)
 
-    def test_empty_existing(self):
+    def test_empty_existing(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
         shadow = self._get_shadow()
+        # empty existing → even with legacy enabled, triggers skip
         result = compare_vs_existing(shadow, {})
-        assert result["n_teams_matched"] == 0
-        assert result["n_teams_missing"] == 4
+        assert result["legacy_comparison_status"] == "SKIPPED_LEGACY_SOURCE_MISSING"
 
 
 # ── Safety tests — production model unchanged ─────────────────────────────────
@@ -754,3 +766,425 @@ class TestNumericHelpers:
     def test_sum2_one_none(self):
         assert _sum2(None, 3.0) == pytest.approx(3.0)
         assert _sum2(2.0, None) == pytest.approx(2.0)
+
+
+# ── CanonicalTeamStats + WhoscoredTeamStatsProvider tests ────────────────────
+
+from backend.core.shadow.canonical_stats import (
+    CanonicalTeamStats,
+    WhoscoredTeamStatsProvider,
+    SofascoreTeamStatsProvider,
+    _compute_defensive_pressure_score,
+    _field_completeness,
+    _CORE_FIELDS,
+)
+
+
+class TestCanonicalTeamStats:
+    def _make_full(self, **kw) -> CanonicalTeamStats:
+        defaults = dict(
+            provider="whoscored", source="test", scope="overall",
+            team_id=None, team_name="Arsenal",
+            shots_for_pm=14.2, shots_inside_box_pm=10.1, box_shot_rate=0.71,
+            key_passes_pm=3.8, long_ball_share=0.07, aerial_win_rate=0.53,
+            defensive_pressure_score=0.62, tackle_won_pm=15.3,
+            challenge_lost_pm=4.8, interception_pm=12.0, clearance_pm=15.0,
+            foul_committed_pm=8.0, pass_total_pm=550.0, short_pass_accuracy=0.90,
+            dribble_success_rate=0.69,
+        )
+        defaults.update(kw)
+        s = CanonicalTeamStats(**defaults)
+        s.field_completeness = _field_completeness(s)
+        return s
+
+    def test_full_completeness_is_one(self):
+        s = self._make_full()
+        assert s.field_completeness == pytest.approx(1.0)
+
+    def test_partial_completeness(self):
+        s = CanonicalTeamStats(
+            provider="whoscored", source="test", scope="overall",
+            team_id=None, team_name="Arsenal",
+            shots_for_pm=14.2,
+        )
+        s.field_completeness = _field_completeness(s)
+        # Only shots_for_pm filled of 15 core fields
+        assert s.field_completeness < 0.2
+
+    def test_none_fields_are_not_core(self):
+        # xg_for_pm / xga_pm / shots_on_target / shots_against NOT in _CORE_FIELDS
+        for f in ("xg_for_pm", "xga_pm", "shots_on_target_for_pm", "shots_against_pm"):
+            assert f not in _CORE_FIELDS
+
+    def test_to_dict_contains_all_fields(self):
+        s = CanonicalTeamStats(
+            provider="whoscored", source="test", scope="overall",
+            team_id=None, team_name="Arsenal",
+        )
+        d = s.to_dict()
+        assert "provider" in d and "team_name" in d
+        assert "shots_for_pm" in d
+        assert "field_completeness" in d
+
+
+class TestDefensivePressureScore:
+    def test_all_none_returns_none(self):
+        assert _compute_defensive_pressure_score(None, None, None, None, None) is None
+
+    def test_perfect_tackle_rate(self):
+        dps = _compute_defensive_pressure_score(
+            tackle_won=20.0, tackle_attempted=20.0,
+            intercept=20.0, clearance=None, challenge_lost=0.0
+        )
+        assert dps is not None
+        assert dps > 0.5
+
+    def test_poor_tackle_rate(self):
+        dps = _compute_defensive_pressure_score(
+            tackle_won=5.0, tackle_attempted=20.0,
+            intercept=3.0, clearance=None, challenge_lost=15.0
+        )
+        assert dps is not None
+        assert dps < 0.5
+
+    def test_result_in_unit_range(self):
+        dps = _compute_defensive_pressure_score(
+            tackle_won=12.0, tackle_attempted=18.0,
+            intercept=10.0, clearance=15.0, challenge_lost=6.0
+        )
+        assert dps is not None
+        assert 0.0 <= dps <= 1.0
+
+
+class TestWhoscoredTeamStatsProvider:
+    def _all_records(self):
+        # Reuse helper from module-level
+        return _all_records()
+
+    def test_get_all_returns_canonical_list(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        result = provider.get_all()
+        assert isinstance(result, list)
+        assert len(result) == 4
+        assert all(isinstance(s, CanonicalTeamStats) for s in result)
+
+    def test_all_teams_named(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        names = {s.team_name for s in provider.get_all()}
+        assert "Arsenal" in names
+        assert "Burnley" in names
+
+    def test_shots_for_pm_correct(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        stats = {s.team_name: s for s in provider.get_all()}
+        # Arsenal shot record: shotsTotal=14.2
+        assert stats["Arsenal"].shots_for_pm == pytest.approx(14.2)
+
+    def test_box_shot_rate_derived(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        stats = {s.team_name: s for s in provider.get_all()}
+        # Arsenal: shot_6yd=1.1 + shot_box=9.0 = 10.1, shots=14.2 → rate=10.1/14.2
+        expected = 10.1 / 14.2
+        assert stats["Arsenal"].box_shot_rate == pytest.approx(expected, abs=1e-3)
+
+    def test_long_ball_share_derived(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        stats = {s.team_name: s for s in provider.get_all()}
+        # Arsenal: lb=(28+12)=40, total=550 → share=40/550
+        expected = 40.0 / 550.0
+        assert stats["Arsenal"].long_ball_share == pytest.approx(expected, abs=1e-3)
+
+    def test_aerial_win_rate_derived(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        stats = {s.team_name: s for s in provider.get_all()}
+        # Arsenal aerial: won=9.5, total=18.0 → rate=9.5/18.0
+        assert stats["Arsenal"].aerial_win_rate == pytest.approx(9.5 / 18.0, abs=1e-3)
+
+    def test_short_pass_accuracy_derived(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        stats = {s.team_name: s for s in provider.get_all()}
+        # Arsenal: sp_acc=420, sp_inacc=45 → total=465 → acc=420/465
+        assert stats["Arsenal"].short_pass_accuracy == pytest.approx(420 / 465, abs=1e-3)
+
+    def test_dribble_success_rate_derived(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        stats = {s.team_name: s for s in provider.get_all()}
+        # Arsenal: won=4.5, total=6.5 → rate=4.5/6.5
+        assert stats["Arsenal"].dribble_success_rate == pytest.approx(4.5 / 6.5, abs=1e-3)
+
+    def test_provider_is_whoscored(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        for s in provider.get_all():
+            assert s.provider == "whoscored"
+            assert s.source == "whoscored_detailed"
+
+    def test_scope_lowercased(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        for s in provider.get_all(scope="Overall"):
+            assert s.scope == "overall"
+
+    def test_empty_records_returns_empty(self):
+        provider = WhoscoredTeamStatsProvider([])
+        assert provider.get_all() == []
+
+    def test_wrong_scope_returns_empty(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        assert provider.get_all(scope="Home") == []
+
+    def test_provider_confidence_reasonable(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        result = provider.get_all()
+        # All have same provider_confidence
+        for s in result:
+            assert 0.0 < s.provider_confidence <= 1.0
+
+    def test_field_completeness_high_when_data_complete(self):
+        provider = WhoscoredTeamStatsProvider(self._all_records())
+        # With shot+tackle+pass+kp+dribble+aerial+intercept+clearance+foul records
+        # most core fields should be filled
+        for s in provider.get_all():
+            assert s.field_completeness >= 0.8
+
+
+class TestSofascoreTeamStatsProvider:
+    def _make_row(self, team_name, **kw):
+        class Row:
+            pass
+        r = Row()
+        r.team_name = team_name
+        for k, v in kw.items():
+            setattr(r, k, v)
+        # default all sc_* to None
+        for attr in ("sc_xg_per_match", "sc_xga_per_match", "sc_shots_inside_box",
+                     "sc_long_balls_pct", "sc_aerial_duels_won_pct", "sc_yellow_cards"):
+            if not hasattr(r, attr):
+                setattr(r, attr, None)
+        return r
+
+    def test_provider_is_sofascore(self):
+        rows = [self._make_row("Arsenal")]
+        prov = SofascoreTeamStatsProvider(rows)
+        stats = prov.get_all()
+        assert stats[0].provider == "sofascore"
+        assert stats[0].source == "sofascore_legacy"
+
+    def test_confidence_is_0_5(self):
+        rows = [self._make_row("Arsenal")]
+        prov = SofascoreTeamStatsProvider(rows)
+        stats = prov.get_all()
+        assert stats[0].provider_confidence == pytest.approx(0.5)
+
+    def test_sc_xg_mapped(self):
+        rows = [self._make_row("Arsenal", sc_xg_per_match=1.85)]
+        prov = SofascoreTeamStatsProvider(rows)
+        stats = prov.get_all()
+        assert stats[0].xg_for_pm == pytest.approx(1.85)
+
+    def test_sc_aerial_mapped(self):
+        rows = [self._make_row("Arsenal", sc_aerial_duels_won_pct=0.55)]
+        prov = SofascoreTeamStatsProvider(rows)
+        stats = prov.get_all()
+        assert stats[0].aerial_win_rate == pytest.approx(0.55)
+
+
+# ── Internal sanity audit tests ───────────────────────────────────────────────
+
+from backend.core.shadow.internal_audit import run_internal_sanity_audit
+
+
+def _make_canonical(team_name="Arsenal", **kw) -> CanonicalTeamStats:
+    defaults = dict(
+        provider="whoscored", source="test", scope="overall",
+        team_id=None, team_name=team_name,
+        shots_for_pm=14.2, shots_inside_box_pm=10.1, box_shot_rate=0.71,
+        key_passes_pm=3.8, long_ball_share=0.07, aerial_win_rate=0.53,
+        defensive_pressure_score=0.62, tackle_won_pm=15.3,
+        challenge_lost_pm=4.8, interception_pm=12.0, clearance_pm=15.0,
+        foul_committed_pm=8.0, pass_total_pm=550.0, short_pass_accuracy=0.90,
+        dribble_success_rate=0.69,
+    )
+    defaults.update(kw)
+    s = CanonicalTeamStats(**defaults)
+    s.field_completeness = _field_completeness(s)
+    return s
+
+
+def _make_league_canonical() -> list[CanonicalTeamStats]:
+    """Synthetic 'league' of 6 teams with slight variation."""
+    import random
+    random.seed(42)
+    teams = []
+    for i, name in enumerate(["Arsenal", "Chelsea", "Everton", "Burnley", "Wolves", "Brighton"]):
+        s = _make_canonical(
+            team_name=name,
+            shots_for_pm=14.0 - i * 0.5,
+            shots_inside_box_pm=10.0 - i * 0.4,
+            key_passes_pm=3.8 - i * 0.3,
+            pass_total_pm=550.0 - i * 20,
+            tackle_won_pm=15.0 + i * 0.2,
+        )
+        teams.append(s)
+    return teams
+
+
+class TestInternalSanityAudit:
+    def test_empty_input_returns_fail(self):
+        result = run_internal_sanity_audit([])
+        assert result["internal_audit_status"] == "FAIL"
+        assert "no canonical stats provided" in result["issues"][0]
+
+    def test_pass_with_complete_data(self):
+        stats = _make_league_canonical()
+        result = run_internal_sanity_audit(stats)
+        assert result["internal_audit_status"] in ("PASS", "WARN")
+
+    def test_shadow_only_true(self):
+        result = run_internal_sanity_audit(_make_league_canonical())
+        assert result["shadow_only"] is True
+
+    def test_primary_provider_whoscored(self):
+        result = run_internal_sanity_audit(_make_league_canonical())
+        assert result["primary_provider"] == "whoscored"
+
+    def test_n_teams_correct(self):
+        stats = _make_league_canonical()
+        result = run_internal_sanity_audit(stats)
+        assert result["n_teams"] == len(stats)
+
+    def test_legacy_comparison_status_in_output(self):
+        result = run_internal_sanity_audit(
+            _make_league_canonical(),
+            legacy_comparison_status="SKIPPED_LEGACY_SOURCE_MISSING"
+        )
+        assert result["legacy_comparison_status"] == "SKIPPED_LEGACY_SOURCE_MISSING"
+
+    def test_checks_keys_present(self):
+        result = run_internal_sanity_audit(_make_league_canonical())
+        expected_checks = {
+            "field_completeness", "null_rate", "zero_rate",
+            "percentile_distribution", "outlier_detection", "derived_field_consistency"
+        }
+        assert expected_checks.issubset(result["checks"].keys())
+
+    def test_check_statuses_are_valid(self):
+        result = run_internal_sanity_audit(_make_league_canonical())
+        valid = {"PASS", "WARN", "FAIL"}
+        for check_name, check in result["checks"].items():
+            assert check["status"] in valid, f"{check_name} has invalid status"
+
+    def test_low_completeness_teams_flagged(self):
+        # Make one team with all None core fields
+        bad = CanonicalTeamStats(
+            provider="whoscored", source="test", scope="overall",
+            team_id=None, team_name="Stubby",
+        )
+        bad.field_completeness = _field_completeness(bad)
+        stats = _make_league_canonical() + [bad]
+        result = run_internal_sanity_audit(stats)
+        comp_check = result["checks"]["field_completeness"]
+        assert "Stubby" in comp_check["low_teams"]
+
+    def test_bound_violation_flagged(self):
+        # box_shot_rate > 1 should be flagged
+        s = _make_canonical(team_name="BadTeam", box_shot_rate=1.5)
+        result = run_internal_sanity_audit([s])
+        outlier_check = result["checks"]["outlier_detection"]
+        assert len(outlier_check["bound_violations"]) > 0
+
+    def test_derived_field_inconsistency_flagged(self):
+        # box_shot_rate inconsistent with shots/inside_box
+        s = _make_canonical(
+            team_name="Arsenal",
+            shots_for_pm=14.2,
+            shots_inside_box_pm=10.1,
+            box_shot_rate=0.99,  # wrong: 10.1/14.2 ≈ 0.711
+        )
+        result = run_internal_sanity_audit([s])
+        drv_check = result["checks"]["derived_field_consistency"]
+        assert drv_check["status"] == "FAIL"
+        assert len(drv_check["violations"]) > 0
+
+    def test_derived_field_consistency_passes_when_correct(self):
+        s = _make_canonical(
+            team_name="Arsenal",
+            shots_for_pm=14.2,
+            shots_inside_box_pm=10.1,
+            box_shot_rate=round(10.1 / 14.2, 4),
+        )
+        result = run_internal_sanity_audit([s])
+        assert result["checks"]["derived_field_consistency"]["status"] == "PASS"
+
+
+# ── Legacy-skip behavior tests ─────────────────────────────────────────────────
+
+class TestCompareVsExistingLegacySkip:
+    """Tests for the legacy-optional path in compare_vs_existing()."""
+
+    def _shadow_stub(self) -> dict:
+        return {
+            "shadow_only": True,
+            "module": "whoscored_shadow_gap",
+            "scope": "Overall",
+            "n_teams": 4,
+            "teams": {
+                "Arsenal": {"volume": {"z_score": 1.2}},
+                "Burnley": {"volume": {"z_score": -1.1}},
+            },
+        }
+
+    def test_empty_existing_triggers_skip(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
+        # Even with legacy enabled, empty existing → skip
+        result = compare_vs_existing(self._shadow_stub(), {})
+        assert result["legacy_comparison_status"] == "SKIPPED_LEGACY_SOURCE_MISSING"
+
+    def test_skip_includes_provider_field(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", False
+        )
+        result = compare_vs_existing(self._shadow_stub(), {"Arsenal": {"volume": 1.5}})
+        assert result["primary_provider"] == "whoscored"
+
+    def test_skip_with_canonical_runs_internal_audit(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", False
+        )
+        canonical = _make_league_canonical()
+        result = compare_vs_existing(
+            self._shadow_stub(), {}, canonical_stats=canonical
+        )
+        assert result["legacy_comparison_status"] == "SKIPPED_LEGACY_SOURCE_MISSING"
+        assert "internal_audit_status" in result
+        assert result["internal_audit_status"] in ("PASS", "WARN", "FAIL")
+        assert "internal_audit" in result
+
+    def test_skip_without_canonical_returns_skipped_audit(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", False
+        )
+        result = compare_vs_existing(self._shadow_stub(), {})
+        assert result["internal_audit_status"] == "SKIPPED"
+        assert "note" in result
+
+    def test_legacy_enabled_with_data_runs_comparison(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
+        existing = {"Arsenal": {"volume": 1.5}, "Burnley": {"volume": -0.8}}
+        result = compare_vs_existing(self._shadow_stub(), existing)
+        assert result["legacy_comparison_status"] == "COMPLETED"
+        assert "teams" in result
+        assert "n_teams_matched" in result
+
+    def test_completed_result_has_correct_structure(self, monkeypatch):
+        monkeypatch.setattr(
+            "backend.core.shadow.provider_config.LEGACY_SOURCE_COMPARISON_ENABLED", True
+        )
+        existing = {"Arsenal": {"volume": 1.5}}
+        result = compare_vs_existing(self._shadow_stub(), existing)
+        assert result["legacy_comparison_status"] == "COMPLETED"
+        # Arsenal matched; Burnley not in existing
+        assert result["n_teams_matched"] == 1
+        assert result["n_teams_missing"] == 1
