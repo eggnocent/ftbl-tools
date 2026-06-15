@@ -9,6 +9,25 @@ LEGACY_SOURCE_COMPARISON_ENABLED=false (default)
     Set to true only if sc_* data already present in DB AND you want the optional
     delta/correlation check. Never scrape Sofascore just to enable comparison.
 
+──── Forward eval flags ────────────────────────────────────────────────────────
+
+WHOSCORED_PRODUCTION_WIRE_ENABLED=false (default, NEVER change until forward eval passes)
+    Guards production lambda injection. When false, WhoScored data is shadow-only —
+    it is recorded and evaluated but does NOT influence the live prediction output.
+    Set true only after FORWARD_VALID_WHOSCORED_CANDIDATE samples pass evaluation
+    (log loss < production_current, Brier score improvement ≥ 1pp, n ≥ 50).
+
+WHOSCORED_CANDIDATE_SHADOW_ENABLED=true (default)
+    Controls whether to compute and persist the WhoScored candidate snapshot
+    alongside the production_current snapshot on each predict call.
+    Set to false to silence forward eval entirely (e.g., during backtest sweeps).
+
+WS_BLEND_ALPHA=0.25 (default)
+    Blend weight for WhoScored shots signal in candidate lambda:
+      candidate_lambda = prod_lambda × ((1−α) + α × (ws_shots / league_avg_shots))
+    α=0 → identical to production; α=1 → fully WhoScored-driven.
+    Conservative default: 25% WhoScored influence. Adjust via env after eval validates signal.
+
 Production wiring gate:
     TEAM_STATS_PROVIDER=whoscored activates the WhoScored canonical provider
     in dry-run mode; actual prediction_service.py plumbing not yet wired.
@@ -21,6 +40,15 @@ TEAM_STATS_PROVIDER: str = os.environ.get("TEAM_STATS_PROVIDER", "whoscored")
 LEGACY_SOURCE_COMPARISON_ENABLED: bool = (
     os.environ.get("LEGACY_SOURCE_COMPARISON_ENABLED", "false").lower() == "true"
 )
+
+# ── Forward eval / production wire guards ─────────────────────────────────────
+WHOSCORED_PRODUCTION_WIRE_ENABLED: bool = (
+    os.environ.get("WHOSCORED_PRODUCTION_WIRE_ENABLED", "false").lower() == "true"
+)
+WHOSCORED_CANDIDATE_SHADOW_ENABLED: bool = (
+    os.environ.get("WHOSCORED_CANDIDATE_SHADOW_ENABLED", "true").lower() == "true"
+)
+WS_BLEND_ALPHA: float = float(os.environ.get("WS_BLEND_ALPHA", "0.25"))
 
 VALID_PROVIDERS = {"whoscored", "sofascore"}
 

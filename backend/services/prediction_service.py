@@ -912,7 +912,23 @@ class PredictionService:
             best_bet_str = f" | best_bet={best_bet.get('market')} {best_bet.get('selection')} ({best_bet.get('confidence')})"
         logger.info(f"       Saved {len(saved_types)} predictions: {saved_types}{best_bet_str}")
 
-        # 11. Deteksi value bets (operasi di atas baris Prediction tersimpan → skip saat no-persist)
+        # 11. Forward eval dual snapshot (WhoScored candidate vs production_current)
+        # Non-critical — any failure is silently absorbed. Only runs when persist=True.
+        if persist:
+            try:
+                from backend.core.eval.forward_eval import run_forward_eval_snapshot
+                run_forward_eval_snapshot(
+                    match=match,
+                    home_stats=home_stats,
+                    away_stats=away_stats,
+                    result=result,
+                    market_odds=market_odds,
+                    db=self.db,
+                )
+            except Exception as _fev_err:
+                logger.warning(f"       [FwdEval] Snapshot failed (non-critical): {_fev_err}")
+
+        # 12. Deteksi value bets (operasi di atas baris Prediction tersimpan → skip saat no-persist)
         value_bets = []
         if persist:
             try:

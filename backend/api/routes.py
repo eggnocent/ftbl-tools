@@ -2144,6 +2144,96 @@ def get_whoscored_url(match_id: int, db: Session = Depends(get_db)):
     }
 
 
+# ─── WhoScored league stage IDs (season 2024-2025) ───────────────────────────
+# Format: league_key → (stage_id, region_id, tournament_id, season_id)
+_WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
+    "eng.1":  (22076, 252,  2,    9618),   # Premier League 24/25
+    "esp.1":  (22197, 206, 87,    9825),   # La Liga 24/25
+    "ita.1":  (22244, 108, 55,    9862),   # Serie A 24/25
+    "ger.1":  (22174, 81,  52,    9800),   # Bundesliga 24/25
+    "fra.1":  (22167, 74,  22,    9766),   # Ligue 1 24/25
+    "eng.2":  (22084, 252, 3,     9698),   # Championship 24/25
+}
+
+
+@router.post("/scrape/whoscored/team-stats")
+def scrape_whoscored_team_stats(
+    league: str | None = None,
+    stage_id: int | None = None,
+    region_id: int = 252,
+    tournament_id: int = 2,
+    season_id: int = 9618,
+    competition: str = "",
+    season: str = "",
+    scopes: str = "Overall,Home,Away",
+    include_xg_venue: bool = True,
+):
+    """
+    [Phase 1 — Shadow] Scrape team stats dari WhoScored untuk satu liga.
+
+    Gunakan `league` (misal 'eng.1') untuk preset, ATAU berikan
+    stage_id/region_id/tournament_id/season_id manual.
+
+    Return: list of per-team records (tidak disimpan ke DB — shadow only).
+
+    Catatan:
+    - Overall scope: summary + defensive + offensive + xg + xga
+    - Home/Away scope: summary only (WhoScored Angular tab-reset behavior)
+    - Waktu scrape: ~60-90 detik (3 scope × navigate + tab clicks)
+    """
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+    from backend.scraper.whoscored_http import WhoScoredChallengeError
+
+    if league:
+        if league not in _WS_LEAGUE_MAP:
+            raise HTTPException(
+                400,
+                detail=f"League '{league}' tidak ada di _WS_LEAGUE_MAP. "
+                       f"Tersedia: {list(_WS_LEAGUE_MAP.keys())} "
+                       f"atau gunakan stage_id manual."
+            )
+        sid, rid, tid, ssid = _WS_LEAGUE_MAP[league]
+        if not stage_id:      stage_id      = sid
+        if not region_id:     region_id     = rid
+        if not tournament_id: tournament_id = tid
+        if not season_id:     season_id     = ssid
+        if not competition:   competition   = league
+        if not season:        season        = "2024-2025"
+
+    if not stage_id:
+        raise HTTPException(400, detail="Berikan 'league' atau 'stage_id'")
+
+    scope_list = [s.strip() for s in scopes.split(",") if s.strip() in ("Overall", "Home", "Away")]
+    if not scope_list:
+        scope_list = ["Overall", "Home", "Away"]
+
+    try:
+        adapter = WhoScoredTeamStatsAdapter(
+            stage_id=stage_id,
+            region_id=region_id,
+            tournament_id=tournament_id,
+            season_id=season_id,
+            competition=competition or str(stage_id),
+            season=season or "unknown",
+            scopes=tuple(scope_list),
+        )
+        records = adapter.fetch(close_after=False, include_xg_venue=include_xg_venue)
+    except WhoScoredChallengeError as e:
+        raise HTTPException(503, detail=f"WhoScored challenge: {e}")
+
+    return {
+        "ok": True,
+        "league": league,
+        "stage_id": stage_id,
+        "competition": competition,
+        "season": season,
+        "scopes": scope_list,
+        "n_teams": len([r for r in records if r["scope"] == "Overall"]),
+        "n_records": len(records),
+        "records": records,
+    }
+
+
 @router.post("/scrape/sofascore/batch-stats/{league}")
 def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None, skip_fotmob: bool = False, db: Session = Depends(get_db)):
     """
@@ -2539,6 +2629,82 @@ def get_player_detail(name: str, team: str | None = None, db: Session = Depends(
         "recent_matches": _pj(best.recent_matches_json) or [],
         "shotmap":        _pj(best.shotmap_json) or [],
         "info":           _pj(best.info_json) or {},
+    }
+
+
+@router.get("/match/{match_id}/ws-stats")
+def get_ws_team_stats(match_id: int, scope: str = "Overall", db: Session = Depends(get_db)):
+    """WhoScored team comparison stats untuk match (from whoscored_wc2026_teams.json).
+
+    JSON v2 structure: teams[name][scope] → record.
+    scope param: Overall (default) | Home | Away
+
+    Return: {home_team, away_team, home: {Overall:{}, Home:{}, Away:{}}, away: {...}}
+    home/away bisa None kalau tim tidak ada di dataset.
+    """
+    import json as _json
+    from pathlib import Path
+
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
+
+    ws_file = Path(__file__).parents[2] / "whoscored_wc2026_teams.json"
+    if not ws_file.exists():
+        return {"match_id": match_id, "home_team": match.home_team,
+                "away_team": match.away_team, "home": None, "away": None,
+                "error": "whoscored_wc2026_teams.json not found"}
+
+    with ws_file.open() as f:
+        ws_data = _json.load(f)
+
+    teams = ws_data.get("teams", {})
+    fmt_v2 = ws_data.get("format_version", 1) >= 2
+
+    # ESPN → WhoScored name aliases
+    _ALIAS = {
+        "United States":        "USA",
+        "Türkiye":              "Turkiye",
+        "South Korea":          "Republic of Korea",
+        "Bosnia-Herzegovina":   "Bosnia and Herzegovina",
+        "IR Iran":              "Iran",
+        "Bosnia and Herzegovina": "Bosnia and Herzegovina",
+        "DR Congo":             "DR Congo",
+        "Ivory Coast":          "Ivory Coast",
+    }
+
+    def _lookup(espn_name: str):
+        ws_name = _ALIAS.get(espn_name, espn_name)
+        team_data = teams.get(ws_name)
+        if team_data is None:
+            return None, None, ws_name
+        if fmt_v2:
+            # v2: {scope: record} — return requested scope as primary + all scopes
+            primary = team_data.get(scope) or team_data.get("Overall")
+            return primary, team_data, ws_name
+        else:
+            # v1 backward compat: flat record
+            return team_data, {"Overall": team_data}, ws_name
+
+    home_rec, home_all, home_ws = _lookup(match.home_team)
+    away_rec, away_all, away_ws = _lookup(match.away_team)
+
+    return {
+        "match_id":    match_id,
+        "home_team":   match.home_team,
+        "away_team":   match.away_team,
+        "home_ws":     home_ws,
+        "away_ws":     away_ws,
+        "scope":       scope,
+        # primary scope (for backward compat with frontend using .home / .away)
+        "home":        home_rec,
+        "away":        away_rec,
+        # all scopes available (new)
+        "home_scopes": home_all,
+        "away_scopes": away_all,
+        "scraped_at":  ws_data.get("scraped_at"),
+        "sources":     ws_data.get("sources", []),
+        "format_version": ws_data.get("format_version", 1),
     }
 
 
@@ -4841,3 +5007,134 @@ def eval_nb_sweep(
     """
     from backend.core.eval.gate_audit import nb_weight_sweep
     return nb_weight_sweep(db, lookback_days=lookback_days)
+
+
+# ── WhoScored Forward Eval ────────────────────────────────────────────────────
+
+@router.post("/eval/forward-eval/evaluate")
+def fwd_eval_evaluate(
+    lookback_days: int = 180,
+    db: Session = Depends(get_db),
+):
+    """
+    Fill log_loss / brier / hit_* on all un-evaluated ForwardEvalSnapshot rows
+    whose match is finished. Call this after matches complete.
+
+    Returns: {evaluated, skipped, errors}.
+    """
+    from backend.core.eval.forward_eval_metrics import evaluate_finished_snapshots
+    return evaluate_finished_snapshots(db, lookback_days=lookback_days)
+
+
+@router.get("/eval/forward-eval/summary")
+def fwd_eval_summary(
+    lookback_days: int = 90,
+    min_samples: int = 5,
+    validity: str = "FORWARD_VALID_WHOSCORED_CANDIDATE",
+    db: Session = Depends(get_db),
+):
+    """
+    Aggregate comparison: production_current vs whoscored_candidate.
+
+    Includes:
+      - Per-snapshot-type log loss, Brier score, hit rate
+      - Paired delta (candidate − production per match)
+      - Lambda delta, confidence delta
+      - Outlier cases (|delta_log_loss| > 0.5)
+      - Gate recommendation (HOLD / READY_TO_PROMOTE)
+
+    Query params:
+      lookback_days: window for snapshots (default 90)
+      min_samples:   threshold for "enough data" recommendation (default 5)
+      validity:      validity label to filter candidate rows (default FORWARD_VALID_WHOSCORED_CANDIDATE)
+    """
+    from backend.core.eval.forward_eval_metrics import get_forward_eval_summary
+    return get_forward_eval_summary(
+        db,
+        lookback_days=lookback_days,
+        min_valid_samples=min_samples,
+        validity_filter=validity,
+    )
+
+
+@router.get("/eval/forward-eval/snapshots")
+def fwd_eval_snapshots(
+    match_id: int | None = None,
+    snapshot_type: str | None = None,
+    validity: str | None = None,
+    evaluated: bool | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+):
+    """
+    List ForwardEvalSnapshot rows with optional filters.
+
+    Useful for inspecting individual match comparisons.
+    """
+    from backend.models.database import ForwardEvalSnapshot
+    q = db.query(ForwardEvalSnapshot)
+    if match_id is not None:
+        q = q.filter(ForwardEvalSnapshot.match_id == match_id)
+    if snapshot_type:
+        q = q.filter(ForwardEvalSnapshot.snapshot_type == snapshot_type)
+    if validity:
+        q = q.filter(ForwardEvalSnapshot.validity_label == validity)
+    if evaluated is True:
+        q = q.filter(ForwardEvalSnapshot.evaluated_at.isnot(None))
+    elif evaluated is False:
+        q = q.filter(ForwardEvalSnapshot.evaluated_at.is_(None))
+    rows = q.order_by(ForwardEvalSnapshot.computed_at.desc()).limit(limit).all()
+    return [
+        {
+            "id":              r.id,
+            "match_id":        r.match_id,
+            "snapshot_type":   r.snapshot_type,
+            "provider":        r.provider,
+            "validity_label":  r.validity_label,
+            "computed_at":     r.computed_at.isoformat() if r.computed_at else None,
+            "kickoff_time":    r.kickoff_time.isoformat() if r.kickoff_time else None,
+            "lambda_home":     r.lambda_home,
+            "lambda_away":     r.lambda_away,
+            "prob_home":       r.prob_home,
+            "prob_draw":       r.prob_draw,
+            "prob_away":       r.prob_away,
+            "prob_over25":     r.prob_over25,
+            "pick_1x2":        r.pick_1x2,
+            "conf_1x2":        r.conf_1x2,
+            "ws_shots_home":   r.ws_shots_home,
+            "ws_shots_away":   r.ws_shots_away,
+            "ws_dps_home":     r.ws_dps_home,
+            "ws_dps_away":     r.ws_dps_away,
+            "ws_blend_alpha":  r.ws_blend_alpha,
+            "ws_league_avg_shots": r.ws_league_avg_shots,
+            "outcome_result":  r.outcome_result,
+            "log_loss_1x2":    r.log_loss_1x2,
+            "brier_1x2":       r.brier_1x2,
+            "hit_1x2":         r.hit_1x2,
+            "log_loss_ou":     r.log_loss_ou,
+            "brier_ou":        r.brier_ou,
+            "evaluated_at":    r.evaluated_at.isoformat() if r.evaluated_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/eval/forward-eval/config")
+def fwd_eval_config():
+    """Return current forward eval configuration flags."""
+    from backend.core.shadow.provider_config import (
+        WHOSCORED_PRODUCTION_WIRE_ENABLED,
+        WHOSCORED_CANDIDATE_SHADOW_ENABLED,
+        WS_BLEND_ALPHA,
+        TEAM_STATS_PROVIDER,
+    )
+    return {
+        "WHOSCORED_PRODUCTION_WIRE_ENABLED":  WHOSCORED_PRODUCTION_WIRE_ENABLED,
+        "WHOSCORED_CANDIDATE_SHADOW_ENABLED": WHOSCORED_CANDIDATE_SHADOW_ENABLED,
+        "WS_BLEND_ALPHA":                     WS_BLEND_ALPHA,
+        "TEAM_STATS_PROVIDER":                TEAM_STATS_PROVIDER,
+        "safety_note": (
+            "WHOSCORED_PRODUCTION_WIRE_ENABLED must remain false until "
+            "forward eval summary shows READY_TO_PROMOTE"
+        ),
+    }

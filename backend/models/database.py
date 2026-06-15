@@ -535,6 +535,88 @@ class PlayerModuleSnapshot(Base):
     computed_at = Column(DateTime, default=datetime.utcnow)
 
 
+class ForwardEvalSnapshot(Base):
+    """Dual-snapshot forward evaluation for WhoScored candidate vs production.
+
+    Two rows per predict call (when WHOSCORED_CANDIDATE_SHADOW_ENABLED=true):
+      snapshot_type = "production_current"   — actual production lambdas + probs
+      snapshot_type = "whoscored_candidate"  — WhoScored-adjusted lambdas + probs
+
+    Validity labels (set at compute time):
+      FORWARD_VALID_WHOSCORED_CANDIDATE  — pre-kickoff + WhoScored data available
+      BACKFILL_DIAGNOSTIC_ONLY           — post-kickoff (no CLV)
+      WS_DATA_UNAVAILABLE                — WhoScored canonical stats not found in ws_cache
+
+    Close snapshot labels (updated after match / by close-batch endpoint):
+      CLOSE_SNAPSHOT_MISSING             — no odds_at_close captured
+      CLOSE_SNAPSHOT_VALID               — odds_at_close available for CLV comparison
+
+    Eval columns (filled by POST /api/eval/forward-eval/evaluate):
+      log_loss_1x2, brier_1x2, hit_1x2 — per-market outcome evaluation
+    """
+    __tablename__ = "forward_eval_snapshots"
+
+    id              = Column(Integer, primary_key=True, autoincrement=True)
+    match_id        = Column(Integer, nullable=False, index=True)
+    snapshot_type   = Column(String, nullable=False)   # production_current | whoscored_candidate
+    provider        = Column(String, nullable=True)    # production | whoscored
+    source          = Column(String, nullable=True)    # ws_cache / prediction_service
+    computed_at     = Column(DateTime, default=datetime.utcnow)
+    kickoff_time    = Column(DateTime, nullable=True)
+    validity_label  = Column(String, nullable=True)
+    close_snapshot_status = Column(String, nullable=True)  # MISSING | VALID (updated later)
+
+    # Lambda at prediction time (final adj_lambda after all pipeline stages)
+    lambda_home     = Column(Float, nullable=True)
+    lambda_away     = Column(Float, nullable=True)
+
+    # Ensemble output probabilities (1x2)
+    prob_home       = Column(Float, nullable=True)
+    prob_draw       = Column(Float, nullable=True)
+    prob_away       = Column(Float, nullable=True)
+
+    # Ensemble output probabilities (total / btts)
+    prob_over25     = Column(Float, nullable=True)
+    prob_btts_yes   = Column(Float, nullable=True)
+
+    # Production market picks (same for both snapshots — candidate probs only change lambda)
+    pick_1x2        = Column(String, nullable=True)
+    conf_1x2        = Column(Float, nullable=True)
+    pick_ah         = Column(String, nullable=True)
+    conf_ah         = Column(Float, nullable=True)
+    pick_ou         = Column(String, nullable=True)
+    conf_ou         = Column(Float, nullable=True)
+    pick_btts       = Column(String, nullable=True)
+    conf_btts       = Column(Float, nullable=True)
+
+    # WhoScored features used in candidate (candidate only; None for production)
+    ws_shots_home       = Column(Float, nullable=True)
+    ws_shots_away       = Column(Float, nullable=True)
+    ws_dps_home         = Column(Float, nullable=True)
+    ws_dps_away         = Column(Float, nullable=True)
+    ws_league_avg_shots = Column(Float, nullable=True)
+    ws_blend_alpha      = Column(Float, nullable=True)
+    ws_field_completeness_home = Column(Float, nullable=True)
+    ws_field_completeness_away = Column(Float, nullable=True)
+
+    # Debug / guard output (JSON blob)
+    guard_debug     = Column(Text, nullable=True)
+
+    # Outcome (filled after match finishes — filled by evaluate endpoint)
+    outcome_home_goals = Column(Integer, nullable=True)
+    outcome_away_goals = Column(Integer, nullable=True)
+    outcome_result     = Column(String, nullable=True)  # home_win | draw | away_win
+
+    # Eval scores (filled by evaluate endpoint)
+    log_loss_1x2    = Column(Float, nullable=True)
+    brier_1x2       = Column(Float, nullable=True)
+    hit_1x2         = Column(Boolean, nullable=True)    # did top pick match outcome?
+    log_loss_ou     = Column(Float, nullable=True)
+    brier_ou        = Column(Float, nullable=True)
+    hit_ou          = Column(Boolean, nullable=True)
+    evaluated_at    = Column(DateTime, nullable=True)
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     PlayerStats.__table__.create(bind=engine, checkfirst=True)
@@ -689,6 +771,13 @@ def init_db():
             ("standings",        "group_name",             "TEXT"),
             ("predictions",      "raw_confidence",         "REAL"),
             ("predictions",      "is_gated",               "BOOLEAN"),
+            # forward_eval_snapshots — added via create_all, but ALTER for safety
+            ("forward_eval_snapshots", "close_snapshot_status",       "TEXT"),
+            ("forward_eval_snapshots", "ws_field_completeness_home",  "REAL"),
+            ("forward_eval_snapshots", "ws_field_completeness_away",  "REAL"),
+            ("forward_eval_snapshots", "log_loss_ou",                 "REAL"),
+            ("forward_eval_snapshots", "brier_ou",                    "REAL"),
+            ("forward_eval_snapshots", "hit_ou",                      "BOOLEAN"),
         ]:
             try:
                 conn.execute(
