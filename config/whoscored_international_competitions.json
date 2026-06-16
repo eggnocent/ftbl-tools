@@ -1,0 +1,145 @@
+[
+  {
+    "competition_key_internal": "fifa.world_cup",
+    "competition_name": "FIFA World Cup",
+    "competition_type": "international",
+    "season": "2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "PENDING_NOT_AVAILABLE_ON_WHOSCORED",
+    "notes": "World Cup 2026 stage URL is not confirmed on WhoScored yet; do not force domestic scanner semantics."
+  },
+  {
+    "competition_key_internal": "fifa.friendlies",
+    "competition_name": "FIFA Friendlies",
+    "competition_type": "international",
+    "season": "2025-2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need manual WhoScored seed URL confirmation for current international friendlies coverage."
+  },
+  {
+    "competition_key_internal": "uefa.wc_qualifiers",
+    "competition_name": "UEFA WC Qualifiers",
+    "competition_type": "qualifier",
+    "season": "2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored UEFA World Cup qualification stage URL."
+  },
+  {
+    "competition_key_internal": "conmebol.wc_qualifiers",
+    "competition_name": "CONMEBOL WC Qualifiers",
+    "competition_type": "qualifier",
+    "season": "2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored CONMEBOL World Cup qualification stage URL."
+  },
+  {
+    "competition_key_internal": "concacaf.wc_qualifiers",
+    "competition_name": "CONCACAF WC Qualifiers",
+    "competition_type": "qualifier",
+    "season": "2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored CONCACAF World Cup qualification stage URL."
+  },
+  {
+    "competition_key_internal": "afc.wc_qualifiers",
+    "competition_name": "AFC WC Qualifiers",
+    "competition_type": "qualifier",
+    "season": "2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored AFC World Cup qualification stage URL."
+  },
+  {
+    "competition_key_internal": "caf.wc_qualifiers",
+    "competition_name": "CAF WC Qualifiers",
+    "competition_type": "qualifier",
+    "season": "2026",
+    "priority": "INT-A",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored CAF World Cup qualification stage URL."
+  },
+  {
+    "competition_key_internal": "uefa.nations",
+    "competition_name": "UEFA Nations League",
+    "competition_type": "international",
+    "season": "2024-2025",
+    "priority": "INT-B",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored UEFA Nations League stage URL for national-team priors."
+  },
+  {
+    "competition_key_internal": "concacaf.nations",
+    "competition_name": "CONCACAF Nations League",
+    "competition_type": "international",
+    "season": "2025-2026",
+    "priority": "INT-B",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored CONCACAF Nations League stage URL for national-team priors."
+  },
+  {
+    "competition_key_internal": "uefa.euro",
+    "competition_name": "EURO",
+    "competition_type": "international",
+    "season": "2024",
+    "priority": "INT-B",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored European Championship 2024 stage URL for national-team priors."
+  },
+  {
+    "competition_key_internal": "conmebol.copa_america",
+    "competition_name": "Copa America",
+    "competition_type": "international",
+    "season": "2024",
+    "priority": "INT-B",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored Copa America 2024 stage URL for national-team priors."
+  },
+  {
+    "competition_key_internal": "caf.afcon",
+    "competition_name": "Africa Cup of Nations",
+    "competition_type": "international",
+    "season": "2025",
+    "priority": "INT-B",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored Africa Cup of Nations stage URL for national-team priors."
+  },
+  {
+    "competition_key_internal": "afc.asian_cup",
+    "competition_name": "AFC Asian Cup",
+    "competition_type": "international",
+    "season": "2023",
+    "priority": "INT-B",
+    "enabled": false,
+    "seed_url": null,
+    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
+    "notes": "Need confirmed WhoScored AFC Asian Cup stage URL for national-team priors."
+  }
+]

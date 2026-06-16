@@ -530,6 +530,8 @@ class WhoScoredCompetition(Base):
     season_label = Column(String, nullable=True)
     season_label_raw = Column(String, nullable=True)
     season_key_canonical = Column(String, nullable=True, index=True)
+    competition_type = Column(String, nullable=True, index=True)
+    season_completeness = Column(String, nullable=True)
     raw_url = Column(Text, nullable=True)
     raw_request_params = Column(Text, nullable=True)
     raw_payload_excerpt = Column(Text, nullable=True)
@@ -563,6 +565,8 @@ class WhoScoredStage(Base):
     stage_slug = Column(String, nullable=True)
     region_id = Column(Integer, nullable=True)
     tournament_id = Column(Integer, nullable=True)
+    competition_type = Column(String, nullable=True, index=True)
+    season_completeness = Column(String, nullable=True)
     raw_url = Column(Text, nullable=True)
     raw_request_params = Column(Text, nullable=True)
     raw_payload_excerpt = Column(Text, nullable=True)
@@ -593,6 +597,9 @@ class WhoScoredTeam(Base):
     team_name = Column(String, nullable=False)
     team_slug = Column(String, nullable=True)
     team_country = Column(String, nullable=True)
+    country_name = Column(String, nullable=True)
+    is_national_team = Column(Boolean, nullable=True, default=False)
+    confederation = Column(String, nullable=True)
     league_key_internal = Column(String, nullable=False, index=True)
     season_id = Column(String, nullable=True, index=True)
     stage_id = Column(String, nullable=True, index=True)
@@ -657,6 +664,11 @@ class WhoScoredMatch(Base):
     status = Column(String, nullable=True)
     home_score = Column(Integer, nullable=True)
     away_score = Column(Integer, nullable=True)
+    tournament_id = Column(Integer, nullable=True)
+    neutral_venue = Column(Boolean, nullable=True)
+    match_round = Column(String, nullable=True)
+    match_group = Column(String, nullable=True)
+    match_phase = Column(String, nullable=True)
     actual_1x2 = Column(String, nullable=True)
     actual_over_2_5 = Column(Boolean, nullable=True)
     actual_btts = Column(Boolean, nullable=True)
@@ -1049,23 +1061,35 @@ def init_db():
             ("whoscored_competitions", "discovery_source",    "TEXT"),
             ("whoscored_competitions", "season_label_raw",    "TEXT"),
             ("whoscored_competitions", "season_key_canonical","TEXT"),
+            ("whoscored_competitions", "competition_type",    "TEXT"),
+            ("whoscored_competitions", "season_completeness", "TEXT"),
             ("whoscored_competitions", "expected_matches_mode","TEXT"),
             ("whoscored_competitions", "fixture_count_status", "TEXT"),
             ("whoscored_competitions", "scan_status",         "TEXT"),
             ("whoscored_competitions", "scan_error",          "TEXT"),
             ("whoscored_stages", "raw_payload_excerpt",       "TEXT"),
             ("whoscored_stages", "discovery_source",          "TEXT"),
+            ("whoscored_stages", "competition_type",          "TEXT"),
+            ("whoscored_stages", "season_completeness",       "TEXT"),
             ("whoscored_stages", "expected_matches_mode",     "TEXT"),
             ("whoscored_stages", "fixture_count_status",      "TEXT"),
             ("whoscored_stages", "scan_status",               "TEXT"),
             ("whoscored_stages", "scan_error",                "TEXT"),
             ("whoscored_teams", "team_url",                   "TEXT"),
+            ("whoscored_teams", "country_name",               "TEXT"),
+            ("whoscored_teams", "is_national_team",           "BOOLEAN"),
+            ("whoscored_teams", "confederation",              "TEXT"),
             ("whoscored_teams", "raw_request_params",         "TEXT"),
             ("whoscored_teams", "raw_payload_excerpt",        "TEXT"),
             ("whoscored_teams", "discovery_source",           "TEXT"),
             ("whoscored_teams", "scan_status",                "TEXT"),
             ("whoscored_teams", "scan_error",                 "TEXT"),
             ("whoscored_matches", "match_url",                "TEXT"),
+            ("whoscored_matches", "tournament_id",            "INTEGER"),
+            ("whoscored_matches", "neutral_venue",            "BOOLEAN"),
+            ("whoscored_matches", "match_round",              "TEXT"),
+            ("whoscored_matches", "match_group",              "TEXT"),
+            ("whoscored_matches", "match_phase",              "TEXT"),
             ("whoscored_matches", "raw_request_params",       "TEXT"),
             ("whoscored_matches", "raw_payload_excerpt",      "TEXT"),
             ("whoscored_matches", "discovery_source",         "TEXT"),

@@ -103,6 +103,26 @@ _DYNAMIC_MATCH_COUNT_LEAGUES = {
     "conmebol.sudamericana",
 }
 
+_INTERNATIONAL_COMPETITION_TYPES = {"international", "qualifier"}
+
+_NATIONAL_TEAM_ALIASES = {
+    "United States": ["USA", "USMNT"],
+    "USA": ["United States", "USMNT"],
+    "England": ["Three Lions"],
+    "Netherlands": ["Holland"],
+    "Czechia": ["Czech Republic"],
+    "Czech Republic": ["Czechia"],
+    "Republic of Ireland": ["Ireland"],
+    "Ireland": ["Republic of Ireland"],
+    "Bosnia and Herzegovina": ["Bosnia & Herzegovina", "Bosnia"],
+    "Bosnia & Herzegovina": ["Bosnia and Herzegovina", "Bosnia"],
+    "Ivory Coast": ["Cote d'Ivoire", "Côte d'Ivoire"],
+    "Cote d'Ivoire": ["Ivory Coast", "Côte d'Ivoire"],
+    "South Korea": ["Korea Republic", "Korea"],
+    "Korea Republic": ["South Korea", "Korea"],
+    "North Korea": ["Korea DPR"],
+}
+
 _TEAM_LINK_RE = re.compile(r"/teams/(\d+)/show/([^\"'?#\s<>]+)", re.IGNORECASE)
 _MATCH_LINK_RE = re.compile(r"/matches/(\d+)/(?:live|matchreport|preview|show)/([^\"'?#\s<>]+)", re.IGNORECASE)
 _COMP_URL_RE = re.compile(
@@ -129,6 +149,10 @@ class LeagueScanSeed:
     expected_teams: int | None = None
     expected_matches: int | None = None
     expected_matches_mode: str | None = None
+    competition_type: str | None = None
+    season_completeness: str | None = None
+    is_national_team: bool = False
+    confederation: str | None = None
 
 
 @dataclass
@@ -138,6 +162,9 @@ class TeamCandidate:
     team_slug: str | None = None
     team_url: str | None = None
     team_country: str | None = None
+    country_name: str | None = None
+    is_national_team: bool = False
+    confederation: str | None = None
     discovery_source: str = "page_url"
     raw_payload: dict[str, Any] | None = None
 
@@ -154,6 +181,11 @@ class MatchCandidate:
     status: str | None = None
     home_score: int | None = None
     away_score: int | None = None
+    tournament_id: int | None = None
+    neutral_venue: bool | None = None
+    match_round: str | None = None
+    match_group: str | None = None
+    match_phase: str | None = None
     discovery_source: str = "page_url"
     raw_payload: dict[str, Any] | None = None
     scan_status: str = "OK"
@@ -295,6 +327,8 @@ def expected_match_count(seed_or_key: LeagueScanSeed | str | None, expected_team
     if isinstance(seed_or_key, LeagueScanSeed):
         if seed_or_key.expected_matches is not None:
             return seed_or_key.expected_matches
+        if seed_or_key.competition_type in _INTERNATIONAL_COMPETITION_TYPES:
+            return None
         if seed_or_key.expected_matches_mode in {"dynamic", "unknown"}:
             return None
         league_key = seed_or_key.league_key_internal
@@ -332,6 +366,18 @@ def expected_matches_mode_for(league_key: str | None, expected_matches: int | No
     if expected_matches is not None:
         return "fixed"
     return "unknown"
+
+
+def is_international_seed(seed: LeagueScanSeed) -> bool:
+    return seed.competition_type in _INTERNATIONAL_COMPETITION_TYPES or bool(seed.is_national_team)
+
+
+def normalize_international_seed(seed: LeagueScanSeed) -> LeagueScanSeed:
+    seed.expected_matches = None
+    seed.expected_matches_mode = "dynamic"
+    seed.season_completeness = seed.season_completeness or "UNKNOWN_OR_DYNAMIC"
+    seed.is_national_team = True
+    return seed
 
 
 def fixture_count_status_for(
@@ -378,6 +424,7 @@ def generate_team_aliases(name: str) -> list[str]:
         "Borussia M.Gladbach": ["Borussia Monchengladbach", "Borussia Mönchengladbach", "Gladbach"],
     }
     aliases.extend(replacements.get(name, []))
+    aliases.extend(_NATIONAL_TEAM_ALIASES.get(name, []))
     seen = set()
     result = []
     for alias in aliases:
@@ -397,6 +444,8 @@ class WhoscoredIdScanner:
         self.max_network_items = max_network_items
 
     def scan_league(self, db: Session, seed: LeagueScanSeed) -> LeagueScanResult:
+        if is_international_seed(seed):
+            normalize_international_seed(seed)
         result = asyncio.run(self._scan_league_async(seed))
         self._persist_scan(db, seed, result)
         audit_season = result["stage"].season_id if result.get("stage") and result["stage"].season_id else seed.season
@@ -659,6 +708,8 @@ class WhoscoredIdScanner:
             "season_label": stage.season_label if stage else seed.season,
             "season_label_raw": season_label_raw,
             "season_key_canonical": season_key_canonical,
+            "competition_type": seed.competition_type,
+            "season_completeness": seed.season_completeness,
             "raw_url": seed.seed_url,
             "raw_request_params": _json({"seed": seed.__dict__}),
             "raw_payload_excerpt": raw_excerpt,
@@ -682,6 +733,8 @@ class WhoscoredIdScanner:
                 "stage_slug": stage.stage_slug,
                 "region_id": stage.region_id or comp.get("region_id"),
                 "tournament_id": stage.tournament_id or comp.get("tournament_id"),
+                "competition_type": seed.competition_type,
+                "season_completeness": seed.season_completeness,
                 "raw_url": stage.url or seed.seed_url,
                 "raw_request_params": _json({"seed_url": seed.seed_url}),
                 "raw_payload_excerpt": _json_excerpt(stage.raw_payload),
@@ -720,6 +773,9 @@ class WhoscoredIdScanner:
                 "team_name": team.team_name,
                 "team_slug": team.team_slug,
                 "team_country": team.team_country or seed.country,
+                "country_name": team.country_name or team.team_country or (team.team_name if seed.is_national_team else seed.country),
+                "is_national_team": bool(team.is_national_team or seed.is_national_team),
+                "confederation": team.confederation or seed.confederation,
                 "league_key_internal": seed.league_key_internal,
                 "canonical_team_name": team.team_name,
                 "aliases": _json(aliases),
@@ -791,6 +847,11 @@ class WhoscoredIdScanner:
                 "status": match.status,
                 "home_score": match.home_score,
                 "away_score": match.away_score,
+                "tournament_id": match.tournament_id or comp.get("tournament_id"),
+                "neutral_venue": match.neutral_venue,
+                "match_round": match.match_round,
+                "match_group": match.match_group,
+                "match_phase": match.match_phase,
                 "actual_1x2": _actual_1x2(match.home_score, match.away_score),
                 "actual_over_2_5": _actual_over25(match.home_score, match.away_score),
                 "actual_btts": _actual_btts(match.home_score, match.away_score),
@@ -806,6 +867,13 @@ class WhoscoredIdScanner:
             }.items():
                 setattr(row, key, value)
         db.commit()
+
+
+class WhoscoredInternationalIdScanner(WhoscoredIdScanner):
+    """ID-only scanner mode for international and national-team competitions."""
+
+    def scan_competition(self, db: Session, seed: LeagueScanSeed) -> LeagueScanResult:
+        return self.scan_league(db, normalize_international_seed(seed))
 
 
 # ----------------------------- extraction ----------------------------------
@@ -1045,6 +1113,9 @@ def _match_from_payload_item(item: Any, team_by_name: dict[str, TeamCandidate]) 
         away_id = team.whoscored_team_id if team else None
     home_score, away_score = _scores_from_payload(item)
     source_stage_id = _stage_id_from_payload_item(item) or _stage_id_from_url(url if isinstance(url, str) else None)
+    round_value = item.get("round") or item.get("roundName") or item.get("matchRound")
+    group_value = item.get("group") or item.get("groupName")
+    phase_value = item.get("phase") or item.get("phaseName") or item.get("stageName")
     return MatchCandidate(
         whoscored_match_id=match_id,
         match_url=parsed_url.get("match_url") or (_absolute_url(url) if isinstance(url, str) else None),
@@ -1056,6 +1127,11 @@ def _match_from_payload_item(item: Any, team_by_name: dict[str, TeamCandidate]) 
         status=_status_from_payload(item),
         home_score=home_score,
         away_score=away_score,
+        tournament_id=_int_or_none(item.get("tournamentId") or item.get("tournament_id")),
+        neutral_venue=_bool_or_none(item.get("neutralVenue") or item.get("neutral_venue") or item.get("isNeutral")),
+        match_round=str(round_value) if round_value not in (None, "") else None,
+        match_group=str(group_value) if group_value not in (None, "") else None,
+        match_phase=str(phase_value) if phase_value not in (None, "") else None,
         discovery_source="network",
         raw_payload=item,
         source_stage_id=source_stage_id,
@@ -1618,6 +1694,11 @@ def _merge_match_candidate(target: MatchCandidate, source: MatchCandidate) -> No
         "status",
         "home_score",
         "away_score",
+        "tournament_id",
+        "neutral_venue",
+        "match_round",
+        "match_group",
+        "match_phase",
         "scan_status",
         "scan_error",
         "source_stage_id",
@@ -1833,6 +1914,21 @@ def _int_or_none(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"true", "1", "yes", "y"}:
+        return True
+    if text in {"false", "0", "no", "n"}:
+        return False
+    return None
 
 
 def _json(value: Any) -> str | None:
