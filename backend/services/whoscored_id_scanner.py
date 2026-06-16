@@ -61,6 +61,15 @@ _EXPECTED_TEAMS = {
     "fra.2": 18,
     "jpn.1": 20,
     "tur.1": 18,
+    "bra.1": 20,
+    "sau.1": 18,
+    "gre.1": 14,
+    "rou.1": 16,
+    "aus.1": 12,
+    "chn.1": 16,
+    "idn.1": 18,
+    "col.1": 20,
+    "uru.1": 16,
 }
 
 _DYNAMIC_MATCH_COUNT_LEAGUES = {
@@ -137,6 +146,8 @@ class MatchCandidate:
     raw_payload: dict[str, Any] | None = None
     scan_status: str = "OK"
     scan_error: str | None = None
+    source_stage_id: str | None = None
+    stage_verification_status: str | None = None
 
 
 @dataclass
@@ -175,7 +186,9 @@ class LeagueScanResult:
     teams_found: int = 0
     matches_found: int = 0
     duplicate_match_ids: int = 0
+    source_duplicate_match_ids: int = 0
     missing_match_ids: int = 0
+    skipped_stage_matches: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     audit: dict[str, Any] | None = None
 
@@ -386,7 +399,9 @@ class WhoscoredIdScanner:
             teams_found=len(result.get("teams", [])),
             matches_found=len([m for m in result.get("matches", []) if m.whoscored_match_id]),
             duplicate_match_ids=result.get("duplicate_match_ids", 0),
+            source_duplicate_match_ids=result.get("source_duplicate_match_ids", 0),
             missing_match_ids=len([m for m in result.get("matches", []) if not m.whoscored_match_id]),
+            skipped_stage_matches=result.get("skipped_stage_matches", []),
             warnings=result.get("warnings", []),
             audit=audit,
         )
@@ -468,13 +483,16 @@ class WhoscoredIdScanner:
                     competition["tournament_id"] = stage.tournament_id or competition.get("tournament_id")
                 teams = _extract_teams(seed, snapshots, captured, stage)
                 matches = _extract_matches(seed, snapshots, captured, stage, teams)
+                matches, skipped_stage_matches = _filter_matches_by_requested_stage(seed, stage, matches)
                 expected = expected_team_count(seed.league_key_internal, seed.expected_teams)
                 expected_matches = expected_match_count(seed)
                 found_match_ids = len({m.whoscored_match_id for m in matches if m.whoscored_match_id})
                 if seed.scan_matches and teams and expected_matches and found_match_ids < expected_matches:
                     await self._scan_team_pages_for_matches(page, teams, snapshots, warnings)
                     matches = _extract_matches(seed, snapshots, captured, stage, teams)
-                matches, duplicate_match_ids = _dedupe_matches(matches)
+                    matches, skipped_stage_matches = _filter_matches_by_requested_stage(seed, stage, matches)
+                matches, source_duplicate_match_ids = _dedupe_matches(matches)
+                duplicate_match_ids = 0
 
                 if seed.scan_teams and not teams:
                     warnings.append("no_team_ids_found")
@@ -492,6 +510,8 @@ class WhoscoredIdScanner:
                     "teams": teams,
                     "matches": matches,
                     "duplicate_match_ids": duplicate_match_ids,
+                    "source_duplicate_match_ids": source_duplicate_match_ids,
+                    "skipped_stage_matches": skipped_stage_matches,
                     "warnings": warnings,
                     "network_payloads": captured[:20],
                 }
@@ -583,6 +603,8 @@ class WhoscoredIdScanner:
             return
         raw_excerpt = _json_excerpt({
             "warnings": result.get("warnings", []),
+            "skipped_stage_matches": result.get("skipped_stage_matches", []),
+            "source_duplicate_match_ids": result.get("source_duplicate_match_ids", 0),
             "seed_url": seed.seed_url,
             "network_urls": [p.url for p in result.get("network_payloads", [])],
         })
@@ -909,9 +931,12 @@ def _extract_matches(
     }
     for snap in snapshots:
         source = snap.get("source") or "page_dom"
+        snap_stage_id = _stage_id_from_url(snap.get("url"))
         for row in snap.get("matches") or []:
             candidate = _match_from_snapshot_row(row, team_by_name, source)
             if candidate:
+                candidate.source_stage_id = snap_stage_id
+                candidate.stage_verification_status = "VERIFIED_STAGE" if snap_stage_id else None
                 matches.append(candidate)
     for url, source, text in _all_urls_with_text(snapshots, payloads):
         parsed = parse_match_url(url)
@@ -929,12 +954,17 @@ def _extract_matches(
             away_team_name=away_name,
             discovery_source=source,
             raw_payload={"url": url, "text": text},
+            source_stage_id=_stage_id_from_url(url),
+            stage_verification_status="VERIFIED_STAGE" if _stage_id_from_url(url) else None,
             scan_status="OK" if parsed.get("whoscored_match_id") else "MISSING_ID",
         ))
     for payload in payloads:
         for item in _walk_json(payload.data):
             candidate = _match_from_payload_item(item, team_by_name)
             if candidate:
+                candidate.source_stage_id = candidate.source_stage_id or _stage_id_from_url(payload.url)
+                if candidate.source_stage_id and not candidate.stage_verification_status:
+                    candidate.stage_verification_status = "VERIFIED_STAGE"
                 matches.append(candidate)
     return matches
 
@@ -1002,6 +1032,7 @@ def _match_from_payload_item(item: Any, team_by_name: dict[str, TeamCandidate]) 
         team = team_by_name.get(_norm_name(away_name))
         away_id = team.whoscored_team_id if team else None
     home_score, away_score = _scores_from_payload(item)
+    source_stage_id = _stage_id_from_payload_item(item) or _stage_id_from_url(url if isinstance(url, str) else None)
     return MatchCandidate(
         whoscored_match_id=match_id,
         match_url=parsed_url.get("match_url") or (_absolute_url(url) if isinstance(url, str) else None),
@@ -1015,8 +1046,85 @@ def _match_from_payload_item(item: Any, team_by_name: dict[str, TeamCandidate]) 
         away_score=away_score,
         discovery_source="network",
         raw_payload=item,
+        source_stage_id=source_stage_id,
+        stage_verification_status="VERIFIED_STAGE" if source_stage_id else None,
         scan_status="OK" if match_id else "MISSING_ID",
     )
+
+
+def _filter_matches_by_requested_stage(
+    seed: LeagueScanSeed,
+    stage: StageCandidate | None,
+    matches: list[MatchCandidate],
+) -> tuple[list[MatchCandidate], list[dict[str, Any]]]:
+    requested_stage_id = _requested_stage_id(seed, stage)
+    if not requested_stage_id:
+        return matches, []
+
+    kept: list[MatchCandidate] = []
+    skipped: list[dict[str, Any]] = []
+    for match in matches:
+        source_stage_id = str(match.source_stage_id) if match.source_stage_id not in (None, "") else None
+        if source_stage_id == requested_stage_id:
+            match.stage_verification_status = "VERIFIED_STAGE"
+            kept.append(match)
+            continue
+        if source_stage_id:
+            reason = "SKIPPED_WRONG_STAGE"
+        else:
+            reason = "SKIPPED_UNVERIFIED_STAGE"
+        match.scan_status = reason
+        match.scan_error = f"requested_stage_id={requested_stage_id}; source_stage_id={source_stage_id or 'unknown'}"
+        match.stage_verification_status = reason
+        skipped.append({
+            "match_id": match.whoscored_match_id,
+            "match_url": match.match_url,
+            "home_team": match.home_team_name,
+            "away_team": match.away_team_name,
+            "kickoff_time": match.kickoff_time.isoformat() if match.kickoff_time else None,
+            "status": match.status,
+            "source_stage_id": source_stage_id,
+            "requested_stage_id": requested_stage_id,
+            "reason": reason,
+            "discovery_source": match.discovery_source,
+        })
+    return kept, skipped[:20]
+
+
+def _requested_stage_id(seed: LeagueScanSeed, stage: StageCandidate | None) -> str | None:
+    parsed = parse_stage_url(seed.seed_url)
+    if parsed.get("stage_id"):
+        return str(parsed["stage_id"])
+    if stage and stage.stage_id:
+        return str(stage.stage_id)
+    return None
+
+
+def _stage_id_from_url(url: str | None) -> str | None:
+    parsed = parse_stage_url(url)
+    return str(parsed["stage_id"]) if parsed.get("stage_id") else None
+
+
+def _stage_id_from_payload_item(item: Any) -> str | None:
+    if not isinstance(item, dict):
+        return None
+    for key in ("stageId", "stage_id", "stageID"):
+        value = item.get(key)
+        if value not in (None, ""):
+            return str(value)
+    for key in ("stage", "tournamentStage"):
+        nested = item.get(key)
+        if isinstance(nested, dict):
+            found = _stage_id_from_payload_item(nested)
+            if found:
+                return found
+    for key in ("url", "href", "matchUrl"):
+        value = item.get(key)
+        if isinstance(value, str):
+            found = _stage_id_from_url(value)
+            if found:
+                return found
+    return None
 
 
 # ----------------------------- audit ---------------------------------------
@@ -1056,8 +1164,15 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
         )
         found_teams = team_q.count()
         expected_teams = expected_team_count(stage.league_key_internal)
-        expected_matches = expected_match_count(stage.league_key_internal, expected_teams)
-        expected_mode = stage.expected_matches_mode or expected_matches_mode_for(stage.league_key_internal, expected_matches)
+        expected_mode = stage.expected_matches_mode or expected_matches_mode_for(
+            stage.league_key_internal,
+            expected_match_count(stage.league_key_internal, expected_teams),
+        )
+        expected_matches = (
+            None
+            if expected_mode in {"dynamic", "unknown"}
+            else expected_match_count(stage.league_key_internal, expected_teams)
+        )
         match_q = db.query(WhoScoredMatch).filter(
             WhoScoredMatch.league_key_internal == stage.league_key_internal,
             WhoScoredMatch.season_id == stage.season_id,
@@ -1493,6 +1608,8 @@ def _merge_match_candidate(target: MatchCandidate, source: MatchCandidate) -> No
         "away_score",
         "scan_status",
         "scan_error",
+        "source_stage_id",
+        "stage_verification_status",
     ):
         if getattr(target, field) is None and getattr(source, field) is not None:
             setattr(target, field, getattr(source, field))

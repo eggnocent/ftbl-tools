@@ -164,6 +164,43 @@ def test_fixture_count_status_fixed_and_dynamic():
     ) == "WARN_PARTIAL"
 
 
+def test_requested_stage_filter_keeps_only_verified_stage_matches():
+    seed = LeagueScanSeed(
+        "bra.1",
+        season="2025",
+        seed_url="https://www.whoscored.com/regions/31/tournaments/95/seasons/10621/stages/24121/show/brazil-brasileirao-2025",
+    )
+    stage = StageCandidate(stage_id="24121")
+    matches = [
+        MatchCandidate(1, "https://www.whoscored.com/matches/1/show/a-b", source_stage_id="24121"),
+        MatchCandidate(2, "https://www.whoscored.com/matches/2/show/c-d", source_stage_id="99999"),
+        MatchCandidate(3, "https://www.whoscored.com/matches/3/show/e-f"),
+    ]
+
+    kept, skipped = scanner_mod._filter_matches_by_requested_stage(seed, stage, matches)
+
+    assert [m.whoscored_match_id for m in kept] == [1]
+    assert kept[0].stage_verification_status == "VERIFIED_STAGE"
+    assert [row["reason"] for row in skipped] == ["SKIPPED_WRONG_STAGE", "SKIPPED_UNVERIFIED_STAGE"]
+
+
+def test_network_payload_match_stage_is_used_for_filtering():
+    team_by_name = {}
+    item = {
+        "matchId": 10,
+        "stageId": 24121,
+        "homeTeamName": "Flamengo",
+        "awayTeamName": "Palmeiras",
+        "startTime": "2025-05-01T20:00:00Z",
+    }
+
+    match = scanner_mod._match_from_payload_item(item, team_by_name)
+
+    assert match is not None
+    assert match.source_stage_id == "24121"
+    assert match.stage_verification_status == "VERIFIED_STAGE"
+
+
 def test_audit_active_stages_includes_normalized_fields():
     session = make_session()
     seed = LeagueScanSeed("bundesliga", country="Germany", competition_name="Bundesliga", season="2025/2026", expected_teams=18)
@@ -194,6 +231,47 @@ def test_audit_active_stages_includes_normalized_fields():
     assert stage["fixture_count_status"] == "OK_FULL"
     assert stage["teams_count"] == 18
     assert stage["matches_count"] == 306
+
+
+def test_audit_dynamic_stage_does_not_force_round_robin_expected_matches():
+    session = make_session()
+    session.add(WhoScoredStage(
+        provider="whoscored",
+        league_key_internal="aus.1",
+        season_id="10863",
+        stage_id="24719",
+        scan_status="OK",
+        expected_matches_mode="dynamic",
+    ))
+    for idx in range(1, 13):
+        session.add(WhoScoredTeam(
+            provider="whoscored",
+            whoscored_team_id=idx,
+            team_name=f"Team {idx}",
+            league_key_internal="aus.1",
+            season_id="10863",
+            stage_id="24719",
+            scan_status="OK",
+        ))
+    for idx in range(1, 157):
+        session.add(WhoScoredMatch(
+            provider="whoscored",
+            whoscored_match_id=idx,
+            league_key_internal="aus.1",
+            season_id="10863",
+            stage_id="24719",
+            home_team_id=1,
+            away_team_id=2,
+            kickoff_time=scanner_mod.datetime(2025, 1, 1, tzinfo=scanner_mod.timezone.utc),
+            scan_status="OK",
+        ))
+    session.commit()
+
+    audit = audit_id_scan(session, league_key_internal="aus.1")
+
+    assert audit["summary"][0]["Matches"] == 156
+    assert audit["details"][0]["matches"]["expected_matches"] is None
+    assert audit["details"][0]["fixture_count_status"] == "OK_ID_INTEGRITY"
 
 
 def test_scanner_does_not_import_stats_cache_or_sofascore():
