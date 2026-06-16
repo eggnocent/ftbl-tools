@@ -875,52 +875,78 @@ class WhoscoredInternationalIdScanner(WhoscoredIdScanner):
     def scan_competition(self, db: Session, seed: LeagueScanSeed) -> LeagueScanResult:
         return self.scan_league(db, normalize_international_seed(seed))
 
+    def discover_competition_stages(self, seed: LeagueScanSeed) -> list[StageCandidate]:
+        return asyncio.run(self._discover_competition_stages_async(normalize_international_seed(seed)))
+
+    async def _discover_competition_stages_async(self, seed: LeagueScanSeed) -> list[StageCandidate]:
+        if not seed.seed_url:
+            raise ValueError("seed_url is required for WhoScored stage discovery")
+
+        from playwright.async_api import async_playwright
+
+        captured: list[ScanPayload] = []
+        async with async_playwright() as p:
+            browser = await p.firefox.launch(headless=self.headless)
+            context = await browser.new_context(
+                user_agent=_UA,
+                viewport={"width": 1366, "height": 768},
+                locale="en-US",
+                extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
+            )
+            await _load_saved_cookies(context)
+            page = await context.new_page()
+
+            async def on_response(response):
+                if len(captured) >= self.max_network_items:
+                    return
+                url = response.url
+                if "whoscored.com" not in url.lower():
+                    return
+                content_type = response.headers.get("content-type", "")
+                if not _interesting_network_url(url, content_type):
+                    return
+                try:
+                    text = await response.text()
+                except Exception:
+                    return
+                data: Any | None = None
+                if "json" in content_type or _looks_like_json(text):
+                    try:
+                        data = json.loads(text)
+                    except Exception:
+                        data = None
+                captured.append(ScanPayload(
+                    url=url,
+                    status=response.status,
+                    source="network",
+                    content_type=content_type,
+                    data=data,
+                    text_excerpt=text[:200_000],
+                ))
+
+            page.on("response", on_response)
+            try:
+                await page.goto(_BASE + "/", wait_until="domcontentloaded", timeout=60_000)
+                await asyncio.sleep(1.5)
+                await _dismiss_overlays(page)
+                await page.goto(seed.seed_url, wait_until="domcontentloaded", timeout=60_000)
+                await asyncio.sleep(self.page_wait_s)
+                await _dismiss_overlays(page)
+                snapshots = [await _snapshot_page(page, "seed_page")]
+                return _discover_stages(seed, snapshots, captured)
+            finally:
+                try:
+                    page.remove_listener("response", on_response)
+                except Exception:
+                    pass
+                await context.close()
+                await browser.close()
+
 
 # ----------------------------- extraction ----------------------------------
 
 def _select_stage(seed: LeagueScanSeed, snapshots: list[dict], payloads: list[ScanPayload]) -> StageCandidate | None:
-    candidates: dict[tuple[str | None, str | None], StageCandidate] = {}
-    for url, source, text in _all_urls_with_text(snapshots, payloads):
-        parsed = parse_stage_url(url)
-        if not parsed:
-            continue
-        key = (str(parsed.get("season_id")), str(parsed.get("stage_id")))
-        current = candidates.get(key)
-        if current is None:
-            current = StageCandidate(
-                region_id=parsed.get("region_id"),
-                tournament_id=parsed.get("tournament_id"),
-                season_id=str(parsed.get("season_id")),
-                season_label=_season_label_from_text(text or url),
-                stage_id=str(parsed.get("stage_id")),
-                stage_name=_clean_text(text) or seed.competition_name,
-                stage_slug=parsed.get("stage_slug"),
-                url=_absolute_url(url),
-                discovery_source=source,
-                raw_payload={"url": url, "text": text},
-            )
-            candidates[key] = current
-    for payload in payloads:
-        for item in _walk_json(payload.data):
-            if not isinstance(item, dict):
-                continue
-            stage_id = item.get("stageId") or item.get("stage_id") or item.get("stageID")
-            season_id = item.get("seasonId") or item.get("season_id")
-            if stage_id is None and season_id is None:
-                continue
-            key = (str(season_id) if season_id is not None else None, str(stage_id) if stage_id is not None else None)
-            if key not in candidates:
-                candidates[key] = StageCandidate(
-                    region_id=_int_or_none(item.get("regionId") or item.get("region_id")),
-                    tournament_id=_int_or_none(item.get("tournamentId") or item.get("tournament_id")),
-                    season_id=str(season_id) if season_id is not None else None,
-                    season_name=item.get("seasonName") or item.get("season_name"),
-                    season_label=item.get("seasonName") or item.get("season_name"),
-                    stage_id=str(stage_id) if stage_id is not None else None,
-                    stage_name=item.get("stageName") or item.get("name"),
-                    discovery_source="network",
-                    raw_payload=item,
-                )
+    candidates = _stage_candidates(seed, snapshots, payloads)
     if not candidates:
         comp = parse_competition_url(seed.seed_url)
         return StageCandidate(
@@ -952,6 +978,130 @@ def _select_stage(seed: LeagueScanSeed, snapshots: list[dict], payloads: list[Sc
     if not preferred.stage_name or preferred.stage_name.strip().lower() in {"summary", "fixtures", "results", "matches"}:
         preferred.stage_name = f"{seed.competition_name or seed.league_key_internal} {preferred.season_label or seed.season or ''}".strip()
     return preferred
+
+
+def _discover_stages(seed: LeagueScanSeed, snapshots: list[dict], payloads: list[ScanPayload]) -> list[StageCandidate]:
+    candidates = list(_stage_candidates(seed, snapshots, payloads).values())
+    seed_stage = parse_stage_url(seed.seed_url)
+    comp = parse_competition_url(seed.seed_url)
+    target_region = seed_stage.get("region_id") or comp.get("region_id")
+    target_tournament = seed_stage.get("tournament_id") or comp.get("tournament_id")
+    target_season = seed_stage.get("season_id")
+    if target_season is None:
+        selected = _select_stage(seed, snapshots, payloads)
+        target_season = selected.season_id if selected else None
+
+    filtered: list[StageCandidate] = []
+    for cand in candidates:
+        cand.region_id = cand.region_id or target_region
+        cand.tournament_id = cand.tournament_id or target_tournament
+        cand.season_label = cand.season_label or seed.season
+        cand.season_name = cand.season_name or seed.season
+        if target_region and cand.region_id and cand.region_id != target_region:
+            continue
+        if target_tournament and cand.tournament_id and cand.tournament_id != target_tournament:
+            continue
+        if target_season and cand.season_id and str(cand.season_id) != str(target_season):
+            continue
+        if not cand.stage_id:
+            continue
+        if not cand.url and cand.region_id and cand.tournament_id and cand.season_id:
+            slug = cand.stage_slug or _stage_slug_from_seed(seed)
+            if slug:
+                cand.url = (
+                    f"{_BASE}/regions/{cand.region_id}/tournaments/{cand.tournament_id}"
+                    f"/seasons/{cand.season_id}/stages/{cand.stage_id}/show/{slug}"
+                )
+        if cand.url:
+            filtered.append(cand)
+
+    seen = set()
+    unique = []
+    for cand in sorted(filtered, key=lambda c: (str(c.season_id or ""), _stage_sort_key(c.stage_id), str(c.stage_name or ""))):
+        key = (str(cand.season_id), str(cand.stage_id))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(cand)
+    return unique
+
+
+def _stage_candidates(seed: LeagueScanSeed, snapshots: list[dict], payloads: list[ScanPayload]) -> dict[tuple[str | None, str | None], StageCandidate]:
+    candidates: dict[tuple[str | None, str | None], StageCandidate] = {}
+    for url, source, text in _all_urls_with_text(snapshots, payloads):
+        parsed = parse_stage_url(url)
+        if not parsed:
+            continue
+        key = (str(parsed.get("season_id")), str(parsed.get("stage_id")))
+        current = candidates.get(key)
+        if current is None:
+            current = StageCandidate(
+                region_id=parsed.get("region_id"),
+                tournament_id=parsed.get("tournament_id"),
+                season_id=str(parsed.get("season_id")),
+                season_label=_season_label_from_text(text or url),
+                stage_id=str(parsed.get("stage_id")),
+                stage_name=_clean_text(text) or seed.competition_name,
+                stage_slug=parsed.get("stage_slug"),
+                url=_absolute_url(url),
+                discovery_source=source,
+                raw_payload={"url": url, "text": text},
+            )
+            candidates[key] = current
+    for snap in snapshots:
+        for select in snap.get("selects") or []:
+            for option in select.get("options") or []:
+                value = str(option.get("value") or "")
+                text = option.get("text")
+                parsed = parse_stage_url(value)
+                if not parsed and re.fullmatch(r"\d+", value):
+                    seed_stage = parse_stage_url(seed.seed_url)
+                    if seed_stage:
+                        parsed = {
+                            "region_id": seed_stage.get("region_id"),
+                            "tournament_id": seed_stage.get("tournament_id"),
+                            "season_id": seed_stage.get("season_id"),
+                            "stage_id": value,
+                            "stage_slug": seed_stage.get("stage_slug"),
+                        }
+                if not parsed:
+                    continue
+                key = (str(parsed.get("season_id")), str(parsed.get("stage_id")))
+                if key not in candidates:
+                    candidates[key] = StageCandidate(
+                        region_id=parsed.get("region_id"),
+                        tournament_id=parsed.get("tournament_id"),
+                        season_id=str(parsed.get("season_id")),
+                        season_label=_season_label_from_text(text or value),
+                        stage_id=str(parsed.get("stage_id")),
+                        stage_name=_clean_text(text) or seed.competition_name,
+                        stage_slug=parsed.get("stage_slug"),
+                        url=_absolute_url(value) if "/stages/" in value.lower() else None,
+                        discovery_source=snap.get("source") or "select",
+                        raw_payload={"select": select.get("id") or select.get("name"), "value": value, "text": text},
+                    )
+    for payload in payloads:
+        for item in _walk_json(payload.data):
+            if not isinstance(item, dict):
+                continue
+            stage_id = item.get("stageId") or item.get("stage_id") or item.get("stageID")
+            season_id = item.get("seasonId") or item.get("season_id")
+            if stage_id is None and season_id is None:
+                continue
+            key = (str(season_id) if season_id is not None else None, str(stage_id) if stage_id is not None else None)
+            if key not in candidates:
+                candidates[key] = StageCandidate(
+                    region_id=_int_or_none(item.get("regionId") or item.get("region_id")),
+                    tournament_id=_int_or_none(item.get("tournamentId") or item.get("tournament_id")),
+                    season_id=str(season_id) if season_id is not None else None,
+                    season_name=item.get("seasonName") or item.get("season_name"),
+                    season_label=item.get("seasonName") or item.get("season_name"),
+                    stage_id=str(stage_id) if stage_id is not None else None,
+                    stage_name=item.get("stageName") or item.get("name"),
+                    discovery_source="network",
+                    raw_payload=item,
+                )
+    return candidates
 
 
 def _extract_teams(seed: LeagueScanSeed, snapshots: list[dict], payloads: list[ScanPayload], stage: StageCandidate | None) -> list[TeamCandidate]:
@@ -1488,6 +1638,13 @@ def _stage_slug_from_seed(seed: LeagueScanSeed) -> str | None:
     if season and season not in slug.lower():
         slug = f"{slug}-{season}"
     return slug.lower() if slug else None
+
+
+def _stage_sort_key(stage_id: str | None) -> int:
+    try:
+        return int(stage_id or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _season_month_bounds(season: str | None) -> tuple[tuple[int, int], tuple[int, int]] | None:

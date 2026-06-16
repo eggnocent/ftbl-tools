@@ -52,14 +52,21 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 721, season_id 10555, stage_id 24262, 54 teams, 48 matches, OK_ID_INTEGRITY.",
+    "coverage_status": "OK_MULTI_STAGE",
+    "skip_stage_ids": [
+      "24262"
+    ],
+    "notes": "Multi-stage discovery found 14 stage URLs. Stage 24262 is the selected aggregate/overview stage and is skipped during multi-stage scans to avoid overwriting group-stage match IDs. Multi-stage audit: 14 stages found, 54 unique teams, 60 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/721/seasons/10555/stages/24262/show/international-world-cup-qualification-uefa-2025-2026"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "stages_found": 14,
+    "teams_unique": 54,
+    "matches_total": 60
   },
   {
     "competition_key_internal": "conmebol.wc_qualifiers",
@@ -75,14 +82,18 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 719, season_id 9459, stage_id 21862, 10 teams, 10 matches, OK_ID_INTEGRITY. Stage coverage appears section-limited, so completeness remains dynamic/unknown.",
+    "notes": "Validated with international single scan: region 247, tournament 719, season_id 9459, stage_id 21862, 10 teams, 10 matches, OK_ID_INTEGRITY. Stage coverage appears section-limited, so completeness remains dynamic/unknown. Multi-stage audit: 1 stages found, 10 unique teams, 10 matches total, coverage_status=OK_STAGE_ONLY.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/719/seasons/9459/stages/21862/show/international-world-cup-qualification-conmebol-2023-2025"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "coverage_status": "OK_STAGE_ONLY",
+    "stages_found": 1,
+    "teams_unique": 10,
+    "matches_total": 10
   },
   {
     "competition_key_internal": "concacaf.wc_qualifiers",
@@ -98,14 +109,18 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 717, season_id 9969, stage_id 24509, 4 teams, 4 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage.",
+    "notes": "Validated with international single scan: region 247, tournament 717, season_id 9969, stage_id 24509, 4 teams, 4 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage. Multi-stage audit: 10 stages found, 32 unique teams, 46 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/717/seasons/9969/stages/24509/show/international-world-cup-qualification-concacaf-2024-2025"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 10,
+    "teams_unique": 32,
+    "matches_total": 46
   },
   {
     "competition_key_internal": "afc.wc_qualifiers",
@@ -121,14 +136,18 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 718, season_id 9793, stage_id 23457, 6 teams, 6 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage.",
+    "notes": "Validated with international single scan: region 247, tournament 718, season_id 9793, stage_id 23457, 6 teams, 6 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage. Multi-stage audit: 16 stages found, 46 unique teams, 82 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/718/seasons/9793/stages/23457/show/international-world-cup-qualification-afc-2023-2025"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 16,
+    "teams_unique": 46,
+    "matches_total": 82
   },
   {
     "competition_key_internal": "caf.wc_qualifiers",
@@ -144,14 +163,18 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 716, season_id 9794, stage_id 22384, 6 teams, 6 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage.",
+    "notes": "Validated with international single scan: region 247, tournament 716, season_id 9794, stage_id 22384, 6 teams, 6 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage. Multi-stage audit: 10 stages found, 53 unique teams, 55 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/716/seasons/9794/stages/22384/show/international-world-cup-qualification-caf-2023-2025"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 10,
+    "teams_unique": 53,
+    "matches_total": 55
   },
   {
     "competition_key_internal": "uefa.nations",
@@ -167,14 +190,18 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 683, season_id 9980, stage_id 22905, 4 teams, 12 matches, OK_ID_INTEGRITY. Candidate is UEFA Nations League A stage coverage.",
+    "notes": "Validated with international single scan: region 247, tournament 683, season_id 9980, stage_id 22905, 4 teams, 12 matches, OK_ID_INTEGRITY. Candidate is UEFA Nations League A stage coverage. Multi-stage audit: 5 stages found, 16 unique teams, 52 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/683/seasons/9980/stages/22905/show/international-uefa-nations-league-a-2024-2025"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 5,
+    "teams_unique": 16,
+    "matches_total": 52
   },
   {
     "competition_key_internal": "concacaf.nations",
@@ -190,14 +217,18 @@
     "expected_matches_mode": "dynamic",
     "season_completeness": "UNKNOWN_OR_DYNAMIC",
     "seed_url_source": "discovered_from_whoscored_search",
-    "notes": "Validated with international single scan: region 247, tournament 689, season_id 10282, stage_id 23781, 8 teams, 12 matches, OK_ID_INTEGRITY.",
+    "notes": "Validated with international single scan: region 247, tournament 689, season_id 10282, stage_id 23781, 8 teams, 12 matches, OK_ID_INTEGRITY. Multi-stage audit: 11 stages found, 41 unique teams, 110 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
       "https://www.whoscored.com/regions/247/tournaments/689/seasons/10282/stages/23781/show/international-concacaf-nations-league-2024-2025"
     ],
     "failure_reason": null,
-    "next_action": null
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 11,
+    "teams_unique": 41,
+    "matches_total": 110
   },
   {
     "competition_key_internal": "uefa.euro",
@@ -205,15 +236,27 @@
     "competition_type": "international",
     "season": "2024",
     "priority": "INT-B",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored European Championship 2024 stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/124/seasons/9299/stages/21415/show/international-european-championship-2024",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "UEFA",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "WhoScored seed URL discovered for EURO 2024 final stage; multi-stage discovery should also include group stages where available. Multi-stage audit: 8 stages found, 24 unique teams, 51 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
-    "candidate_urls_checked": [],
-    "failure_reason": "Not processed in INT-A seed URL pass.",
-    "next_action": "Check EURO 2024 stage URLs in INT-B pass."
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/124/seasons/9299/stages/21415/show/international-european-championship-2024",
+      "https://www.whoscored.com/regions/247/tournaments/124/seasons/9299/stages/23157/teamstatistics/international-european-championship-2024"
+    ],
+    "failure_reason": null,
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 8,
+    "teams_unique": 24,
+    "matches_total": 51
   },
   {
     "competition_key_internal": "conmebol.copa_america",
@@ -221,15 +264,27 @@
     "competition_type": "international",
     "season": "2024",
     "priority": "INT-B",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored Copa America 2024 stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/94/seasons/9910/stages/22868/show/international-copa-america-2024",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "CONMEBOL",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "WhoScored seed URL discovered for Copa America 2024; multi-stage discovery should include group and final stages where available. Multi-stage audit: 6 stages found, 16 unique teams, 32 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
-    "candidate_urls_checked": [],
-    "failure_reason": "Not processed in INT-A seed URL pass.",
-    "next_action": "Check Copa America 2024 stage URLs in INT-B pass."
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/94/seasons/9910/stages/22868/show/international-copa-america-2024",
+      "https://www.whoscored.com/Regions/247/Tournaments/94/Seasons/9910/Stages/23386/Show/International-Copa-America-2024"
+    ],
+    "failure_reason": null,
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 6,
+    "teams_unique": 16,
+    "matches_total": 32
   },
   {
     "competition_key_internal": "caf.afcon",
@@ -237,17 +292,28 @@
     "competition_type": "international",
     "season": "2025",
     "priority": "INT-B",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored Africa Cup of Nations stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/23791/show/international-africa-cup-of-nations-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "CAF",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "WhoScored seed URL discovered for AFCON 2025 final stage; group-stage candidates are recorded for multi-stage discovery. Multi-stage audit: 8 stages found, 24 unique teams, 52 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
     "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/23791/show/international-africa-cup-of-nations-2025",
+      "https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/25042/show/international-africa-cup-of-nations-2025",
       "https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/23789/show/international-africa-cup-of-nations-2025"
     ],
-    "failure_reason": "Candidate discovered but not validated in INT-A seed URL pass.",
-    "next_action": "Validate AFCON in INT-B pass."
+    "failure_reason": null,
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 8,
+    "teams_unique": 24,
+    "matches_total": 52
   },
   {
     "competition_key_internal": "afc.asian_cup",
@@ -255,14 +321,25 @@
     "competition_type": "international",
     "season": "2023",
     "priority": "INT-B",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored AFC Asian Cup stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/166/seasons/9595/stages/22825/show/international-asian-cup-2023",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "AFC",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "WhoScored seed URL discovered for AFC Asian Cup 2023 final stage; multi-stage discovery should include group stages where available. Multi-stage audit: 7 stages found, 24 unique teams, 51 matches total, coverage_status=OK_MULTI_STAGE.",
     "searched_codebase": true,
     "searched_matches_table": true,
-    "candidate_urls_checked": [],
-    "failure_reason": "Not processed in INT-A seed URL pass.",
-    "next_action": "Check AFC Asian Cup stage URLs in INT-B pass."
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/166/seasons/9595/stages/22825/show/international-asian-cup-2023"
+    ],
+    "failure_reason": null,
+    "next_action": null,
+    "coverage_status": "OK_MULTI_STAGE",
+    "stages_found": 7,
+    "teams_unique": 24,
+    "matches_total": 51
   }
 ]

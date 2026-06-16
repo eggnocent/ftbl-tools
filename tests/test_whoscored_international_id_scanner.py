@@ -14,6 +14,7 @@ from backend.models.database import Base, WhoScoredMatch, WhoScoredTeam, WhoScor
 from backend.services.whoscored_id_scanner import (
     LeagueScanSeed,
     MatchCandidate,
+    ScanPayload,
     StageCandidate,
     TeamCandidate,
     WhoscoredInternationalIdScanner,
@@ -21,8 +22,13 @@ from backend.services.whoscored_id_scanner import (
     fixture_count_status_for,
     generate_team_aliases,
     normalize_international_seed,
+    _discover_stages,
 )
-from backend.tools import whoscored_international_id_scan, whoscored_international_id_scan_batch
+from backend.tools import (
+    whoscored_international_id_scan,
+    whoscored_international_id_scan_batch,
+    whoscored_international_multistage_scan_batch,
+)
 
 
 def make_session():
@@ -158,3 +164,67 @@ def test_international_single_scan_tool_uses_international_scanner():
     assert "--competition-key" in source
     assert 'expected_matches_mode="dynamic"' in source
     assert 'is_national_team=True' in source
+
+
+def test_multistage_discovery_collects_stage_urls_for_same_tournament_season():
+    seed = LeagueScanSeed(
+        league_key_internal="uefa.wc_qualifiers",
+        competition_name="UEFA WC Qualifiers",
+        season="2026",
+        seed_url="https://www.whoscored.com/regions/247/tournaments/721/seasons/10555/stages/24262/show/international-world-cup-qualification-uefa-2025-2026",
+        competition_type="qualifier",
+    )
+    snapshots = [{
+        "source": "seed_page",
+        "links": [
+            {
+                "href": "https://www.whoscored.com/regions/247/tournaments/721/seasons/10555/stages/24262/show/international-world-cup-qualification-uefa-2025-2026",
+                "text": "Group A",
+            },
+            {
+                "href": "https://www.whoscored.com/regions/247/tournaments/721/seasons/10555/stages/24263/show/international-world-cup-qualification-uefa-2025-2026",
+                "text": "Group B",
+            },
+            {
+                "href": "https://www.whoscored.com/regions/247/tournaments/999/seasons/10555/stages/99999/show/other",
+                "text": "Other tournament",
+            },
+        ],
+        "selects": [],
+        "html": "",
+    }]
+
+    stages = _discover_stages(seed, snapshots, [])
+
+    assert [stage.stage_id for stage in stages] == ["24262", "24263"]
+    assert all(stage.tournament_id == 721 for stage in stages)
+
+
+def test_multistage_status_distinguishes_stage_only_and_multi_stage():
+    assert whoscored_international_multistage_scan_batch._coverage_status(
+        [{"matches_count": 12}],
+        discovered_count=1,
+    ) == "OK_STAGE_ONLY"
+    assert whoscored_international_multistage_scan_batch._coverage_status(
+        [{"matches_count": 12}, {"matches_count": 10}],
+        discovered_count=2,
+    ) == "OK_MULTI_STAGE"
+    assert whoscored_international_multistage_scan_batch._coverage_status(
+        [{"matches_count": 12}, {"matches_count": 0}],
+        discovered_count=2,
+    ) == "WARN_PARTIAL_TOURNAMENT"
+    assert whoscored_international_multistage_scan_batch._coverage_status(
+        [
+            {"matches_count": 12, "scan_status": "OK"},
+            {"matches_count": 0, "scan_status": "DISCOVERED_COMPOSITE_STAGE"},
+        ],
+        discovered_count=2,
+    ) == "OK_STAGE_ONLY"
+
+
+def test_multistage_batch_tool_does_not_import_stats_scrapers():
+    source = inspect.getsource(whoscored_international_multistage_scan_batch)
+
+    assert "whoscored_team_stats" not in source
+    assert "WhoScoredTeamStatsRaw" not in source
+    assert "WhoScoredTeamStatsCanonical" not in source
