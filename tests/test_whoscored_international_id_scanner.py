@@ -22,7 +22,7 @@ from backend.services.whoscored_id_scanner import (
     generate_team_aliases,
     normalize_international_seed,
 )
-from backend.tools import whoscored_international_id_scan_batch
+from backend.tools import whoscored_international_id_scan, whoscored_international_id_scan_batch
 
 
 def make_session():
@@ -149,3 +149,12 @@ def test_no_stats_scraping_performed_by_international_batch_tool():
     assert "WhoScoredTeamStatsCanonical" not in source
     assert make_session().query(WhoScoredTeamStatsRaw).count() == 0
     assert make_session().query(WhoScoredTeamStatsCanonical).count() == 0
+
+
+def test_international_single_scan_tool_uses_international_scanner():
+    source = inspect.getsource(whoscored_international_id_scan)
+
+    assert "WhoscoredInternationalIdScanner" in source
+    assert "--competition-key" in source
+    assert 'expected_matches_mode="dynamic"' in source
+    assert 'is_national_team=True' in source

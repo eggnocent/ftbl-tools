@@ -8,7 +8,12 @@
     "enabled": false,
     "seed_url": null,
     "disabled_reason": "PENDING_NOT_AVAILABLE_ON_WHOSCORED",
-    "notes": "World Cup 2026 stage URL is not confirmed on WhoScored yet; do not force domestic scanner semantics."
+    "notes": "World Cup 2026 stage URL is not confirmed on WhoScored yet; codebase and matches table were searched, and no clean 2026 stage URL was found. Next action: re-check WhoScored when the tournament stage is published.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [],
+    "failure_reason": "No confirmed WhoScored World Cup 2026 stage URL available.",
+    "next_action": "Re-check WhoScored competition pages closer to tournament availability."
   },
   {
     "competition_key_internal": "fifa.friendlies",
@@ -16,10 +21,22 @@
     "competition_type": "international",
     "season": "2025-2026",
     "priority": "INT-A",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need manual WhoScored seed URL confirmation for current international friendlies coverage."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/27/seasons/10965/stages/24980/show/international-int-friendly-2026",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": null,
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 27, season_id 10965, stage_id 24980, 160 teams, 302 matches, OK_ID_INTEGRITY.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/27/seasons/10965/stages/24980/show/international-int-friendly-2026"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "uefa.wc_qualifiers",
@@ -27,10 +44,22 @@
     "competition_type": "qualifier",
     "season": "2026",
     "priority": "INT-A",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored UEFA World Cup qualification stage URL."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/721/seasons/10555/stages/24262/show/international-world-cup-qualification-uefa-2025-2026",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "UEFA",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 721, season_id 10555, stage_id 24262, 54 teams, 48 matches, OK_ID_INTEGRITY.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/721/seasons/10555/stages/24262/show/international-world-cup-qualification-uefa-2025-2026"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "conmebol.wc_qualifiers",
@@ -38,10 +67,22 @@
     "competition_type": "qualifier",
     "season": "2026",
     "priority": "INT-A",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored CONMEBOL World Cup qualification stage URL."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/719/seasons/9459/stages/21862/show/international-world-cup-qualification-conmebol-2023-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "CONMEBOL",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 719, season_id 9459, stage_id 21862, 10 teams, 10 matches, OK_ID_INTEGRITY. Stage coverage appears section-limited, so completeness remains dynamic/unknown.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/719/seasons/9459/stages/21862/show/international-world-cup-qualification-conmebol-2023-2025"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "concacaf.wc_qualifiers",
@@ -49,10 +90,22 @@
     "competition_type": "qualifier",
     "season": "2026",
     "priority": "INT-A",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored CONCACAF World Cup qualification stage URL."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/717/seasons/9969/stages/24509/show/international-world-cup-qualification-concacaf-2024-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "CONCACAF",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 717, season_id 9969, stage_id 24509, 4 teams, 4 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/717/seasons/9969/stages/24509/show/international-world-cup-qualification-concacaf-2024-2025"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "afc.wc_qualifiers",
@@ -60,10 +113,22 @@
     "competition_type": "qualifier",
     "season": "2026",
     "priority": "INT-A",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored AFC World Cup qualification stage URL."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/718/seasons/9793/stages/23457/show/international-world-cup-qualification-afc-2023-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "AFC",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 718, season_id 9793, stage_id 23457, 6 teams, 6 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/718/seasons/9793/stages/23457/show/international-world-cup-qualification-afc-2023-2025"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "caf.wc_qualifiers",
@@ -71,10 +136,22 @@
     "competition_type": "qualifier",
     "season": "2026",
     "priority": "INT-A",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored CAF World Cup qualification stage URL."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/716/seasons/9794/stages/22384/show/international-world-cup-qualification-caf-2023-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "CAF",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 716, season_id 9794, stage_id 22384, 6 teams, 6 matches, OK_ID_INTEGRITY. Candidate is a stage/group section, not full competition coverage.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/716/seasons/9794/stages/22384/show/international-world-cup-qualification-caf-2023-2025"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "uefa.nations",
@@ -82,21 +159,45 @@
     "competition_type": "international",
     "season": "2024-2025",
     "priority": "INT-B",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored UEFA Nations League stage URL for national-team priors."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/683/seasons/9980/stages/22905/show/international-uefa-nations-league-a-2024-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "UEFA",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 683, season_id 9980, stage_id 22905, 4 teams, 12 matches, OK_ID_INTEGRITY. Candidate is UEFA Nations League A stage coverage.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/683/seasons/9980/stages/22905/show/international-uefa-nations-league-a-2024-2025"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "concacaf.nations",
     "competition_name": "CONCACAF Nations League",
     "competition_type": "international",
-    "season": "2025-2026",
+    "season": "2024-2025",
     "priority": "INT-B",
-    "enabled": false,
-    "seed_url": null,
-    "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored CONCACAF Nations League stage URL for national-team priors."
+    "enabled": true,
+    "seed_url": "https://www.whoscored.com/regions/247/tournaments/689/seasons/10282/stages/23781/show/international-concacaf-nations-league-2024-2025",
+    "disabled_reason": null,
+    "region_name": "International",
+    "confederation": "CONCACAF",
+    "expected_matches_mode": "dynamic",
+    "season_completeness": "UNKNOWN_OR_DYNAMIC",
+    "seed_url_source": "discovered_from_whoscored_search",
+    "notes": "Validated with international single scan: region 247, tournament 689, season_id 10282, stage_id 23781, 8 teams, 12 matches, OK_ID_INTEGRITY.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/689/seasons/10282/stages/23781/show/international-concacaf-nations-league-2024-2025"
+    ],
+    "failure_reason": null,
+    "next_action": null
   },
   {
     "competition_key_internal": "uefa.euro",
@@ -107,7 +208,12 @@
     "enabled": false,
     "seed_url": null,
     "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored European Championship 2024 stage URL for national-team priors."
+    "notes": "Need confirmed WhoScored European Championship 2024 stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [],
+    "failure_reason": "Not processed in INT-A seed URL pass.",
+    "next_action": "Check EURO 2024 stage URLs in INT-B pass."
   },
   {
     "competition_key_internal": "conmebol.copa_america",
@@ -118,7 +224,12 @@
     "enabled": false,
     "seed_url": null,
     "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored Copa America 2024 stage URL for national-team priors."
+    "notes": "Need confirmed WhoScored Copa America 2024 stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [],
+    "failure_reason": "Not processed in INT-A seed URL pass.",
+    "next_action": "Check Copa America 2024 stage URLs in INT-B pass."
   },
   {
     "competition_key_internal": "caf.afcon",
@@ -129,7 +240,14 @@
     "enabled": false,
     "seed_url": null,
     "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored Africa Cup of Nations stage URL for national-team priors."
+    "notes": "Need confirmed WhoScored Africa Cup of Nations stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [
+      "https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/23789/show/international-africa-cup-of-nations-2025"
+    ],
+    "failure_reason": "Candidate discovered but not validated in INT-A seed URL pass.",
+    "next_action": "Validate AFCON in INT-B pass."
   },
   {
     "competition_key_internal": "afc.asian_cup",
@@ -140,6 +258,11 @@
     "enabled": false,
     "seed_url": null,
     "disabled_reason": "SEED_URL_NOT_CONFIRMED",
-    "notes": "Need confirmed WhoScored AFC Asian Cup stage URL for national-team priors."
+    "notes": "Need confirmed WhoScored AFC Asian Cup stage URL for national-team priors. Codebase and matches table were searched; no local match URL was available.",
+    "searched_codebase": true,
+    "searched_matches_table": true,
+    "candidate_urls_checked": [],
+    "failure_reason": "Not processed in INT-A seed URL pass.",
+    "next_action": "Check AFC Asian Cup stage URLs in INT-B pass."
   }
 ]
