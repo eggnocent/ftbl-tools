@@ -682,6 +682,7 @@ def get_team_stats_full(
     tournament_id: int = 2,
     season_id: int = 9618,
     scopes: tuple[str, ...] = ("Overall", "Home", "Away"),
+    stats_url: str | None = None,
 ) -> dict[str, dict[str, list]]:
     """
     Full scrape: semua tab + semua scopes dari halaman TeamStatistics.
@@ -698,7 +699,7 @@ def get_team_stats_full(
         WhoScoredChallengeError  jika halaman blocked
     """
     init_session()
-    stats_url = (
+    stats_url = stats_url or (
         f"{_BASE}/Regions/{region_id}/Tournaments/{tournament_id}"
         f"/Seasons/{season_id}/Stages/{stage_id}/TeamStatistics"
     )
@@ -1724,6 +1725,7 @@ def get_detailed_stats_full(
     scopes: tuple[str, ...] = ("Overall", "Home", "Away"),
     skip_keys: set[str] | None = None,
     on_result: Callable[[dict], None] | None = None,
+    stats_url: str | None = None,
 ) -> dict:
     """
     Full scrape of WhoScored Detailed tab (Defensive/Offensive/Passing categories).
@@ -1749,7 +1751,7 @@ def get_detailed_stats_full(
     Raises WhoScoredChallengeError if blocked or 0 non-skipped records captured.
     """
     init_session()
-    stats_url = (
+    stats_url = stats_url or (
         f"{_BASE}/Regions/{region_id}/Tournaments/{tournament_id}"
         f"/Seasons/{season_id}/Stages/{stage_id}/TeamStatistics"
     )

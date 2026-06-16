@@ -730,8 +730,15 @@ class WhoScoredTeamStatsRaw(Base):
     provider = Column(String, default="whoscored", nullable=False, index=True)
     cache_key = Column(String, nullable=False, index=True)
     league_key_internal = Column(String, nullable=False, index=True)
+    competition_key_internal = Column(String, nullable=True, index=True)
+    competition_type = Column(String, nullable=True, index=True)
     season_id = Column(String, nullable=True, index=True)
+    season_key_canonical = Column(String, nullable=True, index=True)
     stage_id = Column(String, nullable=True, index=True)
+    stage_name = Column(String, nullable=True)
+    stage_status = Column(String, nullable=True)
+    stage_coverage_type = Column(String, nullable=True)
+    tournament_coverage_status = Column(String, nullable=True)
     scope = Column(String, nullable=False)
     category_group = Column(String, nullable=True)
     category_key = Column(String, nullable=True)
@@ -741,6 +748,8 @@ class WhoScoredTeamStatsRaw(Base):
     endpoint_param_against = Column(Boolean, nullable=True)
     team_id = Column(Integer, nullable=True, index=True)
     team_name = Column(String, nullable=True)
+    is_national_team = Column(Boolean, nullable=True, default=False)
+    source = Column(String, default="whoscored", nullable=True)
     raw_field_name = Column(String, nullable=False)
     raw_value = Column(Float, nullable=True)
     metric_type = Column(String, nullable=True)
@@ -764,11 +773,21 @@ class WhoScoredTeamStatsCanonical(Base):
     provider = Column(String, default="whoscored", nullable=False, index=True)
     cache_key = Column(String, nullable=False, index=True)
     league_key_internal = Column(String, nullable=False, index=True)
+    competition_key_internal = Column(String, nullable=True, index=True)
+    competition_type = Column(String, nullable=True, index=True)
     season_id = Column(String, nullable=True, index=True)
+    season_key_canonical = Column(String, nullable=True, index=True)
     stage_id = Column(String, nullable=True, index=True)
+    stage_name = Column(String, nullable=True)
+    stage_status = Column(String, nullable=True)
+    stage_coverage_type = Column(String, nullable=True)
+    tournament_coverage_status = Column(String, nullable=True)
     scope = Column(String, nullable=False)
     team_id = Column(Integer, nullable=False, index=True)
     team_name = Column(String, nullable=False)
+    confederation = Column(String, nullable=True)
+    is_national_team = Column(Boolean, nullable=True, default=False)
+    source = Column(String, default="whoscored", nullable=True)
     apps = Column(Float, nullable=True)
     stats_json = Column(Text, nullable=True)
     xg_for_total = Column(Float, nullable=True)
@@ -778,9 +797,22 @@ class WhoScoredTeamStatsCanonical(Base):
     xga_pm = Column(Float, nullable=True)
     xga_per_shot = Column(Float, nullable=True)
     shots_total = Column(Float, nullable=True)
+    shots_for_pm = Column(Float, nullable=True)
+    shots_against_pm = Column(Float, nullable=True)
+    shots_on_target_for_pm = Column(Float, nullable=True)
+    key_passes_pm = Column(Float, nullable=True)
+    box_shot_rate = Column(Float, nullable=True)
+    long_ball_share = Column(Float, nullable=True)
+    aerial_win_rate = Column(Float, nullable=True)
+    short_pass_accuracy = Column(Float, nullable=True)
+    dribble_success_rate = Column(Float, nullable=True)
+    defensive_pressure_score = Column(Float, nullable=True)
     goals_total = Column(Float, nullable=True)
     xg_diff = Column(Float, nullable=True)
     field_completeness = Column(Float, nullable=True)
+    provider_confidence = Column(Float, nullable=True)
+    competition_strength_weight = Column(Float, nullable=True)
+    stage_recency_weight = Column(Float, nullable=True)
     tab_availability = Column(Text, nullable=True)
     valid_apps_per_metric = Column(Text, nullable=True)
     raw_url = Column(Text, nullable=True)
@@ -1057,6 +1089,38 @@ def init_db():
             ("predictions",      "is_gated",               "BOOLEAN"),
             ("whoscored_field_registry", "rate_mode",        "TEXT"),
             ("whoscored_team_stats_raw", "rate_mode",        "TEXT"),
+            ("whoscored_team_stats_raw", "competition_key_internal", "TEXT"),
+            ("whoscored_team_stats_raw", "competition_type",         "TEXT"),
+            ("whoscored_team_stats_raw", "season_key_canonical",     "TEXT"),
+            ("whoscored_team_stats_raw", "stage_name",               "TEXT"),
+            ("whoscored_team_stats_raw", "stage_status",             "TEXT"),
+            ("whoscored_team_stats_raw", "stage_coverage_type",      "TEXT"),
+            ("whoscored_team_stats_raw", "tournament_coverage_status","TEXT"),
+            ("whoscored_team_stats_raw", "is_national_team",         "BOOLEAN"),
+            ("whoscored_team_stats_raw", "source",                   "TEXT"),
+            ("whoscored_team_stats_canonical", "competition_key_internal", "TEXT"),
+            ("whoscored_team_stats_canonical", "competition_type",         "TEXT"),
+            ("whoscored_team_stats_canonical", "season_key_canonical",     "TEXT"),
+            ("whoscored_team_stats_canonical", "stage_name",               "TEXT"),
+            ("whoscored_team_stats_canonical", "stage_status",             "TEXT"),
+            ("whoscored_team_stats_canonical", "stage_coverage_type",      "TEXT"),
+            ("whoscored_team_stats_canonical", "tournament_coverage_status","TEXT"),
+            ("whoscored_team_stats_canonical", "confederation",            "TEXT"),
+            ("whoscored_team_stats_canonical", "is_national_team",         "BOOLEAN"),
+            ("whoscored_team_stats_canonical", "source",                   "TEXT"),
+            ("whoscored_team_stats_canonical", "shots_for_pm",             "REAL"),
+            ("whoscored_team_stats_canonical", "shots_against_pm",         "REAL"),
+            ("whoscored_team_stats_canonical", "shots_on_target_for_pm",   "REAL"),
+            ("whoscored_team_stats_canonical", "key_passes_pm",            "REAL"),
+            ("whoscored_team_stats_canonical", "box_shot_rate",            "REAL"),
+            ("whoscored_team_stats_canonical", "long_ball_share",          "REAL"),
+            ("whoscored_team_stats_canonical", "aerial_win_rate",          "REAL"),
+            ("whoscored_team_stats_canonical", "short_pass_accuracy",      "REAL"),
+            ("whoscored_team_stats_canonical", "dribble_success_rate",     "REAL"),
+            ("whoscored_team_stats_canonical", "defensive_pressure_score", "REAL"),
+            ("whoscored_team_stats_canonical", "provider_confidence",      "REAL"),
+            ("whoscored_team_stats_canonical", "competition_strength_weight","REAL"),
+            ("whoscored_team_stats_canonical", "stage_recency_weight",     "REAL"),
             ("whoscored_competitions", "raw_payload_excerpt", "TEXT"),
             ("whoscored_competitions", "discovery_source",    "TEXT"),
             ("whoscored_competitions", "season_label_raw",    "TEXT"),
