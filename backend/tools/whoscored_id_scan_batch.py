@@ -55,12 +55,13 @@ def main() -> None:
         for item in leagues:
             league_key = item.get("league_key_internal")
             if item.get("enabled") is False:
+                disabled_status = item.get("disabled_reason") or item.get("status") or "DISABLED"
                 results.append({
                     "league_key_internal": league_key,
                     "ok": False,
                     "skipped": True,
-                    "status": item.get("status") or "DISABLED",
-                    "reason": item.get("reason") or item.get("status") or "disabled",
+                    "status": disabled_status,
+                    "reason": item.get("notes") or item.get("reason") or disabled_status,
                 })
                 continue
             if not item.get("seed_url"):
