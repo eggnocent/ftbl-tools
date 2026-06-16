@@ -17,6 +17,8 @@ def main() -> None:
     parser.add_argument("--season")
     parser.add_argument("--seed-url", required=True)
     parser.add_argument("--expected-teams", type=int)
+    parser.add_argument("--expected-matches", type=int)
+    parser.add_argument("--expected-matches-mode", choices=["fixed", "dynamic", "unknown"])
     parser.add_argument("--scan-teams", action="store_true")
     parser.add_argument("--scan-matches", action="store_true")
     parser.add_argument("--scan-stages", action="store_true")
@@ -37,6 +39,8 @@ def main() -> None:
         scan_matches=False if args.no_scan_matches else True,
         scan_stages=False if args.no_scan_stages else True,
         expected_teams=args.expected_teams,
+        expected_matches=args.expected_matches,
+        expected_matches_mode=args.expected_matches_mode,
     )
     session = SessionLocal()
     try:

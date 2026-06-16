@@ -16,7 +16,9 @@ from backend.services.whoscored_id_scanner import (
     TeamCandidate,
     WhoscoredIdScanner,
     audit_id_scan,
+    canonical_season_key,
     extract_stage_id_from_network_payload,
+    fixture_count_status_for,
     parse_competition_url,
     parse_match_url,
     parse_stage_url,
@@ -123,6 +125,75 @@ def test_audit_expected_matches_bundesliga_306():
     audit = audit_id_scan(session, league_key_internal="bundesliga", season="2025-2026")
     assert audit["details"][0]["teams"]["expected"] == 18
     assert audit["details"][0]["matches"]["expected_matches"] == 306
+    assert audit["details"][0]["expected_matches_mode"] == "fixed"
+
+
+def test_canonical_season_key_normalizes_common_labels():
+    assert canonical_season_key("2025/2026") == "2025-2026"
+    assert canonical_season_key("2025-2026") == "2025-2026"
+    assert canonical_season_key("2025") == "2025"
+
+
+def test_fixture_count_status_fixed_and_dynamic():
+    assert fixture_count_status_for(
+        expected_matches_mode="fixed",
+        expected_matches=306,
+        found_matches=306,
+        missing_match_ids=0,
+        missing_team_id=0,
+        missing_kickoff_time=0,
+        duplicate_match_ids=0,
+    ) == "OK_FULL"
+    assert fixture_count_status_for(
+        expected_matches_mode="dynamic",
+        expected_matches=None,
+        found_matches=108,
+        missing_match_ids=0,
+        missing_team_id=0,
+        missing_kickoff_time=0,
+        duplicate_match_ids=0,
+    ) == "OK_ID_INTEGRITY"
+    assert fixture_count_status_for(
+        expected_matches_mode="fixed",
+        expected_matches=306,
+        found_matches=300,
+        missing_match_ids=0,
+        missing_team_id=0,
+        missing_kickoff_time=0,
+        duplicate_match_ids=0,
+    ) == "WARN_PARTIAL"
+
+
+def test_audit_active_stages_includes_normalized_fields():
+    session = make_session()
+    seed = LeagueScanSeed("bundesliga", country="Germany", competition_name="Bundesliga", season="2025/2026", expected_teams=18)
+    result = {
+        "competition": {"region_id": 81, "tournament_id": 3},
+        "stage": StageCandidate(region_id=81, tournament_id=3, season_id="10720", season_label="2025/2026", stage_id="24478"),
+        "teams": [TeamCandidate(i, f"Team {i}") for i in range(1, 19)],
+        "matches": [
+            MatchCandidate(
+                i,
+                f"https://www.whoscored.com/matches/{i}/show/a-b",
+                home_team_id=1,
+                away_team_id=2,
+                kickoff_time=scanner_mod.datetime(2025, 1, 1, tzinfo=scanner_mod.timezone.utc),
+            )
+            for i in range(1, 307)
+        ],
+        "warnings": [],
+        "network_payloads": [],
+        "duplicate_match_ids": 0,
+    }
+    WhoscoredIdScanner()._persist_scan(session, seed, result)
+    audit = audit_id_scan(session, league_key_internal="bundesliga")
+    stage = audit["active_stages"][0]
+    assert stage["season_label_raw"] == "2025/2026"
+    assert stage["season_key_canonical"] == "2025-2026"
+    assert stage["expected_matches_mode"] == "fixed"
+    assert stage["fixture_count_status"] == "OK_FULL"
+    assert stage["teams_count"] == 18
+    assert stage["matches_count"] == 306
 
 
 def test_scanner_does_not_import_stats_cache_or_sofascore():

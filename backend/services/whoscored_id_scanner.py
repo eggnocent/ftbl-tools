@@ -60,6 +60,26 @@ _EXPECTED_TEAMS = {
     "ger.2": 18,
     "fra.2": 18,
     "jpn.1": 20,
+    "tur.1": 18,
+}
+
+_DYNAMIC_MATCH_COUNT_LEAGUES = {
+    "uefa.champions",
+    "uefa.europa",
+    "uefa.europa.conf",
+    "eng.fa",
+    "eng.league_cup",
+    "esp.copa_del_rey",
+    "ita.coppa_italia",
+    "ger.dfb_pokal",
+    "fra.coupe_de_france",
+    "ned.cup",
+    "arg.copa",
+    "usa.open",
+    "concacaf.champions",
+    "afc.champions",
+    "conmebol.libertadores",
+    "conmebol.sudamericana",
 }
 
 _TEAM_LINK_RE = re.compile(r"/teams/(\d+)/show/([^\"'?#\s<>]+)", re.IGNORECASE)
@@ -86,6 +106,8 @@ class LeagueScanSeed:
     scan_teams: bool = True
     scan_stages: bool = True
     expected_teams: int | None = None
+    expected_matches: int | None = None
+    expected_matches_mode: str | None = None
 
 
 @dataclass
@@ -244,6 +266,78 @@ def expected_team_count(league_key: str | None, configured: int | None = None) -
     return _EXPECTED_TEAMS.get(key) or _EXPECTED_TEAMS.get(key.replace("-", "_"))
 
 
+def expected_match_count(seed_or_key: LeagueScanSeed | str | None, expected_teams: int | None = None) -> int | None:
+    if isinstance(seed_or_key, LeagueScanSeed):
+        if seed_or_key.expected_matches is not None:
+            return seed_or_key.expected_matches
+        if seed_or_key.expected_matches_mode in {"dynamic", "unknown"}:
+            return None
+        league_key = seed_or_key.league_key_internal
+        expected_teams = expected_team_count(league_key, seed_or_key.expected_teams)
+    else:
+        league_key = seed_or_key
+    key = (league_key or "").lower().replace(" ", "-")
+    if key in _DYNAMIC_MATCH_COUNT_LEAGUES:
+        return None
+    return expected_teams * (expected_teams - 1) if expected_teams else None
+
+
+def canonical_season_key(season: str | None) -> str | None:
+    if season is None:
+        return None
+    text = str(season).strip()
+    if not text:
+        return None
+    match = re.search(r"(20\d{2})\s*[/\-]\s*(20\d{2}|\d{2})", text)
+    if match:
+        end = match.group(2)
+        if len(end) == 2:
+            end = f"20{end}"
+        return f"{match.group(1)}-{end}"
+    match = re.search(r"\b(20\d{2})\b", text)
+    if match:
+        return match.group(1)
+    return text.replace("/", "-")
+
+
+def expected_matches_mode_for(league_key: str | None, expected_matches: int | None) -> str:
+    key = (league_key or "").lower().replace(" ", "-")
+    if key in _DYNAMIC_MATCH_COUNT_LEAGUES:
+        return "dynamic"
+    if expected_matches is not None:
+        return "fixed"
+    return "unknown"
+
+
+def fixture_count_status_for(
+    *,
+    expected_matches_mode: str,
+    expected_matches: int | None,
+    found_matches: int,
+    missing_match_ids: int,
+    missing_team_id: int,
+    missing_kickoff_time: int,
+    duplicate_match_ids: int,
+) -> str:
+    id_clean = (
+        missing_match_ids == 0
+        and missing_team_id == 0
+        and missing_kickoff_time == 0
+        and duplicate_match_ids == 0
+    )
+    if expected_matches_mode == "fixed":
+        if id_clean and expected_matches is not None and found_matches == expected_matches:
+            return "OK_FULL"
+        return "WARN_PARTIAL"
+    if expected_matches_mode == "dynamic":
+        if id_clean and found_matches > 0:
+            return "OK_ID_INTEGRITY"
+        return "WARN_PARTIAL"
+    if id_clean and found_matches > 0:
+        return "OK_ID_INTEGRITY"
+    return "WARN_PARTIAL"
+
+
 def generate_team_aliases(name: str) -> list[str]:
     aliases = [name]
     compact = name
@@ -375,7 +469,7 @@ class WhoscoredIdScanner:
                 teams = _extract_teams(seed, snapshots, captured, stage)
                 matches = _extract_matches(seed, snapshots, captured, stage, teams)
                 expected = expected_team_count(seed.league_key_internal, seed.expected_teams)
-                expected_matches = expected * (expected - 1) if expected else None
+                expected_matches = expected_match_count(seed)
                 found_match_ids = len({m.whoscored_match_id for m in matches if m.whoscored_match_id})
                 if seed.scan_matches and teams and expected_matches and found_match_ids < expected_matches:
                     await self._scan_team_pages_for_matches(page, teams, snapshots, warnings)
@@ -388,9 +482,9 @@ class WhoscoredIdScanner:
                     warnings.append("no_match_ids_found")
                 if expected and teams and len(teams) != expected:
                     warnings.append(f"team_count_mismatch: found={len(teams)} expected={expected}")
-                if expected and matches and len([m for m in matches if m.whoscored_match_id]) != expected * (expected - 1):
+                if expected_matches and matches and len([m for m in matches if m.whoscored_match_id]) != expected_matches:
                     found = len([m for m in matches if m.whoscored_match_id])
-                    warnings.append(f"match_count_mismatch: found={found} expected={expected * (expected - 1)}")
+                    warnings.append(f"match_count_mismatch: found={found} expected={expected_matches}")
 
                 return {
                     "competition": competition,
@@ -494,6 +588,28 @@ class WhoscoredIdScanner:
         })
 
         season_id = stage.season_id if stage else seed.season
+        season_label_raw = (stage.season_label if stage else None) or (stage.season_name if stage else None) or seed.season
+        season_key_canonical = canonical_season_key(season_label_raw or season_id)
+        expected_teams = expected_team_count(seed.league_key_internal, seed.expected_teams)
+        expected_matches = expected_match_count(seed)
+        found_match_ids = len({m.whoscored_match_id for m in result.get("matches", []) if m.whoscored_match_id})
+        missing_match_ids = len([m for m in result.get("matches", []) if not m.whoscored_match_id])
+        missing_team_id = len([
+            m for m in result.get("matches", [])
+            if m.whoscored_match_id and (m.home_team_id is None or m.away_team_id is None)
+        ])
+        missing_kickoff = len([m for m in result.get("matches", []) if m.whoscored_match_id and m.kickoff_time is None])
+        duplicate_match_ids = int(result.get("duplicate_match_ids") or 0)
+        expected_matches_mode = seed.expected_matches_mode or expected_matches_mode_for(seed.league_key_internal, expected_matches)
+        fixture_count_status = fixture_count_status_for(
+            expected_matches_mode=expected_matches_mode,
+            expected_matches=expected_matches,
+            found_matches=found_match_ids,
+            missing_match_ids=missing_match_ids,
+            missing_team_id=missing_team_id,
+            missing_kickoff_time=missing_kickoff,
+            duplicate_match_ids=duplicate_match_ids,
+        )
         _upsert(db, WhoScoredCompetition, {
             "provider": _PROVIDER,
             "league_key_internal": seed.league_key_internal,
@@ -507,10 +623,14 @@ class WhoscoredIdScanner:
             "tournament_slug": comp.get("tournament_slug"),
             "season_name": stage.season_name if stage else seed.season,
             "season_label": stage.season_label if stage else seed.season,
+            "season_label_raw": season_label_raw,
+            "season_key_canonical": season_key_canonical,
             "raw_url": seed.seed_url,
             "raw_request_params": _json({"seed": seed.__dict__}),
             "raw_payload_excerpt": raw_excerpt,
             "discovery_source": "page_url+network",
+            "expected_matches_mode": expected_matches_mode,
+            "fixture_count_status": fixture_count_status,
             "scan_status": scan_status,
             "scan_error": "; ".join(result.get("warnings", [])) or None,
             "status": scan_status,
@@ -532,6 +652,8 @@ class WhoscoredIdScanner:
                 "raw_request_params": _json({"seed_url": seed.seed_url}),
                 "raw_payload_excerpt": _json_excerpt(stage.raw_payload),
                 "discovery_source": stage.discovery_source,
+                "expected_matches_mode": expected_matches_mode,
+                "fixture_count_status": fixture_count_status,
                 "scan_status": "OK" if stage.stage_id else "MISSING_ID",
                 "scan_error": None if stage.stage_id else "stage_id_missing",
                 "status": "OK" if stage.stage_id else "MISSING_ID",
@@ -909,13 +1031,23 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
 
     rows = []
     details = []
+    active_stages = []
     for stage in stages_all:
         comp = db.query(WhoScoredCompetition).filter(
             WhoScoredCompetition.league_key_internal == stage.league_key_internal,
             WhoScoredCompetition.season_id == stage.season_id,
         ).first()
-        season_label = (comp.season_label if comp else None) or (comp.season_name if comp else None) or stage.season_id
-        if season and season not in {stage.season_id, season_label}:
+        season_label_raw = (
+            (comp.season_label_raw if comp and hasattr(comp, "season_label_raw") else None)
+            or (comp.season_label if comp else None)
+            or (comp.season_name if comp else None)
+            or stage.season_id
+        )
+        season_key_canonical = (
+            (comp.season_key_canonical if comp and hasattr(comp, "season_key_canonical") else None)
+            or canonical_season_key(season_label_raw)
+        )
+        if season and season not in {stage.season_id, season_label_raw, season_key_canonical}:
             continue
         team_q = db.query(WhoScoredTeam).filter(
             WhoScoredTeam.league_key_internal == stage.league_key_internal,
@@ -924,7 +1056,8 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
         )
         found_teams = team_q.count()
         expected_teams = expected_team_count(stage.league_key_internal)
-        expected_matches = expected_teams * (expected_teams - 1) if expected_teams else None
+        expected_matches = expected_match_count(stage.league_key_internal, expected_teams)
+        expected_mode = stage.expected_matches_mode or expected_matches_mode_for(stage.league_key_internal, expected_matches)
         match_q = db.query(WhoScoredMatch).filter(
             WhoScoredMatch.league_key_internal == stage.league_key_internal,
             WhoScoredMatch.season_id == stage.season_id,
@@ -951,19 +1084,19 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
             WhoScoredMatch.scan_status != "STALE",
         ).group_by(WhoScoredMatch.whoscored_match_id).having(func.count(WhoScoredMatch.id) > 1).count()
         missing_matches = max((expected_matches or 0) - found_matches, 0) if expected_matches is not None else None
-        status = "OK"
-        if (
-            not stage.stage_id
-            or (expected_teams is not None and found_teams != expected_teams)
-            or (expected_matches is not None and found_matches != expected_matches)
-            or missing_match_ids
-            or dupes
-            or missing_team_id
-        ):
-            status = "WARN"
+        fixture_count_status = fixture_count_status_for(
+            expected_matches_mode=expected_mode,
+            expected_matches=expected_matches,
+            found_matches=found_matches,
+            missing_match_ids=missing_match_ids,
+            missing_team_id=missing_team_id,
+            missing_kickoff_time=missing_kickoff,
+            duplicate_match_ids=dupes,
+        )
+        status = "OK" if fixture_count_status in {"OK_FULL", "OK_ID_INTEGRITY"} and stage.stage_id else "WARN"
         rows.append({
             "League": stage.league_key_internal,
-            "Season": season_label,
+            "Season": season_key_canonical,
             "Region ID": stage.region_id,
             "Tournament ID": stage.tournament_id,
             "Season ID": stage.season_id,
@@ -971,11 +1104,31 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
             "Teams": f"{found_teams}/{expected_teams}" if expected_teams is not None else found_teams,
             "Matches": f"{found_matches}/{expected_matches}" if expected_matches is not None else found_matches,
             "Status": status,
+            "Expected Matches Mode": expected_mode,
+            "Fixture Count Status": fixture_count_status,
+        })
+        active_stages.append({
+            "league_key_internal": stage.league_key_internal,
+            "competition_name": (comp.tournament_name if comp else None) or stage.stage_name,
+            "season_label_raw": season_label_raw,
+            "season_key_canonical": season_key_canonical,
+            "season": season_key_canonical,
+            "stage_id": stage.stage_id,
+            "scan_status": stage.scan_status,
+            "is_stale": stage.scan_status == "STALE",
+            "teams_count": found_teams,
+            "matches_count": found_matches,
+            "expected_matches_mode": expected_mode,
+            "fixture_count_status": fixture_count_status,
         })
         details.append({
             "league_key_internal": stage.league_key_internal,
             "season_id": stage.season_id,
             "stage_id": stage.stage_id,
+            "season_label_raw": season_label_raw,
+            "season_key_canonical": season_key_canonical,
+            "expected_matches_mode": expected_mode,
+            "fixture_count_status": fixture_count_status,
             "teams": {
                 "expected": expected_teams,
                 "found": found_teams,
@@ -1007,7 +1160,7 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
             },
             "status": status,
         })
-    return {"summary": rows, "details": details}
+    return {"summary": rows, "details": details, "active_stages": active_stages}
 
 
 # ----------------------------- helpers -------------------------------------

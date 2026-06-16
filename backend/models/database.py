@@ -528,10 +528,14 @@ class WhoScoredCompetition(Base):
     season_id = Column(String, nullable=True, index=True)
     season_name = Column(String, nullable=True)
     season_label = Column(String, nullable=True)
+    season_label_raw = Column(String, nullable=True)
+    season_key_canonical = Column(String, nullable=True, index=True)
     raw_url = Column(Text, nullable=True)
     raw_request_params = Column(Text, nullable=True)
     raw_payload_excerpt = Column(Text, nullable=True)
     discovery_source = Column(String, nullable=True)
+    expected_matches_mode = Column(String, nullable=True)
+    fixture_count_status = Column(String, nullable=True)
     scan_status = Column(String, nullable=True)
     scan_error = Column(Text, nullable=True)
     status = Column(String, default="OK")
@@ -563,6 +567,8 @@ class WhoScoredStage(Base):
     raw_request_params = Column(Text, nullable=True)
     raw_payload_excerpt = Column(Text, nullable=True)
     discovery_source = Column(String, nullable=True)
+    expected_matches_mode = Column(String, nullable=True)
+    fixture_count_status = Column(String, nullable=True)
     scan_status = Column(String, nullable=True)
     scan_error = Column(Text, nullable=True)
     status = Column(String, default="OK")
@@ -1041,10 +1047,16 @@ def init_db():
             ("whoscored_team_stats_raw", "rate_mode",        "TEXT"),
             ("whoscored_competitions", "raw_payload_excerpt", "TEXT"),
             ("whoscored_competitions", "discovery_source",    "TEXT"),
+            ("whoscored_competitions", "season_label_raw",    "TEXT"),
+            ("whoscored_competitions", "season_key_canonical","TEXT"),
+            ("whoscored_competitions", "expected_matches_mode","TEXT"),
+            ("whoscored_competitions", "fixture_count_status", "TEXT"),
             ("whoscored_competitions", "scan_status",         "TEXT"),
             ("whoscored_competitions", "scan_error",          "TEXT"),
             ("whoscored_stages", "raw_payload_excerpt",       "TEXT"),
             ("whoscored_stages", "discovery_source",          "TEXT"),
+            ("whoscored_stages", "expected_matches_mode",     "TEXT"),
+            ("whoscored_stages", "fixture_count_status",      "TEXT"),
             ("whoscored_stages", "scan_status",               "TEXT"),
             ("whoscored_stages", "scan_error",                "TEXT"),
             ("whoscored_teams", "team_url",                   "TEXT"),

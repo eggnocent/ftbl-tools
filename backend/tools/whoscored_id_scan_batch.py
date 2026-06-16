@@ -31,6 +31,8 @@ def _build_seed(item: dict[str, Any]) -> LeagueScanSeed:
         scan_matches=item.get("scan_matches", True),
         scan_stages=item.get("scan_stages", True),
         expected_teams=item.get("expected_teams"),
+        expected_matches=item.get("expected_matches"),
+        expected_matches_mode=item.get("expected_matches_mode"),
     )
 
 
