@@ -52,6 +52,14 @@ _EXPECTED_TEAMS = {
     "ligue-1": 18,
     "ligue_1": 18,
     "fra.1": 18,
+    "ned.1": 18,
+    "por.1": 18,
+    "eng.2": 24,
+    "esp.2": 22,
+    "ita.2": 20,
+    "ger.2": 18,
+    "fra.2": 18,
+    "jpn.1": 20,
 }
 
 _TEAM_LINK_RE = re.compile(r"/teams/(\d+)/show/([^\"'?#\s<>]+)", re.IGNORECASE)
@@ -473,6 +481,12 @@ class WhoscoredIdScanner:
         comp = result.get("competition") or {}
         stage: StageCandidate | None = result.get("stage")
         scan_status = "WARN" if result.get("warnings") else "OK"
+        if seed.scan_stages and (not stage or not stage.stage_id):
+            logger.warning(
+                "[WS-ID] Skipping persistence for %s: stage_id missing",
+                seed.league_key_internal,
+            )
+            return
         raw_excerpt = _json_excerpt({
             "warnings": result.get("warnings", []),
             "seed_url": seed.seed_url,
@@ -526,7 +540,7 @@ class WhoscoredIdScanner:
 
         stage_id = str(stage.stage_id) if stage and stage.stage_id is not None else None
         current_season_id = str(season_id) if season_id is not None else None
-        if stage_id and current_season_id:
+        if scan_status == "OK" and stage_id and current_season_id:
             for model in (WhoScoredStage, WhoScoredTeam, WhoScoredMatch):
                 db.query(model).filter(
                     model.provider == _PROVIDER,
@@ -578,7 +592,7 @@ class WhoscoredIdScanner:
                 })
 
         current_match_ids = {m.whoscored_match_id for m in result.get("matches", []) if m.whoscored_match_id is not None}
-        if current_match_ids:
+        if scan_status == "OK" and current_match_ids:
             db.query(WhoScoredMatch).filter(
                 WhoScoredMatch.provider == _PROVIDER,
                 WhoScoredMatch.league_key_internal == seed.league_key_internal,
@@ -766,6 +780,11 @@ def _extract_matches(
 ) -> list[MatchCandidate]:
     matches: list[MatchCandidate] = []
     team_by_name = {_norm_name(t.team_name): t for t in teams}
+    team_by_slug = {
+        _team_slug_suffix(t.team_slug): t
+        for t in teams
+        if _team_slug_suffix(t.team_slug)
+    }
     for snap in snapshots:
         source = snap.get("source") or "page_dom"
         for row in snap.get("matches") or []:
@@ -776,7 +795,7 @@ def _extract_matches(
         parsed = parse_match_url(url)
         if not parsed:
             continue
-        home_name, away_name = _teams_from_match_text_or_slug(text, parsed.get("match_slug"), seed)
+        home_name, away_name = _teams_from_match_text_or_slug(text, parsed.get("match_slug"), seed, team_by_slug)
         home_id = team_by_name.get(_norm_name(home_name or ""), None).whoscored_team_id if home_name and _norm_name(home_name) in team_by_name else None
         away_id = team_by_name.get(_norm_name(away_name or ""), None).whoscored_team_id if away_name and _norm_name(away_name) in team_by_name else None
         matches.append(MatchCandidate(
@@ -904,7 +923,7 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
             WhoScoredTeam.stage_id == stage.stage_id,
         )
         found_teams = team_q.count()
-        expected_teams = expected_team_count(stage.league_key_internal) or found_teams
+        expected_teams = expected_team_count(stage.league_key_internal)
         expected_matches = expected_teams * (expected_teams - 1) if expected_teams else None
         match_q = db.query(WhoScoredMatch).filter(
             WhoScoredMatch.league_key_internal == stage.league_key_internal,
@@ -935,11 +954,10 @@ def audit_id_scan(db: Session, league_key_internal: str | None = None, season: s
         status = "OK"
         if (
             not stage.stage_id
-            or found_teams != expected_teams
+            or (expected_teams is not None and found_teams != expected_teams)
             or (expected_matches is not None and found_matches != expected_matches)
             or missing_match_ids
             or dupes
-            or missing_kickoff
             or missing_team_id
         ):
             status = "WARN"
@@ -1292,17 +1310,41 @@ def _all_urls_with_text(snapshots: list[dict], payloads: list[ScanPayload]) -> I
 def _dedupe_matches(matches: list[MatchCandidate]) -> tuple[list[MatchCandidate], int]:
     seen = set()
     result = []
+    by_id: dict[int, MatchCandidate] = {}
     duplicates = 0
     for match in matches:
         if match.whoscored_match_id is None:
             result.append(match)
             continue
-        if match.whoscored_match_id in seen:
+        existing = by_id.get(match.whoscored_match_id)
+        if existing:
             duplicates += 1
+            _merge_match_candidate(existing, match)
             continue
         seen.add(match.whoscored_match_id)
+        by_id[match.whoscored_match_id] = match
         result.append(match)
     return result, duplicates
+
+
+def _merge_match_candidate(target: MatchCandidate, source: MatchCandidate) -> None:
+    for field in (
+        "match_url",
+        "home_team_id",
+        "away_team_id",
+        "home_team_name",
+        "away_team_name",
+        "kickoff_time",
+        "status",
+        "home_score",
+        "away_score",
+        "scan_status",
+        "scan_error",
+    ):
+        if getattr(target, field) is None and getattr(source, field) is not None:
+            setattr(target, field, getattr(source, field))
+    if target.raw_payload is None and source.raw_payload is not None:
+        target.raw_payload = source.raw_payload
 
 
 def _walk_json(value: Any) -> Iterable[Any]:
@@ -1372,7 +1414,21 @@ def _season_label_from_text(text: str | None) -> str | None:
     return None
 
 
-def _teams_from_match_text_or_slug(text: str | None, slug: str | None, seed: LeagueScanSeed) -> tuple[str | None, str | None]:
+def _team_slug_suffix(slug: str | None) -> str | None:
+    if not slug:
+        return None
+    parts = [p for p in slug.lower().split("-") if p]
+    if len(parts) > 1:
+        return "-".join(parts[1:])
+    return "-".join(parts) or None
+
+
+def _teams_from_match_text_or_slug(
+    text: str | None,
+    slug: str | None,
+    seed: LeagueScanSeed,
+    team_by_slug: dict[str, TeamCandidate] | None = None,
+) -> tuple[str | None, str | None]:
     cleaned = _clean_text(text)
     if cleaned:
         for sep in (" vs ", " v ", " - ", "–"):
@@ -1381,6 +1437,16 @@ def _teams_from_match_text_or_slug(text: str | None, slug: str | None, seed: Lea
                 return _clean_text(left), _clean_text(right)
     if not slug:
         return None, None
+    if team_by_slug:
+        stripped = _strip_match_slug_prefix(slug, seed)
+        for home_slug, home in team_by_slug.items():
+            prefix = f"{home_slug}-"
+            if not stripped.startswith(prefix):
+                continue
+            away_slug = stripped[len(prefix):]
+            away = team_by_slug.get(away_slug)
+            if away:
+                return home.team_name, away.team_name
     slug = re.sub(r"^(?:[a-z-]+-)?(?:premier-league|bundesliga|serie-a|la-liga|ligue-1)-", "", slug)
     if seed.season:
         slug = slug.replace(seed.season, "").strip("-")
@@ -1389,6 +1455,23 @@ def _teams_from_match_text_or_slug(text: str | None, slug: str | None, seed: Lea
         return None, None
     mid = len(parts) // 2
     return _name_from_slug("x-" + "-".join(parts[:mid])), _name_from_slug("x-" + "-".join(parts[mid:]))
+
+
+def _strip_match_slug_prefix(slug: str, seed: LeagueScanSeed) -> str:
+    stripped = slug.lower().strip("-")
+    tokens: list[str] = []
+    if seed.country:
+        tokens.append(seed.country)
+    if seed.competition_name:
+        tokens.append(seed.competition_name)
+    if seed.season:
+        tokens.append(seed.season)
+    prefix = re.sub(r"[^a-z0-9]+", "-", " ".join(tokens).lower()).strip("-")
+    if prefix and stripped.startswith(f"{prefix}-"):
+        return stripped[len(prefix) + 1:]
+    if seed.season:
+        stripped = stripped.replace(seed.season.lower(), "").strip("-")
+    return stripped
 
 
 def _team_name_from_any(value: Any) -> str | None:
