@@ -20,6 +20,7 @@ from backend.models.database import (
     WhoScoredTeamStatsRaw,
 )
 from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
+from backend.services.fotmob_lineup_service import scrape_lineup_for_match
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrape-job")
 
@@ -83,7 +84,7 @@ def execute_team_stats_scope_job(job: ScrapeJob) -> dict[str, Any]:
                 job.id,
                 processed_delta=1,
                 success_delta=1 if outcome["status"] == "SUCCESS" else 0,
-                failed_delta=1 if outcome["status"] == "FAILED" else 0,
+                failed_delta=1 if _is_failed_status(outcome["status"]) else 0,
                 skipped_delta=1 if outcome["status"].startswith("SKIPPED") else 0,
                 result={"items": results},
                 error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
@@ -94,7 +95,29 @@ def execute_team_stats_scope_job(job: ScrapeJob) -> dict[str, Any]:
 
 
 def execute_match_lineup_job(job: ScrapeJob) -> dict[str, Any]:
-    return _execute_stubbed_match_job(job, "MATCH_LINEUP")
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    try:
+        plan = (job.payload_json or {}).get("plan", job.payload_json or {})
+        steps = plan.get("steps") or [{"provider": "fotmob", "action": "scrape_lineup", "match_id": job.scope_key}]
+        if job.total_items != len(steps):
+            service.update_scrape_job_progress(job.id, total_items=len(steps))
+        results = []
+        for step in steps:
+            outcome = _execute_match_step(db, job, step)
+            results.append(outcome)
+            service.update_scrape_job_progress(
+                job.id,
+                processed_delta=1,
+                success_delta=1 if outcome["status"] in {"SUCCESS", "PARTIAL_SUCCESS"} else 0,
+                failed_delta=1 if _is_failed_status(outcome["status"]) else 0,
+                skipped_delta=1 if outcome["status"].startswith("SKIPPED") else 0,
+                result={"items": results},
+                error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
+            )
+        return _finish_from_counts(service, job.id, results)
+    finally:
+        db.close()
 
 
 def execute_match_player_stats_job(job: ScrapeJob) -> dict[str, Any]:
@@ -102,7 +125,29 @@ def execute_match_player_stats_job(job: ScrapeJob) -> dict[str, Any]:
 
 
 def execute_match_all_data_job(job: ScrapeJob) -> dict[str, Any]:
-    return _execute_stubbed_match_job(job, "MATCH_ALL_DATA")
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    try:
+        plan = (job.payload_json or {}).get("plan", job.payload_json or {})
+        steps = plan.get("steps", [])
+        results = []
+        if job.total_items != len(steps):
+            service.update_scrape_job_progress(job.id, total_items=len(steps))
+        for step in steps:
+            outcome = _execute_match_step(db, job, step)
+            results.append(outcome)
+            service.update_scrape_job_progress(
+                job.id,
+                processed_delta=1,
+                success_delta=1 if outcome["status"] in {"SUCCESS", "PARTIAL_SUCCESS"} else 0,
+                failed_delta=1 if _is_failed_status(outcome["status"]) else 0,
+                skipped_delta=1 if outcome["status"].startswith("SKIPPED") else 0,
+                result={"items": results},
+                error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
+            )
+        return _finish_from_counts(service, job.id, results)
+    finally:
+        db.close()
 
 
 def _execute_stubbed_match_job(job: ScrapeJob, job_type: str) -> dict[str, Any]:
@@ -137,6 +182,18 @@ def _execute_stubbed_match_job(job: ScrapeJob, job_type: str) -> dict[str, Any]:
         return {"status": "PARTIAL_SUCCESS", "items": results}
     finally:
         db.close()
+
+
+def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, Any]:
+    if step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup":
+        return scrape_lineup_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+    return {
+        "status": step.get("execution_status", "SKIPPED_NOT_IMPLEMENTED"),
+        "job_type": job.job_type,
+        "provider": step.get("provider"),
+        "action": step.get("action"),
+        "reason": "execution_not_implemented_for_dashboard_mvp",
+    }
 
 
 def _execute_team_stats_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, Any]:
@@ -292,14 +349,15 @@ def _write_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any
 
 
 def _finish_from_counts(service: ScrapeJobService, job_id: int, results: list[dict[str, Any]]) -> dict[str, Any]:
-    failed = [item for item in results if item.get("status") == "FAILED"]
+    failed = [item for item in results if _is_failed_status(str(item.get("status")))]
     success = [item for item in results if item.get("status") == "SUCCESS"]
+    partial = [item for item in results if item.get("status") == "PARTIAL_SUCCESS"]
     skipped = [item for item in results if str(item.get("status", "")).startswith("SKIPPED")]
     result = {**_summarize_results(results), "items": results}
-    if failed and not success and not skipped:
+    if failed and not success and not skipped and not partial:
         service.mark_scrape_job_failed(job_id, result=result, error_summary=f"{len(failed)} item(s) failed")
         return {"status": "FAILED", **result}
-    if failed or (success and skipped):
+    if failed or partial or (success and skipped):
         service.mark_scrape_job_partial(job_id, result=result, error_summary=f"{len(failed)} item(s) failed")
         return {"status": "PARTIAL_SUCCESS", **result}
     if skipped and any(item.get("status") == "SKIPPED_NOT_IMPLEMENTED" for item in skipped):
@@ -320,13 +378,26 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
     raw_rows_updated = sum(int(item.get("raw_rows_updated") or 0) for item in results)
     canonical_rows_inserted = sum(int(item.get("canonical_rows_inserted") or 0) for item in results)
     canonical_rows_updated = sum(int(item.get("canonical_rows_updated") or 0) for item in results)
+    lineup_team_rows_inserted = sum(int(item.get("lineup_team_rows_inserted") or 0) for item in results)
+    lineup_team_rows_updated = sum(int(item.get("lineup_team_rows_updated") or 0) for item in results)
+    lineup_player_rows_inserted = sum(int(item.get("lineup_player_rows_inserted") or 0) for item in results)
+    lineup_player_rows_updated = sum(int(item.get("lineup_player_rows_updated") or 0) for item in results)
+    players_found = sum(int(item.get("players_found") or 0) for item in results)
+    starters_found = sum(int(item.get("starters_found") or 0) for item in results)
+    substitutes_found = sum(int(item.get("substitutes_found") or 0) for item in results)
     provider_fetch_attempted = any(bool(item.get("provider_fetch_attempted")) for item in results)
     provider_fetch_success = any(bool(item.get("provider_fetch_success")) for item in results)
     used_cache = any(bool(item.get("used_cache")) for item in results)
-    if provider_fetch_success and not (raw_rows_inserted or raw_rows_updated):
+    has_raw_counters = any("raw_rows_inserted" in item or "raw_rows_updated" in item for item in results)
+    has_canonical_counters = any(
+        "canonical_rows_inserted" in item or "canonical_rows_updated" in item for item in results
+    )
+    if provider_fetch_success and has_raw_counters and not (raw_rows_inserted or raw_rows_updated):
         warnings.append("RAW_WRITE_PROOF_MISSING")
-    if provider_fetch_success and not (canonical_rows_inserted or canonical_rows_updated):
+    if provider_fetch_success and has_canonical_counters and not (canonical_rows_inserted or canonical_rows_updated):
         warnings.append("CANONICAL_WRITE_PROOF_MISSING")
+    for item in results:
+        warnings.extend(item.get("warnings") or [])
     summary = {
         "provider_fetch_attempted": provider_fetch_attempted,
         "provider_fetch_success": provider_fetch_success,
@@ -335,8 +406,15 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         "raw_rows_updated": raw_rows_updated,
         "canonical_rows_inserted": canonical_rows_inserted,
         "canonical_rows_updated": canonical_rows_updated,
+        "lineup_team_rows_inserted": lineup_team_rows_inserted,
+        "lineup_team_rows_updated": lineup_team_rows_updated,
+        "lineup_player_rows_inserted": lineup_player_rows_inserted,
+        "lineup_player_rows_updated": lineup_player_rows_updated,
+        "players_found": players_found,
+        "starters_found": starters_found,
+        "substitutes_found": substitutes_found,
         "skipped_reasons": skipped_reasons,
-        "warnings": warnings,
+        "warnings": sorted(set(warnings)),
     }
     for prefix in ("raw_max_scraped_at", "canonical_max_updated_at"):
         befores = [item.get(f"{prefix}_before") for item in results if item.get(f"{prefix}_before")]
@@ -344,3 +422,7 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         summary[f"{prefix}_before"] = max(befores) if befores else None
         summary[f"{prefix}_after"] = max(afters) if afters else None
     return summary
+
+
+def _is_failed_status(status: str) -> bool:
+    return status in {"FAILED", "TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED", "MATCH_NOT_FOUND"}

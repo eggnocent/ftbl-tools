@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.api.routes import router
 from backend.models.database import Base, Match, ScrapeJob, WhoScoredStage, get_db
+from backend.services.match_identity_service import MatchIdentityService
 from backend.services.scrape_job_service import ScrapeJobService
 from backend.services.team_identity_service import TeamIdentityService
 
@@ -72,6 +73,14 @@ def _ready_match(db, match_id=None):
         away_canonical_team_id=away.id,
     )
     db.add(match)
+    db.commit()
+    MatchIdentityService(db).upsert_match_provider_id(
+        match_id=match.id,
+        provider="fotmob",
+        provider_match_id=f"fm-{match.id}",
+        provider_match_name="Argentina vs Brazil",
+        status="MANUAL_APPROVED",
+    )
     db.commit()
     return match
 

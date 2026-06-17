@@ -121,6 +121,27 @@ class TeamAliasCanonical(Base):
     canonical_team = relationship("TeamCanonical", back_populates="aliases")
 
 
+class MatchProviderId(Base):
+    __tablename__ = "match_provider_ids"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    provider = Column(Text, nullable=False)
+    provider_match_id = Column(Text, nullable=False)
+    provider_match_name = Column(Text, nullable=True)
+    confidence = Column(Numeric(5, 4), nullable=False, default=1.0)
+    status = Column(Text, nullable=False, default="CANDIDATE")
+    source = Column(Text, nullable=False, default="system")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_match_id", name="uq_match_provider_ids_provider_match"),
+        UniqueConstraint("match_id", "provider", name="uq_match_provider_ids_match_provider"),
+        Index("ix_match_provider_ids_match", "match_id"),
+    )
+
+
 class TeamStats(Base):
     __tablename__ = "team_stats"
 
@@ -889,6 +910,75 @@ class WhoScoredTeamStatsCanonical(Base):
     )
 
 
+class FotMobMatchLineupRaw(Base):
+    __tablename__ = "fotmob_match_lineup_raw"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    fotmob_match_id = Column(Text, nullable=False, index=True)
+    provider = Column(Text, nullable=False, default="fotmob")
+    raw_json = Column(JSON, nullable=False)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "fotmob_match_id", name="uq_fotmob_match_lineup_raw_match"),
+    )
+
+
+class FotMobMatchLineup(Base):
+    __tablename__ = "fotmob_match_lineups"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    fotmob_match_id = Column(Text, nullable=False, index=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=False, index=True)
+    fotmob_team_id = Column(Text, nullable=False)
+    team_name = Column(Text, nullable=False)
+    side = Column(Text, nullable=False)
+    formation = Column(Text, nullable=True)
+    coach_name = Column(Text, nullable=True)
+    source = Column(Text, nullable=False, default="fotmob")
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "canonical_team_id", name="uq_fotmob_match_lineups_match_team"),
+    )
+
+
+class FotMobMatchLineupPlayer(Base):
+    __tablename__ = "fotmob_match_lineup_players"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    fotmob_match_id = Column(Text, nullable=False, index=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=False, index=True)
+    fotmob_team_id = Column(Text, nullable=False)
+    fotmob_player_id = Column(Text, nullable=False, index=True)
+    player_name = Column(Text, nullable=False)
+    side = Column(Text, nullable=False)
+    lineup_role = Column(Text, nullable=False)
+    shirt_number = Column(Text, nullable=True)
+    position = Column(Text, nullable=True)
+    position_label = Column(Text, nullable=True)
+    grid_position = Column(Text, nullable=True)
+    is_captain = Column(Boolean, nullable=False, default=False)
+    rating = Column(Numeric(6, 3), nullable=True)
+    minutes_played = Column(Integer, nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    source = Column(Text, nullable=False, default="fotmob")
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "fotmob_player_id", name="uq_fotmob_lineup_players_match_player"),
+        Index("ix_fotmob_lineup_players_match", "match_id"),
+        Index("ix_fotmob_lineup_players_team", "canonical_team_id"),
+        Index("ix_fotmob_lineup_players_player", "fotmob_player_id"),
+    )
+
+
 class AccuracyLog(Base):
     __tablename__ = "accuracy_log"
 
@@ -1331,6 +1421,42 @@ def init_db():
             """
             CREATE INDEX IF NOT EXISTS ix_scrape_jobs_created_at
             ON scrape_jobs (created_at DESC)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_match_provider_ids_provider_match
+            ON match_provider_ids (provider, provider_match_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_match_provider_ids_match_provider
+            ON match_provider_ids (match_id, provider)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_match_provider_ids_match
+            ON match_provider_ids (match_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_fotmob_match_lineup_raw_match
+            ON fotmob_match_lineup_raw (match_id, fotmob_match_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_fotmob_match_lineups_match_team
+            ON fotmob_match_lineups (match_id, canonical_team_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_fotmob_lineup_players_match_player
+            ON fotmob_match_lineup_players (match_id, fotmob_player_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fotmob_lineup_players_match
+            ON fotmob_match_lineup_players (match_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fotmob_lineup_players_team
+            ON fotmob_match_lineup_players (canonical_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fotmob_lineup_players_player
+            ON fotmob_match_lineup_players (fotmob_player_id)
             """,
         ]:
             try:

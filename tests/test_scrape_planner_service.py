@@ -5,6 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match, TeamProviderId, WhoScoredStage, WhoScoredTeamStatsCanonical
+from backend.services.match_identity_service import MatchIdentityService
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.services.team_identity_service import TeamIdentityService
 
@@ -39,7 +40,7 @@ def _stage(session, key="uefa.wc_qualifiers", stage_id="22001"):
     return row
 
 
-def _mapped_match(session, *, fotmob_status="MANUAL_APPROVED", include_whoscored=True):
+def _mapped_match(session, *, fotmob_status="MANUAL_APPROVED", include_whoscored=True, include_match_provider=True):
     svc = TeamIdentityService(session)
     home = svc.upsert_canonical_team("Argentina", is_national_team=True)
     away = svc.upsert_canonical_team("Brazil", is_national_team=True)
@@ -56,6 +57,15 @@ def _mapped_match(session, *, fotmob_status="MANUAL_APPROVED", include_whoscored
         away_canonical_team_id=away.id,
     )
     session.add(match)
+    session.commit()
+    if include_match_provider:
+        MatchIdentityService(session).upsert_match_provider_id(
+            match_id=match.id,
+            provider="fotmob",
+            provider_match_id=f"fm-{match.id}",
+            provider_match_name="Argentina vs Brazil",
+            status="MANUAL_APPROVED",
+        )
     session.commit()
     return match
 
@@ -107,7 +117,34 @@ def test_match_lineup_creates_ready_plan_when_mapping_ready(session):
 
     assert plan["status"] == "READY"
     assert plan["steps"][0]["provider"] == "fotmob"
-    assert plan["steps"][0]["action"] == "scrape_match_lineup"
+    assert plan["steps"][0]["action"] == "scrape_lineup"
+    assert plan["fotmob_match_id"] == f"fm-{match.id}"
+
+
+def test_match_lineup_requires_fotmob_match_id(session):
+    match = _mapped_match(session, include_match_provider=False)
+
+    plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
+
+    assert plan["status"] == "MATCH_PROVIDER_MAPPING_REQUIRED"
+    assert plan["missing"] == ["fotmob_match_id"]
+
+
+def test_match_lineup_rejects_candidate_fotmob_match_id(session):
+    match = _mapped_match(session, include_match_provider=False)
+    MatchIdentityService(session).upsert_match_provider_id(
+        match_id=match.id,
+        provider="fotmob",
+        provider_match_id="candidate-match",
+        provider_match_name="Argentina vs Brazil",
+        status="CANDIDATE",
+    )
+    session.commit()
+
+    plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
+
+    assert plan["status"] == "MATCH_PROVIDER_MAPPING_REQUIRED"
+    assert plan["missing"] == ["fotmob_match_id"]
 
 
 def test_candidate_mapping_rejected_by_match_planner(session):
