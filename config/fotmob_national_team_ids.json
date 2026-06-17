@@ -1,57 +1,1569 @@
 [
-  {"canonical_name": "Argentina", "fotmob_team_id": "6706", "fotmob_team_name": "Argentina", "aliases": ["Argentina"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Brazil", "fotmob_team_id": "8256", "fotmob_team_name": "Brazil", "aliases": ["Brazil"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "France", "fotmob_team_id": "6723", "fotmob_team_name": "France", "aliases": ["France"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "England", "fotmob_team_id": "8491", "fotmob_team_name": "England", "aliases": ["England", "England National Team"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Spain", "fotmob_team_id": "6720", "fotmob_team_name": "Spain", "aliases": ["Spain"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Germany", "fotmob_team_id": "8570", "fotmob_team_name": "Germany", "aliases": ["Germany"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Portugal", "fotmob_team_id": "8361", "fotmob_team_name": "Portugal", "aliases": ["Portugal"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Netherlands", "fotmob_team_id": "6708", "fotmob_team_name": "Netherlands", "aliases": ["Netherlands", "Holland"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Italy", "fotmob_team_id": "8204", "fotmob_team_name": "Italy", "aliases": ["Italy"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Belgium", "fotmob_team_id": "8263", "fotmob_team_name": "Belgium", "aliases": ["Belgium"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Croatia", "fotmob_team_id": "10155", "fotmob_team_name": "Croatia", "aliases": ["Croatia"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "United States", "fotmob_team_id": "6713", "fotmob_team_name": "USA", "aliases": ["United States", "USA", "USMNT"], "confederation": "CONCACAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Mexico", "fotmob_team_id": "6710", "fotmob_team_name": "Mexico", "aliases": ["Mexico"], "confederation": "CONCACAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Canada", "fotmob_team_id": "5810", "fotmob_team_name": "Canada", "aliases": ["Canada"], "confederation": "CONCACAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Japan", "fotmob_team_id": "6715", "fotmob_team_name": "Japan", "aliases": ["Japan"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "South Korea", "fotmob_team_id": "7804", "fotmob_team_name": "South Korea", "aliases": ["South Korea", "Korea Republic", "Republic of Korea"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Iran", "fotmob_team_id": "6711", "fotmob_team_name": "Iran", "aliases": ["Iran", "IR Iran", "Islamic Republic of Iran"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Saudi Arabia", "fotmob_team_id": "7795", "fotmob_team_name": "Saudi Arabia", "aliases": ["Saudi Arabia"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Australia", "fotmob_team_id": "6716", "fotmob_team_name": "Australia", "aliases": ["Australia"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Morocco", "fotmob_team_id": "6262", "fotmob_team_name": "Morocco", "aliases": ["Morocco"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Senegal", "fotmob_team_id": "6395", "fotmob_team_name": "Senegal", "aliases": ["Senegal"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Nigeria", "fotmob_team_id": "6346", "fotmob_team_name": "Nigeria", "aliases": ["Nigeria"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Egypt", "fotmob_team_id": "10255", "fotmob_team_name": "Egypt", "aliases": ["Egypt"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Ivory Coast", "fotmob_team_id": "6709", "fotmob_team_name": "Ivory Coast", "aliases": ["Ivory Coast", "Cote d'Ivoire", "Cote dIvoire"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Uruguay", "fotmob_team_id": "5796", "fotmob_team_name": "Uruguay", "aliases": ["Uruguay"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Colombia", "fotmob_team_id": "8258", "fotmob_team_name": "Colombia", "aliases": ["Colombia"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Chile", "fotmob_team_id": "9762", "fotmob_team_name": "Chile", "aliases": ["Chile"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Ecuador", "fotmob_team_id": "6707", "fotmob_team_name": "Ecuador", "aliases": ["Ecuador"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Paraguay", "fotmob_team_id": "6724", "fotmob_team_name": "Paraguay", "aliases": ["Paraguay"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Peru", "fotmob_team_id": "5798", "fotmob_team_name": "Peru", "aliases": ["Peru"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Venezuela", "fotmob_team_id": "5800", "fotmob_team_name": "Venezuela", "aliases": ["Venezuela"], "confederation": "CONMEBOL", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Costa Rica", "fotmob_team_id": "6705", "fotmob_team_name": "Costa Rica", "aliases": ["Costa Rica"], "confederation": "CONCACAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Panama", "fotmob_team_id": "5922", "fotmob_team_name": "Panama", "aliases": ["Panama"], "confederation": "CONCACAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Qatar", "fotmob_team_id": "5902", "fotmob_team_name": "Qatar", "aliases": ["Qatar"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "United Arab Emirates", "fotmob_team_id": "5789", "fotmob_team_name": "UAE", "aliases": ["United Arab Emirates", "UAE"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Iraq", "fotmob_team_id": "5819", "fotmob_team_name": "Iraq", "aliases": ["Iraq"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Uzbekistan", "fotmob_team_id": "8700", "fotmob_team_name": "Uzbekistan", "aliases": ["Uzbekistan"], "confederation": "AFC", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Tunisia", "fotmob_team_id": "6719", "fotmob_team_name": "Tunisia", "aliases": ["Tunisia"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Algeria", "fotmob_team_id": "6317", "fotmob_team_name": "Algeria", "aliases": ["Algeria"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Ghana", "fotmob_team_id": "6714", "fotmob_team_name": "Ghana", "aliases": ["Ghana"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Cameroon", "fotmob_team_id": "6629", "fotmob_team_name": "Cameroon", "aliases": ["Cameroon"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "South Africa", "fotmob_team_id": "6316", "fotmob_team_name": "South Africa", "aliases": ["South Africa"], "confederation": "CAF", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Turkey", "fotmob_team_id": "6595", "fotmob_team_name": "Turkiye", "aliases": ["Turkey", "Turkiye", "Türkiye"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Switzerland", "fotmob_team_id": "6717", "fotmob_team_name": "Switzerland", "aliases": ["Switzerland"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Austria", "fotmob_team_id": "8255", "fotmob_team_name": "Austria", "aliases": ["Austria"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Denmark", "fotmob_team_id": "8238", "fotmob_team_name": "Denmark", "aliases": ["Denmark"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Sweden", "fotmob_team_id": "8520", "fotmob_team_name": "Sweden", "aliases": ["Sweden"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Norway", "fotmob_team_id": "8492", "fotmob_team_name": "Norway", "aliases": ["Norway"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Poland", "fotmob_team_id": "8568", "fotmob_team_name": "Poland", "aliases": ["Poland"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Serbia", "fotmob_team_id": "8205", "fotmob_team_name": "Serbia", "aliases": ["Serbia"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Czech Republic", "fotmob_team_id": "8496", "fotmob_team_name": "Czechia", "aliases": ["Czech Republic", "Czechia"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Ukraine", "fotmob_team_id": "6718", "fotmob_team_name": "Ukraine", "aliases": ["Ukraine"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Wales", "fotmob_team_id": "5790", "fotmob_team_name": "Wales", "aliases": ["Wales", "Wales National Team"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Scotland", "fotmob_team_id": "8498", "fotmob_team_name": "Scotland", "aliases": ["Scotland", "Scotland National Team"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"},
-  {"canonical_name": "Republic of Ireland", "fotmob_team_id": "5791", "fotmob_team_name": "Ireland", "aliases": ["Republic of Ireland", "Ireland"], "confederation": "UEFA", "source": "fotmob_searchapi_suggest", "status": "MANUAL_APPROVED"}
+  {
+    "canonical_name": "Argentina",
+    "fotmob_team_id": "6706",
+    "fotmob_team_name": "Argentina",
+    "aliases": [
+      "Argentina"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Brazil",
+    "fotmob_team_id": "8256",
+    "fotmob_team_name": "Brazil",
+    "aliases": [
+      "Brazil"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "France",
+    "fotmob_team_id": "6723",
+    "fotmob_team_name": "France",
+    "aliases": [
+      "France"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "England",
+    "fotmob_team_id": "8491",
+    "fotmob_team_name": "England",
+    "aliases": [
+      "England",
+      "England National Team"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Spain",
+    "fotmob_team_id": "6720",
+    "fotmob_team_name": "Spain",
+    "aliases": [
+      "Spain"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Germany",
+    "fotmob_team_id": "8570",
+    "fotmob_team_name": "Germany",
+    "aliases": [
+      "Germany"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Portugal",
+    "fotmob_team_id": "8361",
+    "fotmob_team_name": "Portugal",
+    "aliases": [
+      "Portugal"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Netherlands",
+    "fotmob_team_id": "6708",
+    "fotmob_team_name": "Netherlands",
+    "aliases": [
+      "Netherlands",
+      "Holland"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Italy",
+    "fotmob_team_id": "8204",
+    "fotmob_team_name": "Italy",
+    "aliases": [
+      "Italy"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Belgium",
+    "fotmob_team_id": "8263",
+    "fotmob_team_name": "Belgium",
+    "aliases": [
+      "Belgium"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Croatia",
+    "fotmob_team_id": "10155",
+    "fotmob_team_name": "Croatia",
+    "aliases": [
+      "Croatia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "United States",
+    "fotmob_team_id": "6713",
+    "fotmob_team_name": "USA",
+    "aliases": [
+      "United States",
+      "USA",
+      "USMNT"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Mexico",
+    "fotmob_team_id": "6710",
+    "fotmob_team_name": "Mexico",
+    "aliases": [
+      "Mexico"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Canada",
+    "fotmob_team_id": "5810",
+    "fotmob_team_name": "Canada",
+    "aliases": [
+      "Canada"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Japan",
+    "fotmob_team_id": "6715",
+    "fotmob_team_name": "Japan",
+    "aliases": [
+      "Japan"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "South Korea",
+    "fotmob_team_id": "7804",
+    "fotmob_team_name": "South Korea",
+    "aliases": [
+      "South Korea",
+      "Korea Republic",
+      "Republic of Korea"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Iran",
+    "fotmob_team_id": "6711",
+    "fotmob_team_name": "Iran",
+    "aliases": [
+      "Iran",
+      "IR Iran",
+      "Islamic Republic of Iran"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Saudi Arabia",
+    "fotmob_team_id": "7795",
+    "fotmob_team_name": "Saudi Arabia",
+    "aliases": [
+      "Saudi Arabia"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Australia",
+    "fotmob_team_id": "6716",
+    "fotmob_team_name": "Australia",
+    "aliases": [
+      "Australia"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Morocco",
+    "fotmob_team_id": "6262",
+    "fotmob_team_name": "Morocco",
+    "aliases": [
+      "Morocco"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Senegal",
+    "fotmob_team_id": "6395",
+    "fotmob_team_name": "Senegal",
+    "aliases": [
+      "Senegal"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Nigeria",
+    "fotmob_team_id": "6346",
+    "fotmob_team_name": "Nigeria",
+    "aliases": [
+      "Nigeria"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Egypt",
+    "fotmob_team_id": "10255",
+    "fotmob_team_name": "Egypt",
+    "aliases": [
+      "Egypt"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Ivory Coast",
+    "fotmob_team_id": "6709",
+    "fotmob_team_name": "Ivory Coast",
+    "aliases": [
+      "Ivory Coast",
+      "Cote d'Ivoire",
+      "Cote dIvoire"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Uruguay",
+    "fotmob_team_id": "5796",
+    "fotmob_team_name": "Uruguay",
+    "aliases": [
+      "Uruguay"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Colombia",
+    "fotmob_team_id": "8258",
+    "fotmob_team_name": "Colombia",
+    "aliases": [
+      "Colombia"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Chile",
+    "fotmob_team_id": "9762",
+    "fotmob_team_name": "Chile",
+    "aliases": [
+      "Chile"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Ecuador",
+    "fotmob_team_id": "6707",
+    "fotmob_team_name": "Ecuador",
+    "aliases": [
+      "Ecuador"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Paraguay",
+    "fotmob_team_id": "6724",
+    "fotmob_team_name": "Paraguay",
+    "aliases": [
+      "Paraguay"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Peru",
+    "fotmob_team_id": "5798",
+    "fotmob_team_name": "Peru",
+    "aliases": [
+      "Peru"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Venezuela",
+    "fotmob_team_id": "5800",
+    "fotmob_team_name": "Venezuela",
+    "aliases": [
+      "Venezuela"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Costa Rica",
+    "fotmob_team_id": "6705",
+    "fotmob_team_name": "Costa Rica",
+    "aliases": [
+      "Costa Rica"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Panama",
+    "fotmob_team_id": "5922",
+    "fotmob_team_name": "Panama",
+    "aliases": [
+      "Panama"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Qatar",
+    "fotmob_team_id": "5902",
+    "fotmob_team_name": "Qatar",
+    "aliases": [
+      "Qatar"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "United Arab Emirates",
+    "fotmob_team_id": "5789",
+    "fotmob_team_name": "UAE",
+    "aliases": [
+      "United Arab Emirates",
+      "UAE"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Iraq",
+    "fotmob_team_id": "5819",
+    "fotmob_team_name": "Iraq",
+    "aliases": [
+      "Iraq"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Uzbekistan",
+    "fotmob_team_id": "8700",
+    "fotmob_team_name": "Uzbekistan",
+    "aliases": [
+      "Uzbekistan"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Tunisia",
+    "fotmob_team_id": "6719",
+    "fotmob_team_name": "Tunisia",
+    "aliases": [
+      "Tunisia"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Algeria",
+    "fotmob_team_id": "6317",
+    "fotmob_team_name": "Algeria",
+    "aliases": [
+      "Algeria"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Ghana",
+    "fotmob_team_id": "6714",
+    "fotmob_team_name": "Ghana",
+    "aliases": [
+      "Ghana"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Cameroon",
+    "fotmob_team_id": "6629",
+    "fotmob_team_name": "Cameroon",
+    "aliases": [
+      "Cameroon"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "South Africa",
+    "fotmob_team_id": "6316",
+    "fotmob_team_name": "South Africa",
+    "aliases": [
+      "South Africa"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Turkey",
+    "fotmob_team_id": "6595",
+    "fotmob_team_name": "Turkiye",
+    "aliases": [
+      "Turkey",
+      "Turkiye",
+      "Türkiye"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Switzerland",
+    "fotmob_team_id": "6717",
+    "fotmob_team_name": "Switzerland",
+    "aliases": [
+      "Switzerland"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Austria",
+    "fotmob_team_id": "8255",
+    "fotmob_team_name": "Austria",
+    "aliases": [
+      "Austria"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Denmark",
+    "fotmob_team_id": "8238",
+    "fotmob_team_name": "Denmark",
+    "aliases": [
+      "Denmark"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Sweden",
+    "fotmob_team_id": "8520",
+    "fotmob_team_name": "Sweden",
+    "aliases": [
+      "Sweden"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Norway",
+    "fotmob_team_id": "8492",
+    "fotmob_team_name": "Norway",
+    "aliases": [
+      "Norway"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Poland",
+    "fotmob_team_id": "8568",
+    "fotmob_team_name": "Poland",
+    "aliases": [
+      "Poland"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Serbia",
+    "fotmob_team_id": "8205",
+    "fotmob_team_name": "Serbia",
+    "aliases": [
+      "Serbia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Czech Republic",
+    "fotmob_team_id": "8496",
+    "fotmob_team_name": "Czechia",
+    "aliases": [
+      "Czech Republic",
+      "Czechia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Ukraine",
+    "fotmob_team_id": "6718",
+    "fotmob_team_name": "Ukraine",
+    "aliases": [
+      "Ukraine"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Wales",
+    "fotmob_team_id": "5790",
+    "fotmob_team_name": "Wales",
+    "aliases": [
+      "Wales",
+      "Wales National Team"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Scotland",
+    "fotmob_team_id": "8498",
+    "fotmob_team_name": "Scotland",
+    "aliases": [
+      "Scotland",
+      "Scotland National Team"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Republic of Ireland",
+    "fotmob_team_id": "5791",
+    "fotmob_team_name": "Ireland",
+    "aliases": [
+      "Republic of Ireland",
+      "Ireland"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_searchapi_suggest",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Jamaica",
+    "fotmob_team_id": "5806",
+    "fotmob_team_name": "Jamaica",
+    "aliases": [
+      "Jamaica"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Jordan",
+    "fotmob_team_id": "5816",
+    "fotmob_team_name": "Jordan",
+    "aliases": [
+      "Jordan"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Trinidad and Tobago",
+    "fotmob_team_id": "7724",
+    "fotmob_team_name": "Trinidad and Tobago",
+    "aliases": [
+      "Trinidad and Tobago"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Guatemala",
+    "fotmob_team_id": "5858",
+    "fotmob_team_name": "Guatemala",
+    "aliases": [
+      "Guatemala"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Bolivia",
+    "fotmob_team_id": "5797",
+    "fotmob_team_name": "Bolivia",
+    "aliases": [
+      "Bolivia"
+    ],
+    "confederation": "CONMEBOL",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Haiti",
+    "fotmob_team_id": "5934",
+    "fotmob_team_name": "Haiti",
+    "aliases": [
+      "Haiti"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Indonesia",
+    "fotmob_team_id": "6324",
+    "fotmob_team_name": "Indonesia",
+    "aliases": [
+      "Indonesia"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Slovenia",
+    "fotmob_team_id": "5787",
+    "fotmob_team_name": "Slovenia",
+    "aliases": [
+      "Slovenia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "El Salvador",
+    "fotmob_team_id": "6327",
+    "fotmob_team_name": "El Salvador",
+    "aliases": [
+      "El Salvador"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Romania",
+    "fotmob_team_id": "9730",
+    "fotmob_team_name": "Romania",
+    "aliases": [
+      "Romania"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Slovakia",
+    "fotmob_team_id": "8497",
+    "fotmob_team_name": "Slovakia",
+    "aliases": [
+      "Slovakia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Albania",
+    "fotmob_team_id": "10024",
+    "fotmob_team_name": "Albania",
+    "aliases": [
+      "Albania"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Dominican Republic",
+    "fotmob_team_id": "262134",
+    "fotmob_team_name": "Dominican Republic",
+    "aliases": [
+      "Dominican Republic"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Honduras",
+    "fotmob_team_id": "5808",
+    "fotmob_team_name": "Honduras",
+    "aliases": [
+      "Honduras"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Hungary",
+    "fotmob_team_id": "8565",
+    "fotmob_team_name": "Hungary",
+    "aliases": [
+      "Hungary"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Nicaragua",
+    "fotmob_team_id": "5807",
+    "fotmob_team_name": "Nicaragua",
+    "aliases": [
+      "Nicaragua"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Tanzania",
+    "fotmob_team_id": "7941",
+    "fotmob_team_name": "Tanzania",
+    "aliases": [
+      "Tanzania"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "St. Vincent and the Grenadines",
+    "fotmob_team_id": "5923",
+    "fotmob_team_name": "Saint Vincent and The Grenadines",
+    "aliases": [
+      "St. Vincent and the Grenadines",
+      "Saint Vincent and The Grenadines"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Curacao",
+    "fotmob_team_id": "287981",
+    "fotmob_team_name": "Curacao",
+    "aliases": [
+      "Curacao",
+      "Curaçao"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Kazakhstan",
+    "fotmob_team_id": "8265",
+    "fotmob_team_name": "Kazakhstan",
+    "aliases": [
+      "Kazakhstan"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Andorra",
+    "fotmob_team_id": "10045",
+    "fotmob_team_name": "Andorra",
+    "aliases": [
+      "Andorra"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Bermuda",
+    "fotmob_team_id": "5943",
+    "fotmob_team_name": "Bermuda",
+    "aliases": [
+      "Bermuda"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Georgia",
+    "fotmob_team_id": "8268",
+    "fotmob_team_name": "Georgia",
+    "aliases": [
+      "Georgia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Iceland",
+    "fotmob_team_id": "8536",
+    "fotmob_team_name": "Iceland",
+    "aliases": [
+      "Iceland"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Armenia",
+    "fotmob_team_id": "6583",
+    "fotmob_team_name": "Armenia",
+    "aliases": [
+      "Armenia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Azerbaijan",
+    "fotmob_team_id": "8566",
+    "fotmob_team_name": "Azerbaijan",
+    "aliases": [
+      "Azerbaijan"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Belarus",
+    "fotmob_team_id": "10057",
+    "fotmob_team_name": "Belarus",
+    "aliases": [
+      "Belarus"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Bulgaria",
+    "fotmob_team_id": "10150",
+    "fotmob_team_name": "Bulgaria",
+    "aliases": [
+      "Bulgaria"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Cyprus",
+    "fotmob_team_id": "5793",
+    "fotmob_team_name": "Cyprus",
+    "aliases": [
+      "Cyprus"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Gibraltar",
+    "fotmob_team_id": "507764",
+    "fotmob_team_name": "Gibraltar",
+    "aliases": [
+      "Gibraltar"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Guyana",
+    "fotmob_team_id": "6222",
+    "fotmob_team_name": "Guyana",
+    "aliases": [
+      "Guyana"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Kenya",
+    "fotmob_team_id": "5884",
+    "fotmob_team_name": "Kenya",
+    "aliases": [
+      "Kenya"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Liechtenstein",
+    "fotmob_team_id": "5799",
+    "fotmob_team_name": "Liechtenstein",
+    "aliases": [
+      "Liechtenstein"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Moldova",
+    "fotmob_team_id": "5794",
+    "fotmob_team_name": "Moldova",
+    "aliases": [
+      "Moldova"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Montenegro",
+    "fotmob_team_id": "49437",
+    "fotmob_team_name": "Montenegro",
+    "aliases": [
+      "Montenegro"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "North Macedonia",
+    "fotmob_team_id": "8260",
+    "fotmob_team_name": "North Macedonia",
+    "aliases": [
+      "North Macedonia",
+      "FYR Macedonia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Northern Ireland",
+    "fotmob_team_id": "10259",
+    "fotmob_team_name": "Northern Ireland",
+    "aliases": [
+      "Northern Ireland",
+      "Northern Ireland National Team"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Oman",
+    "fotmob_team_id": "5824",
+    "fotmob_team_name": "Oman",
+    "aliases": [
+      "Oman"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "DR Congo",
+    "fotmob_team_id": "6321",
+    "fotmob_team_name": "DR Congo",
+    "aliases": [
+      "DR Congo",
+      "Congo DR"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Belize",
+    "fotmob_team_id": "127409",
+    "fotmob_team_name": "Belize",
+    "aliases": [
+      "Belize"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Finland",
+    "fotmob_team_id": "7871",
+    "fotmob_team_name": "Finland",
+    "aliases": [
+      "Finland"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Grenada",
+    "fotmob_team_id": "6548",
+    "fotmob_team_name": "Grenada",
+    "aliases": [
+      "Grenada"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Luxembourg",
+    "fotmob_team_id": "5792",
+    "fotmob_team_name": "Luxembourg",
+    "aliases": [
+      "Luxembourg"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Cape Verde",
+    "fotmob_team_id": "5888",
+    "fotmob_team_name": "Cape Verde",
+    "aliases": [
+      "Cape Verde",
+      "Cabo Verde"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Bahrain",
+    "fotmob_team_id": "5901",
+    "fotmob_team_name": "Bahrain",
+    "aliases": [
+      "Bahrain"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Cuba",
+    "fotmob_team_id": "5857",
+    "fotmob_team_name": "Cuba",
+    "aliases": [
+      "Cuba"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Greece",
+    "fotmob_team_id": "6383",
+    "fotmob_team_name": "Greece",
+    "aliases": [
+      "Greece"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Kosovo",
+    "fotmob_team_id": "430156",
+    "fotmob_team_name": "Kosovo",
+    "aliases": [
+      "Kosovo"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Malta",
+    "fotmob_team_id": "8495",
+    "fotmob_team_name": "Malta",
+    "aliases": [
+      "Malta"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Puerto Rico",
+    "fotmob_team_id": "5756",
+    "fotmob_team_name": "Puerto Rico",
+    "aliases": [
+      "Puerto Rico"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Russia",
+    "fotmob_team_id": "8713",
+    "fotmob_team_name": "Russia",
+    "aliases": [
+      "Russia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "San Marino",
+    "fotmob_team_id": "6035",
+    "fotmob_team_name": "San Marino",
+    "aliases": [
+      "San Marino"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Anguilla",
+    "fotmob_team_id": "262132",
+    "fotmob_team_name": "Anguilla",
+    "aliases": [
+      "Anguilla"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Barbados",
+    "fotmob_team_id": "5886",
+    "fotmob_team_name": "Barbados",
+    "aliases": [
+      "Barbados"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Burkina Faso",
+    "fotmob_team_id": "6323",
+    "fotmob_team_name": "Burkina Faso",
+    "aliases": [
+      "Burkina Faso"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Faroe Islands",
+    "fotmob_team_id": "8269",
+    "fotmob_team_name": "Faroe Islands",
+    "aliases": [
+      "Faroe Islands"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Guinea",
+    "fotmob_team_id": "6289",
+    "fotmob_team_name": "Guinea",
+    "aliases": [
+      "Guinea"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "St. Kitts and Nevis",
+    "fotmob_team_id": "5924",
+    "fotmob_team_name": "St. Kitts and Nevis",
+    "aliases": [
+      "St. Kitts and Nevis"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Israel",
+    "fotmob_team_id": "8567",
+    "fotmob_team_name": "Israel",
+    "aliases": [
+      "Israel"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Kuwait",
+    "fotmob_team_id": "5821",
+    "fotmob_team_name": "Kuwait",
+    "aliases": [
+      "Kuwait"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Latvia",
+    "fotmob_team_id": "5795",
+    "fotmob_team_name": "Latvia",
+    "aliases": [
+      "Latvia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Lithuania",
+    "fotmob_team_id": "8254",
+    "fotmob_team_name": "Lithuania",
+    "aliases": [
+      "Lithuania"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Aruba",
+    "fotmob_team_id": "262131",
+    "fotmob_team_name": "Aruba",
+    "aliases": [
+      "Aruba"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Bosnia and Herzegovina",
+    "fotmob_team_id": "10106",
+    "fotmob_team_name": "Bosnia and Herzegovina",
+    "aliases": [
+      "Bosnia and Herzegovina",
+      "Bosnia-Herzegovina",
+      "Bosnia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "British Virgin Islands",
+    "fotmob_team_id": "262135",
+    "fotmob_team_name": "British Virgin Islands",
+    "aliases": [
+      "British Virgin Islands"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "China",
+    "fotmob_team_id": "5822",
+    "fotmob_team_name": "China",
+    "aliases": [
+      "China",
+      "China PR"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Equatorial Guinea",
+    "fotmob_team_id": "8323",
+    "fotmob_team_name": "Equatorial Guinea",
+    "aliases": [
+      "Equatorial Guinea"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Estonia",
+    "fotmob_team_id": "8261",
+    "fotmob_team_name": "Estonia",
+    "aliases": [
+      "Estonia"
+    ],
+    "confederation": "UEFA",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Hong Kong",
+    "fotmob_team_id": "6322",
+    "fotmob_team_name": "Hong Kong",
+    "aliases": [
+      "Hong Kong"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Palestine",
+    "fotmob_team_id": "6333",
+    "fotmob_team_name": "Palestine",
+    "aliases": [
+      "Palestine"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Suriname",
+    "fotmob_team_id": "127411",
+    "fotmob_team_name": "Suriname",
+    "aliases": [
+      "Suriname"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Zambia",
+    "fotmob_team_id": "6277",
+    "fotmob_team_name": "Zambia",
+    "aliases": [
+      "Zambia"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Antigua and Barbuda",
+    "fotmob_team_id": "6101",
+    "fotmob_team_name": "Antigua and Barbuda",
+    "aliases": [
+      "Antigua and Barbuda"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Bahamas",
+    "fotmob_team_id": "73596",
+    "fotmob_team_name": "Bahamas",
+    "aliases": [
+      "Bahamas"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Cayman Islands",
+    "fotmob_team_id": "287982",
+    "fotmob_team_name": "Cayman Islands",
+    "aliases": [
+      "Cayman Islands"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Angola",
+    "fotmob_team_id": "6712",
+    "fotmob_team_name": "Angola",
+    "aliases": [
+      "Angola"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Dominica",
+    "fotmob_team_id": "287980",
+    "fotmob_team_name": "Dominica",
+    "aliases": [
+      "Dominica"
+    ],
+    "confederation": "CONCACAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Uganda",
+    "fotmob_team_id": "5890",
+    "fotmob_team_name": "Uganda",
+    "aliases": [
+      "Uganda"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Guinea-Bissau",
+    "fotmob_team_id": "230700",
+    "fotmob_team_name": "Guinea-Bissau",
+    "aliases": [
+      "Guinea-Bissau",
+      "Guinea Bissau"
+    ],
+    "confederation": "CAF",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Malaysia",
+    "fotmob_team_id": "5823",
+    "fotmob_team_name": "Malaysia",
+    "aliases": [
+      "Malaysia"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Lebanon",
+    "fotmob_team_id": "5897",
+    "fotmob_team_name": "Lebanon",
+    "aliases": [
+      "Lebanon"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Syria",
+    "fotmob_team_id": "6320",
+    "fotmob_team_name": "Syria",
+    "aliases": [
+      "Syria"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Thailand",
+    "fotmob_team_id": "5788",
+    "fotmob_team_name": "Thailand",
+    "aliases": [
+      "Thailand"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "Vietnam",
+    "fotmob_team_id": "5894",
+    "fotmob_team_name": "Vietnam",
+    "aliases": [
+      "Vietnam"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  },
+  {
+    "canonical_name": "India",
+    "fotmob_team_id": "6329",
+    "fotmob_team_name": "India",
+    "aliases": [
+      "India"
+    ],
+    "confederation": "AFC",
+    "source": "fotmob_search_verified",
+    "status": "MANUAL_APPROVED"
+  }
 ]

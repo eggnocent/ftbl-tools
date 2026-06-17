@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match
 from backend.services.team_identity_service import TeamIdentityService
-from backend.tools.audit_match_scrape_dependencies import build_audit
+from backend.tools.audit_match_scrape_dependencies import build_audit, build_missing_provider_impact
 
 
 @pytest.fixture
@@ -91,3 +91,23 @@ def test_candidate_fotmob_mapping_is_rejected(session):
     assert "READY: 0" in out
     assert "candidate-only rejected: 1" in out
 
+
+def test_rank_by_impact_returns_highest_missing_team_first(session):
+    svc = TeamIdentityService(session)
+    albania = svc.upsert_canonical_team("Albania", is_national_team=True)
+    bolivia = svc.upsert_canonical_team("Bolivia", is_national_team=True)
+    for team, prefix in ((albania, "al"), (bolivia, "bo")):
+        svc.upsert_provider_mapping(team.id, "espn", f"{prefix}e", team.canonical_name, status="AUTO_VERIFIED")
+        svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
+    session.add_all([
+        Match(home_team="Albania", away_team="X", league="FIFA Friendlies", home_canonical_team_id=albania.id),
+        Match(home_team="Albania", away_team="Y", league="FIFA Friendlies", home_canonical_team_id=albania.id),
+        Match(home_team="Bolivia", away_team="Z", league="FIFA Friendlies", home_canonical_team_id=bolivia.id),
+    ])
+    session.commit()
+
+    out = build_missing_provider_impact(provider="fotmob", international_only=True, top=2)
+    rows = out.splitlines()
+
+    assert rows[1].startswith(f"{albania.id} | Albania | 2")
+    assert rows[2].startswith(f"{bolivia.id} | Bolivia | 1")

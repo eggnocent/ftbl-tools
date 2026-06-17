@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine
@@ -117,3 +118,53 @@ def test_fuzzy_only_config_mapping_stays_candidate(session, tmp_path):
     mapping = session.query(TeamProviderId).filter_by(provider="fotmob", provider_team_id="x1").one()
     assert mapping.status == "CANDIDATE"
 
+
+def test_batch_2_seed_contains_high_impact_entries():
+    payload = json.loads(Path("config/fotmob_national_team_ids.json").read_text(encoding="utf-8"))
+    by_name = {row["canonical_name"]: row for row in payload}
+
+    for name in ("Albania", "Bolivia", "Finland", "Bosnia and Herzegovina"):
+        assert name in by_name
+        assert by_name[name]["status"] == "MANUAL_APPROVED"
+        assert by_name[name]["source"] == "fotmob_search_verified"
+
+
+def test_batch_2_entries_resolve_when_backfilled(session, tmp_path):
+    rows = [
+        {
+            "canonical_name": "Albania",
+            "fotmob_team_id": "10024",
+            "fotmob_team_name": "Albania",
+            "aliases": ["Albania"],
+            "status": "MANUAL_APPROVED",
+        },
+        {
+            "canonical_name": "Bolivia",
+            "fotmob_team_id": "5797",
+            "fotmob_team_name": "Bolivia",
+            "aliases": ["Bolivia"],
+            "status": "MANUAL_APPROVED",
+        },
+        {
+            "canonical_name": "Finland",
+            "fotmob_team_id": "7871",
+            "fotmob_team_name": "Finland",
+            "aliases": ["Finland"],
+            "status": "MANUAL_APPROVED",
+        },
+        {
+            "canonical_name": "Bosnia and Herzegovina",
+            "fotmob_team_id": "10106",
+            "fotmob_team_name": "Bosnia and Herzegovina",
+            "aliases": ["Bosnia and Herzegovina", "Bosnia-Herzegovina"],
+            "status": "MANUAL_APPROVED",
+        },
+    ]
+    cfg = _write_config(tmp_path, rows)
+
+    result = backfill(cfg, db=session)
+
+    assert result["provider_mappings"]["MANUAL_APPROVED"] == 4
+    for fid in ("10024", "5797", "7871", "10106"):
+        mapping = session.query(TeamProviderId).filter_by(provider="fotmob", provider_team_id=fid).one()
+        assert mapping.status == "MANUAL_APPROVED"
