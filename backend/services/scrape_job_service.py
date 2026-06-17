@@ -1,0 +1,210 @@
+"""Scrape job persistence and status helpers."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from backend.models.database import ScrapeJob
+
+JOB_TYPES = {
+    "TEAM_STATS",
+    "MATCH_LINEUP",
+    "MATCH_PLAYER_STATS",
+    "MATCH_ALL_DATA",
+    "TEAM_STATS_SCOPE",
+}
+SCOPE_TYPES = {"match", "team", "competition", "continent", "international", "all", None}
+MODES = {"missing_only", "failed_only", "force_refresh", "dry_run"}
+TERMINAL_STATUSES = {"SUCCESS", "PARTIAL_SUCCESS", "FAILED", "CANCELLED"}
+
+
+def _validate(job_type: str, scope_type: str | None, mode: str) -> None:
+    if job_type not in JOB_TYPES:
+        raise ValueError(f"unsupported scrape job_type: {job_type}")
+    if scope_type not in SCOPE_TYPES:
+        raise ValueError(f"unsupported scrape scope_type: {scope_type}")
+    if mode not in MODES:
+        raise ValueError(f"unsupported scrape mode: {mode}")
+
+
+class ScrapeJobService:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def create_scrape_job(
+        self,
+        job_type: str,
+        scope_type: str | None,
+        scope_key: str | int | None,
+        mode: str = "missing_only",
+        payload: dict[str, Any] | None = None,
+        *,
+        total_items: int | None = None,
+    ) -> ScrapeJob:
+        _validate(job_type, scope_type, mode)
+        estimated = int(total_items if total_items is not None else (payload or {}).get("estimated_items", 0) or 0)
+        job = ScrapeJob(
+            job_type=job_type,
+            scope_type=scope_type,
+            scope_key=str(scope_key) if scope_key is not None else None,
+            mode=mode,
+            status="QUEUED",
+            total_items=estimated,
+            payload_json=payload or {},
+        )
+        self.db.add(job)
+        self.db.commit()
+        self.db.refresh(job)
+        return job
+
+    def get_scrape_job(self, job_id: int) -> ScrapeJob | None:
+        return self.db.query(ScrapeJob).filter(ScrapeJob.id == int(job_id)).first()
+
+    def list_scrape_jobs(
+        self,
+        *,
+        status: str | None = None,
+        job_type: str | None = None,
+        limit: int = 50,
+    ) -> list[ScrapeJob]:
+        q = self.db.query(ScrapeJob)
+        if status:
+            q = q.filter(ScrapeJob.status == status)
+        if job_type:
+            q = q.filter(ScrapeJob.job_type == job_type)
+        return q.order_by(ScrapeJob.created_at.desc()).limit(max(1, min(int(limit), 200))).all()
+
+    def mark_scrape_job_running(self, job_id: int) -> ScrapeJob:
+        job = self._require(job_id)
+        if job.status == "CANCELLED":
+            return job
+        job.status = "RUNNING"
+        job.started_at = job.started_at or datetime.utcnow()
+        job.updated_at = datetime.utcnow()
+        self.db.commit()
+        self.db.refresh(job)
+        return job
+
+    def update_scrape_job_progress(
+        self,
+        job_id: int,
+        *,
+        processed_delta: int = 0,
+        success_delta: int = 0,
+        failed_delta: int = 0,
+        skipped_delta: int = 0,
+        total_items: int | None = None,
+        result: dict[str, Any] | None = None,
+        error_summary: str | None = None,
+    ) -> ScrapeJob:
+        job = self._require(job_id)
+        if total_items is not None:
+            job.total_items = int(total_items)
+        job.processed_items += int(processed_delta)
+        job.success_count += int(success_delta)
+        job.failed_count += int(failed_delta)
+        job.skipped_count += int(skipped_delta)
+        if result is not None:
+            job.result_json = result
+        if error_summary is not None:
+            job.error_summary = error_summary
+        job.updated_at = datetime.utcnow()
+        self.db.commit()
+        self.db.refresh(job)
+        return job
+
+    def mark_scrape_job_success(
+        self,
+        job_id: int,
+        *,
+        result: dict[str, Any] | None = None,
+        error_summary: str | None = None,
+    ) -> ScrapeJob:
+        return self._finish(job_id, "SUCCESS", result=result, error_summary=error_summary)
+
+    def mark_scrape_job_partial(
+        self,
+        job_id: int,
+        *,
+        result: dict[str, Any] | None = None,
+        error_summary: str | None = None,
+    ) -> ScrapeJob:
+        return self._finish(job_id, "PARTIAL_SUCCESS", result=result, error_summary=error_summary)
+
+    def mark_scrape_job_failed(
+        self,
+        job_id: int,
+        *,
+        error_summary: str,
+        result: dict[str, Any] | None = None,
+    ) -> ScrapeJob:
+        return self._finish(job_id, "FAILED", result=result, error_summary=error_summary)
+
+    def cancel_scrape_job(self, job_id: int) -> ScrapeJob:
+        job = self._require(job_id)
+        if job.status in TERMINAL_STATUSES:
+            return job
+        job.status = "CANCELLED"
+        job.finished_at = datetime.utcnow()
+        job.updated_at = datetime.utcnow()
+        self.db.commit()
+        self.db.refresh(job)
+        return job
+
+    def _finish(
+        self,
+        job_id: int,
+        status: str,
+        *,
+        result: dict[str, Any] | None = None,
+        error_summary: str | None = None,
+    ) -> ScrapeJob:
+        job = self._require(job_id)
+        if job.status == "CANCELLED":
+            return job
+        job.status = status
+        job.finished_at = datetime.utcnow()
+        job.updated_at = datetime.utcnow()
+        if result is not None:
+            job.result_json = result
+        if error_summary is not None:
+            job.error_summary = error_summary
+        self.db.commit()
+        self.db.refresh(job)
+        return job
+
+    def _require(self, job_id: int) -> ScrapeJob:
+        job = self.get_scrape_job(job_id)
+        if not job:
+            raise ValueError(f"scrape job not found: {job_id}")
+        return job
+
+
+def scrape_job_to_dict(job: ScrapeJob) -> dict[str, Any]:
+    total = int(job.total_items or 0)
+    processed = int(job.processed_items or 0)
+    progress = round((processed / total) * 100, 2) if total > 0 else 0.0
+    return {
+        "id": job.id,
+        "job_type": job.job_type,
+        "scope_type": job.scope_type,
+        "scope_key": job.scope_key,
+        "mode": job.mode,
+        "status": job.status,
+        "total_items": total,
+        "processed_items": processed,
+        "success_count": int(job.success_count or 0),
+        "failed_count": int(job.failed_count or 0),
+        "skipped_count": int(job.skipped_count or 0),
+        "progress_percent": progress,
+        "payload_json": job.payload_json,
+        "result_json": job.result_json,
+        "error_summary": job.error_summary,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+    }

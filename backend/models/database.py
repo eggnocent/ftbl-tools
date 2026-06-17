@@ -1,6 +1,6 @@
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float,
-    DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric
+    DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric, JSON, Index
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
@@ -994,6 +994,38 @@ class ForwardEvalSnapshot(Base):
     evaluated_at    = Column(DateTime, nullable=True)
 
 
+class ScrapeJob(Base):
+    __tablename__ = "scrape_jobs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    job_type = Column(Text, nullable=False)
+    scope_type = Column(Text, nullable=True)
+    scope_key = Column(Text, nullable=True)
+    mode = Column(Text, nullable=False, default="missing_only")
+    status = Column(Text, nullable=False, default="QUEUED")
+
+    total_items = Column(Integer, nullable=False, default=0)
+    processed_items = Column(Integer, nullable=False, default=0)
+    success_count = Column(Integer, nullable=False, default=0)
+    failed_count = Column(Integer, nullable=False, default=0)
+    skipped_count = Column(Integer, nullable=False, default=0)
+
+    payload_json = Column(JSON, nullable=True)
+    result_json = Column(JSON, nullable=True)
+    error_summary = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_scrape_jobs_status", "status"),
+        Index("ix_scrape_jobs_type_scope", "job_type", "scope_type", "scope_key"),
+        Index("ix_scrape_jobs_created_at", "created_at"),
+    )
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     PlayerStats.__table__.create(bind=engine, checkfirst=True)
@@ -1235,6 +1267,8 @@ def init_db():
             ("forward_eval_snapshots", "log_loss_ou",                 "REAL"),
             ("forward_eval_snapshots", "brier_ou",                    "REAL"),
             ("forward_eval_snapshots", "hit_ou",                      "BOOLEAN"),
+            ("scrape_jobs", "payload_json",                            "JSON"),
+            ("scrape_jobs", "result_json",                             "JSON"),
         ]:
             try:
                 conn.execute(
@@ -1281,6 +1315,18 @@ def init_db():
             """
             CREATE INDEX IF NOT EXISTS ix_matches_away_canonical_team_id
             ON matches (away_canonical_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_scrape_jobs_status
+            ON scrape_jobs (status)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_scrape_jobs_type_scope
+            ON scrape_jobs (job_type, scope_type, scope_key)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_scrape_jobs_created_at
+            ON scrape_jobs (created_at DESC)
             """,
         ]:
             try:

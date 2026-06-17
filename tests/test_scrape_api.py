@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.api.routes import router
+from backend.models.database import Base, Match, ScrapeJob, WhoScoredStage, get_db
+from backend.services.team_identity_service import TeamIdentityService
+
+
+@pytest.fixture
+def client(monkeypatch):
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+
+    def override_db():
+        try:
+            yield db
+        finally:
+            pass
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = override_db
+    monkeypatch.setattr("backend.api.routes.enqueue_scrape_job", lambda job_id: None)
+    try:
+        yield TestClient(app), db
+    finally:
+        db.close()
+
+
+def _stage(db):
+    db.add(WhoScoredStage(
+        provider="whoscored",
+        league_key_internal="uefa.wc_qualifiers",
+        season_id="2026",
+        stage_id="22001",
+        stage_name="Qualifiers",
+        region_id=252,
+        tournament_id=1,
+        competition_type="international",
+        status="OK",
+        scan_status="OK",
+    ))
+    db.commit()
+
+
+def _ready_match(db):
+    svc = TeamIdentityService(db)
+    home = svc.upsert_canonical_team("Argentina", is_national_team=True)
+    away = svc.upsert_canonical_team("Brazil", is_national_team=True)
+    for team, prefix in ((home, "h"), (away, "a")):
+        svc.upsert_provider_mapping(team.id, "espn", f"{prefix}e", team.canonical_name, status="AUTO_VERIFIED")
+        svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status="MANUAL_APPROVED")
+        svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
+    match = Match(
+        home_team="Argentina",
+        away_team="Brazil",
+        league="FIFA World Cup",
+        home_canonical_team_id=home.id,
+        away_canonical_team_id=away.id,
+    )
+    db.add(match)
+    db.commit()
+    return match
+
+
+def _missing_match(db):
+    svc = TeamIdentityService(db)
+    home = svc.upsert_canonical_team("Argentina", is_national_team=True)
+    away = svc.upsert_canonical_team("Brazil", is_national_team=True)
+    for team, prefix in ((home, "h"), (away, "a")):
+        svc.upsert_provider_mapping(team.id, "espn", f"{prefix}e", team.canonical_name, status="AUTO_VERIFIED")
+        svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status="CANDIDATE")
+        svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
+    match = Match(
+        home_team="Argentina",
+        away_team="Brazil",
+        league="FIFA World Cup",
+        home_canonical_team_id=home.id,
+        away_canonical_team_id=away.id,
+    )
+    db.add(match)
+    db.commit()
+    return match
+
+
+def test_dry_run_team_stats_scope_does_not_create_job(client):
+    api, db = client
+    _stage(db)
+
+    response = api.post("/api/scrape/team-stats", json={
+        "scope_type": "continent",
+        "scope_key": "europe",
+        "competition_type": "international",
+        "mode": "missing_only",
+        "dry_run": True,
+    })
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "DRY_RUN"
+    assert response.json()["estimated_items"] == 1
+    assert db.query(ScrapeJob).count() == 0
+
+
+def test_real_team_stats_scope_creates_job(client):
+    api, db = client
+    _stage(db)
+
+    response = api.post("/api/scrape/team-stats", json={
+        "scope_type": "continent",
+        "scope_key": "europe",
+        "competition_type": "international",
+        "mode": "missing_only",
+        "dry_run": False,
+    })
+
+    payload = response.json()
+    assert payload["status"] == "QUEUED"
+    assert payload["job_id"]
+    assert db.query(ScrapeJob).count() == 1
+
+
+def test_match_lineup_returns_team_mapping_required(client):
+    api, db = client
+    match = _missing_match(db)
+
+    response = api.post(f"/api/scrape/match/{match.id}/lineup")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "TEAM_MAPPING_REQUIRED"
+    assert "home.fotmob_team_id" in response.json()["missing"]
+
+
+def test_match_lineup_creates_job_when_ready(client):
+    api, db = client
+    match = _ready_match(db)
+
+    response = api.post(f"/api/scrape/match/{match.id}/lineup")
+
+    payload = response.json()
+    assert payload["status"] == "QUEUED"
+    assert payload["match_id"] == str(match.id)
+    assert db.query(ScrapeJob).filter_by(job_type="MATCH_LINEUP").count() == 1
+
+
+def test_job_status_and_cancel_endpoints(client):
+    api, db = client
+    match = _ready_match(db)
+    created = api.post(f"/api/scrape/match/{match.id}/all").json()
+
+    detail = api.get(f"/api/scrape/jobs/{created['job_id']}").json()
+    assert detail["status"] == "QUEUED"
+    assert detail["progress_percent"] == 0.0
+
+    cancelled = api.post(f"/api/scrape/jobs/{created['job_id']}/cancel").json()
+    assert cancelled["status"] == "CANCELLED"

@@ -1,0 +1,22 @@
+{
+  "continents": {
+    "europe": {
+      "confederation": "UEFA"
+    },
+    "south_america": {
+      "confederation": "CONMEBOL"
+    },
+    "north_america": {
+      "confederation": "CONCACAF"
+    },
+    "asia": {
+      "confederation": "AFC"
+    },
+    "africa": {
+      "confederation": "CAF"
+    },
+    "oceania": {
+      "confederation": "OFC"
+    }
+  }
+}

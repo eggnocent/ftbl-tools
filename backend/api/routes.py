@@ -60,6 +60,9 @@ from backend.scraper.espn import (
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import TeamIdentityService
+from backend.services.scrape_executor_service import enqueue_scrape_job
+from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
+from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.tools.audit_match_scrape_dependencies import build_audit as build_dependency_audit
 from backend.tools.audit_match_scrape_dependencies import build_missing_impact_report
 from backend.services.nt_service import recompute_nt_stats
@@ -1553,6 +1556,146 @@ class WhoScoredIdScanLeagueBody(BaseModel):
 
 class WhoScoredIdScanBatchBody(BaseModel):
     leagues: list[WhoScoredIdScanLeagueBody]
+
+
+class TeamStatsScrapeRequest(BaseModel):
+    scope_type: str
+    scope_key: str | None = None
+    competition_type: str | None = None
+    mode: str = "missing_only"
+    dry_run: bool = False
+
+
+def _queue_planned_scrape_job(
+    db: Session,
+    *,
+    job_type: str,
+    scope_type: str,
+    scope_key: str | int | None,
+    mode: str,
+    plan: dict,
+):
+    svc = ScrapeJobService(db)
+    job = svc.create_scrape_job(
+        job_type,
+        scope_type,
+        scope_key,
+        mode,
+        {"plan": plan},
+        total_items=plan.get("estimated_items", 0),
+    )
+    enqueue_scrape_job(job.id)
+    return job
+
+
+@router.post("/scrape/team-stats")
+def scrape_team_stats_dashboard(body: TeamStatsScrapeRequest, db: Session = Depends(get_db)):
+    planner = ScrapePlannerService(db)
+    try:
+        plan = planner.build_team_stats_scope_plan(body.scope_type, body.scope_key, body.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if plan.get("status") != "READY":
+        return plan
+    if body.dry_run or body.mode == "dry_run":
+        return {
+            "status": "DRY_RUN",
+            "scope_type": body.scope_type,
+            "scope_key": body.scope_key,
+            "competition_type": body.competition_type,
+            "estimated_items": plan.get("estimated_items", 0),
+            "items": plan.get("steps", []),
+        }
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="TEAM_STATS_SCOPE",
+        scope_type=body.scope_type,
+        scope_key=body.scope_key,
+        mode=body.mode,
+        plan={**plan, "competition_type": body.competition_type},
+    )
+    return {
+        "status": "QUEUED",
+        "job_id": job.id,
+        "scope_type": body.scope_type,
+        "scope_key": body.scope_key,
+    }
+
+
+@router.post("/scrape/match/{match_id}/lineup")
+def scrape_match_lineup_job(match_id: int, db: Session = Depends(get_db)):
+    plan = ScrapePlannerService(db).build_match_lineup_plan(match_id)
+    if plan.get("status") != "READY":
+        return plan
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="MATCH_LINEUP",
+        scope_type="match",
+        scope_key=match_id,
+        mode="missing_only",
+        plan=plan,
+    )
+    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+
+
+@router.post("/scrape/match/{match_id}/player-stats")
+def scrape_match_player_stats_job(match_id: int, db: Session = Depends(get_db)):
+    plan = ScrapePlannerService(db).build_match_player_stats_plan(match_id)
+    if plan.get("status") != "READY":
+        return plan
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="MATCH_PLAYER_STATS",
+        scope_type="match",
+        scope_key=match_id,
+        mode="missing_only",
+        plan=plan,
+    )
+    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+
+
+@router.post("/scrape/match/{match_id}/all")
+def scrape_match_all_data_job(match_id: int, db: Session = Depends(get_db)):
+    plan = ScrapePlannerService(db).build_match_all_data_plan(match_id)
+    if plan.get("status") != "READY":
+        return plan
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="MATCH_ALL_DATA",
+        scope_type="match",
+        scope_key=match_id,
+        mode="missing_only",
+        plan=plan,
+    )
+    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+
+
+@router.get("/scrape/jobs/{job_id}")
+def get_scrape_job_status(job_id: int, db: Session = Depends(get_db)):
+    job = ScrapeJobService(db).get_scrape_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Scrape job not found")
+    return scrape_job_to_dict(job)
+
+
+@router.get("/scrape/jobs")
+def list_scrape_job_statuses(
+    status: str | None = None,
+    job_type: str | None = None,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+):
+    jobs = ScrapeJobService(db).list_scrape_jobs(status=status, job_type=job_type, limit=limit)
+    return {"items": [scrape_job_to_dict(job) for job in jobs]}
+
+
+@router.post("/scrape/jobs/{job_id}/cancel")
+def cancel_scrape_job(job_id: int, db: Session = Depends(get_db)):
+    try:
+        job = ScrapeJobService(db).cancel_scrape_job(job_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Scrape job not found")
+    return scrape_job_to_dict(job)
 
 
 @router.post("/scrape/odds/{match_id}")
