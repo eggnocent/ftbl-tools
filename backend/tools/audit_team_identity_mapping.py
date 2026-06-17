@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-
-from backend.models.database import Match, SessionLocal, TeamCanonical, TeamProviderId, init_db
-from backend.services.team_identity_service import VERIFIED_STATUSES, TeamIdentityService
+from backend.models.database import SessionLocal, TeamCanonical, TeamProviderId, init_db
+from backend.services.team_identity_service import VERIFIED_STATUSES
 
 
 def _count_provider(db, provider: str, national_only: bool = False) -> int:
@@ -22,7 +20,6 @@ def _count_provider(db, provider: str, national_only: bool = False) -> int:
 def build_audit(national_teams: bool = False) -> str:
     db = SessionLocal()
     try:
-        svc = TeamIdentityService(db)
         lines: list[str] = []
         total = db.query(TeamCanonical).count()
         lines.append(f"canonical teams total: {total}")
@@ -35,7 +32,7 @@ def build_audit(national_teams: bool = False) -> str:
         nat_ids = [row.id for row in nat_q.all()]
         lines.append("")
         lines.append("national teams:")
-        lines.append(f"- total canonical: {nat_total}")
+        lines.append(f"canonical national teams: {nat_total}")
         mapped = {}
         for provider in ("espn", "fotmob", "whoscored"):
             provider_ids = {
@@ -47,55 +44,59 @@ def build_audit(national_teams: bool = False) -> str:
                 ).all()
             }
             mapped[provider] = provider_ids
-            lines.append(f"- mapped {provider}: {len(provider_ids)}")
+            label = {"espn": "ESPN", "fotmob": "FotMob", "whoscored": "WhoScored"}[provider]
+            lines.append(f"mapped {label}: {len(provider_ids)}")
         all_three = mapped["espn"] & mapped["fotmob"] & mapped["whoscored"]
-        lines.append(f"- mapped all three: {len(all_three)}")
-        for provider in ("espn", "fotmob", "whoscored"):
-            lines.append(f"- missing {provider}: {len(set(nat_ids) - mapped[provider])}")
+        lines.append(f"mapped all three: {len(all_three)}")
 
         lines.append("")
-        lines.append("ambiguous candidates:")
-        lines.append("provider | provider_team_id | provider_team_name | candidate canonical ids | reason")
-        candidate_rows = db.query(TeamProviderId).filter(TeamProviderId.status == "CANDIDATE").all()
-        for row in candidate_rows:
-            reason = row.source or "candidate"
+        lines.append("top missing FotMob:")
+        lines.append("canonical_team_id | canonical_name | espn_id | whoscored_id | reason")
+        missing_fotmob = set(nat_ids) - mapped["fotmob"]
+        ranked_missing = sorted(
+            db.query(TeamCanonical).filter(TeamCanonical.id.in_(missing_fotmob or {-1})).all(),
+            key=lambda t: (
+                t.id not in mapped["espn"],
+                t.id not in mapped["whoscored"],
+                t.canonical_name,
+            ),
+        )[:50]
+        for team in ranked_missing:
+            espn = db.query(TeamProviderId).filter(
+                TeamProviderId.canonical_team_id == team.id,
+                TeamProviderId.provider == "espn",
+                TeamProviderId.status.in_(VERIFIED_STATUSES),
+            ).first()
+            ws = db.query(TeamProviderId).filter(
+                TeamProviderId.canonical_team_id == team.id,
+                TeamProviderId.provider == "whoscored",
+                TeamProviderId.status.in_(VERIFIED_STATUSES),
+            ).first()
+            reason = []
+            if not espn:
+                reason.append("missing_espn")
+            if not ws:
+                reason.append("missing_whoscored")
             lines.append(
-                f"{row.provider} | {row.provider_team_id} | {row.provider_team_name} | "
-                f"{row.canonical_team_id} | {reason}"
+                f"{team.id} | {team.canonical_name} | "
+                f"{espn.provider_team_id if espn else ''} | "
+                f"{ws.provider_team_id if ws else ''} | "
+                f"{','.join(reason) or 'missing_fotmob'}"
             )
 
         lines.append("")
-        lines.append("unresolved matches:")
-        lines.append("match_id | league | home_team | away_team | missing_side | reason")
-        q = db.query(Match)
-        if national_teams:
-            q = q.filter(Match.league.in_([
-                "FIFA World Cup",
-                "UEFA WC Qualifiers",
-                "CONMEBOL WC Qualifiers",
-                "CONCACAF WC Qualifiers",
-                "AFC WC Qualifiers",
-                "CAF WC Qualifiers",
-                "UEFA Nations League",
-                "CONCACAF Nations League",
-                "FIFA Friendlies",
-                "Copa America",
-                "EURO",
-                "Africa Cup of Nations",
-                "AFC Asian Cup",
-            ]))
-        for match in q.all():
-            deps = svc.prepare_match_scrape_dependencies(match.id)
-            if deps.get("status") == "TEAM_MAPPING_REQUIRED":
-                missing_by_side: dict[str, list[str]] = defaultdict(list)
-                for item in deps.get("missing", []):
-                    side, _, field = item.partition(".")
-                    missing_by_side[side].append(field)
-                for side, fields in missing_by_side.items():
-                    lines.append(
-                        f"{match.id} | {match.league} | {match.home_team} | {match.away_team} | "
-                        f"{side} | missing {','.join(fields)}"
-                    )
+        lines.append("ambiguous FotMob candidates:")
+        lines.append("fotmob_team_id | fotmob_team_name | candidate canonical ids | reason")
+        candidate_rows = db.query(TeamProviderId).filter(
+            TeamProviderId.provider == "fotmob",
+            TeamProviderId.status == "CANDIDATE",
+        ).all()
+        for row in candidate_rows:
+            reason = row.source or "candidate"
+            lines.append(
+                f"{row.provider_team_id} | {row.provider_team_name} | "
+                f"{row.canonical_team_id} | {reason}"
+            )
         return "\n".join(lines)
     finally:
         db.close()
@@ -111,4 +112,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
