@@ -40,13 +40,21 @@ def _stage(session, key="uefa.wc_qualifiers", stage_id="22001"):
     return row
 
 
-def _mapped_match(session, *, fotmob_status="MANUAL_APPROVED", include_whoscored=True, include_match_provider=True):
+def _mapped_match(
+    session,
+    *,
+    fotmob_status="MANUAL_APPROVED",
+    include_fotmob=True,
+    include_whoscored=True,
+    include_match_provider=True,
+):
     svc = TeamIdentityService(session)
     home = svc.upsert_canonical_team("Argentina", is_national_team=True)
     away = svc.upsert_canonical_team("Brazil", is_national_team=True)
     for team, prefix in ((home, "h"), (away, "a")):
         svc.upsert_provider_mapping(team.id, "espn", f"{prefix}e", team.canonical_name, status="AUTO_VERIFIED")
-        svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status=fotmob_status)
+        if include_fotmob:
+            svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status=fotmob_status)
         if include_whoscored:
             svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
     match = Match(
@@ -102,12 +110,12 @@ def test_missing_only_cached_stage_is_planned_as_cache_hit(session):
 
 
 def test_match_lineup_returns_mapping_required_when_missing(session):
-    match = _mapped_match(session, include_whoscored=False)
+    match = _mapped_match(session, include_fotmob=False, include_match_provider=False)
 
     plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
 
     assert plan["status"] == "TEAM_MAPPING_REQUIRED"
-    assert "home.whoscored_team_id" in plan["missing"]
+    assert "home.fotmob_team_id" in plan["missing"]
 
 
 def test_match_lineup_creates_ready_plan_when_mapping_ready(session):
@@ -121,8 +129,9 @@ def test_match_lineup_creates_ready_plan_when_mapping_ready(session):
     assert plan["fotmob_match_id"] == f"fm-{match.id}"
 
 
-def test_match_lineup_requires_fotmob_match_id(session):
+def test_match_lineup_requires_fotmob_match_id(monkeypatch, session):
     match = _mapped_match(session, include_match_provider=False)
+    monkeypatch.setattr(MatchIdentityService, "discover_fotmob_match_candidates", lambda *args: [])
 
     plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
 
@@ -130,7 +139,7 @@ def test_match_lineup_requires_fotmob_match_id(session):
     assert plan["missing"] == ["fotmob_match_id"]
 
 
-def test_match_lineup_rejects_candidate_fotmob_match_id(session):
+def test_match_lineup_rejects_candidate_fotmob_match_id(monkeypatch, session):
     match = _mapped_match(session, include_match_provider=False)
     MatchIdentityService(session).upsert_match_provider_id(
         match_id=match.id,
@@ -140,6 +149,7 @@ def test_match_lineup_rejects_candidate_fotmob_match_id(session):
         status="CANDIDATE",
     )
     session.commit()
+    monkeypatch.setattr(MatchIdentityService, "discover_fotmob_match_candidates", lambda *args: [])
 
     plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
 
@@ -148,7 +158,7 @@ def test_match_lineup_rejects_candidate_fotmob_match_id(session):
 
 
 def test_candidate_mapping_rejected_by_match_planner(session):
-    match = _mapped_match(session, fotmob_status="CANDIDATE")
+    match = _mapped_match(session, fotmob_status="CANDIDATE", include_match_provider=False)
 
     plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
 

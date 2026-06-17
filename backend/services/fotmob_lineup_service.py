@@ -16,7 +16,6 @@ from backend.models.database import (
     Match,
 )
 from backend.services.match_identity_service import MatchIdentityService
-from backend.services.team_identity_service import TeamIdentityService
 
 
 @dataclass
@@ -282,7 +281,7 @@ def _match_context(db: Session, match_id: str | int) -> dict[str, Any]:
     match = db.query(Match).filter(Match.id == int(match_id)).first()
     if not match:
         return {"status": "MATCH_NOT_FOUND", "match_id": str(match_id)}
-    deps = TeamIdentityService(db).prepare_match_scrape_dependencies(int(match_id))
+    deps = MatchIdentityService(db).prepare_fotmob_match_dependencies(int(match_id))
     if deps.get("status") != "READY":
         return {
             "status": deps.get("status", "TEAM_MAPPING_REQUIRED"),

@@ -5,11 +5,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match
+from backend.services.match_identity_service import MatchIdentityService
 from backend.services.team_identity_service import TeamIdentityService
 from backend.tools.audit_match_scrape_dependencies import (
     build_audit,
     build_missing_impact_report,
     build_missing_provider_impact,
+    build_match_provider_audit,
 )
 
 
@@ -161,3 +163,41 @@ def test_combined_missing_report_ranks_by_impact(session):
         "has_fotmob | has_whoscored | sample_matches"
     )
     assert rows[1].startswith("Albania | 2 | fotmob | True | False | True")
+
+
+def test_match_provider_audit_distinguishes_team_and_match_mapping(session):
+    svc = TeamIdentityService(session)
+    home = _team(svc, "Argentina", "h")
+    away = _team(svc, "Brazil", "a")
+    session.add_all([
+        Match(
+            id=1,
+            home_team="Argentina",
+            away_team="Brazil",
+            league="FIFA World Cup",
+            home_canonical_team_id=home.id,
+            away_canonical_team_id=away.id,
+        ),
+        Match(
+            id=2,
+            home_team="Argentina",
+            away_team="No Mapping",
+            league="FIFA World Cup",
+            home_canonical_team_id=home.id,
+        ),
+    ])
+    session.commit()
+    MatchIdentityService(session).upsert_match_provider_id(
+        match_id=1,
+        provider="fotmob",
+        provider_match_id="fm-1",
+        status="AUTO_VERIFIED",
+    )
+    session.commit()
+
+    out = build_match_provider_audit(international_only=True, top=10, discover_candidates=False)
+
+    assert "team-mapping READY: 1" in out
+    assert "fotmob_match_id mapped: 1" in out
+    assert "MATCH_LINEUP READY: 1" in out
+    assert "TEAM_MAPPING_REQUIRED: 1" in out

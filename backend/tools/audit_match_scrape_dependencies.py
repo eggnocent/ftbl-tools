@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import argparse
 
-from backend.models.database import Match, SessionLocal, TeamCanonical, TeamProviderId, init_db
+from backend.models.database import Match, MatchProviderId, SessionLocal, TeamCanonical, TeamProviderId, init_db
+from backend.services.match_identity_service import MatchIdentityService
 from backend.services.team_identity_service import VERIFIED_STATUSES
 from backend.tools.backfill_team_identity_from_espn_matches import is_international_match
 
@@ -243,6 +244,132 @@ def build_audit(international_only: bool = False, sample_limit: int = 50) -> str
         db.close()
 
 
+def build_match_provider_audit(
+    international_only: bool = False,
+    top: int = 30,
+    discover_candidates: bool = True,
+) -> str:
+    db = SessionLocal()
+    try:
+        match_identity = MatchIdentityService(db)
+        provider_ids = _verified_provider_ids(db)
+        matches = db.query(Match).order_by(Match.match_date.asc(), Match.id.asc()).all()
+        if international_only:
+            matches = [m for m in matches if is_international_match(m)]
+
+        selected_match_ids = {str(match.id) for match in matches}
+        verified_match_ids = {
+            row.match_id
+            for row in db.query(MatchProviderId).filter(
+                MatchProviderId.provider == "fotmob",
+                MatchProviderId.status.in_(VERIFIED_STATUSES),
+            ).all()
+            if row.match_id in selected_match_ids
+        }
+        candidate_rows = [
+            row
+            for row in db.query(MatchProviderId).filter(
+                MatchProviderId.provider == "fotmob",
+                MatchProviderId.status == "CANDIDATE",
+            ).all()
+            if row.match_id in selected_match_ids
+        ]
+        candidate_match_ids = {row.match_id for row in candidate_rows}
+
+        team_ready = 0
+        match_lineup_ready = 0
+        match_provider_required = 0
+        team_mapping_required = 0
+        missing_rows: list[dict] = []
+        candidate_rows_out: list[dict] = []
+
+        for match in matches:
+            deps = match_identity.prepare_fotmob_match_dependencies(match.id)
+            if deps.get("status") != "READY":
+                team_mapping_required += 1
+                if len(missing_rows) < top:
+                    missing_rows.append(_missing_row(match, deps, provider_ids, "TEAM_MAPPING_REQUIRED"))
+                continue
+
+            team_ready += 1
+            if str(match.id) in verified_match_ids:
+                match_lineup_ready += 1
+                continue
+
+            match_provider_required += 1
+            if len(missing_rows) < top:
+                reason = "CANDIDATE_ONLY_REJECTED" if str(match.id) in candidate_match_ids else "MATCH_PROVIDER_MAPPING_REQUIRED"
+                missing_rows.append(_missing_row(match, deps, provider_ids, reason))
+
+            if discover_candidates and len(candidate_rows_out) < top:
+                for candidate in match_identity.find_fotmob_match_candidates(match.id):
+                    if not candidate.get("provider_match_id"):
+                        continue
+                    candidate_rows_out.append({
+                        "match_id": str(match.id),
+                        "candidate_fotmob_match_id": candidate.get("provider_match_id"),
+                        "score": candidate.get("confidence"),
+                        "status": candidate.get("status"),
+                        "reason": candidate.get("reason"),
+                    })
+                    if len(candidate_rows_out) >= top:
+                        break
+
+        live_ambiguous = {
+            (row["match_id"], row["candidate_fotmob_match_id"])
+            for row in candidate_rows_out
+            if row.get("status") == "CANDIDATE"
+        }
+        ambiguous_count = len(candidate_rows) + len(live_ambiguous)
+
+        lines = [
+            f"international matches total: {len(matches)}",
+            f"team-mapping READY: {team_ready}",
+            f"fotmob_match_id mapped: {len(verified_match_ids)}",
+            f"MATCH_LINEUP READY: {match_lineup_ready}",
+            f"MATCH_PROVIDER_MAPPING_REQUIRED: {match_provider_required}",
+            f"ambiguous candidates: {ambiguous_count}",
+            f"missing fotmob_match_id: {match_provider_required}",
+            f"TEAM_MAPPING_REQUIRED: {team_mapping_required}",
+            "",
+            "Top missing:",
+            "match_id | league | kickoff | home | away | home_fotmob_team_id | away_fotmob_team_id | reason",
+        ]
+        for row in missing_rows[:top]:
+            lines.append(
+                f"{row['match_id']} | {row['league']} | {row['kickoff']} | {row['home']} | {row['away']} | "
+                f"{row['home_fotmob_team_id']} | {row['away_fotmob_team_id']} | {row['reason']}"
+            )
+        lines.extend([
+            "",
+            "Top candidates:",
+            "match_id | candidate_fotmob_match_id | score | status | reason",
+        ])
+        for row in candidate_rows_out[:top]:
+            lines.append(
+                f"{row['match_id']} | {row['candidate_fotmob_match_id']} | "
+                f"{row['score']} | {row['status']} | {row['reason']}"
+            )
+        return "\n".join(lines)
+    finally:
+        db.close()
+
+
+def _missing_row(match: Match, deps: dict, provider_ids: dict[int, dict[str, str]], reason: str) -> dict:
+    home_cid = getattr(match, "home_canonical_team_id", None)
+    away_cid = getattr(match, "away_canonical_team_id", None)
+    return {
+        "match_id": str(match.id),
+        "league": match.league,
+        "kickoff": match.match_date.isoformat() if match.match_date else None,
+        "home": match.home_team,
+        "away": match.away_team,
+        "home_fotmob_team_id": (deps.get("home") or {}).get("fotmob_team_id") or provider_ids.get(home_cid, {}).get("fotmob"),
+        "away_fotmob_team_id": (deps.get("away") or {}).get("fotmob_team_id") or provider_ids.get(away_cid, {}).get("fotmob"),
+        "reason": reason if deps.get("status") == "READY" else ",".join(deps.get("missing", [])),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Audit match scrape dependency readiness")
     parser.add_argument("--international-only", action="store_true")
@@ -251,9 +378,12 @@ def main() -> None:
     parser.add_argument("--rank-by-impact", action="store_true")
     parser.add_argument("--top", type=int, default=50)
     parser.add_argument("--top-missing-whoscored", action="store_true")
+    parser.add_argument("--include-match-provider", action="store_true")
     args = parser.parse_args()
     init_db()
-    if args.top_missing_whoscored:
+    if args.include_match_provider:
+        print(build_match_provider_audit(args.international_only, args.top, discover_candidates=args.rank_by_impact))
+    elif args.top_missing_whoscored:
         print(build_missing_whoscored_impact(args.international_only, args.top))
     elif args.missing_provider and args.rank_by_impact:
         print(build_missing_provider_impact(

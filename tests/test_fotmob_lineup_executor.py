@@ -42,7 +42,7 @@ def sample_raw():
     }
 
 
-def mapped_match(session, *, with_match_provider=True):
+def mapped_match(session, *, with_match_provider=True, match_provider_status="MANUAL_APPROVED", match_id=15711):
     svc = TeamIdentityService(session)
     home = svc.upsert_canonical_team("Argentina", is_national_team=True)
     away = svc.upsert_canonical_team("Brazil", is_national_team=True)
@@ -51,7 +51,7 @@ def mapped_match(session, *, with_match_provider=True):
         svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status="MANUAL_APPROVED")
         svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
     match = Match(
-        id=15711,
+        id=match_id,
         home_team="Argentina",
         away_team="Brazil",
         league="FIFA World Cup",
@@ -66,7 +66,7 @@ def mapped_match(session, *, with_match_provider=True):
             provider="fotmob",
             provider_match_id="4500001",
             provider_match_name="Argentina vs Brazil",
-            status="MANUAL_APPROVED",
+            status=match_provider_status,
         )
     session.commit()
     return match
@@ -132,3 +132,17 @@ def test_match_all_data_runs_lineup_and_keeps_player_stats_stub(monkeypatch, ses
     assert "SUCCESS" in statuses
     assert "SKIPPED_NOT_IMPLEMENTED" in statuses
     assert job.result_json["lineup_player_rows_inserted"] == 2
+
+
+def test_auto_verified_backfilled_match_can_create_lineup_job(session):
+    match = mapped_match(session, match_provider_status="AUTO_VERIFIED", match_id=15712)
+
+    plan = ScrapePlannerService(session).build_match_lineup_plan(match.id)
+    job = ScrapeJobService(session).create_scrape_job(
+        "MATCH_LINEUP", "match", match.id, "missing_only", {"plan": plan}, total_items=1
+    )
+
+    assert plan["status"] == "READY"
+    assert plan["fotmob_match_id"] == "4500001"
+    assert job.job_type == "MATCH_LINEUP"
+    assert job.status == "QUEUED"

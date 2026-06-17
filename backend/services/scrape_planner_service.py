@@ -68,7 +68,7 @@ class ScrapePlannerService:
         }
 
     def build_match_lineup_plan(self, match_id: int) -> dict[str, Any]:
-        deps = self.identity.prepare_match_scrape_dependencies(match_id)
+        deps = self.match_identity.prepare_fotmob_match_dependencies(match_id)
         if deps.get("status") != "READY":
             return self._match_mapping_required(match_id, deps)
         fotmob_match_id = self.match_identity.resolve_match_provider_id(match_id, "fotmob")
