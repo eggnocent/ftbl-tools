@@ -122,6 +122,62 @@ def build_missing_whoscored_impact(international_only: bool = False, top: int = 
         db.close()
 
 
+def build_missing_impact_report(international_only: bool = False, top: int = 30) -> str:
+    db = SessionLocal()
+    try:
+        provider_status = _provider_statuses(db)
+        provider_ids = _verified_provider_ids(db)
+        matches = db.query(Match).all()
+        if international_only:
+            matches = [m for m in matches if is_international_match(m)]
+
+        impact: dict[tuple[int, str], dict] = {}
+        for match in matches:
+            for side in ("home", "away"):
+                cid = getattr(match, f"{side}_canonical_team_id")
+                if not cid:
+                    continue
+                by_provider = provider_status.get(cid, {})
+                for provider in ("espn", "fotmob", "whoscored"):
+                    statuses = by_provider.get(provider, set())
+                    if statuses & VERIFIED_STATUSES:
+                        continue
+                    item = impact.setdefault((cid, provider), {"count": 0, "matches": []})
+                    item["count"] += 1
+                    if len(item["matches"]) < 3:
+                        item["matches"].append(f"{match.id}:{match.home_team} vs {match.away_team}")
+
+        rows = []
+        for (cid, provider), info in impact.items():
+            team = db.query(TeamCanonical).filter(TeamCanonical.id == cid).first()
+            if not team:
+                continue
+            ids = provider_ids.get(cid, {})
+            rows.append((
+                info["count"],
+                team.canonical_name,
+                provider,
+                bool(ids.get("espn")),
+                bool(ids.get("fotmob")),
+                bool(ids.get("whoscored")),
+                info["matches"],
+            ))
+        rows.sort(key=lambda x: (-x[0], x[2], x[1]))
+
+        lines = [
+            "team | missing_match_count | missing_provider | has_espn | "
+            "has_fotmob | has_whoscored | sample_matches"
+        ]
+        for count, name, provider, has_espn, has_fotmob, has_ws, samples in rows[:top]:
+            lines.append(
+                f"{name} | {count} | {provider} | {has_espn} | {has_fotmob} | "
+                f"{has_ws} | {'; '.join(samples)}"
+            )
+        return "\n".join(lines)
+    finally:
+        db.close()
+
+
 def build_audit(international_only: bool = False, sample_limit: int = 50) -> str:
     db = SessionLocal()
     try:
@@ -205,6 +261,8 @@ def main() -> None:
             international_only=args.international_only,
             top=args.top,
         ))
+    elif args.rank_by_impact:
+        print(build_missing_impact_report(args.international_only, args.top))
     else:
         print(build_audit(args.international_only, args.sample_limit))
 

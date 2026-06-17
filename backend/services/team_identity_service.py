@@ -346,3 +346,32 @@ class TeamIdentityService:
             result["status"] = "TEAM_MAPPING_REQUIRED"
             result["missing"] = missing
         return result
+
+    def build_one_click_scrape_plan(self, match_id: int) -> dict[str, Any]:
+        dependencies = self.prepare_match_scrape_dependencies(match_id)
+        if dependencies.get("status") != "READY":
+            return {
+                "match_id": match_id,
+                "status": dependencies.get("status", "TEAM_MAPPING_REQUIRED"),
+                "missing": dependencies.get("missing", []),
+            }
+
+        home = dependencies["home"]
+        away = dependencies["away"]
+        return {
+            "match_id": match_id,
+            "status": "READY",
+            "dependencies": dependencies,
+            "steps": [
+                {
+                    "provider": "whoscored",
+                    "action": "scrape_team_stats",
+                    "team_ids": [home["whoscored_team_id"], away["whoscored_team_id"]],
+                },
+                {
+                    "provider": "fotmob",
+                    "action": "scrape_lineup_players",
+                    "team_ids": [home["fotmob_team_id"], away["fotmob_team_id"]],
+                },
+            ],
+        }

@@ -59,6 +59,9 @@ from backend.scraper.espn import (
 )
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
+from backend.services.team_identity_service import TeamIdentityService
+from backend.tools.audit_match_scrape_dependencies import build_audit as build_dependency_audit
+from backend.tools.audit_match_scrape_dependencies import build_missing_impact_report
 from backend.services.nt_service import recompute_nt_stats
 
 import re as _re
@@ -273,6 +276,25 @@ def health_ollama():
         }
     except Exception:
         return {"connected": False, "host": host, "models": [], "model_available": False}
+
+
+@router.get("/team-identity/match-dependencies/{match_id}")
+def get_team_identity_match_dependencies(match_id: int, db: Session = Depends(get_db)):
+    svc = TeamIdentityService(db)
+    result = svc.prepare_match_scrape_dependencies(match_id)
+    if result.get("status") == "MATCH_NOT_FOUND":
+        raise HTTPException(status_code=404, detail="Match not found")
+    return result
+
+
+@router.get("/team-identity/audit/international")
+def get_team_identity_international_audit(sample_limit: int = 50):
+    return {"report": build_dependency_audit(international_only=True, sample_limit=sample_limit)}
+
+
+@router.get("/team-identity/missing")
+def get_team_identity_missing(international_only: bool = True, top: int = 30):
+    return {"report": build_missing_impact_report(international_only=international_only, top=top)}
 
 
 # ─── Matches ──────────────────────────────────────────────────────────────────

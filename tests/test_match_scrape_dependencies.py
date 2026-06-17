@@ -6,7 +6,11 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match
 from backend.services.team_identity_service import TeamIdentityService
-from backend.tools.audit_match_scrape_dependencies import build_audit, build_missing_provider_impact
+from backend.tools.audit_match_scrape_dependencies import (
+    build_audit,
+    build_missing_impact_report,
+    build_missing_provider_impact,
+)
 
 
 @pytest.fixture
@@ -73,6 +77,28 @@ def test_match_without_fotmob_id_requires_mapping(session):
     assert "missing FotMob provider: 1" in out
 
 
+def test_match_without_whoscored_id_requires_mapping(session):
+    svc = TeamIdentityService(session)
+    home = svc.upsert_canonical_team("Argentina", is_national_team=True)
+    away = _team(svc, "Brazil", "a")
+    svc.upsert_provider_mapping(home.id, "espn", "he", "Argentina", status="AUTO_VERIFIED")
+    svc.upsert_provider_mapping(home.id, "fotmob", "hf", "Argentina", status="MANUAL_APPROVED")
+    session.add(Match(
+        home_team="Argentina",
+        away_team="Brazil",
+        league="FIFA World Cup",
+        home_canonical_team_id=home.id,
+        away_canonical_team_id=away.id,
+    ))
+    session.commit()
+
+    out = build_audit(international_only=True)
+
+    assert "READY: 0" in out
+    assert "TEAM_MAPPING_REQUIRED: 1" in out
+    assert "missing WhoScored provider: 1" in out
+
+
 def test_candidate_fotmob_mapping_is_rejected(session):
     svc = TeamIdentityService(session)
     home = _team(svc, "Argentina", "h", fotmob_status="CANDIDATE")
@@ -111,3 +137,27 @@ def test_rank_by_impact_returns_highest_missing_team_first(session):
 
     assert rows[1].startswith(f"{albania.id} | Albania | 2")
     assert rows[2].startswith(f"{bolivia.id} | Bolivia | 1")
+
+
+def test_combined_missing_report_ranks_by_impact(session):
+    svc = TeamIdentityService(session)
+    albania = svc.upsert_canonical_team("Albania", is_national_team=True)
+    bolivia = svc.upsert_canonical_team("Bolivia", is_national_team=True)
+    for team, prefix in ((albania, "al"), (bolivia, "bo")):
+        svc.upsert_provider_mapping(team.id, "espn", f"{prefix}e", team.canonical_name, status="AUTO_VERIFIED")
+        svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
+    session.add_all([
+        Match(home_team="Albania", away_team="X", league="FIFA Friendlies", home_canonical_team_id=albania.id),
+        Match(home_team="Albania", away_team="Y", league="FIFA Friendlies", home_canonical_team_id=albania.id),
+        Match(home_team="Bolivia", away_team="Z", league="FIFA Friendlies", home_canonical_team_id=bolivia.id),
+    ])
+    session.commit()
+
+    out = build_missing_impact_report(international_only=True, top=2)
+    rows = out.splitlines()
+
+    assert rows[0] == (
+        "team | missing_match_count | missing_provider | has_espn | "
+        "has_fotmob | has_whoscored | sample_matches"
+    )
+    assert rows[1].startswith("Albania | 2 | fotmob | True | False | True")
