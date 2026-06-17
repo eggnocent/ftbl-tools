@@ -62,6 +62,13 @@ from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import TeamIdentityService
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
+from backend.services.fifa_ranking_service import (
+    audit_fifa_ranking_mapping,
+    build_match_fifa_ranking_summary,
+    get_fifa_ranking_for_team,
+    get_latest_fifa_ranking_men,
+    scrape_fifa_ranking_men,
+)
 from backend.tools.audit_match_scrape_dependencies import build_audit as build_dependency_audit
 from backend.tools.audit_match_scrape_dependencies import build_missing_impact_report
 from backend.services.nt_service import recompute_nt_stats
@@ -353,6 +360,22 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         "predictions": [_prediction_to_dict(p) for p in predictions],
         "backtest": backtest,
     }
+
+
+@router.get("/matches/{match_id}/data-summary")
+def get_match_data_summary(match_id: int, db: Session = Depends(get_db)):
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    payload = {
+        "match_id": str(match_id),
+        "home_team": match.home_team,
+        "away_team": match.away_team,
+    }
+    fifa_ranking = build_match_fifa_ranking_summary(db, match_id)
+    if fifa_ranking:
+        payload["fifa_ranking"] = fifa_ranking
+    return payload
 
 
 # ─── Stats ────────────────────────────────────────────────────────────────────
@@ -1565,6 +1588,13 @@ class TeamStatsScrapeRequest(BaseModel):
     dry_run: bool = False
 
 
+class FifaRankingScrapeRequest(BaseModel):
+    ranking_type: str = "men"
+    source: str = "fotmob"
+    mode: str = "missing_only"
+    dry_run: bool = False
+
+
 def _queue_planned_scrape_job(
     db: Session,
     *,
@@ -1584,6 +1614,50 @@ def _queue_planned_scrape_job(
         total_items=plan.get("estimated_items", 0),
     )
     return job
+
+
+@router.post("/scrape/fifa-rankings")
+def scrape_fifa_rankings(body: FifaRankingScrapeRequest, db: Session = Depends(get_db)):
+    if body.source != "fotmob" or body.ranking_type != "men":
+        raise HTTPException(status_code=400, detail="only FotMob men's FIFA ranking is supported")
+    if body.mode not in {"missing_only", "force_refresh", "dry_run"}:
+        raise HTTPException(status_code=400, detail="unsupported FIFA ranking scrape mode")
+    if body.dry_run or body.mode == "dry_run":
+        result = scrape_fifa_ranking_men(db, mode=body.mode, dry_run=True)
+        return {
+            "status": "DRY_RUN",
+            "ranking_type": "men",
+            "source": "fotmob",
+            "estimated_rows": result.get("total_rows", 0),
+            "mapped_count": result.get("mapped_count", 0),
+            "unmapped_count": result.get("unmapped_count", 0),
+            "ambiguous_count": result.get("ambiguous_count", 0),
+            "candidate_count": result.get("candidate_count", 0),
+        }
+    job = ScrapeJobService(db).create_scrape_job(
+        "FIFA_RANKING",
+        "all",
+        "men",
+        body.mode,
+        {"source": "fotmob", "ranking_type": "men"},
+        total_items=1,
+    )
+    return {"status": "QUEUED", "job_id": job.id, "job_type": "FIFA_RANKING"}
+
+
+@router.get("/fifa-rankings/men/latest")
+def read_latest_fifa_ranking_men(db: Session = Depends(get_db)):
+    return get_latest_fifa_ranking_men(db)
+
+
+@router.get("/fifa-rankings/men/team/{canonical_team_id}")
+def read_fifa_ranking_for_team(canonical_team_id: int, db: Session = Depends(get_db)):
+    return get_fifa_ranking_for_team(db, canonical_team_id)
+
+
+@router.get("/fifa-rankings/men/audit")
+def read_fifa_ranking_audit(db: Session = Depends(get_db)):
+    return audit_fifa_ranking_mapping(db)
 
 
 @router.post("/scrape/team-stats")

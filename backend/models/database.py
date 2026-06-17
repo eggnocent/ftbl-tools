@@ -1,6 +1,6 @@
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float,
-    DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric, JSON, Index
+    Date, DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric, JSON, Index
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
@@ -1048,6 +1048,58 @@ class FotMobMatchPlayerStats(Base):
     )
 
 
+class FifaRankingSnapshot(Base):
+    __tablename__ = "fifa_ranking_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    source = Column(Text, nullable=False, default="fotmob")
+    ranking_type = Column(Text, nullable=False, default="men")
+    source_url = Column(Text, nullable=False)
+    ranking_date = Column(Date, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    raw_json = Column(JSON, nullable=True)
+    status = Column(Text, nullable=False, default="SUCCESS")
+    error_summary = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_fifa_ranking_snapshots_type_date", "ranking_type", "ranking_date", "scraped_at"),
+    )
+
+
+class FifaTeamRanking(Base):
+    __tablename__ = "fifa_team_rankings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id = Column(Integer, ForeignKey("fifa_ranking_snapshots.id"), nullable=False, index=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True, index=True)
+    source = Column(Text, nullable=False, default="fotmob")
+    ranking_type = Column(Text, nullable=False, default="men")
+    rank = Column(Integer, nullable=False)
+    previous_rank = Column(Integer, nullable=True)
+    rank_change = Column(Integer, nullable=True)
+    team_name = Column(Text, nullable=False)
+    country_code = Column(Text, nullable=True)
+    confederation = Column(Text, nullable=True)
+    points = Column(Numeric(12, 4), nullable=True)
+    previous_points = Column(Numeric(12, 4), nullable=True)
+    fotmob_team_id = Column(Text, nullable=True)
+    mapping_status = Column(Text, nullable=False, default="UNMAPPED")
+    mapping_confidence = Column(Numeric(5, 4), nullable=True)
+    mapping_reason = Column(Text, nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("snapshot_id", "rank", name="ux_fifa_team_rankings_snapshot_rank"),
+        Index("ix_fifa_team_rankings_canonical", "canonical_team_id"),
+        Index("ix_fifa_team_rankings_latest_lookup", "ranking_type", "rank"),
+    )
+
+
 class AccuracyLog(Base):
     __tablename__ = "accuracy_log"
 
@@ -1546,6 +1598,26 @@ def init_db():
             """
             CREATE INDEX IF NOT EXISTS ix_fotmob_player_stats_player
             ON fotmob_match_player_stats (fotmob_player_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fifa_ranking_snapshots_type_date
+            ON fifa_ranking_snapshots (ranking_type, ranking_date DESC, scraped_at DESC)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_fifa_team_rankings_snapshot_rank
+            ON fifa_team_rankings (snapshot_id, rank)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fifa_team_rankings_canonical
+            ON fifa_team_rankings (canonical_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fifa_team_rankings_team_name
+            ON fifa_team_rankings (LOWER(team_name))
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fifa_team_rankings_latest_lookup
+            ON fifa_team_rankings (ranking_type, rank)
             """,
         ]:
             try:

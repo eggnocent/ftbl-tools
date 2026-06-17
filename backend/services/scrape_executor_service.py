@@ -22,6 +22,7 @@ from backend.models.database import (
 from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
 from backend.services.fotmob_lineup_service import scrape_lineup_for_match
 from backend.services.fotmob_player_stats_service import scrape_player_stats_for_match
+from backend.services.fifa_ranking_service import scrape_fifa_ranking_men
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrape-job")
 
@@ -52,6 +53,8 @@ def execute_scrape_job(job_id: int) -> dict[str, Any]:
             return execute_match_player_stats_job(job)
         if job.job_type == "MATCH_ALL_DATA":
             return execute_match_all_data_job(job)
+        if job.job_type == "FIFA_RANKING":
+            return execute_fifa_ranking_job(job)
         service.mark_scrape_job_failed(job_id, error_summary=f"unsupported job_type: {job.job_type}")
         return {"status": "FAILED"}
     except Exception as exc:  # pragma: no cover - defensive worker guard
@@ -169,6 +172,41 @@ def execute_match_all_data_job(job: ScrapeJob) -> dict[str, Any]:
                 error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
             )
         return _finish_from_counts(service, job.id, results)
+    finally:
+        db.close()
+
+
+def execute_fifa_ranking_job(job: ScrapeJob) -> dict[str, Any]:
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    try:
+        payload = job.payload_json or {}
+        if payload.get("source", "fotmob") != "fotmob" or payload.get("ranking_type", "men") != "men":
+            result = {
+                "status": "FAILED",
+                "source": payload.get("source"),
+                "ranking_type": payload.get("ranking_type"),
+                "error": "only FotMob men's FIFA ranking is supported",
+            }
+            service.mark_scrape_job_failed(job.id, error_summary=result["error"], result=result)
+            return result
+        if job.total_items != 1:
+            service.update_scrape_job_progress(job.id, total_items=1)
+        outcome = scrape_fifa_ranking_men(db, mode=job.mode)
+        service.update_scrape_job_progress(
+            job.id,
+            processed_delta=1,
+            success_delta=1 if outcome["status"] in {"SUCCESS", "SKIPPED_CACHE_HIT"} else 0,
+            failed_delta=1 if _is_failed_status(outcome["status"]) else 0,
+            skipped_delta=1 if outcome["status"].startswith("SKIPPED") else 0,
+            result=outcome,
+            error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
+        )
+        if outcome["status"] == "FAILED":
+            service.mark_scrape_job_failed(job.id, error_summary=outcome.get("error", "FIFA ranking scrape failed"), result=outcome)
+            return outcome
+        service.mark_scrape_job_success(job.id, result=outcome)
+        return {"status": "SUCCESS", **outcome}
     finally:
         db.close()
 

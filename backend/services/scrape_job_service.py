@@ -15,6 +15,7 @@ JOB_TYPES = {
     "MATCH_PLAYER_STATS",
     "MATCH_ALL_DATA",
     "TEAM_STATS_SCOPE",
+    "FIFA_RANKING",
 }
 SCOPE_TYPES = {"match", "team", "competition", "continent", "international", "all", None}
 MODES = {"missing_only", "failed_only", "force_refresh", "dry_run"}

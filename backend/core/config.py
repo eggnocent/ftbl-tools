@@ -132,6 +132,12 @@ NB_WEIGHT_NT: float      = float(os.getenv("NB_WEIGHT_NT", "0.55"))
 # Backtest 200-match: Poisson 1X2 solo collapse ke 50-51% di lower-div (vs 56% top-EU).
 NB_WEIGHT_LOWDATA: float = float(os.getenv("NB_WEIGHT_LOWDATA", "0.45"))
 
+# FIFA ranking national-team prior is intentionally report-only until explicitly
+# enabled and wired into model calibration.
+FIFA_RANKING_PRIOR_ENABLED: bool = os.getenv("FIFA_RANKING_PRIOR_ENABLED", "false").lower() in ("1", "true", "yes")
+FIFA_RANKING_PRIOR_CAP: float = float(os.getenv("FIFA_RANKING_PRIOR_CAP", "0.05"))
+FIFA_RANKING_LOW_DATA_CAP: float = float(os.getenv("FIFA_RANKING_LOW_DATA_CAP", "0.08"))
+
 # Smile correction (Divos 2020 heavy-tail O/U multipliers).
 # True = aktif (default). Set SMILE_CORRECTION=0 untuk disable saat validasi.
 SMILE_CORRECTION: bool = os.getenv("SMILE_CORRECTION", "1") != "0"
