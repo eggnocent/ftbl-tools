@@ -305,7 +305,12 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
                 "reason": step.get("reason"),
                 "missing": step.get("missing", []),
             }
-        return scrape_whoscored_match_context_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+        return scrape_whoscored_match_context_for_match(
+            db,
+            step.get("match_id") or job.scope_key,
+            mode=job.mode,
+            whoscored_url=step.get("whoscored_url"),
+        )
     if step.get("provider") == "whoscored" and step.get("action") == "scrape_team_stats":
         return {
             "status": step.get("execution_status", "SKIPPED_NOT_AVAILABLE"),
@@ -502,6 +507,7 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         for item in results
         if str(item.get("status", "")).startswith("SKIPPED")
     ]
+    sources = sorted({str(item.get("source")) for item in results if item.get("source")})
     warnings: list[str] = []
     raw_rows_inserted = sum(int(item.get("raw_rows_inserted") or 0) for item in results)
     raw_rows_updated = sum(int(item.get("raw_rows_updated") or 0) for item in results)
@@ -591,6 +597,10 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         "skipped_reasons": skipped_reasons,
         "warnings": sorted(set(warnings)),
     }
+    if len(sources) == 1:
+        summary["source"] = sources[0]
+    elif sources:
+        summary["sources"] = sources
     for prefix in ("raw_max_scraped_at", "canonical_max_updated_at"):
         befores = [item.get(f"{prefix}_before") for item in results if item.get(f"{prefix}_before")]
         afters = [item.get(f"{prefix}_after") for item in results if item.get(f"{prefix}_after")]

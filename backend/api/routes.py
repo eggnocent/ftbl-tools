@@ -22,7 +22,8 @@ load_dotenv()
 
 from backend.models.database import (
     get_db, Match, TeamStats, HeadToHead, Prediction,
-    MatchStatistics, Standing, AccuracyLog, MatchOdds, MatchLineup, PlayerStats
+    MatchStatistics, Standing, AccuracyLog, MatchOdds, MatchLineup, PlayerStats,
+    SessionLocal,
 )
 from backend.services.odds_service import (
     fetch_and_save_odds, save_odds_from_markets, get_raw_odds, get_odds_summary, detect_value_bets
@@ -72,6 +73,7 @@ from backend.services.fifa_ranking_service import (
 from backend.services.whoscored_match_context_service import (
     build_history_context_summary,
     get_match_history_context,
+    scrape_and_store_whoscored_match_context,
 )
 from backend.services.fotmob_manager_profile_service import (
     build_manager_context_summary,
@@ -108,6 +110,10 @@ _TASK_TTL = 30 * 60  # 30 menit
 # ─── Player stats task store ───────────────────────────────────────────────────
 
 _player_tasks: dict[str, dict] = {}
+
+# ─── WhoScored match context task store ────────────────────────────────────────
+
+_ws_ctx_tasks: dict[str, dict] = {}
 
 LEAGUES_BY_CONTINENT = {
     "europe": [
@@ -1612,6 +1618,7 @@ class FifaRankingScrapeRequest(BaseModel):
 class MatchContextScrapeRequest(BaseModel):
     mode: str = "missing_only"
     dry_run: bool = False
+    url: str | None = None
 
 
 def _queue_planned_scrape_job(
@@ -1754,7 +1761,7 @@ def scrape_match_history_context_job(
     body = body or MatchContextScrapeRequest()
     if body.mode not in {"missing_only", "force_refresh", "dry_run"}:
         raise HTTPException(status_code=400, detail="unsupported match context scrape mode")
-    plan = ScrapePlannerService(db).build_match_history_context_plan(match_id)
+    plan = ScrapePlannerService(db).build_match_history_context_plan(match_id, url_override=body.url)
     if body.dry_run or body.mode == "dry_run":
         return {"status": "DRY_RUN", "match_id": str(match_id), "plan": plan}
     if plan.get("status") != "READY":
@@ -2489,6 +2496,110 @@ def get_whoscored_url(match_id: int, db: Session = Depends(get_db)):
         "match_id":      match_id,
         "whoscored_url": match.whoscored_url,
     }
+
+
+# ─── WhoScored match context (Previous Meetings + Fixtures) ──────────────────
+
+def _run_match_context_scrape(match_id: int, url: str, task_id: str, mode: str = "missing_only") -> None:
+    """Background task: scrape WhoScored match context, persist DB, and store task status."""
+    db = SessionLocal()
+    try:
+        _ws_ctx_tasks[task_id] = {"status": "running", "match_id": match_id}
+        result = scrape_and_store_whoscored_match_context(db, match_id, whoscored_url=url, mode=mode)
+        task_status = "done" if result.get("status") in {"SUCCESS", "PARTIAL_SUCCESS", "SKIPPED_CACHE_HIT"} else "error"
+        _ws_ctx_tasks[task_id] = {
+            "status": task_status,
+            "match_id": match_id,
+            "error_summary": result.get("error") or result.get("reason"),
+            "data": result,
+        }
+        logger.info(f"[WS-MatchCtx] Task {task_id} done — "
+                    f"pm={result.get('previous_meetings_count', 0)} "
+                    f"hf={result.get('home_recent_form_count', 0)} "
+                    f"af={result.get('away_recent_form_count', 0)}")
+    except Exception as e:
+        logger.error(f"[WS-MatchCtx] Task {task_id} failed: {e}")
+        _ws_ctx_tasks[task_id] = {"status": "error", "match_id": match_id, "detail": str(e)}
+    finally:
+        db.close()
+
+
+class WhoScoredMatchContextBody(BaseModel):
+    url: str | None = None  # override whoscored_url dari DB jika diisi
+    mode: str = "missing_only"
+    dry_run: bool = False
+
+
+@router.post("/scrape/whoscored/match-context/{match_id}")
+def scrape_whoscored_match_context(
+    match_id: int,
+    body: WhoScoredMatchContextBody = WhoScoredMatchContextBody(),
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+    db: Session = Depends(get_db),
+):
+    """
+    Scrape Previous Meetings (H2H) + Fixtures dari WhoScored match page.
+
+    Menggunakan whoscored_url dari Match (set via POST /scrape/whoscored/url/{match_id}).
+    Bisa override URL via body.url.
+
+    Proses dijalankan sebagai background task.
+    Poll status via GET /api/predict/task/{task_id}.
+
+    Response: {"task_id": str, "status": "started"}
+    """
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match tidak ditemukan")
+
+    url = (body.url or "").strip() or (match.whoscored_url or "").strip()
+    if not url:
+        raise HTTPException(
+            status_code=400,
+            detail="whoscored_url belum diset. Panggil dulu POST /api/scrape/whoscored/url/{match_id}",
+        )
+    if body.mode not in {"missing_only", "force_refresh", "dry_run"}:
+        raise HTTPException(status_code=400, detail="unsupported match context scrape mode")
+    if body.dry_run or body.mode == "dry_run":
+        return scrape_and_store_whoscored_match_context(db, match_id, whoscored_url=url, mode="dry_run", dry_run=True)
+
+    task_id = f"ws_ctx_{match_id}_{int(__import__('time').time())}"
+    _ws_ctx_tasks[task_id] = {"status": "queued", "match_id": match_id}
+    background_tasks.add_task(_run_match_context_scrape, match_id, url, task_id, body.mode)
+
+    return {
+        "task_id":    task_id,
+        "status":     "started",
+        "match_id":   match_id,
+        "url":        url,
+    }
+
+
+@router.get("/scrape/whoscored/match-context/{match_id}")
+def get_whoscored_match_context_status(
+    match_id: int,
+    task_id: str | None = None,
+):
+    """
+    Cek status/hasil scraping match context WhoScored.
+
+    Jika task_id diberikan: return hasil task spesifik.
+    Tanpa task_id: return task terbaru untuk match_id ini.
+    """
+    if task_id:
+        task = _ws_ctx_tasks.get(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail=f"Task {task_id} tidak ditemukan")
+        return task
+
+    # Find latest task for this match_id
+    prefix = f"ws_ctx_{match_id}_"
+    matching = [(k, v) for k, v in _ws_ctx_tasks.items() if k.startswith(prefix)]
+    if not matching:
+        raise HTTPException(status_code=404, detail=f"Belum ada task context untuk match {match_id}")
+
+    latest_key = max(matching, key=lambda x: x[0])
+    return {"task_id": latest_key[0], **latest_key[1]}
 
 
 # ─── WhoScored league stage IDs (season 2024-2025) ───────────────────────────

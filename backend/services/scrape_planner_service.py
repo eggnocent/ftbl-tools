@@ -158,7 +158,7 @@ class ScrapePlannerService:
             "steps": steps,
         }
 
-    def build_match_history_context_plan(self, match_id: int) -> dict[str, Any]:
+    def build_match_history_context_plan(self, match_id: int, url_override: str | None = None) -> dict[str, Any]:
         match = self.db.query(Match).filter(Match.id == int(match_id)).first()
         if not match:
             return {"status": "MATCH_NOT_FOUND", "match_id": match_id}
@@ -170,6 +170,8 @@ class ScrapePlannerService:
                 missing.append("away.canonical_team_id")
             return {"status": "TEAM_MAPPING_REQUIRED", "match_id": match_id, "missing": missing}
         whoscored_match_id = self.match_identity.resolve_whoscored_match_id(match_id)
+        if not whoscored_match_id and url_override:
+            whoscored_match_id = self._whoscored_match_id_from_url(url_override)
         if not whoscored_match_id:
             return {
                 "status": "MATCH_PROVIDER_MAPPING_REQUIRED",
@@ -188,6 +190,7 @@ class ScrapePlannerService:
                 "action": "scrape_match_context",
                 "match_id": match_id,
                 "whoscored_match_id": whoscored_match_id,
+                "whoscored_url": url_override or self.match_identity.resolve_whoscored_match_url(match_id),
             }],
         }
 
@@ -300,6 +303,12 @@ class ScrapePlannerService:
         return bool(self.db.query(func.count(FotMobMatchLineupPlayer.id)).filter(
             FotMobMatchLineupPlayer.match_id == str(match_id)
         ).scalar())
+
+    def _whoscored_match_id_from_url(self, url: str | None) -> str | None:
+        import re
+
+        match = re.search(r"/matches/(\d+)(?:/|$)", url or "")
+        return match.group(1) if match else None
 
     def _build_team_stats_team_plan(self, scope_key: str | int | None, mode: str) -> dict[str, Any]:
         if scope_key in (None, ""):
