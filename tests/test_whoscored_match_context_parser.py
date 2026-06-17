@@ -10,6 +10,13 @@ from backend.services.whoscored_match_context_service import (
 
 def sample_raw():
     return {
+        "match_header": {
+            "whoscored_match_id": "1953900",
+            "home_team_name": "England",
+            "away_team_name": "Croatia",
+            "match_date_text": "Wed, 17-Jun-26",
+            "kickoff_time": "21:00",
+        },
         "recent_form": {
             "home": [
                 {"date": "2026-06-01", "competition": "Qualifier", "opponent_name": "Serbia", "venue_side": "home", "team_score": 2, "opponent_score": 0},

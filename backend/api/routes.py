@@ -74,6 +74,7 @@ from backend.services.whoscored_match_context_service import (
     build_history_context_summary,
     get_match_history_context,
     scrape_and_store_whoscored_match_context,
+    validate_and_persist_whoscored_url,
 )
 from backend.services.fotmob_manager_profile_service import (
     build_manager_context_summary,
@@ -1581,6 +1582,7 @@ from pydantic import BaseModel
 
 class WhoScoredUrlBody(BaseModel):
     url: str
+    validate: bool = True
 
 
 class WhoScoredIdScanLeagueBody(BaseModel):
@@ -2470,20 +2472,17 @@ def save_whoscored_url(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """Simpan WhoScored match URL dan mulai scrape player stats."""
+    """Validate and save WhoScored match URL for this match."""
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match tidak ditemukan")
 
-    match.whoscored_url = body.url
-    db.commit()
-
-    background_tasks.add_task(_run_player_stats_scrape, match_id)
-    return {
-        "status":        "started",
-        "match_id":      match_id,
-        "whoscored_url": body.url,
-    }
+    result = validate_and_persist_whoscored_url(db, match_id, body.url, validate=body.validate)
+    if result.get("status") == "MATCH_URL_MISMATCH":
+        raise HTTPException(status_code=400, detail=result)
+    if result.get("status") == "INVALID_URL":
+        raise HTTPException(status_code=400, detail=result)
+    return result
 
 
 @router.get("/scrape/whoscored/url/{match_id}")
@@ -2554,12 +2553,19 @@ def scrape_whoscored_match_context(
 
     url = (body.url or "").strip() or (match.whoscored_url or "").strip()
     if not url:
-        raise HTTPException(
-            status_code=400,
-            detail="whoscored_url belum diset. Panggil dulu POST /api/scrape/whoscored/url/{match_id}",
-        )
+        return {
+            "status": "MATCH_PROVIDER_MAPPING_REQUIRED",
+            "match_id": str(match_id),
+            "missing": ["whoscored_match_id", "whoscored_url"],
+        }
     if body.mode not in {"missing_only", "force_refresh", "dry_run"}:
         raise HTTPException(status_code=400, detail="unsupported match context scrape mode")
+    if body.url:
+        validation_result = validate_and_persist_whoscored_url(db, match_id, url, validate=True)
+        if validation_result.get("status") == "MATCH_URL_MISMATCH":
+            return validation_result
+        if validation_result.get("status") not in {"SAVED", "SAVED_CANDIDATE"}:
+            return validation_result
     if body.dry_run or body.mode == "dry_run":
         return scrape_and_store_whoscored_match_context(db, match_id, whoscored_url=url, mode="dry_run", dry_run=True)
 

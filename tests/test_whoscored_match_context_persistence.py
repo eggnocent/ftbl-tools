@@ -102,6 +102,13 @@ def raw_dom_result():
         "url": "https://www.whoscored.com/matches/1953900/show/international-fifa-world-cup-2026-england-croatia",
         "home_team": "England",
         "away_team": "Croatia",
+        "match_header": {
+            "whoscored_match_id": "1953900",
+            "home_team_name": "England",
+            "away_team_name": "Croatia",
+            "match_date_text": "Wed, 17-Jun-26",
+            "kickoff_time": "21:00",
+        },
         "previous_meetings": previous,
         "home_fixtures": home,
         "away_fixtures": away,
@@ -149,3 +156,22 @@ def test_scrape_and_store_dom_context_idempotent(monkeypatch, session):
     assert croatia_first.opponent_canonical_team_id == faroes.id
     assert venue.source == WHOSCORED_DOM_SOURCE
     assert venue.neutral_reason == "NOT_PRESENT_IN_PARSED_DOM"
+
+
+def test_scrape_and_store_rejects_mismatch_without_rows(monkeypatch, session):
+    match, *_ = mapped_match(session)
+    bad = raw_dom_result()
+    bad["match_header"] = {**bad["match_header"], "home_team_name": "France"}
+    bad["home_team"] = "France"
+    monkeypatch.setattr(
+        "backend.services.whoscored_match_context_service.fetch_whoscored_match_context",
+        lambda *a, **k: bad,
+    )
+
+    result = scrape_and_store_whoscored_match_context(session, match.id, mode="force_refresh")
+
+    assert result["status"] == "FAILED"
+    assert result["error_code"] == "MATCH_URL_MISMATCH"
+    assert session.query(MatchPreviousMeeting).count() == 0
+    assert session.query(MatchRecentForm).count() == 0
+    assert session.query(MatchVenueContext).count() == 0

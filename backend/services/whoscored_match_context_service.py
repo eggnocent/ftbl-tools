@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import date, datetime
 from typing import Any
 
@@ -14,9 +15,12 @@ from sqlalchemy.orm import Session
 
 from backend.models.database import (
     Match,
+    MatchProviderId,
     MatchPreviousMeeting,
     MatchRecentForm,
     MatchVenueContext,
+    SessionLocal,
+    TeamAliasCanonical,
     TeamCanonical,
     TeamProviderId,
     WhoScoredMatchContextRaw,
@@ -123,11 +127,21 @@ def fetch_whoscored_match_context(
 
 def parse_whoscored_match_context(raw: dict[str, Any] | str) -> dict[str, Any]:
     if isinstance(raw, dict) and any(key in raw for key in ("home_fixtures", "away_fixtures")):
+        header = raw.get("match_header") or {}
         return {
             "source": WHOSCORED_DOM_SOURCE,
             "source_url": raw.get("url"),
-            "home_team": raw.get("home_team"),
-            "away_team": raw.get("away_team"),
+            "home_team": header.get("home_team_name") or raw.get("home_team"),
+            "away_team": header.get("away_team_name") or raw.get("away_team"),
+            "match_header": {
+                "whoscored_match_id": _whoscored_match_id_from_url(raw.get("url")),
+                "competition": header.get("competition"),
+                "home_team_name": header.get("home_team_name") or raw.get("home_team"),
+                "away_team_name": header.get("away_team_name") or raw.get("away_team"),
+                "match_date_text": header.get("match_date_text") or raw.get("match_date_text"),
+                "kickoff_time": header.get("kickoff_time") or raw.get("kickoff_time"),
+                "source_url": raw.get("url"),
+            },
             "recent_form": {
                 "home": raw.get("home_fixtures") or [],
                 "away": raw.get("away_fixtures") or [],
@@ -255,6 +269,140 @@ def normalize_recent_form_fixtures(
     return {
         "home": [row for row in rows if row.get("context_side") == "home"],
         "away": [row for row in rows if row.get("context_side") == "away"],
+    }
+
+
+def validate_whoscored_match_context_against_local_match(
+    match_id: str,
+    scraped_header: dict,
+    whoscored_url: str,
+    db: Session | None = None,
+) -> dict[str, Any]:
+    owns_session = db is None
+    db = db or SessionLocal()
+    try:
+        match = db.query(Match).filter(Match.id == int(match_id)).first()
+        if not match:
+            return {
+                "valid": False,
+                "status": "MATCH_NOT_FOUND",
+                "reason": "MATCH_NOT_FOUND",
+                "checks": {"match_id": str(match_id)},
+                "warnings": [],
+            }
+        scraped_home = scraped_header.get("home_team_name") or scraped_header.get("home_team")
+        scraped_away = scraped_header.get("away_team_name") or scraped_header.get("away_team")
+        checks: dict[str, Any] = {
+            "local_home": match.home_team,
+            "local_away": match.away_team,
+            "scraped_home": scraped_home,
+            "scraped_away": scraped_away,
+        }
+        warnings: list[str] = []
+        home_ok = _name_matches_local_team(db, match.home_canonical_team_id, match.home_team, scraped_home)
+        away_ok = _name_matches_local_team(db, match.away_canonical_team_id, match.away_team, scraped_away)
+        reversed_home = _name_matches_local_team(db, match.away_canonical_team_id, match.away_team, scraped_home)
+        reversed_away = _name_matches_local_team(db, match.home_canonical_team_id, match.home_team, scraped_away)
+        checks["home_team"] = "MATCH" if home_ok else "MISMATCH"
+        checks["away_team"] = "MATCH" if away_ok else "MISMATCH"
+        if not home_ok or not away_ok:
+            reason = "HOME_AWAY_REVERSED" if reversed_home and reversed_away else "HOME_AWAY_TEAM_MISMATCH"
+            return {
+                "valid": False,
+                "status": "MATCH_URL_MISMATCH",
+                "reason": reason,
+                "confidence": 0.0,
+                "checks": checks,
+                "warnings": warnings,
+            }
+        kickoff_check = _validate_kickoff(match.match_date, scraped_header)
+        checks.update(kickoff_check["checks"])
+        warnings.extend(kickoff_check["warnings"])
+        if not kickoff_check["valid"]:
+            return {
+                "valid": False,
+                "status": "MATCH_URL_MISMATCH",
+                "reason": kickoff_check["reason"],
+                "confidence": 0.8,
+                "checks": checks,
+                "warnings": warnings,
+            }
+        return {
+            "valid": True,
+            "status": "MATCHED",
+            "confidence": 1.0 if not warnings else 0.99,
+            "checks": checks,
+            "warnings": warnings,
+            "whoscored_match_id": scraped_header.get("whoscored_match_id") or _whoscored_match_id_from_url(whoscored_url),
+            "provider_match_name": f"{scraped_home} vs {scraped_away}" if scraped_home and scraped_away else None,
+        }
+    finally:
+        if owns_session:
+            db.close()
+
+
+def validate_and_persist_whoscored_url(
+    db: Session,
+    match_id: str | int,
+    whoscored_url: str,
+    *,
+    validate: bool = True,
+    raw_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    provider_match_id = _whoscored_match_id_from_url(whoscored_url)
+    if not provider_match_id:
+        return {
+            "status": "INVALID_URL",
+            "valid": False,
+            "error_code": "INVALID_WHOSCORED_URL",
+            "error_summary": "WhoScored URL does not contain a match id",
+        }
+    match = db.query(Match).filter(Match.id == int(match_id)).first()
+    if not match:
+        return {"status": "MATCH_NOT_FOUND", "valid": False, "match_id": str(match_id)}
+    if not validate:
+        MatchIdentityService(db).upsert_match_provider_id(
+            match_id=match_id,
+            provider="whoscored",
+            provider_match_id=provider_match_id,
+            provider_match_url=whoscored_url,
+            confidence=0.5,
+            status="CANDIDATE",
+            source="candidate_url",
+            force=True,
+        )
+        db.commit()
+        return {
+            "status": "SAVED_CANDIDATE",
+            "match_id": str(match_id),
+            "provider": "whoscored",
+            "provider_match_id": provider_match_id,
+            "provider_match_url": whoscored_url,
+            "mapping_status": "CANDIDATE",
+        }
+    raw_result = raw_result or fetch_whoscored_match_context(provider_match_id, whoscored_url, force_refresh=True)
+    parsed = parse_whoscored_match_context(raw_result)
+    header = _scraped_header_from_parsed(parsed, provider_match_id, whoscored_url)
+    validation = validate_whoscored_match_context_against_local_match(str(match_id), header, whoscored_url, db=db)
+    if not validation.get("valid"):
+        db.rollback()
+        return {
+            "status": "MATCH_URL_MISMATCH",
+            "valid": False,
+            "error_code": "MATCH_URL_MISMATCH",
+            "error_summary": "WhoScored URL does not match local match teams/date",
+            "validation": validation,
+        }
+    _persist_validated_whoscored_url(db, match, provider_match_id, whoscored_url, validation)
+    db.commit()
+    return {
+        "status": "SAVED",
+        "match_id": str(match_id),
+        "provider": "whoscored",
+        "provider_match_id": provider_match_id,
+        "provider_match_url": whoscored_url,
+        "mapping_status": "AUTO_VERIFIED",
+        "validation": validation,
     }
 
 
@@ -449,6 +597,36 @@ def scrape_and_store_whoscored_match_context(
         db.rollback()
         return _fetch_failed(match_id, whoscored_match_id, str(exc))
     parsed = parse_whoscored_match_context(raw)
+    validation = validate_whoscored_match_context_against_local_match(
+        str(match_id),
+        _scraped_header_from_parsed(parsed, str(whoscored_match_id), context.get("whoscored_url")),
+        context.get("whoscored_url") or "",
+        db=db,
+    )
+    if not validation.get("valid"):
+        db.rollback()
+        return {
+            "status": "FAILED",
+            "provider": "whoscored",
+            "action": "scrape_match_context",
+            "match_id": str(match_id),
+            "whoscored_match_id": str(whoscored_match_id),
+            "provider_fetch_attempted": True,
+            "provider_fetch_success": True,
+            "used_cache": False,
+            "error_code": "MATCH_URL_MISMATCH",
+            "error_summary": "WhoScored URL does not match local match teams/date",
+            "reason": validation.get("reason"),
+            "validation": validation,
+            "warnings": validation.get("warnings") or [],
+        }
+    _persist_validated_whoscored_url(
+        db,
+        context["match"],
+        str(validation.get("whoscored_match_id") or whoscored_match_id),
+        context.get("whoscored_url") or "",
+        validation,
+    )
     recent = parse_recent_form(parsed, context)
     _resolve_recent_form_opponents(db, recent, _is_international_match(context.get("match")))
     meetings = parse_previous_meetings(parsed, context)
@@ -479,8 +657,11 @@ def scrape_and_store_whoscored_match_context(
             "venue_context_upserted": False,
             **_row_counts(recent, meetings),
             "warnings": sorted(set(parsed.get("warnings") or [])),
+            "validation": validation,
             "normalized": normalized,
         }
+    if isinstance(raw, dict):
+        raw.setdefault("_validation", validation)
     raw_row, raw_inserted = upsert_whoscored_match_context_raw(
         db, match_id, whoscored_match_id, context.get("whoscored_url"), raw
     )
@@ -516,6 +697,9 @@ def scrape_and_store_whoscored_match_context(
         "venue_country": venue.get("country"),
         "is_neutral": venue.get("is_neutral"),
         "warnings": sorted(set(warnings)),
+        "validated_against_local_match": True,
+        "validation_status": validation.get("status"),
+        "validation": validation,
         "raw_scraped_at": str(raw_row.scraped_at),
     }
 
@@ -545,10 +729,14 @@ def get_match_history_context(db: Session, match_id: str | int) -> dict[str, Any
         "away_recent_form": sum(1 for row in forms if row.context_side == "away"),
         "previous_meetings": len(meetings),
     }
+    validation = _latest_validation_payload(db, match_id)
     return {
         "match_id": str(match_id),
         "status": "AVAILABLE",
         "source": source,
+        "validated_against_local_match": bool(validation),
+        "validation_status": validation.get("status") if validation else None,
+        "validation": validation,
         "sources": {
             "recent_form": source if forms else None,
             "previous_meetings": source if meetings else None,
@@ -574,6 +762,8 @@ def build_history_context_summary(db: Session, match_id: str | int) -> dict[str,
     return {
         "status": "AVAILABLE",
         "source": payload.get("source"),
+        "validated_against_local_match": payload.get("validated_against_local_match"),
+        "validation_status": payload.get("validation_status"),
         "home_last5_count": counts.get("home_recent_form", len(payload["recent_form"]["home"])),
         "away_last5_count": counts.get("away_recent_form", len(payload["recent_form"]["away"])),
         "previous_meetings_count": counts.get("previous_meetings", len(payload["previous_meetings"])),
@@ -751,6 +941,131 @@ def _row_counts(recent: list[dict[str, Any]], meetings: list[dict[str, Any]]) ->
         "h2h_count": len(meetings),
         "previous_meetings_count": len(meetings),
     }
+
+
+def _scraped_header_from_parsed(parsed: dict[str, Any], whoscored_match_id: str | None, whoscored_url: str | None) -> dict[str, Any]:
+    header = dict(parsed.get("match_header") or {})
+    header.setdefault("whoscored_match_id", whoscored_match_id or _whoscored_match_id_from_url(whoscored_url))
+    header.setdefault("home_team_name", parsed.get("home_team"))
+    header.setdefault("away_team_name", parsed.get("away_team"))
+    header.setdefault("source_url", whoscored_url or parsed.get("source_url"))
+    return header
+
+
+def _persist_validated_whoscored_url(
+    db: Session,
+    match: Match,
+    whoscored_match_id: str,
+    whoscored_url: str,
+    validation: dict[str, Any],
+) -> None:
+    if whoscored_url:
+        match.whoscored_url = whoscored_url
+    MatchIdentityService(db).upsert_match_provider_id(
+        match_id=match.id,
+        provider="whoscored",
+        provider_match_id=whoscored_match_id,
+        provider_match_name=validation.get("provider_match_name"),
+        provider_match_url=whoscored_url or None,
+        confidence=float(validation.get("confidence") or 1.0),
+        status="AUTO_VERIFIED",
+        source="validated_dom_scrape",
+        force=True,
+    )
+
+
+def _name_matches_local_team(db: Session, canonical_team_id: int | None, local_name: str | None, scraped_name: str | None) -> bool:
+    scraped_norm = _normalize_validation_name(scraped_name)
+    if not scraped_norm:
+        return False
+    valid_names = {_normalize_validation_name(local_name)}
+    canonical_alias = _canonical_alias_name(local_name)
+    if canonical_alias:
+        valid_names.add(_normalize_validation_name(canonical_alias))
+    if canonical_team_id:
+        team = db.query(TeamCanonical).filter(TeamCanonical.id == int(canonical_team_id)).first()
+        if team:
+            valid_names.add(_normalize_validation_name(team.canonical_name))
+        for alias in db.query(TeamAliasCanonical).filter(TeamAliasCanonical.canonical_team_id == int(canonical_team_id)).all():
+            valid_names.add(_normalize_validation_name(alias.alias))
+    alias_name = _canonical_alias_name(scraped_name)
+    if alias_name:
+        scraped_norms = {scraped_norm, _normalize_validation_name(alias_name)}
+    else:
+        scraped_norms = {scraped_norm}
+    return bool((valid_names - {""}) & (scraped_norms - {""}))
+
+
+def _normalize_validation_name(name: str | None) -> str:
+    value = unicodedata.normalize("NFKD", name or "")
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = value.casefold()
+    value = value.replace("&", " and ")
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _validate_kickoff(local_match_date: Any, scraped_header: dict[str, Any]) -> dict[str, Any]:
+    warnings: list[str] = []
+    local_dt = _datetime(local_match_date)
+    scraped_dt = _parse_scraped_kickoff(scraped_header)
+    checks: dict[str, Any] = {
+        "local_match_date": local_dt.isoformat(sep=" ") if local_dt else None,
+        "scraped_match_date": scraped_dt.isoformat(sep=" ") if scraped_dt else None,
+    }
+    if not local_dt or not scraped_dt:
+        warnings.append("SCRAPED_KICKOFF_NOT_PARSED")
+        checks["kickoff_time"] = "NOT_PARSED"
+        return {"valid": True, "checks": checks, "warnings": warnings}
+    diff_hours = round(abs((local_dt - scraped_dt).total_seconds()) / 3600, 3)
+    checks["diff_hours"] = diff_hours
+    if diff_hours == 0:
+        checks["kickoff_time"] = "MATCH"
+        return {"valid": True, "checks": checks, "warnings": warnings}
+    if diff_hours <= 12:
+        checks["kickoff_time"] = "MATCH_WITH_TIMEZONE_TOLERANCE"
+        return {"valid": True, "checks": checks, "warnings": warnings}
+    if diff_hours <= 24:
+        checks["kickoff_time"] = "MATCH_WITH_TIMEZONE_WARNING"
+        warnings.append("KICKOFF_TIME_DIFF_OVER_12H")
+        return {"valid": True, "checks": checks, "warnings": warnings}
+    checks["kickoff_time"] = "MISMATCH"
+    return {
+        "valid": False,
+        "reason": "KICKOFF_TIME_MISMATCH",
+        "checks": checks,
+        "warnings": warnings,
+    }
+
+
+def _parse_scraped_kickoff(scraped_header: dict[str, Any]) -> datetime | None:
+    date_text = scraped_header.get("match_date_text") or scraped_header.get("date")
+    time_text = scraped_header.get("kickoff_time") or scraped_header.get("time")
+    if not date_text or not time_text:
+        return None
+    value = f"{date_text} {time_text}".replace(",", "")
+    for fmt in ("%a %d-%b-%y %H:%M", "%a %d-%b-%Y %H:%M", "%d-%b-%y %H:%M", "%d-%b-%Y %H:%M"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _latest_validation_payload(db: Session, match_id: str | int) -> dict[str, Any] | None:
+    row = db.query(WhoScoredMatchContextRaw).filter(
+        WhoScoredMatchContextRaw.match_id == str(match_id),
+    ).order_by(WhoScoredMatchContextRaw.scraped_at.desc()).first()
+    if row and isinstance(row.raw_json, dict) and isinstance(row.raw_json.get("_validation"), dict):
+        return row.raw_json["_validation"]
+    mapping = db.query(MatchProviderId).filter(
+        MatchProviderId.match_id == str(match_id),
+        MatchProviderId.provider == "whoscored",
+        MatchProviderId.status.in_(("AUTO_VERIFIED", "MANUAL_APPROVED")),
+    ).first()
+    if mapping:
+        return {"valid": True, "status": "MATCHED", "source": mapping.source}
+    return None
 
 
 def _soup_from_dom_input(page_or_html: Any) -> BeautifulSoup:

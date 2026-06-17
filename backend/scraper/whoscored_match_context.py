@@ -51,6 +51,24 @@ _JS_TEAM_NAMES = """
 }
 """
 
+_JS_MATCH_HEADER = r"""
+() => {
+    const text = document.body ? document.body.innerText.replace(/\s+/g, ' ').trim() : '';
+    const dateMatch = text.match(/\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}-[A-Za-z]{3}-\d{2,4}\b/);
+    const timeMatch = text.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/);
+    let competition = null;
+    const crumbs = Array.from(document.querySelectorAll('.breadcrumb a, .tournament-link, a[href*="/regions/"]'))
+        .map(e => (e.getAttribute('title') || e.textContent || '').trim())
+        .filter(Boolean);
+    if (crumbs.length) competition = crumbs[crumbs.length - 1];
+    return {
+        competition,
+        match_date_text: dateMatch ? dateMatch[0] : null,
+        kickoff_time: timeMatch ? timeMatch[0] : null,
+    };
+}
+"""
+
 _JS_CLICK_H2H = """
 () => {
     const candidates = Array.from(document.querySelectorAll('li a, nav a, ul.tabs a'));
@@ -288,6 +306,21 @@ async def _scrape_async(match_url: str) -> dict:
             logger.info(f"[WS-MatchCtx] Teams: {teams}")
         except Exception as e:
             logger.warning(f"[WS-MatchCtx] Team names: {e}")
+
+        # Header date/kickoff context
+        try:
+            header = await page.evaluate(_JS_MATCH_HEADER)
+            out["match_header"] = {
+                **(header or {}),
+                "home_team_name": out.get("home_team"),
+                "away_team_name": out.get("away_team"),
+            }
+        except Exception as e:
+            logger.warning(f"[WS-MatchCtx] Header: {e}")
+            out["match_header"] = {
+                "home_team_name": out.get("home_team"),
+                "away_team_name": out.get("away_team"),
+            }
 
         # Click Head to Head tab → Angular route change
         try:
