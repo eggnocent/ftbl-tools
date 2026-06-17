@@ -10,6 +10,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from backend.models.database import (
+    FotMobMatchLineupPlayer,
     Match,
     TeamCanonical,
     TeamProviderId,
@@ -114,35 +115,46 @@ class ScrapePlannerService:
         }
 
     def build_match_player_stats_plan(self, match_id: int) -> dict[str, Any]:
-        deps = self.identity.prepare_match_scrape_dependencies(match_id)
+        deps = self.match_identity.prepare_fotmob_match_dependencies(match_id)
         if deps.get("status") != "READY":
             return self._match_mapping_required(match_id, deps)
+        fotmob_match_id = self.match_identity.resolve_match_provider_id(match_id, "fotmob")
+        if not fotmob_match_id:
+            return {
+                "status": "MATCH_PROVIDER_MAPPING_REQUIRED",
+                "match_id": match_id,
+                "missing": ["fotmob_match_id"],
+                "candidates": self.match_identity.find_fotmob_match_candidates(match_id),
+            }
+        steps = []
+        requires = []
+        if not self._has_fotmob_lineup(match_id):
+            requires.append("MATCH_LINEUP")
+            steps.extend(self.build_match_lineup_plan(match_id).get("steps") or [])
+        steps.append({
+            "provider": "fotmob",
+            "action": "scrape_player_stats",
+            "match_id": match_id,
+            "fotmob_match_id": fotmob_match_id,
+            "home": {
+                "canonical_team_id": deps["home"]["canonical_team_id"],
+                "fotmob_team_id": deps["home"]["fotmob_team_id"],
+            },
+            "away": {
+                "canonical_team_id": deps["away"]["canonical_team_id"],
+                "fotmob_team_id": deps["away"]["fotmob_team_id"],
+            },
+            "team_ids": [deps["home"]["fotmob_team_id"], deps["away"]["fotmob_team_id"]],
+        })
         return {
             "status": "READY",
             "match_id": match_id,
-            "estimated_items": 2,
+            "fotmob_match_id": fotmob_match_id,
+            "requires": requires,
+            "estimated_items": len(steps),
             "estimated_duration_hint": "unknown",
             "dependencies": deps,
-            "steps": [
-                {
-                    "provider": "fotmob",
-                    "action": "scrape_player_stats",
-                    "match_id": match_id,
-                    "side": "home",
-                    "canonical_team_id": deps["home"]["canonical_team_id"],
-                    "provider_team_id": deps["home"]["fotmob_team_id"],
-                    "execution_status": "SKIPPED_NOT_IMPLEMENTED",
-                },
-                {
-                    "provider": "fotmob",
-                    "action": "scrape_player_stats",
-                    "match_id": match_id,
-                    "side": "away",
-                    "canonical_team_id": deps["away"]["canonical_team_id"],
-                    "provider_team_id": deps["away"]["fotmob_team_id"],
-                    "execution_status": "SKIPPED_NOT_IMPLEMENTED",
-                },
-            ],
+            "steps": steps,
         }
 
     def build_match_all_data_plan(self, match_id: int) -> dict[str, Any]:
@@ -160,7 +172,7 @@ class ScrapePlannerService:
                 "side": "home",
                 "canonical_team_id": deps["home"]["canonical_team_id"],
                 "provider_team_id": deps["home"]["whoscored_team_id"],
-                "execution_status": "SKIPPED_NOT_IMPLEMENTED",
+                "execution_status": "SKIPPED_NOT_AVAILABLE",
             },
             {
                 "provider": "whoscored",
@@ -169,11 +181,17 @@ class ScrapePlannerService:
                 "side": "away",
                 "canonical_team_id": deps["away"]["canonical_team_id"],
                 "provider_team_id": deps["away"]["whoscored_team_id"],
-                "execution_status": "SKIPPED_NOT_IMPLEMENTED",
+                "execution_status": "SKIPPED_NOT_AVAILABLE",
             },
         ]
         steps.extend(lineup_plan["steps"])
-        steps.extend(self.build_match_player_stats_plan(match_id)["steps"])
+        player_stats_plan = self.build_match_player_stats_plan(match_id)
+        if player_stats_plan.get("status") != "READY":
+            return player_stats_plan
+        steps.extend([
+            step for step in player_stats_plan["steps"]
+            if not (step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup")
+        ])
         return {
             "status": "READY",
             "match_id": match_id,
@@ -182,6 +200,11 @@ class ScrapePlannerService:
             "dependencies": deps,
             "steps": steps,
         }
+
+    def _has_fotmob_lineup(self, match_id: int) -> bool:
+        return bool(self.db.query(func.count(FotMobMatchLineupPlayer.id)).filter(
+            FotMobMatchLineupPlayer.match_id == str(match_id)
+        ).scalar())
 
     def _build_team_stats_team_plan(self, scope_key: str | int | None, mode: str) -> dict[str, Any]:
         if scope_key in (None, ""):

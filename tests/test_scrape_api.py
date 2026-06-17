@@ -165,6 +165,32 @@ def test_match_lineup_creates_job_when_ready(client):
     assert db.query(ScrapeJob).filter_by(job_type="MATCH_LINEUP").count() == 1
 
 
+def test_match_player_stats_creates_job_when_ready(client):
+    api, db = client
+    match = _ready_match(db)
+
+    response = api.post(f"/api/scrape/match/{match.id}/player-stats")
+
+    payload = response.json()
+    assert payload["status"] == "QUEUED"
+    assert payload["match_id"] == str(match.id)
+    assert db.query(ScrapeJob).filter_by(job_type="MATCH_PLAYER_STATS").count() == 1
+
+
+def test_match_player_stats_requires_match_provider_mapping(client):
+    api, db = client
+    match = _ready_match(db)
+    row = MatchIdentityService(db).get_match_provider_mapping(match.id, "fotmob", production_only=False)
+    db.delete(row)
+    db.commit()
+
+    response = api.post(f"/api/scrape/match/{match.id}/player-stats")
+
+    payload = response.json()
+    assert payload["status"] == "MATCH_PROVIDER_MAPPING_REQUIRED"
+    assert db.query(ScrapeJob).filter_by(job_type="MATCH_PLAYER_STATS").count() == 0
+
+
 def test_job_status_and_cancel_endpoints(client):
     api, db = client
     match = _ready_match(db)

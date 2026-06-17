@@ -21,6 +21,7 @@ from backend.models.database import (
 )
 from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
 from backend.services.fotmob_lineup_service import scrape_lineup_for_match
+from backend.services.fotmob_player_stats_service import scrape_player_stats_for_match
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrape-job")
 
@@ -121,7 +122,29 @@ def execute_match_lineup_job(job: ScrapeJob) -> dict[str, Any]:
 
 
 def execute_match_player_stats_job(job: ScrapeJob) -> dict[str, Any]:
-    return _execute_stubbed_match_job(job, "MATCH_PLAYER_STATS")
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    try:
+        plan = (job.payload_json or {}).get("plan", job.payload_json or {})
+        steps = plan.get("steps") or [{"provider": "fotmob", "action": "scrape_player_stats", "match_id": job.scope_key}]
+        if job.total_items != len(steps):
+            service.update_scrape_job_progress(job.id, total_items=len(steps))
+        results = []
+        for step in steps:
+            outcome = _execute_match_step(db, job, step)
+            results.append(outcome)
+            service.update_scrape_job_progress(
+                job.id,
+                processed_delta=1,
+                success_delta=1 if outcome["status"] in {"SUCCESS", "PARTIAL_SUCCESS"} else 0,
+                failed_delta=1 if _is_failed_status(outcome["status"]) else 0,
+                skipped_delta=1 if outcome["status"].startswith("SKIPPED") else 0,
+                result={"items": results},
+                error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
+            )
+        return _finish_from_counts(service, job.id, results)
+    finally:
+        db.close()
 
 
 def execute_match_all_data_job(job: ScrapeJob) -> dict[str, Any]:
@@ -187,6 +210,18 @@ def _execute_stubbed_match_job(job: ScrapeJob, job_type: str) -> dict[str, Any]:
 def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, Any]:
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup":
         return scrape_lineup_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+    if step.get("provider") == "fotmob" and step.get("action") == "scrape_player_stats":
+        return scrape_player_stats_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+    if step.get("provider") == "whoscored" and step.get("action") == "scrape_team_stats":
+        return {
+            "status": step.get("execution_status", "SKIPPED_NOT_AVAILABLE"),
+            "job_type": job.job_type,
+            "provider": step.get("provider"),
+            "action": step.get("action"),
+            "match_id": step.get("match_id") or job.scope_key,
+            "side": step.get("side"),
+            "reason": "MATCH_TEAM_STATS_STAGE_NOT_RESOLVED",
+        }
     return {
         "status": step.get("execution_status", "SKIPPED_NOT_IMPLEMENTED"),
         "job_type": job.job_type,
@@ -382,9 +417,26 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
     lineup_team_rows_updated = sum(int(item.get("lineup_team_rows_updated") or 0) for item in results)
     lineup_player_rows_inserted = sum(int(item.get("lineup_player_rows_inserted") or 0) for item in results)
     lineup_player_rows_updated = sum(int(item.get("lineup_player_rows_updated") or 0) for item in results)
-    players_found = sum(int(item.get("players_found") or 0) for item in results)
+    player_stats_rows_inserted = sum(int(item.get("player_stats_rows_inserted") or 0) for item in results)
+    player_stats_rows_updated = sum(int(item.get("player_stats_rows_updated") or 0) for item in results)
+    player_stats_items = [
+        item for item in results
+        if item.get("provider") == "fotmob" and item.get("action") == "scrape_player_stats"
+    ]
+    lineup_items = [
+        item for item in results
+        if item.get("provider") == "fotmob" and item.get("action") == "scrape_lineup"
+    ]
+    players_found = (
+        sum(int(item.get("players_found") or 0) for item in player_stats_items)
+        if player_stats_items
+        else sum(int(item.get("players_found") or 0) for item in lineup_items or results)
+    )
     starters_found = sum(int(item.get("starters_found") or 0) for item in results)
     substitutes_found = sum(int(item.get("substitutes_found") or 0) for item in results)
+    players_with_rating = sum(int(item.get("players_with_rating") or 0) for item in results)
+    players_with_minutes = sum(int(item.get("players_with_minutes") or 0) for item in results)
+    players_without_lineup = sum(int(item.get("players_without_lineup") or 0) for item in results)
     provider_fetch_attempted = any(bool(item.get("provider_fetch_attempted")) for item in results)
     provider_fetch_success = any(bool(item.get("provider_fetch_success")) for item in results)
     used_cache = any(bool(item.get("used_cache")) for item in results)
@@ -410,9 +462,14 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         "lineup_team_rows_updated": lineup_team_rows_updated,
         "lineup_player_rows_inserted": lineup_player_rows_inserted,
         "lineup_player_rows_updated": lineup_player_rows_updated,
+        "player_stats_rows_inserted": player_stats_rows_inserted,
+        "player_stats_rows_updated": player_stats_rows_updated,
         "players_found": players_found,
         "starters_found": starters_found,
         "substitutes_found": substitutes_found,
+        "players_with_rating": players_with_rating,
+        "players_with_minutes": players_with_minutes,
+        "players_without_lineup": players_without_lineup,
         "skipped_reasons": skipped_reasons,
         "warnings": sorted(set(warnings)),
     }

@@ -42,6 +42,35 @@ def sample_raw():
     }
 
 
+def sample_player_stats_raw():
+    return {
+        "lineup": {
+            "homeTeam": {"starters": [{"id": 101, "name": "Home One"}], "subs": []},
+            "awayTeam": {"starters": [{"id": 201, "name": "Away One"}], "subs": []},
+        },
+        "playerStats": {
+            "101": {
+                "id": 101,
+                "name": "Home One",
+                "teamId": "hf",
+                "stats": [{"stats": {
+                    "FotMob rating": {"stat": {"value": 7.0}},
+                    "Minutes played": {"stat": {"value": 90}},
+                }}],
+            },
+            "201": {
+                "id": 201,
+                "name": "Away One",
+                "teamId": "af",
+                "stats": [{"stats": {
+                    "FotMob rating": {"stat": {"value": 6.8}},
+                    "Minutes played": {"stat": {"value": 90}},
+                }}],
+            },
+        },
+    }
+
+
 def mapped_match(session, *, with_match_provider=True, match_provider_status="MANUAL_APPROVED", match_id=15711):
     svc = TeamIdentityService(session)
     home = svc.upsert_canonical_team("Argentina", is_national_team=True)
@@ -113,11 +142,15 @@ def test_match_lineup_executor_failed_on_missing_provider_mapping(session):
     assert job.result_json["items"][0]["missing"] == ["fotmob_match_id"]
 
 
-def test_match_all_data_runs_lineup_and_keeps_player_stats_stub(monkeypatch, session):
+def test_match_all_data_runs_lineup_and_player_stats(monkeypatch, session):
     match = mapped_match(session)
     monkeypatch.setattr(
         "backend.services.fotmob_lineup_service.fetch_fotmob_match_lineup",
         lambda *args, **kwargs: sample_raw(),
+    )
+    monkeypatch.setattr(
+        "backend.services.fotmob_player_stats_service.fetch_fotmob_match_player_stats",
+        lambda *args, **kwargs: sample_player_stats_raw(),
     )
     plan = ScrapePlannerService(session).build_match_all_data_plan(match.id)
     job = ScrapeJobService(session).create_scrape_job(
@@ -128,10 +161,13 @@ def test_match_all_data_runs_lineup_and_keeps_player_stats_stub(monkeypatch, ses
     session.refresh(job)
 
     assert job.status == "PARTIAL_SUCCESS"
-    statuses = [item["status"] for item in job.result_json["items"]]
-    assert "SUCCESS" in statuses
-    assert "SKIPPED_NOT_IMPLEMENTED" in statuses
+    player_stats_items = [
+        item for item in job.result_json["items"]
+        if item.get("provider") == "fotmob" and item.get("action") == "scrape_player_stats"
+    ]
+    assert player_stats_items[0]["status"] == "SUCCESS"
     assert job.result_json["lineup_player_rows_inserted"] == 2
+    assert job.result_json["player_stats_rows_inserted"] == 2
 
 
 def test_auto_verified_backfilled_match_can_create_lineup_job(session):
