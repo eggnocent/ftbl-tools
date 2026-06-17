@@ -46,6 +46,21 @@ def test_get_job_returns_progress(session):
     assert payload["progress_percent"] == 25.0
 
 
+def test_progress_percent_zero_when_total_items_zero(session):
+    job = ScrapeJobService(session).create_scrape_job(
+        "TEAM_STATS_SCOPE",
+        "competition",
+        "stage-1",
+        "missing_only",
+        {},
+        total_items=0,
+    )
+
+    payload = scrape_job_to_dict(job)
+
+    assert payload["progress_percent"] == 0.0
+
+
 def test_cancel_queued_job_works(session):
     svc = ScrapeJobService(session)
     job = svc.create_scrape_job("MATCH_LINEUP", "match", "10", "missing_only", {}, total_items=1)

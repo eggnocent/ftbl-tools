@@ -1691,11 +1691,21 @@ def list_scrape_job_statuses(
 
 @router.post("/scrape/jobs/{job_id}/cancel")
 def cancel_scrape_job(job_id: int, db: Session = Depends(get_db)):
+    service = ScrapeJobService(db)
+    before = service.get_scrape_job(job_id)
+    if not before:
+        raise HTTPException(status_code=404, detail="Scrape job not found")
+    if before.status in {"SUCCESS", "FAILED", "PARTIAL_SUCCESS", "CANCELLED"}:
+        payload = scrape_job_to_dict(before)
+        payload["cancel_status"] = "NOT_CANCELLED_TERMINAL"
+        return payload
     try:
-        job = ScrapeJobService(db).cancel_scrape_job(job_id)
+        job = service.cancel_scrape_job(job_id)
     except ValueError:
         raise HTTPException(status_code=404, detail="Scrape job not found")
-    return scrape_job_to_dict(job)
+    payload = scrape_job_to_dict(job)
+    payload["cancel_status"] = "CANCELLED"
+    return payload
 
 
 @router.post("/scrape/odds/{match_id}")

@@ -152,7 +152,7 @@ def _execute_team_stats_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[s
         }
     if job.mode == "missing_only" and _stage_has_stats(db, step):
         return {
-            "status": "SKIPPED_ALREADY_EXISTS",
+            "status": "SKIPPED_CACHE_HIT",
             "stage_id": step.get("stage_id"),
         }
 
@@ -201,11 +201,14 @@ def _finish_from_counts(service: ScrapeJobService, job_id: int, results: list[di
     success = [item for item in results if item.get("status") == "SUCCESS"]
     skipped = [item for item in results if str(item.get("status", "")).startswith("SKIPPED")]
     result = {"items": results}
-    if failed and (success or skipped):
-        service.mark_scrape_job_partial(job_id, result=result, error_summary=f"{len(failed)} item(s) failed")
-        return {"status": "PARTIAL_SUCCESS", **result}
-    if failed:
+    if failed and not success and not skipped:
         service.mark_scrape_job_failed(job_id, result=result, error_summary=f"{len(failed)} item(s) failed")
         return {"status": "FAILED", **result}
+    if failed or (success and skipped):
+        service.mark_scrape_job_partial(job_id, result=result, error_summary=f"{len(failed)} item(s) failed")
+        return {"status": "PARTIAL_SUCCESS", **result}
+    if skipped and any(item.get("status") == "SKIPPED_NOT_IMPLEMENTED" for item in skipped):
+        service.mark_scrape_job_partial(job_id, result=result, error_summary="SKIPPED_NOT_IMPLEMENTED")
+        return {"status": "PARTIAL_SUCCESS", **result}
     service.mark_scrape_job_success(job_id, result=result)
     return {"status": "SUCCESS", **result}

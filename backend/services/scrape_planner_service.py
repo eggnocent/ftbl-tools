@@ -51,6 +51,7 @@ class ScrapePlannerService:
                 steps.append(self._stage_step(stage, status="SKIPPED_NOT_AVAILABLE"))
                 continue
             if mode == "missing_only" and self._stage_has_stats(stage):
+                steps.append(self._stage_step(stage, status="SKIPPED_CACHE_HIT"))
                 continue
             steps.append(self._stage_step(stage))
 

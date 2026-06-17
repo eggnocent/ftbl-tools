@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from backend.models.database import Base, Match, TeamProviderId, WhoScoredStage
+from backend.models.database import Base, Match, TeamProviderId, WhoScoredStage, WhoScoredTeamStatsCanonical
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.services.team_identity_service import TeamIdentityService
 
@@ -69,6 +69,26 @@ def test_team_stats_scope_plan_for_continent(session):
     assert plan["estimated_items"] == 1
     assert plan["steps"][0]["provider"] == "whoscored"
     assert plan["steps"][0]["stage_id"] == "22001"
+
+
+def test_missing_only_cached_stage_is_planned_as_cache_hit(session):
+    _stage(session)
+    session.add(WhoScoredTeamStatsCanonical(
+        provider="whoscored",
+        cache_key="stage:22001:team:333:Overall",
+        league_key_internal="uefa.wc_qualifiers",
+        season_id="2026",
+        stage_id="22001",
+        scope="Overall",
+        team_id=333,
+        team_name="Turkey",
+    ))
+    session.commit()
+
+    plan = ScrapePlannerService(session).build_team_stats_scope_plan("competition", "22001", "missing_only")
+
+    assert plan["estimated_items"] == 1
+    assert plan["steps"][0]["execution_status"] == "SKIPPED_CACHE_HIT"
 
 
 def test_match_lineup_returns_mapping_required_when_missing(session):

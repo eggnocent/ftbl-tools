@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.models.database import Base, ScrapeJob, WhoScoredStage
+from backend.services.scrape_job_service import ScrapeJobService
+from backend.tools.smoke_test_scrape_job_executor import run_smoke
+
+
+@pytest.fixture
+def session(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+
+    class NonClosingSession:
+        def __getattr__(self, name):
+            return getattr(db, name)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.SessionLocal", lambda: NonClosingSession())
+    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.init_db", lambda: None)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _stage(db):
+    db.add(WhoScoredStage(
+        provider="whoscored",
+        league_key_internal="uefa.wc_qualifiers",
+        season_id="2026",
+        stage_id="22001",
+        stage_name="Qualifiers",
+        region_id=252,
+        tournament_id=1,
+        competition_type="international",
+        status="OK",
+        scan_status="OK",
+    ))
+    db.commit()
+
+
+def test_smoke_dry_run_does_not_create_job(session):
+    _stage(session)
+
+    result = run_smoke("competition", "22001", "missing_only", execute=False)
+
+    assert result["dry_run_status"] == "DRY_RUN"
+    assert result["created_job_id"] is None
+    assert session.query(ScrapeJob).count() == 0
+    assert result["result"] == "PASS"
+
+
+def test_smoke_execute_creates_and_reports_job(monkeypatch, session):
+    _stage(session)
+
+    def fake_execute(job_id):
+        svc = ScrapeJobService(session)
+        svc.mark_scrape_job_running(job_id)
+        svc.update_scrape_job_progress(job_id, processed_delta=1, success_delta=1, result={"items": []})
+        svc.mark_scrape_job_success(job_id, result={"items": [{"status": "SUCCESS"}]})
+        return {"status": "SUCCESS"}
+
+    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.execute_scrape_job", fake_execute)
+
+    result = run_smoke("competition", "22001", "missing_only", execute=True)
+
+    assert result["created_job_id"]
+    assert result["job_status_before"] == "QUEUED"
+    assert result["job_status_after"] == "SUCCESS"
+    assert result["processed_items"] == 1
+    assert result["success_count"] == 1
+    assert result["duplicate_canonical_keys"] == 0
+    assert result["duplicate_raw_native_keys"] == 0

@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.api.routes import router
 from backend.models.database import Base, Match, ScrapeJob, WhoScoredStage, get_db
+from backend.services.scrape_job_service import ScrapeJobService
 from backend.services.team_identity_service import TeamIdentityService
 
 
@@ -55,7 +56,7 @@ def _stage(db):
     db.commit()
 
 
-def _ready_match(db):
+def _ready_match(db, match_id=None):
     svc = TeamIdentityService(db)
     home = svc.upsert_canonical_team("Argentina", is_national_team=True)
     away = svc.upsert_canonical_team("Brazil", is_national_team=True)
@@ -64,6 +65,7 @@ def _ready_match(db):
         svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status="MANUAL_APPROVED")
         svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
     match = Match(
+        id=match_id,
         home_team="Argentina",
         away_team="Brazil",
         league="FIFA World Cup",
@@ -75,7 +77,7 @@ def _ready_match(db):
     return match
 
 
-def _missing_match(db):
+def _missing_match(db, match_id=None):
     svc = TeamIdentityService(db)
     home = svc.upsert_canonical_team("Argentina", is_national_team=True)
     away = svc.upsert_canonical_team("Brazil", is_national_team=True)
@@ -84,6 +86,7 @@ def _missing_match(db):
         svc.upsert_provider_mapping(team.id, "fotmob", f"{prefix}f", team.canonical_name, status="CANDIDATE")
         svc.upsert_provider_mapping(team.id, "whoscored", f"{prefix}w", team.canonical_name, status="AUTO_VERIFIED")
     match = Match(
+        id=match_id,
         home_team="Argentina",
         away_team="Brazil",
         league="FIFA World Cup",
@@ -100,8 +103,8 @@ def test_dry_run_team_stats_scope_does_not_create_job(client):
     _stage(db)
 
     response = api.post("/api/scrape/team-stats", json={
-        "scope_type": "continent",
-        "scope_key": "europe",
+        "scope_type": "competition",
+        "scope_key": "22001",
         "competition_type": "international",
         "mode": "missing_only",
         "dry_run": True,
@@ -118,8 +121,8 @@ def test_real_team_stats_scope_creates_job(client):
     _stage(db)
 
     response = api.post("/api/scrape/team-stats", json={
-        "scope_type": "continent",
-        "scope_key": "europe",
+        "scope_type": "competition",
+        "scope_key": "22001",
         "competition_type": "international",
         "mode": "missing_only",
         "dry_run": False,
@@ -165,3 +168,52 @@ def test_job_status_and_cancel_endpoints(client):
 
     cancelled = api.post(f"/api/scrape/jobs/{created['job_id']}/cancel").json()
     assert cancelled["status"] == "CANCELLED"
+    assert cancelled["cancel_status"] == "CANCELLED"
+
+
+def test_job_status_endpoint_returns_progress_percent(client):
+    api, db = client
+    svc = ScrapeJobService(db)
+    job = svc.create_scrape_job("TEAM_STATS_SCOPE", "competition", "22001", "missing_only", {}, total_items=4)
+    svc.update_scrape_job_progress(job.id, processed_delta=4, success_delta=4)
+    svc.mark_scrape_job_success(job.id, result={"items": []})
+
+    detail = api.get(f"/api/scrape/jobs/{job.id}").json()
+
+    assert detail["status"] == "SUCCESS"
+    assert detail["progress_percent"] == 100.0
+    assert detail["processed_items"] == 4
+
+
+def test_cancel_completed_job_is_rejected_without_status_change(client):
+    api, db = client
+    svc = ScrapeJobService(db)
+    job = svc.create_scrape_job("TEAM_STATS_SCOPE", "competition", "22001", "missing_only", {}, total_items=1)
+    svc.mark_scrape_job_success(job.id, result={"items": []})
+
+    payload = api.post(f"/api/scrape/jobs/{job.id}/cancel").json()
+
+    assert payload["status"] == "SUCCESS"
+    assert payload["cancel_status"] == "NOT_CANCELLED_TERMINAL"
+
+
+def test_match_15711_all_creates_stubbed_job_when_ready(client):
+    api, db = client
+    match = _ready_match(db, match_id=15711)
+
+    response = api.post(f"/api/scrape/match/{match.id}/all")
+
+    payload = response.json()
+    assert payload["status"] == "QUEUED"
+    assert db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15711").count() == 1
+
+
+def test_match_15719_all_requires_mapping_and_does_not_create_job(client):
+    api, db = client
+    match = _missing_match(db, match_id=15719)
+
+    response = api.post(f"/api/scrape/match/{match.id}/all")
+
+    payload = response.json()
+    assert payload["status"] == "TEAM_MAPPING_REQUIRED"
+    assert db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15719").count() == 0
