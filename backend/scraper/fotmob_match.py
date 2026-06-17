@@ -91,10 +91,10 @@ def resolve_match_id(home: str, away: str, match_date: datetime | None = None) -
 
 
 def _parse_lineup(lu: dict, swapped: bool) -> dict:
-    """content.lineup FotMob → {home:{formation,starting,bench,missing}, away:{...}}."""
+    """content.lineup FotMob → {home:{formation,starting,bench,missing,coach}, away:{...}}."""
     def _side(team: dict) -> dict:
         if not team:
-            return {"formation": None, "starting": [], "bench": [], "missing": []}
+            return {"formation": None, "starting": [], "bench": [], "missing": [], "coach": None}
         def _player(p):
             return {"name": p.get("name", ""), "position": p.get("role") or str(p.get("positionId", "")),
                     "number": p.get("shirtNumber"), "player_id": p.get("id")}
@@ -104,6 +104,7 @@ def _parse_lineup(lu: dict, swapped: bool) -> dict:
             "bench": [_player(p) for p in (team.get("subs") or team.get("bench") or [])],
             "missing": [{"name": p.get("name", ""), "reason": p.get("reason", "")}
                         for p in (team.get("unavailable") or [])],
+            "coach": team.get("coach"),
         }
     h, a = _side(lu.get("homeTeam")), _side(lu.get("awayTeam"))
     return {"home": a, "away": h} if swapped else {"home": h, "away": a}
