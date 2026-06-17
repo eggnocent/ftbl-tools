@@ -589,7 +589,7 @@ def _strict_player_stats_rows(db: Session, match: Match) -> dict[str, Any]:
     sources = list({r.source for r in stats_rows})
     profile_only = all(r.source == "fotmob_player_profile" for r in stats_rows)
     match_event = any(r.source == "fotmob" for r in stats_rows)
-    stats_type = "match_event" if match_event else ("profile_season" if profile_only else "mixed")
+    stats_type = "match_event" if match_event else ("PREMATCH_PLAYER_PROFILE_STATS" if profile_only else "mixed")
 
     with_rating = sum(1 for r in stats_rows if r.rating is not None)
     with_minutes = sum(1 for r in stats_rows if r.minutes_played is not None)
@@ -609,8 +609,9 @@ def _strict_player_stats_rows(db: Session, match: Match) -> dict[str, Any]:
     if dup_q:
         failures.append(f"STRICT_PLAYER_STATS_DUPLICATES:{dup_q}")
 
-    if stats_type == "profile_season":
-        warnings.append("PLAYER_STATS_PROFILE_ONLY")
+    notes: list[str] = []
+    if profile_only:
+        notes.append("PLAYER_STATS_PROFILE_SEASON_PREMATCH")
 
     return {
         "rows": len(stats_rows),
@@ -626,6 +627,7 @@ def _strict_player_stats_rows(db: Session, match: Match) -> dict[str, Any]:
         "full_lineup_profile_stats_coverage": f"{len(pids_in_stats & (starter_pids | sub_pids))}/{len(lineup_pid_to_meta)}",
         "failures": failures,
         "warnings": warnings,
+        "notes": notes,
     }
 
 
@@ -752,10 +754,11 @@ def build_strict_audit(db: Session, match_id: int | str) -> dict[str, Any]:
     all_failures = (base.get("failures") or []) + strict_failures
     result = "FAIL" if all_failures else ("WARN" if strict_warnings else "PASS")
     ready_for_ui = result in {"PASS", "WARN"}
-    # ready_for_prediction requires match event stats + all data available
-    ready_for_prediction = (
+    ready_for_prematch_analysis = ready_for_ui and not strict_failures
+    ready_for_prediction_data_layer = ready_for_ui and not strict_failures
+    ready_for_prediction_production = (
         ready_for_ui
-        and s_stats["stats_type"] != "profile_season"
+        and s_stats["stats_type"] == "match_event"
         and not strict_failures
     )
 
@@ -777,7 +780,9 @@ def build_strict_audit(db: Session, match_id: int | str) -> dict[str, Any]:
         "strict_warnings": strict_warnings,
         "all_failures": all_failures,
         "ready_for_ui": ready_for_ui,
-        "ready_for_prediction": ready_for_prediction,
+        "ready_for_prematch_analysis": ready_for_prematch_analysis,
+        "ready_for_prediction_data_layer": ready_for_prediction_data_layer,
+        "ready_for_prediction_production": ready_for_prediction_production,
         "warnings": (base.get("warnings") or []) + [w for w in strict_warnings if w not in (base.get("warnings") or [])],
         "failures": all_failures,
     }
@@ -802,8 +807,10 @@ def format_strict_audit(audit: dict[str, Any]) -> str:
         f"- result:               {audit.get('result')}",
         f"- failures:             {', '.join(all_failures) if all_failures else 'none'}",
         f"- warnings:             {', '.join(all_warnings) if all_warnings else 'none'}",
-        f"- ready_for_ui:         {audit.get('ready_for_ui')}",
-        f"- ready_for_prediction: {audit.get('ready_for_prediction')}",
+        f"- ready_for_ui:                   {audit.get('ready_for_ui')}",
+        f"- ready_for_prematch_analysis:     {audit.get('ready_for_prematch_analysis')}",
+        f"- ready_for_prediction_data_layer: {audit.get('ready_for_prediction_data_layer')}",
+        f"- ready_for_prediction_production: {audit.get('ready_for_prediction_production')}",
         "",
         "Coverage:",
         f"- lineup_players:                    {lineup.get('total_players')}",
