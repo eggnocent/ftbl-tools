@@ -1,0 +1,348 @@
+"""Canonical team identity resolver.
+
+This layer connects provider-native identities (ESPN, FotMob, WhoScored,
+Sofascore) to stable internal team IDs. It deliberately keeps fuzzy matches as
+CANDIDATE records so production flows only consume verified mappings.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from backend.models.database import (
+    Match,
+    TeamAliasCanonical,
+    TeamCanonical,
+    TeamProviderId,
+)
+
+VERIFIED_STATUSES = {"AUTO_VERIFIED", "MANUAL_APPROVED"}
+VALID_MAPPING_STATUSES = VERIFIED_STATUSES | {"CANDIDATE", "REJECTED"}
+
+
+@dataclass
+class TeamIdentityCandidate:
+    canonical_team_id: int
+    canonical_name: str
+    confidence: float
+    reason: str
+    status: str = "CANDIDATE"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "canonical_team_id": self.canonical_team_id,
+            "canonical_name": self.canonical_name,
+            "confidence": round(self.confidence, 4),
+            "reason": self.reason,
+            "status": self.status,
+        }
+
+
+def normalize_team_name(name: str | None) -> str:
+    value = unicodedata.normalize("NFKD", name or "")
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    value = value.casefold()
+    value = value.replace("&", " and ")
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+class TeamIdentityService:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self._team_cache: list[TeamCanonical] | None = None
+        self._alias_team_cache: list[tuple[TeamAliasCanonical, TeamCanonical]] | None = None
+
+    def _clear_cache(self) -> None:
+        self._team_cache = None
+        self._alias_team_cache = None
+
+    def _teams(self) -> list[TeamCanonical]:
+        if self._team_cache is None:
+            self._team_cache = self.db.query(TeamCanonical).all()
+        return self._team_cache
+
+    def _alias_team_rows(self) -> list[tuple[TeamAliasCanonical, TeamCanonical]]:
+        if self._alias_team_cache is None:
+            self._alias_team_cache = (
+                self.db.query(TeamAliasCanonical, TeamCanonical)
+                .join(TeamCanonical, TeamCanonical.id == TeamAliasCanonical.canonical_team_id)
+                .all()
+            )
+        return self._alias_team_cache
+
+    def resolve_team_by_provider(
+        self,
+        provider: str,
+        provider_team_id: str | int | None,
+        *,
+        production_only: bool = True,
+    ) -> int | None:
+        if provider_team_id in (None, ""):
+            return None
+        q = self.db.query(TeamProviderId).filter(
+            TeamProviderId.provider == provider,
+            TeamProviderId.provider_team_id == str(provider_team_id),
+        )
+        if production_only:
+            q = q.filter(TeamProviderId.status.in_(VERIFIED_STATUSES))
+        row = q.first()
+        return int(row.canonical_team_id) if row else None
+
+    def resolve_team_by_name(
+        self,
+        provider: str,
+        name: str,
+        country: str | None = None,
+        is_national_team: bool | None = None,
+        *,
+        include_fuzzy: bool = True,
+    ) -> list[TeamIdentityCandidate]:
+        norm = normalize_team_name(name)
+        if not norm:
+            return []
+
+        candidates: dict[int, TeamIdentityCandidate] = {}
+
+        for alias, team in self._alias_team_rows():
+            if normalize_team_name(alias.alias) != norm:
+                continue
+            if alias.provider not in (None, provider):
+                continue
+            if country and team.country and normalize_team_name(team.country) != normalize_team_name(country):
+                continue
+            if is_national_team is not None and bool(team.is_national_team) != bool(is_national_team):
+                continue
+            candidates[team.id] = TeamIdentityCandidate(
+                canonical_team_id=team.id,
+                canonical_name=team.canonical_name,
+                confidence=1.0,
+                reason="alias_exact",
+                status="AUTO_VERIFIED",
+            )
+
+        team_rows = self._teams()
+        for team in team_rows:
+            if normalize_team_name(team.canonical_name) != norm:
+                continue
+            if country and team.country and normalize_team_name(team.country) != normalize_team_name(country):
+                continue
+            if is_national_team is not None and bool(team.is_national_team) != bool(is_national_team):
+                continue
+            candidates.setdefault(
+                team.id,
+                TeamIdentityCandidate(
+                    canonical_team_id=team.id,
+                    canonical_name=team.canonical_name,
+                    confidence=1.0,
+                    reason="canonical_name_exact",
+                    status="AUTO_VERIFIED",
+                ),
+            )
+
+        if candidates:
+            exact = sorted(candidates.values(), key=lambda c: (-c.confidence, c.canonical_name))
+            if len(exact) == 1:
+                return exact
+            return [
+                TeamIdentityCandidate(
+                    canonical_team_id=c.canonical_team_id,
+                    canonical_name=c.canonical_name,
+                    confidence=0.5,
+                    reason=f"ambiguous_{c.reason}",
+                    status="CANDIDATE",
+                )
+                for c in exact
+            ]
+
+        if not include_fuzzy:
+            return []
+
+        fuzzy: list[TeamIdentityCandidate] = []
+        for team in team_rows:
+            if is_national_team is not None and bool(team.is_national_team) != bool(is_national_team):
+                continue
+            score = SequenceMatcher(None, norm, normalize_team_name(team.canonical_name)).ratio()
+            if score >= 0.75:
+                fuzzy.append(TeamIdentityCandidate(
+                    canonical_team_id=team.id,
+                    canonical_name=team.canonical_name,
+                    confidence=score,
+                    reason="fuzzy_name_candidate",
+                    status="CANDIDATE",
+                ))
+        return sorted(fuzzy, key=lambda c: (-c.confidence, c.canonical_name))[:10]
+
+    def upsert_canonical_team(
+        self,
+        canonical_name: str,
+        *,
+        country: str | None = None,
+        is_national_team: bool = False,
+        confederation: str | None = None,
+        status: str = "ACTIVE",
+    ) -> TeamCanonical:
+        name_norm = normalize_team_name(canonical_name)
+        country_norm = normalize_team_name(country)
+        row = None
+        for existing in self.db.query(TeamCanonical).filter(
+            TeamCanonical.is_national_team == bool(is_national_team)
+        ).all():
+            if (
+                normalize_team_name(existing.canonical_name) == name_norm
+                and normalize_team_name(existing.country) == country_norm
+            ):
+                row = existing
+                break
+        if row is None:
+            row = TeamCanonical(
+                canonical_name=canonical_name,
+                country=country,
+                is_national_team=bool(is_national_team),
+                confederation=confederation,
+                status=status,
+            )
+            self.db.add(row)
+            self.db.flush()
+            self._clear_cache()
+        else:
+            if confederation and not row.confederation:
+                row.confederation = confederation
+            if country and not row.country:
+                row.country = country
+            row.status = row.status or status
+        return row
+
+    def upsert_provider_mapping(
+        self,
+        canonical_team_id: int,
+        provider: str,
+        provider_team_id: str | int,
+        provider_team_name: str,
+        *,
+        league_key: str | None = None,
+        season_key: str | None = None,
+        stage_id: str | None = None,
+        confidence: float = 1.0,
+        status: str = "CANDIDATE",
+        source: str = "system",
+    ) -> TeamProviderId:
+        if status not in VALID_MAPPING_STATUSES:
+            raise ValueError(f"invalid team provider mapping status: {status}")
+        row = self.db.query(TeamProviderId).filter(
+            TeamProviderId.provider == provider,
+            TeamProviderId.provider_team_id == str(provider_team_id),
+        ).first()
+        if row and row.canonical_team_id != canonical_team_id:
+            raise ValueError(
+                f"provider team already mapped: {provider}:{provider_team_id} "
+                f"-> canonical {row.canonical_team_id}"
+            )
+        if row is None:
+            row = TeamProviderId(
+                canonical_team_id=canonical_team_id,
+                provider=provider,
+                provider_team_id=str(provider_team_id),
+                provider_team_name=provider_team_name,
+            )
+            self.db.add(row)
+        row.provider_team_name = provider_team_name
+        row.league_key = league_key
+        row.season_key = season_key
+        row.stage_id = stage_id
+        row.confidence = confidence
+        row.status = status
+        row.source = source
+        self.db.flush()
+        self._clear_cache()
+        return row
+
+    def upsert_alias(
+        self,
+        canonical_team_id: int,
+        alias: str,
+        *,
+        provider: str | None = None,
+        source: str = "system",
+    ) -> TeamAliasCanonical:
+        alias_norm = normalize_team_name(alias)
+        provider_key = provider or ""
+        for row in self.db.query(TeamAliasCanonical).filter(
+            TeamAliasCanonical.canonical_team_id == canonical_team_id
+        ).all():
+            if normalize_team_name(row.alias) == alias_norm and (row.provider or "") == provider_key:
+                return row
+        row = TeamAliasCanonical(
+            canonical_team_id=canonical_team_id,
+            alias=alias,
+            provider=provider,
+            source=source,
+        )
+        self.db.add(row)
+        self.db.flush()
+        self._clear_cache()
+        return row
+
+    def link_provider_team_to_canonical(
+        self,
+        *,
+        canonical_team_id: int,
+        provider: str,
+        provider_team_id: str | int,
+        provider_team_name: str,
+        manual: bool = False,
+        **kwargs: Any,
+    ) -> TeamProviderId:
+        return self.upsert_provider_mapping(
+            canonical_team_id,
+            provider,
+            provider_team_id,
+            provider_team_name,
+            status="MANUAL_APPROVED" if manual else "AUTO_VERIFIED",
+            source="manual" if manual else kwargs.pop("source", "system"),
+            **kwargs,
+        )
+
+    def prepare_match_scrape_dependencies(self, match_id: int) -> dict[str, Any]:
+        match = self.db.query(Match).filter(Match.id == match_id).first()
+        if not match:
+            return {"match_id": match_id, "status": "MATCH_NOT_FOUND"}
+
+        missing: list[str] = []
+
+        def _side_payload(side: str) -> dict[str, Any]:
+            canonical_id = getattr(match, f"{side}_canonical_team_id")
+            payload = {"canonical_team_id": canonical_id}
+            if not canonical_id:
+                missing.append(f"{side}.canonical_team_id")
+                payload.update({"espn_team_id": None, "fotmob_team_id": None, "whoscored_team_id": None})
+                return payload
+
+            for provider in ("espn", "fotmob", "whoscored"):
+                row = self.db.query(TeamProviderId).filter(
+                    TeamProviderId.canonical_team_id == canonical_id,
+                    TeamProviderId.provider == provider,
+                    TeamProviderId.status.in_(VERIFIED_STATUSES),
+                ).first()
+                key = f"{provider}_team_id"
+                payload[key] = row.provider_team_id if row else None
+                if row is None:
+                    missing.append(f"{side}.{key}")
+            return payload
+
+        result = {
+            "match_id": match_id,
+            "status": "READY",
+            "home": _side_payload("home"),
+            "away": _side_payload("away"),
+        }
+        if missing:
+            result["status"] = "TEAM_MAPPING_REQUIRED"
+            result["missing"] = missing
+        return result

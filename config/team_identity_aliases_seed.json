@@ -1,0 +1,86 @@
+[
+  {
+    "canonical_name": "United States",
+    "country": "United States",
+    "is_national_team": true,
+    "aliases": ["United States", "USA", "USMNT"]
+  },
+  {
+    "canonical_name": "South Korea",
+    "country": "South Korea",
+    "is_national_team": true,
+    "aliases": ["South Korea", "Korea Republic", "Republic of Korea"]
+  },
+  {
+    "canonical_name": "Turkey",
+    "country": "Turkey",
+    "is_national_team": true,
+    "aliases": ["Turkey", "Turkiye", "Türkiye"]
+  },
+  {
+    "canonical_name": "Iran",
+    "country": "Iran",
+    "is_national_team": true,
+    "aliases": ["Iran", "IR Iran", "Islamic Republic of Iran"]
+  },
+  {
+    "canonical_name": "Ivory Coast",
+    "country": "Ivory Coast",
+    "is_national_team": true,
+    "aliases": ["Ivory Coast", "Côte d'Ivoire", "Cote dIvoire"]
+  },
+  {
+    "canonical_name": "Czech Republic",
+    "country": "Czech Republic",
+    "is_national_team": true,
+    "aliases": ["Czech Republic", "Czechia"]
+  },
+  {
+    "canonical_name": "North Macedonia",
+    "country": "North Macedonia",
+    "is_national_team": true,
+    "aliases": ["North Macedonia", "FYR Macedonia"]
+  },
+  {
+    "canonical_name": "Cape Verde",
+    "country": "Cape Verde",
+    "is_national_team": true,
+    "aliases": ["Cape Verde", "Cabo Verde"]
+  },
+  {
+    "canonical_name": "DR Congo",
+    "country": "DR Congo",
+    "is_national_team": true,
+    "aliases": ["DR Congo", "Congo DR"]
+  },
+  {
+    "canonical_name": "Republic of Ireland",
+    "country": "Ireland",
+    "is_national_team": true,
+    "aliases": ["Republic of Ireland", "Ireland"]
+  },
+  {
+    "canonical_name": "England",
+    "country": "England",
+    "is_national_team": true,
+    "aliases": ["England", "England National Team"]
+  },
+  {
+    "canonical_name": "Scotland",
+    "country": "Scotland",
+    "is_national_team": true,
+    "aliases": ["Scotland", "Scotland National Team"]
+  },
+  {
+    "canonical_name": "Wales",
+    "country": "Wales",
+    "is_national_team": true,
+    "aliases": ["Wales", "Wales National Team"]
+  },
+  {
+    "canonical_name": "Northern Ireland",
+    "country": "Northern Ireland",
+    "is_national_team": true,
+    "aliases": ["Northern Ireland", "Northern Ireland National Team"]
+  }
+]

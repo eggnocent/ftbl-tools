@@ -1,6 +1,6 @@
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float,
-    DateTime, Boolean, Text, ForeignKey, UniqueConstraint
+    DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
@@ -42,6 +42,11 @@ class Match(Base):
     away_team = Column(String, nullable=False)
     home_team_sofascore_id = Column(Integer, nullable=True)
     away_team_sofascore_id = Column(Integer, nullable=True)
+    home_team_espn_id = Column(String, nullable=True)
+    away_team_espn_id = Column(String, nullable=True)
+    home_canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    away_canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    mapping_status = Column(String, nullable=True)
     match_date = Column(DateTime, nullable=True)
     league = Column(String, nullable=False)
     league_id = Column(String, nullable=True)
@@ -61,6 +66,59 @@ class Match(Base):
     statistics = relationship("MatchStatistics", back_populates="match", uselist=False)
     odds = relationship("MatchOdds", back_populates="match")
     lineup = relationship("MatchLineup", back_populates="match", uselist=False)
+
+
+class TeamCanonical(Base):
+    __tablename__ = "teams_canonical"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    canonical_name = Column(Text, nullable=False)
+    country = Column(Text, nullable=True)
+    is_national_team = Column(Boolean, nullable=False, default=False)
+    confederation = Column(Text, nullable=True)
+    status = Column(Text, nullable=False, default="ACTIVE")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    provider_ids = relationship("TeamProviderId", back_populates="canonical_team")
+    aliases = relationship("TeamAliasCanonical", back_populates="canonical_team")
+
+
+class TeamProviderId(Base):
+    __tablename__ = "team_provider_ids"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=False, index=True)
+    provider = Column(Text, nullable=False)
+    provider_team_id = Column(Text, nullable=False)
+    provider_team_name = Column(Text, nullable=False)
+    league_key = Column(Text, nullable=True)
+    season_key = Column(Text, nullable=True)
+    stage_id = Column(Text, nullable=True)
+    confidence = Column(Numeric(5, 4), nullable=False, default=1.0)
+    status = Column(Text, nullable=False, default="CANDIDATE")
+    source = Column(Text, nullable=False, default="system")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    canonical_team = relationship("TeamCanonical", back_populates="provider_ids")
+
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_team_id", name="uq_team_provider_ids_provider_id"),
+    )
+
+
+class TeamAliasCanonical(Base):
+    __tablename__ = "team_aliases_canonical"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=False, index=True)
+    alias = Column(Text, nullable=False)
+    provider = Column(Text, nullable=True)
+    source = Column(Text, nullable=False, default="system")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    canonical_team = relationship("TeamCanonical", back_populates="aliases")
 
 
 class TeamStats(Base):
@@ -392,6 +450,9 @@ class PlayerStats(Base):
     player_id        = Column(Integer, nullable=False)
     player_name      = Column(String, nullable=False)
     team_name        = Column(String, nullable=False)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    fotmob_team_id   = Column(String, nullable=True)
+    fotmob_player_id = Column(String, nullable=True)
     league           = Column(String, nullable=True)
     season           = Column(String, nullable=True)
     source           = Column(String, default="sofascore")  # "whoscored" | "sofascore"
@@ -948,6 +1009,11 @@ def init_db():
             ("matches",      "forebet_url",            "TEXT"),
             ("matches",      "forebet_data",           "TEXT"),
             ("matches",      "whoscored_url",          "TEXT"),
+            ("matches",      "home_team_espn_id",      "TEXT"),
+            ("matches",      "away_team_espn_id",      "TEXT"),
+            ("matches",      "home_canonical_team_id", "INTEGER"),
+            ("matches",      "away_canonical_team_id", "INTEGER"),
+            ("matches",      "mapping_status",         "TEXT"),
             ("match_lineups", "h2h_data",              "TEXT"),
             ("match_lineups", "home_bench",            "TEXT"),
             ("match_lineups", "away_bench",            "TEXT"),
@@ -996,6 +1062,9 @@ def init_db():
             ("player_stats", "recent_matches_json",     "TEXT"),
             ("player_stats", "info_json",               "TEXT"),
             ("player_stats", "shotmap_json",            "TEXT"),
+            ("player_stats", "canonical_team_id",       "INTEGER"),
+            ("player_stats", "fotmob_team_id",          "TEXT"),
+            ("player_stats", "fotmob_player_id",        "TEXT"),
             ("team_stats",   "xg_last5",               "REAL"),
             ("team_stats",   "xga_last5",              "REAL"),
             ("team_stats",   "goals_for_last5",        "REAL"),
@@ -1176,3 +1245,46 @@ def init_db():
                 conn.commit()
             except Exception:
                 pass  # kolom sudah ada
+        for stmt in [
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_teams_canonical_name_country_type
+            ON teams_canonical (
+                LOWER(canonical_name),
+                COALESCE(LOWER(country), ''),
+                is_national_team
+            )
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_team_provider_ids_provider_id
+            ON team_provider_ids (provider, provider_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_team_provider_ids_canonical
+            ON team_provider_ids (canonical_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_team_provider_ids_provider_name
+            ON team_provider_ids (provider, LOWER(provider_team_name))
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_team_aliases_canonical_alias
+            ON team_aliases_canonical (
+                canonical_team_id,
+                LOWER(alias),
+                COALESCE(provider, '')
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_matches_home_canonical_team_id
+            ON matches (home_canonical_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_matches_away_canonical_team_id
+            ON matches (away_canonical_team_id)
+            """,
+        ]:
+            try:
+                conn.execute(__import__("sqlalchemy").text(stmt))
+                conn.commit()
+            except Exception:
+                pass

@@ -707,11 +707,15 @@ def trigger_espn_backfill(
                         existing.status = f.get("status", existing.status)
                         existing.home_score = f.get("home_score")
                         existing.away_score = f.get("away_score")
+                        existing.home_team_espn_id = f.get("home_team_espn_id") or existing.home_team_espn_id
+                        existing.away_team_espn_id = f.get("away_team_espn_id") or existing.away_team_espn_id
                     else:
                         db.add(Match(
                             sofascore_id=espn_id,
                             home_team=f["home_team"],
                             away_team=f["away_team"],
+                            home_team_espn_id=f.get("home_team_espn_id"),
+                            away_team_espn_id=f.get("away_team_espn_id"),
                             match_date=f.get("match_date"),
                             league=f["league"],
                             league_id=f.get("league_id"),
@@ -3158,12 +3162,16 @@ def _save_sofascore_fixtures(league: str, db: Session):
                 by_teams.status       = f["status"]
                 by_teams.home_score   = f.get("home_score")
                 by_teams.away_score   = f.get("away_score")
+                by_teams.home_team_espn_id = f.get("home_team_espn_id") or by_teams.home_team_espn_id
+                by_teams.away_team_espn_id = f.get("away_team_espn_id") or by_teams.away_team_espn_id
                 updated += 1
             else:
                 db.add(Match(
                     sofascore_id = sc_id,
                     home_team    = f["home_team"],
                     away_team    = f["away_team"],
+                    home_team_espn_id = f.get("home_team_espn_id"),
+                    away_team_espn_id = f.get("away_team_espn_id"),
                     match_date   = f.get("match_date"),
                     league       = f["league"],
                     league_id    = f.get("league_id", ""),
