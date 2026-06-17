@@ -68,7 +68,7 @@ def test_smoke_execute_creates_and_reports_job(monkeypatch, session):
         svc.mark_scrape_job_success(job_id, result={"items": [{"status": "SUCCESS"}]})
         return {"status": "SUCCESS"}
 
-    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.execute_scrape_job", fake_execute)
+    monkeypatch.setattr("backend.services.scrape_executor_service.execute_scrape_job", fake_execute)
 
     result = run_smoke("competition", "22001", "missing_only", execute=True)
 
@@ -79,3 +79,32 @@ def test_smoke_execute_creates_and_reports_job(monkeypatch, session):
     assert result["success_count"] == 1
     assert result["duplicate_canonical_keys"] == 0
     assert result["duplicate_raw_native_keys"] == 0
+
+
+def test_smoke_execute_via_worker(monkeypatch, session):
+    _stage(session)
+
+    def fake_run_job(job_id, worker_id=None):
+        svc = ScrapeJobService(session)
+        claimed = svc.claim_job(job_id, worker_id or "test-worker")
+        assert claimed is not None
+        svc.update_scrape_job_progress(job_id, processed_delta=1, skipped_delta=1, result={"items": []})
+        svc.mark_scrape_job_success(job_id, result={"items": [{"status": "SKIPPED_CACHE_HIT"}]})
+        return {"status": "SUCCESS"}
+
+    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.run_job", fake_run_job)
+
+    result = run_smoke(
+        "competition",
+        "22001",
+        "missing_only",
+        execute=True,
+        execute_via_worker=True,
+        limit_items=1,
+    )
+
+    assert result["worker_mode"] == "worker"
+    assert result["job_status_before"] == "QUEUED"
+    assert result["job_status_after"] == "SUCCESS"
+    assert result["processed_items"] == 1
+    assert result["skipped_count"] == 1

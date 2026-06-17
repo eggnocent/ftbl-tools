@@ -83,6 +83,46 @@ class ScrapeJobService:
             return job
         job.status = "RUNNING"
         job.started_at = job.started_at or datetime.utcnow()
+        job.heartbeat_at = datetime.utcnow()
+        job.updated_at = datetime.utcnow()
+        self.db.commit()
+        self.db.refresh(job)
+        return job
+
+    def claim_next_queued_job(self, worker_id: str) -> ScrapeJob | None:
+        job = self.db.query(ScrapeJob).filter(
+            ScrapeJob.status == "QUEUED",
+        ).order_by(ScrapeJob.created_at.asc(), ScrapeJob.id.asc()).first()
+        if not job:
+            return None
+        return self.claim_job(job.id, worker_id)
+
+    def claim_job(self, job_id: int, worker_id: str) -> ScrapeJob | None:
+        now = datetime.utcnow()
+        updated = self.db.query(ScrapeJob).filter(
+            ScrapeJob.id == int(job_id),
+            ScrapeJob.status == "QUEUED",
+        ).update(
+            {
+                ScrapeJob.status: "RUNNING",
+                ScrapeJob.worker_id: worker_id,
+                ScrapeJob.started_at: now,
+                ScrapeJob.heartbeat_at: now,
+                ScrapeJob.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+        self.db.commit()
+        if updated != 1:
+            self.db.expire_all()
+            return None
+        return self.get_scrape_job(job_id)
+
+    def update_heartbeat(self, job_id: int, worker_id: str | None = None) -> ScrapeJob:
+        job = self._require(job_id)
+        if worker_id is not None and job.worker_id != worker_id:
+            raise ValueError(f"job {job_id} is not claimed by worker {worker_id}")
+        job.heartbeat_at = datetime.utcnow()
         job.updated_at = datetime.utcnow()
         self.db.commit()
         self.db.refresh(job)
@@ -167,6 +207,7 @@ class ScrapeJobService:
             return job
         job.status = status
         job.finished_at = datetime.utcnow()
+        job.heartbeat_at = datetime.utcnow()
         job.updated_at = datetime.utcnow()
         if result is not None:
             job.result_json = result
@@ -203,8 +244,10 @@ def scrape_job_to_dict(job: ScrapeJob) -> dict[str, Any]:
         "payload_json": job.payload_json,
         "result_json": job.result_json,
         "error_summary": job.error_summary,
+        "worker_id": job.worker_id,
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "heartbeat_at": job.heartbeat_at.isoformat() if job.heartbeat_at else None,
         "updated_at": job.updated_at.isoformat() if job.updated_at else None,
     }

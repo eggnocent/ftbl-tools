@@ -16,9 +16,9 @@ from backend.models.database import (
     WhoScoredTeamStatsRaw,
     init_db,
 )
-from backend.services.scrape_executor_service import execute_scrape_job
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
+from backend.tools.scrape_job_worker import run_job
 
 
 def _stats_counts(db) -> dict[str, int]:
@@ -67,16 +67,28 @@ def _duplicate_audit(db) -> dict[str, int]:
     }
 
 
-def run_smoke(scope_type: str, scope_key: str | None, mode: str, *, execute: bool) -> dict:
+def run_smoke(
+    scope_type: str,
+    scope_key: str | None,
+    mode: str,
+    *,
+    execute: bool,
+    execute_via_worker: bool = False,
+    limit_items: int | None = None,
+) -> dict:
     init_db()
     db = SessionLocal()
     try:
         before = _stats_counts(db)
         planner = ScrapePlannerService(db)
         plan = planner.build_team_stats_scope_plan(scope_type, scope_key, mode)
+        if limit_items is not None and plan.get("steps") is not None:
+            plan["steps"] = plan["steps"][:max(0, int(limit_items))]
+            plan["estimated_items"] = len(plan["steps"])
         dry_run_status = "DRY_RUN" if plan.get("status") == "READY" else plan.get("status")
 
         job_id = None
+        claimed_by = None
         status_before = None
         status_after = None
         job_payload = {
@@ -99,7 +111,13 @@ def run_smoke(scope_type: str, scope_key: str | None, mode: str, *, execute: boo
             )
             job_id = job.id
             status_before = job.status
-            execute_scrape_job(job.id)
+            if execute_via_worker:
+                claimed_by = "smoke-worker"
+                run_job(job.id, worker_id="smoke-worker")
+            else:
+                from backend.services.scrape_executor_service import execute_scrape_job
+
+                execute_scrape_job(job.id)
             db.expire_all()
             job = service.get_scrape_job(job.id)
             status_after = job.status if job else None
@@ -121,13 +139,18 @@ def run_smoke(scope_type: str, scope_key: str | None, mode: str, *, execute: boo
         return {
             "dry_run_status": dry_run_status,
             "created_job_id": job_id,
+            "job_id": job_id,
+            "claimed_by": claimed_by,
             "job_status_before": status_before,
             "job_status_after": status_after,
+            "status_before": status_before,
+            "status_after": status_after,
             **job_payload,
             "db_before": before,
             "db_after": after,
             **dupes,
             "result": result,
+            "worker_mode": "worker" if execute_via_worker else ("direct" if execute else "none"),
             "plan": plan,
         }
     finally:
@@ -136,7 +159,10 @@ def run_smoke(scope_type: str, scope_key: str | None, mode: str, *, execute: boo
 
 def _print_report(data: dict) -> None:
     print("Smoke test:")
+    print(f"- worker_mode: {data.get('worker_mode')}")
     print(f"- dry_run_status: {data.get('dry_run_status')}")
+    print(f"- job_id: {data.get('job_id')}")
+    print(f"- claimed_by: {data.get('claimed_by')}")
     print(f"- created_job_id: {data.get('created_job_id')}")
     print(f"- job_status_before: {data.get('job_status_before')}")
     print(f"- job_status_after: {data.get('job_status_after')}")
@@ -167,15 +193,19 @@ def main() -> None:
     parser.add_argument("--scope-type", required=True, choices=["competition", "continent", "international", "team", "all"])
     parser.add_argument("--scope-key")
     parser.add_argument("--mode", default="missing_only", choices=["missing_only", "failed_only", "force_refresh", "dry_run"])
+    parser.add_argument("--limit-items", type=int)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--execute-via-worker", action="store_true")
     args = parser.parse_args()
 
     data = run_smoke(
         args.scope_type,
         args.scope_key,
         args.mode,
-        execute=bool(args.execute and not args.dry_run),
+        execute=bool((args.execute or args.execute_via_worker) and not args.dry_run),
+        execute_via_worker=bool(args.execute_via_worker),
+        limit_items=args.limit_items,
     )
     _print_report(data)
 

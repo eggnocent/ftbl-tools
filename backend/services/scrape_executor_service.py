@@ -18,7 +18,7 @@ from backend.models.database import (
     WhoScoredStage,
     WhoScoredTeamStatsCanonical,
 )
-from backend.services.scrape_job_service import ScrapeJobService
+from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrape-job")
 
@@ -34,9 +34,12 @@ def execute_scrape_job(job_id: int) -> dict[str, Any]:
         job = service.get_scrape_job(job_id)
         if not job:
             return {"status": "FAILED", "error": f"job not found: {job_id}"}
-        if job.status == "CANCELLED":
-            return {"status": "CANCELLED"}
-        service.mark_scrape_job_running(job_id)
+        if job.status in TERMINAL_STATUSES:
+            return {"status": "NOT_RUNNABLE", "reason": f"job already {job.status}"}
+        if job.status not in {"QUEUED", "RUNNING"}:
+            return {"status": "NOT_RUNNABLE", "reason": f"job status is {job.status}"}
+        if job.status == "QUEUED":
+            service.mark_scrape_job_running(job_id)
         db.refresh(job)
         if job.job_type in {"TEAM_STATS", "TEAM_STATS_SCOPE"}:
             return execute_team_stats_scope_job(job)

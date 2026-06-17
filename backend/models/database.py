@@ -1013,10 +1013,12 @@ class ScrapeJob(Base):
     payload_json = Column(JSON, nullable=True)
     result_json = Column(JSON, nullable=True)
     error_summary = Column(Text, nullable=True)
+    worker_id = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
+    heartbeat_at = Column(DateTime, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     __table_args__ = (
@@ -1269,6 +1271,8 @@ def init_db():
             ("forward_eval_snapshots", "hit_ou",                      "BOOLEAN"),
             ("scrape_jobs", "payload_json",                            "JSON"),
             ("scrape_jobs", "result_json",                             "JSON"),
+            ("scrape_jobs", "worker_id",                               "TEXT"),
+            ("scrape_jobs", "heartbeat_at",                            "TIMESTAMP"),
         ]:
             try:
                 conn.execute(

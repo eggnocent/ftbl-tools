@@ -14,7 +14,7 @@ from backend.services.team_identity_service import TeamIdentityService
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client():
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -33,7 +33,6 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix="/api")
     app.dependency_overrides[get_db] = override_db
-    monkeypatch.setattr("backend.api.routes.enqueue_scrape_job", lambda job_id: None)
     try:
         yield TestClient(app), db
     finally:

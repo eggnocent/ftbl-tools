@@ -60,7 +60,6 @@ from backend.scraper.espn import (
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import TeamIdentityService
-from backend.services.scrape_executor_service import enqueue_scrape_job
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.tools.audit_match_scrape_dependencies import build_audit as build_dependency_audit
@@ -1584,7 +1583,6 @@ def _queue_planned_scrape_job(
         {"plan": plan},
         total_items=plan.get("estimated_items", 0),
     )
-    enqueue_scrape_job(job.id)
     return job
 
 
