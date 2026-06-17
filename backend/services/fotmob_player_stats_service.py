@@ -274,6 +274,153 @@ def scrape_player_stats_for_match(db: Session, match_id: str | int, mode: str = 
     }
 
 
+def scrape_player_stats_from_profiles_for_match(
+    db: Session,
+    match_id: str | int,
+    mode: str = "missing_only",
+    delay_seconds: float = 1.0,
+) -> dict[str, Any]:
+    """Scrape season stats from FotMob player profile pages for every lineup player.
+
+    Use for pre-match predicted lineups when the match page doesn't have playerStats yet.
+    Stores to FotMobMatchPlayerStats with source='fotmob_player_profile'; all numeric
+    fields are season totals (not match-specific). Skips players that already have a row
+    unless mode='force_refresh'.
+    """
+    import time
+    from backend.scraper.fotmob_player import fetch_player_stats as _fetch_profile
+
+    lineup_rows = db.query(FotMobMatchLineupPlayer).filter(
+        FotMobMatchLineupPlayer.match_id == str(match_id)
+    ).all()
+    if not lineup_rows:
+        return {
+            "status": "MATCH_LINEUP_REQUIRED",
+            "provider": "fotmob",
+            "action": "scrape_player_stats_from_profiles",
+            "match_id": str(match_id),
+            "missing": ["fotmob_lineup"],
+            "player_stats_rows_inserted": 0,
+            "player_stats_rows_updated": 0,
+            "players_found": 0,
+            "warnings": ["MATCH_LINEUP_REQUIRED"],
+        }
+
+    fotmob_match_id = lineup_rows[0].fotmob_match_id or ""
+    now = datetime.utcnow()
+    inserted = updated = skipped = 0
+    warnings: list[str] = []
+
+    for i, lp in enumerate(lineup_rows):
+        if not lp.fotmob_player_id:
+            warnings.append(f"NO_PLAYER_ID:{lp.player_name or '?'}")
+            continue
+
+        pid = str(lp.fotmob_player_id)
+
+        existing = db.query(FotMobMatchPlayerStats).filter(
+            FotMobMatchPlayerStats.match_id == str(match_id),
+            FotMobMatchPlayerStats.fotmob_player_id == pid,
+        ).first()
+        if existing and mode == "missing_only":
+            skipped += 1
+            continue
+
+        profile = _fetch_profile(int(pid))
+        if not profile:
+            warnings.append(f"PROFILE_FETCH_FAILED:{pid}")
+            continue
+
+        payload: dict[str, Any] = {
+            "fotmob_match_id": str(fotmob_match_id),
+            "canonical_team_id": lp.canonical_team_id,
+            "fotmob_team_id": lp.fotmob_team_id,
+            "player_name": profile.get("player_name") or lp.player_name,
+            "side": lp.side,
+            "minutes_played": None,
+            "starter": lp.lineup_role == "starter",
+            "substitute": lp.lineup_role == "substitute",
+            "position": lp.position or profile.get("position"),
+            "position_label": lp.position_label,
+            "rating": profile.get("avg_rating"),
+            "goals": profile.get("goals"),
+            "assists": profile.get("assists"),
+            "xg": profile.get("xg_total"),
+            "xa": profile.get("xa_total"),
+            "shots": profile.get("shots_total"),
+            "shots_on_target": profile.get("shots_on_target_total"),
+            "passes": profile.get("passes_total"),
+            "accurate_passes": None,
+            "pass_accuracy": profile.get("pass_accuracy"),
+            "chances_created": profile.get("chances_created_total"),
+            "tackles": profile.get("tackles_total"),
+            "interceptions": profile.get("interceptions_total"),
+            "clearances": profile.get("clearances_total"),
+            "blocks": profile.get("blocks_total"),
+            "duels_won": profile.get("duels_won_total"),
+            "duels_lost": None,
+            "aerials_won": profile.get("aerials_won_total"),
+            "fouls_committed": profile.get("fouls_total"),
+            "fouls_won": profile.get("fouls_won_total"),
+            "yellow_cards": profile.get("yellow_cards"),
+            "red_cards": profile.get("red_cards"),
+            "saves": None,
+            "goals_conceded": None,
+            "raw_stats_json": {
+                "source": "fotmob_player_profile",
+                "season": profile.get("season"),
+                "league": profile.get("league"),
+                "appearances": profile.get("appearances"),
+                "season_minutes": profile.get("minutes"),
+                "home_stats": profile.get("home_stats"),
+                "away_stats": profile.get("away_stats"),
+                "season_stats_json": profile.get("season_stats_json"),
+                "recent_matches_json": profile.get("recent_matches_json"),
+            },
+        }
+
+        is_insert = existing is None
+        if is_insert:
+            row = FotMobMatchPlayerStats(
+                match_id=str(match_id),
+                fotmob_player_id=pid,
+            )
+            db.add(row)
+        else:
+            row = existing
+        for key in _PLAYER_STAT_COLUMNS:
+            if key in payload:
+                setattr(row, key, payload[key])
+        row.source = "fotmob_player_profile"
+        row.scraped_at = now
+        row.updated_at = now
+        inserted += 1 if is_insert else 0
+        updated += 0 if is_insert else 1
+
+        if i < len(lineup_rows) - 1 and delay_seconds:
+            time.sleep(delay_seconds)
+
+    db.flush()
+    db.commit()
+
+    total = inserted + updated
+    return {
+        "status": "SUCCESS" if total > 0 else ("SKIPPED" if skipped == len(lineup_rows) else "FAILED"),
+        "provider": "fotmob",
+        "action": "scrape_player_stats_from_profiles",
+        "match_id": str(match_id),
+        "fotmob_match_id": str(fotmob_match_id),
+        "players_processed": len(lineup_rows),
+        "player_stats_rows_inserted": inserted,
+        "player_stats_rows_updated": updated,
+        "players_skipped_cache": skipped,
+        "players_found": total,
+        "players_with_rating": inserted + updated,
+        "players_with_minutes": 0,
+        "warnings": warnings,
+    }
+
+
 def duplicate_player_stats(db: Session, match_id: str | int | None = None) -> int:
     q = db.query(
         FotMobMatchPlayerStats.match_id,

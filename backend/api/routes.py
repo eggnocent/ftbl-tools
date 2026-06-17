@@ -2394,7 +2394,11 @@ def accuracy_trend(db: Session = Depends(get_db), weeks: int = 16):
 @router.post("/scrape/players/match/{match_id}")
 def scrape_player_stats(match_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
-    Scrape stats per pemain via WhoScored (team show page, auto dari WHOSCORED_TEAMS).
+    Scrape stats per pemain dari FotMob player profile pages.
+    Dua alur berjalan berurutan:
+    (1) Simpan ke PlayerStats (season stats, source='fotmob') — existing behavior.
+    (2) Simpan ke FotMobMatchPlayerStats (source='fotmob_player_profile') dari
+        lineup DB yang sudah ada — pre-match safe, tak perlu match page post-scrape.
     Return task_id untuk polling GET /scrape/players/task/{task_id}.
     """
     match = db.query(Match).filter(Match.id == match_id).first()
@@ -2402,8 +2406,6 @@ def scrape_player_stats(match_id: int, background_tasks: BackgroundTasks, db: Se
         raise HTTPException(status_code=404, detail="Match tidak ditemukan")
     task_id = str(uuid.uuid4())
     _player_tasks[task_id] = {"status": "processing", "match_id": match_id, "started_at": time.time()}
-    # FotMob jadi sumber utama (lihat _run_player_stats_scrape_fotmob). Versi lama
-    # WhoScored/Sofascore (_run_player_stats_scrape) dibiarkan dormant.
     background_tasks.add_task(_run_player_stats_scrape_fotmob, match_id, task_id)
     return {"task_id": task_id, "status": "processing", "match_id": match_id}
 
@@ -3370,16 +3372,21 @@ def get_player_stats(match_id: int, db: Session = Depends(get_db)):
 
 
 def _run_player_stats_scrape_fotmob(match_id: int, task_id: str | None = None):
-    """Background task: scrape player stats dari FotMob (SUMBER UTAMA).
+    """Background task: scrape player stats dari FotMob player profile pages.
 
-    Resolve match FotMob → lineup (XI+bench+missing, player_id FotMob) → fetch tiap
-    pemain (HTML __NEXT_DATA__) → upsert PlayerStats source='fotmob'. Read-path predict
-    join by NAMA (lineup tak simpan player_id). Reliable utk match apa pun incl NT —
-    tak perlu resolve team_id."""
+    Dua langkah berurutan — keduanya pakai data lineup DB (FotMobMatchLineupPlayer)
+    sehingga TIDAK perlu Playwright match-page (safe pre-match & post-match):
+
+    (1) PlayerStats (source='fotmob') — season stats; join read-path predict by nama.
+    (2) FotMobMatchPlayerStats (source='fotmob_player_profile') — season context per
+        player, keyed by (match_id, player_id); dipakai audit + UI match graph.
+
+    Alur lama (scrape_match_by_teams → Playwright → lineup from scratch) tetap
+    berjalan sebagai fallback bila FotMobMatchLineupPlayer untuk match ini kosong."""
     import time as _t
-    from backend.models.database import SessionLocal
-    from backend.scraper.fotmob_match import scrape_match_by_teams
+    from backend.models.database import FotMobMatchLineupPlayer, SessionLocal
     from backend.scraper.fotmob_player import fetch_player_stats, save_player_record
+    from backend.services.fotmob_player_stats_service import scrape_player_stats_from_profiles_for_match
 
     db = SessionLocal()
     try:
@@ -3389,39 +3396,69 @@ def _run_player_stats_scrape_fotmob(match_id: int, task_id: str | None = None):
                 _player_tasks[task_id].update(status="error", error="match not found")
             return
 
-        res = scrape_match_by_teams(match.home_team, match.away_team, match.match_date)
-        lus = (res or {}).get("lineups") or {}
-        # pid → nama tim MATCH (bukan klub). Penting utk NT: player.primaryTeam =
-        # klub (Embolo→Rennes), bukan timnas → tanpa override, display & join gagal.
-        pid_team: dict = {}
-        for side, tname in (("home", match.home_team), ("away", match.away_team)):
-            s = lus.get(side) or {}
-            for grp in ("starting", "bench", "missing"):
-                for p in (s.get(grp) or []):
-                    if p.get("player_id") and p["player_id"] not in pid_team:
-                        pid_team[p["player_id"]] = tname
-        pids = list(pid_team.keys())
+        # Cek apakah lineup sudah ada di DB (lebih efisien — hindari Playwright)
+        lineup_rows = db.query(FotMobMatchLineupPlayer).filter(
+            FotMobMatchLineupPlayer.match_id == str(match_id)
+        ).all()
 
+        if lineup_rows:
+            pid_team = {
+                str(r.fotmob_player_id): (match.home_team if r.side == "home" else match.away_team)
+                for r in lineup_rows if r.fotmob_player_id
+            }
+        else:
+            # Fallback: scrape lineup dari FotMob match page (Playwright)
+            from backend.scraper.fotmob_match import scrape_match_by_teams
+            res = scrape_match_by_teams(match.home_team, match.away_team, match.match_date)
+            lus = (res or {}).get("lineups") or {}
+            pid_team = {}
+            for side, tname in (("home", match.home_team), ("away", match.away_team)):
+                s = lus.get(side) or {}
+                for grp in ("starting", "bench", "missing"):
+                    for p in (s.get(grp) or []):
+                        if p.get("player_id") and p["player_id"] not in pid_team:
+                            pid_team[p["player_id"]] = tname
+
+        pids = list(pid_team.keys())
         if not pids:
-            logger.warning(f"[PlayerStats] match {match_id}: FotMob lineup kosong → tak ada player_id")
+            logger.warning(f"[PlayerStats] match {match_id}: lineup kosong")
             if task_id in _player_tasks:
-                _player_tasks[task_id].update(status="done", saved=0,
-                                              note="FotMob belum punya lineup match ini — coba lagi mendekati kickoff")
+                _player_tasks[task_id].update(
+                    status="done", saved=0,
+                    note="Lineup belum tersedia — scrape lineup dulu via /scrape/fotmob/lineup/{match_id}",
+                )
             return
 
+        # ── Langkah 1: PlayerStats (season, source='fotmob') ─────────────────
         saved = 0
+        profiles: dict[str, dict] = {}
         for i, pid in enumerate(pids):
-            rec = fetch_player_stats(pid)
+            rec = fetch_player_stats(int(pid))
             if rec:
-                rec["team_name"] = pid_team.get(pid) or rec.get("team_name")  # override → nama tim match
+                rec["team_name"] = pid_team.get(pid) or rec.get("team_name")
+                profiles[str(pid)] = rec
                 if save_player_record(rec, db):
                     saved += 1
             if i < len(pids) - 1:
                 _t.sleep(0.8)
         db.commit()
-        logger.info(f"[PlayerStats] match {match_id}: FotMob {saved}/{len(pids)} pemain disimpan")
+        logger.info(f"[PlayerStats] match {match_id}: PlayerStats {saved}/{len(pids)} disimpan")
+
+        # ── Langkah 2: FotMobMatchPlayerStats dari profiles yang sudah di-fetch ──
+        profile_result = scrape_player_stats_from_profiles_for_match(
+            db, match_id, mode="missing_only", delay_seconds=0,
+        )
+        logger.info(f"[PlayerStats] match {match_id}: FotMobMatchPlayerStats "
+                    f"{profile_result.get('player_stats_rows_inserted')} inserted / "
+                    f"{profile_result.get('player_stats_rows_updated')} updated")
+
         if task_id in _player_tasks:
-            _player_tasks[task_id].update(status="done", saved=saved, source="fotmob")
+            _player_tasks[task_id].update(
+                status="done",
+                saved=saved,
+                source="fotmob",
+                match_player_stats=profile_result.get("players_found", 0),
+            )
     except Exception as e:
         logger.error(f"[PlayerStats] FotMob error match {match_id}: {e}", exc_info=True)
         if task_id in _player_tasks:
