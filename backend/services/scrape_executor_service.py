@@ -17,6 +17,7 @@ from backend.models.database import (
     WhoScoredCompetition,
     WhoScoredStage,
     WhoScoredTeamStatsCanonical,
+    WhoScoredTeamStatsRaw,
 )
 from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
 
@@ -157,11 +158,16 @@ def _execute_team_stats_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[s
         return {
             "status": "SKIPPED_CACHE_HIT",
             "stage_id": step.get("stage_id"),
+            "provider_fetch_attempted": False,
+            "provider_fetch_success": False,
+            "used_cache": True,
+            "skipped_reason": "SKIPPED_CACHE_HIT",
         }
 
     try:
         from backend.tools.whoscored_stats_scrape_batch import build_collect_spec, run_stage, stage_audit
 
+        before = _stage_write_snapshot(db, step)
         stage = db.query(WhoScoredStage).filter(
             WhoScoredStage.provider == "whoscored",
             WhoScoredStage.stage_id == str(step.get("stage_id")),
@@ -179,14 +185,51 @@ def _execute_team_stats_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[s
         spec = build_collect_spec(db, stage, comp)
         result = run_stage(db, spec, retry=0, backoff_seconds=0)
         audit = stage_audit(db, spec, result)
+        after = _stage_write_snapshot(db, step)
+        write_delta = _write_delta(before, after)
         if result.get("status") == "SKIPPED_NOT_AVAILABLE" or audit.status == "SKIPPED_NOT_AVAILABLE":
-            return {"status": "SKIPPED_NOT_AVAILABLE", "stage_id": step.get("stage_id"), "audit": audit.__dict__}
+            return {
+                "status": "SKIPPED_NOT_AVAILABLE",
+                "stage_id": step.get("stage_id"),
+                "provider_fetch_attempted": True,
+                "provider_fetch_success": False,
+                "used_cache": False,
+                "skipped_reason": "TEAMSTATISTICS_ENDPOINT_NOT_EXPOSED",
+                "audit": audit.__dict__,
+                **write_delta,
+            }
         if result.get("ok"):
-            return {"status": "SUCCESS", "stage_id": step.get("stage_id"), "audit": audit.__dict__}
-        return {"status": "FAILED", "stage_id": step.get("stage_id"), "error": result.get("error")}
+            return {
+                "status": "SUCCESS",
+                "stage_id": step.get("stage_id"),
+                "provider_fetch_attempted": True,
+                "provider_fetch_success": True,
+                "used_cache": False,
+                "reason": "PROVIDER_FETCH_SUCCESS",
+                "audit": audit.__dict__,
+                **write_delta,
+            }
+        return {
+            "status": "FAILED",
+            "stage_id": step.get("stage_id"),
+            "provider_fetch_attempted": True,
+            "provider_fetch_success": False,
+            "used_cache": False,
+            "reason": "PROVIDER_FETCH_FAILED",
+            "error": result.get("error"),
+            **write_delta,
+        }
     except Exception as exc:  # pragma: no cover - live network path
         db.rollback()
-        return {"status": "FAILED", "stage_id": step.get("stage_id"), "error": str(exc)}
+        return {
+            "status": "FAILED",
+            "stage_id": step.get("stage_id"),
+            "provider_fetch_attempted": True,
+            "provider_fetch_success": False,
+            "used_cache": False,
+            "reason": "PROVIDER_FETCH_FAILED",
+            "error": str(exc),
+        }
 
 
 def _stage_has_stats(db, step: dict[str, Any]) -> bool:
@@ -199,11 +242,60 @@ def _stage_has_stats(db, step: dict[str, Any]) -> bool:
     return int(count) > 0
 
 
+def _stage_write_snapshot(db, step: dict[str, Any]) -> dict[str, Any]:
+    stage_id = str(step.get("stage_id")) if step.get("stage_id") is not None else None
+    season_id = str(step.get("season_id")) if step.get("season_id") is not None else None
+    raw_q = db.query(WhoScoredTeamStatsRaw).filter(WhoScoredTeamStatsRaw.stage_id == stage_id)
+    canonical_q = db.query(WhoScoredTeamStatsCanonical).filter(WhoScoredTeamStatsCanonical.stage_id == stage_id)
+    if season_id:
+        raw_q = raw_q.filter(WhoScoredTeamStatsRaw.season_id == season_id)
+        canonical_q = canonical_q.filter(WhoScoredTeamStatsCanonical.season_id == season_id)
+    return {
+        "raw_count": raw_q.count(),
+        "canonical_count": canonical_q.count(),
+        "raw_max_scraped_at": raw_q.with_entities(func.max(WhoScoredTeamStatsRaw.scraped_at)).scalar(),
+        "canonical_max_updated_at": canonical_q.with_entities(func.max(WhoScoredTeamStatsCanonical.updated_at)).scalar(),
+    }
+
+
+def _write_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    raw_inserted = max(int(after["raw_count"] or 0) - int(before["raw_count"] or 0), 0)
+    canonical_inserted = max(int(after["canonical_count"] or 0) - int(before["canonical_count"] or 0), 0)
+    raw_changed = 0
+    canonical_changed = 0
+    if before.get("raw_max_scraped_at") and after.get("raw_max_scraped_at"):
+        raw_changed = int(after["raw_count"] or 0) if after["raw_max_scraped_at"] > before["raw_max_scraped_at"] else 0
+    elif after.get("raw_max_scraped_at") and not before.get("raw_max_scraped_at"):
+        raw_changed = int(after["raw_count"] or 0)
+    if before.get("canonical_max_updated_at") and after.get("canonical_max_updated_at"):
+        canonical_changed = (
+            int(after["canonical_count"] or 0)
+            if after["canonical_max_updated_at"] > before["canonical_max_updated_at"]
+            else 0
+        )
+    elif after.get("canonical_max_updated_at") and not before.get("canonical_max_updated_at"):
+        canonical_changed = int(after["canonical_count"] or 0)
+    return {
+        "raw_rows_inserted": raw_inserted,
+        "raw_rows_updated": max(raw_changed - raw_inserted, 0),
+        "canonical_rows_inserted": canonical_inserted,
+        "canonical_rows_updated": max(canonical_changed - canonical_inserted, 0),
+        "raw_max_scraped_at_before": str(before.get("raw_max_scraped_at")) if before.get("raw_max_scraped_at") else None,
+        "raw_max_scraped_at_after": str(after.get("raw_max_scraped_at")) if after.get("raw_max_scraped_at") else None,
+        "canonical_max_updated_at_before": (
+            str(before.get("canonical_max_updated_at")) if before.get("canonical_max_updated_at") else None
+        ),
+        "canonical_max_updated_at_after": (
+            str(after.get("canonical_max_updated_at")) if after.get("canonical_max_updated_at") else None
+        ),
+    }
+
+
 def _finish_from_counts(service: ScrapeJobService, job_id: int, results: list[dict[str, Any]]) -> dict[str, Any]:
     failed = [item for item in results if item.get("status") == "FAILED"]
     success = [item for item in results if item.get("status") == "SUCCESS"]
     skipped = [item for item in results if str(item.get("status", "")).startswith("SKIPPED")]
-    result = {"items": results}
+    result = {**_summarize_results(results), "items": results}
     if failed and not success and not skipped:
         service.mark_scrape_job_failed(job_id, result=result, error_summary=f"{len(failed)} item(s) failed")
         return {"status": "FAILED", **result}
@@ -215,3 +307,40 @@ def _finish_from_counts(service: ScrapeJobService, job_id: int, results: list[di
         return {"status": "PARTIAL_SUCCESS", **result}
     service.mark_scrape_job_success(job_id, result=result)
     return {"status": "SUCCESS", **result}
+
+
+def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
+    skipped_reasons = [
+        item.get("skipped_reason") or item.get("status")
+        for item in results
+        if str(item.get("status", "")).startswith("SKIPPED")
+    ]
+    warnings: list[str] = []
+    raw_rows_inserted = sum(int(item.get("raw_rows_inserted") or 0) for item in results)
+    raw_rows_updated = sum(int(item.get("raw_rows_updated") or 0) for item in results)
+    canonical_rows_inserted = sum(int(item.get("canonical_rows_inserted") or 0) for item in results)
+    canonical_rows_updated = sum(int(item.get("canonical_rows_updated") or 0) for item in results)
+    provider_fetch_attempted = any(bool(item.get("provider_fetch_attempted")) for item in results)
+    provider_fetch_success = any(bool(item.get("provider_fetch_success")) for item in results)
+    used_cache = any(bool(item.get("used_cache")) for item in results)
+    if provider_fetch_success and not (raw_rows_inserted or raw_rows_updated):
+        warnings.append("RAW_WRITE_PROOF_MISSING")
+    if provider_fetch_success and not (canonical_rows_inserted or canonical_rows_updated):
+        warnings.append("CANONICAL_WRITE_PROOF_MISSING")
+    summary = {
+        "provider_fetch_attempted": provider_fetch_attempted,
+        "provider_fetch_success": provider_fetch_success,
+        "used_cache": used_cache,
+        "raw_rows_inserted": raw_rows_inserted,
+        "raw_rows_updated": raw_rows_updated,
+        "canonical_rows_inserted": canonical_rows_inserted,
+        "canonical_rows_updated": canonical_rows_updated,
+        "skipped_reasons": skipped_reasons,
+        "warnings": warnings,
+    }
+    for prefix in ("raw_max_scraped_at", "canonical_max_updated_at"):
+        befores = [item.get(f"{prefix}_before") for item in results if item.get(f"{prefix}_before")]
+        afters = [item.get(f"{prefix}_after") for item in results if item.get(f"{prefix}_after")]
+        summary[f"{prefix}_before"] = max(befores) if befores else None
+        summary[f"{prefix}_after"] = max(afters) if afters else None
+    return summary

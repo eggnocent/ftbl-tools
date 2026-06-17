@@ -986,6 +986,7 @@ def _stats_metadata(spec: WhoScoredCollectSpec) -> dict[str, Any]:
         "tournament_coverage_status": spec.tournament_coverage_status,
         "is_national_team": spec.is_national_team,
         "source": _PROVIDER,
+        "scraped_at": datetime.utcnow(),
     }
 
 

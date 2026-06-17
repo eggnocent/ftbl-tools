@@ -21,10 +21,17 @@ from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.tools.scrape_job_worker import run_job
 
 
-def _stats_counts(db) -> dict[str, int]:
+def _stats_counts(db, stage_id: str | None = None) -> dict[str, object]:
+    raw_q = db.query(WhoScoredTeamStatsRaw)
+    canonical_q = db.query(WhoScoredTeamStatsCanonical)
+    if stage_id:
+        raw_q = raw_q.filter(WhoScoredTeamStatsRaw.stage_id == str(stage_id))
+        canonical_q = canonical_q.filter(WhoScoredTeamStatsCanonical.stage_id == str(stage_id))
     return {
-        "raw": db.query(func.count(WhoScoredTeamStatsRaw.id)).scalar() or 0,
-        "canonical": db.query(func.count(WhoScoredTeamStatsCanonical.id)).scalar() or 0,
+        "raw": raw_q.count(),
+        "canonical": canonical_q.count(),
+        "raw_max_scraped_at": raw_q.with_entities(func.max(WhoScoredTeamStatsRaw.scraped_at)).scalar(),
+        "canonical_max_updated_at": canonical_q.with_entities(func.max(WhoScoredTeamStatsCanonical.updated_at)).scalar(),
     }
 
 
@@ -79,7 +86,8 @@ def run_smoke(
     init_db()
     db = SessionLocal()
     try:
-        before = _stats_counts(db)
+        stage_id = str(scope_key) if scope_type == "competition" and str(scope_key or "").isdigit() else None
+        before = _stats_counts(db, stage_id)
         planner = ScrapePlannerService(db)
         plan = planner.build_team_stats_scope_plan(scope_type, scope_key, mode)
         if limit_items is not None and plan.get("steps") is not None:
@@ -124,17 +132,44 @@ def run_smoke(
             if job:
                 job_payload = scrape_job_to_dict(job)
 
-        after = _stats_counts(db)
+        after = _stats_counts(db, stage_id)
         dupes = _duplicate_audit(db)
+        summary = job_payload.get("result_json") or {}
         result = "PASS"
+        reason = "OK"
         if plan.get("status") != "READY":
             result = "FAIL"
+            reason = f"plan status {plan.get('status')}"
         elif execute and status_after not in {"SUCCESS", "PARTIAL_SUCCESS"}:
             result = "FAIL"
+            reason = f"job status {status_after}"
         elif execute and job_payload["failed_count"]:
             result = "WARN"
+            reason = "job has failed items"
+        elif execute and mode == "force_refresh":
+            raw_proof = int(summary.get("raw_rows_inserted") or 0) + int(summary.get("raw_rows_updated") or 0)
+            canonical_proof = (
+                int(summary.get("canonical_rows_inserted") or 0)
+                + int(summary.get("canonical_rows_updated") or 0)
+            )
+            if not summary.get("provider_fetch_attempted") or not summary.get("provider_fetch_success"):
+                result = "FAIL"
+                reason = "provider fetch was not successful"
+            elif raw_proof <= 0 and canonical_proof > 0:
+                result = "WARN"
+                reason = "canonical write proof exists but raw write proof missing"
+            elif raw_proof <= 0:
+                result = "FAIL"
+                reason = "raw write proof missing"
+            elif canonical_proof <= 0:
+                result = "WARN"
+                reason = "raw write proof exists but canonical write proof missing"
+        elif execute and summary.get("used_cache"):
+            result = "PASS"
+            reason = "cache-hit idempotency smoke"
         elif execute and after["canonical"] == before["canonical"] and not job_payload["skipped_count"]:
             result = "WARN"
+            reason = "no canonical count change and no skipped items"
 
         return {
             "dry_run_status": dry_run_status,
@@ -150,8 +185,10 @@ def run_smoke(
             "db_after": after,
             **dupes,
             "result": result,
+            "reason": reason,
             "worker_mode": "worker" if execute_via_worker else ("direct" if execute else "none"),
             "plan": plan,
+            **summary,
         }
     finally:
         db.close()
@@ -171,14 +208,29 @@ def _print_report(data: dict) -> None:
     print(f"- success_count: {data.get('success_count')}")
     print(f"- failed_count: {data.get('failed_count')}")
     print(f"- skipped_count: {data.get('skipped_count')}")
+    print(f"- provider_fetch_attempted: {data.get('provider_fetch_attempted')}")
+    print(f"- provider_fetch_success: {data.get('provider_fetch_success')}")
+    print(f"- used_cache: {data.get('used_cache')}")
+    print(f"- raw_rows_inserted: {data.get('raw_rows_inserted')}")
+    print(f"- raw_rows_updated: {data.get('raw_rows_updated')}")
+    print(f"- canonical_rows_inserted: {data.get('canonical_rows_inserted')}")
+    print(f"- canonical_rows_updated: {data.get('canonical_rows_updated')}")
+    print(f"- raw_max_scraped_at_before: {data.get('raw_max_scraped_at_before')}")
+    print(f"- raw_max_scraped_at_after: {data.get('raw_max_scraped_at_after')}")
+    print(f"- canonical_max_updated_at_before: {data.get('canonical_max_updated_at_before')}")
+    print(f"- canonical_max_updated_at_after: {data.get('canonical_max_updated_at_after')}")
     print("")
     print("DB before:")
     print(f"- whoscored_team_stats_raw: {data['db_before']['raw']}")
     print(f"- whoscored_team_stats_canonical: {data['db_before']['canonical']}")
+    print(f"- raw_max_scraped_at: {data['db_before'].get('raw_max_scraped_at')}")
+    print(f"- canonical_max_updated_at: {data['db_before'].get('canonical_max_updated_at')}")
     print("")
     print("DB after:")
     print(f"- whoscored_team_stats_raw: {data['db_after']['raw']}")
     print(f"- whoscored_team_stats_canonical: {data['db_after']['canonical']}")
+    print(f"- raw_max_scraped_at: {data['db_after'].get('raw_max_scraped_at')}")
+    print(f"- canonical_max_updated_at: {data['db_after'].get('canonical_max_updated_at')}")
     print("")
     print("DB audit:")
     print(f"- duplicate_canonical_keys: {data.get('duplicate_canonical_keys')}")
@@ -186,6 +238,7 @@ def _print_report(data: dict) -> None:
     print("")
     print("Result:")
     print(f"- {data.get('result')}")
+    print(f"- reason: {data.get('reason')}")
 
 
 def main() -> None:

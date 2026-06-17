@@ -108,3 +108,78 @@ def test_smoke_execute_via_worker(monkeypatch, session):
     assert result["job_status_after"] == "SUCCESS"
     assert result["processed_items"] == 1
     assert result["skipped_count"] == 1
+
+
+def test_smoke_warns_when_force_refresh_lacks_raw_proof(monkeypatch, session):
+    _stage(session)
+
+    def fake_run_job(job_id, worker_id=None):
+        svc = ScrapeJobService(session)
+        claimed = svc.claim_job(job_id, worker_id or "test-worker")
+        assert claimed is not None
+        summary = {
+            "provider_fetch_attempted": True,
+            "provider_fetch_success": True,
+            "used_cache": False,
+            "raw_rows_inserted": 0,
+            "raw_rows_updated": 0,
+            "canonical_rows_inserted": 0,
+            "canonical_rows_updated": 1,
+            "skipped_reasons": [],
+            "warnings": ["RAW_WRITE_PROOF_MISSING"],
+        }
+        svc.update_scrape_job_progress(job_id, processed_delta=1, success_delta=1, result=summary)
+        svc.mark_scrape_job_success(job_id, result=summary)
+        return {"status": "SUCCESS"}
+
+    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.run_job", fake_run_job)
+
+    result = run_smoke(
+        "competition",
+        "22001",
+        "force_refresh",
+        execute=True,
+        execute_via_worker=True,
+        limit_items=1,
+    )
+
+    assert result["result"] == "WARN"
+    assert result["reason"] == "canonical write proof exists but raw write proof missing"
+
+
+def test_smoke_passes_when_force_refresh_has_raw_and_canonical_proof(monkeypatch, session):
+    _stage(session)
+
+    def fake_run_job(job_id, worker_id=None):
+        svc = ScrapeJobService(session)
+        claimed = svc.claim_job(job_id, worker_id or "test-worker")
+        assert claimed is not None
+        summary = {
+            "provider_fetch_attempted": True,
+            "provider_fetch_success": True,
+            "used_cache": False,
+            "raw_rows_inserted": 0,
+            "raw_rows_updated": 10,
+            "canonical_rows_inserted": 0,
+            "canonical_rows_updated": 2,
+            "skipped_reasons": [],
+            "warnings": [],
+        }
+        svc.update_scrape_job_progress(job_id, processed_delta=1, success_delta=1, result=summary)
+        svc.mark_scrape_job_success(job_id, result=summary)
+        return {"status": "SUCCESS"}
+
+    monkeypatch.setattr("backend.tools.smoke_test_scrape_job_executor.run_job", fake_run_job)
+
+    result = run_smoke(
+        "competition",
+        "22001",
+        "force_refresh",
+        execute=True,
+        execute_via_worker=True,
+        limit_items=1,
+    )
+
+    assert result["result"] == "PASS"
+    assert result["raw_rows_updated"] == 10
+    assert result["canonical_rows_updated"] == 2
