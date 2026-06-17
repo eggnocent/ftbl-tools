@@ -53,6 +53,7 @@ def parse_fotmob_lineup(raw: dict[str, Any], match_context: dict[str, Any]) -> P
             "side": side,
             "formation": payload.get("formation"),
             "coach_name": _coach_name(payload),
+            **_manager_payload(payload),
         })
 
         for role, key in (("starter", "starting"), ("substitute", "bench"), ("missing", "missing")):
@@ -130,6 +131,10 @@ def upsert_fotmob_match_lineups(
             "side",
             "formation",
             "coach_name",
+            "manager_name",
+            "fotmob_manager_id",
+            "manager_profile_url",
+            "manager_raw_json",
         ):
             setattr(row, key, payload.get(key))
         row.source = "fotmob"
@@ -360,6 +365,30 @@ def _coach_name(payload: dict[str, Any]) -> str | None:
     if isinstance(coach, dict):
         return coach.get("name")
     return coach if isinstance(coach, str) else None
+
+
+def _manager_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    coach = payload.get("coach") or payload.get("manager")
+    if not isinstance(coach, dict):
+        return {
+            "manager_name": coach if isinstance(coach, str) else None,
+            "fotmob_manager_id": None,
+            "manager_profile_url": None,
+            "manager_raw_json": coach if isinstance(coach, dict) else None,
+        }
+    manager_id = coach.get("id") or coach.get("fotmob_manager_id") or coach.get("playerId")
+    profile_url = coach.get("profileUrl") or coach.get("url") or coach.get("href")
+    if manager_id and not profile_url:
+        name_slug = str(coach.get("name") or "").lower().replace(" ", "-")
+        profile_url = f"https://www.fotmob.com/players/{manager_id}/{name_slug}".rstrip("-")
+    elif profile_url and str(profile_url).startswith("/"):
+        profile_url = f"https://www.fotmob.com{profile_url}"
+    return {
+        "manager_name": coach.get("name") or coach.get("manager_name"),
+        "fotmob_manager_id": str(manager_id) if manager_id not in (None, "") else None,
+        "manager_profile_url": profile_url,
+        "manager_raw_json": coach,
+    }
 
 
 def _has_cached_lineup(db: Session, match_id: str | int, fotmob_match_id: str | int) -> bool:

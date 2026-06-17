@@ -138,6 +138,13 @@ FIFA_RANKING_PRIOR_ENABLED: bool = os.getenv("FIFA_RANKING_PRIOR_ENABLED", "fals
 FIFA_RANKING_PRIOR_CAP: float = float(os.getenv("FIFA_RANKING_PRIOR_CAP", "0.05"))
 FIFA_RANKING_LOW_DATA_CAP: float = float(os.getenv("FIFA_RANKING_LOW_DATA_CAP", "0.08"))
 
+MATCH_HISTORY_CONTEXT_ENABLED: bool = os.getenv("MATCH_HISTORY_CONTEXT_ENABLED", "true").lower() in ("1", "true", "yes")
+MANAGER_CONTEXT_ENABLED: bool = os.getenv("MANAGER_CONTEXT_ENABLED", "true").lower() in ("1", "true", "yes")
+PREDICTION_RECENT_FORM_PRIOR_ENABLED: bool = os.getenv("PREDICTION_RECENT_FORM_PRIOR_ENABLED", "false").lower() in ("1", "true", "yes")
+PREDICTION_H2H_PRIOR_ENABLED: bool = os.getenv("PREDICTION_H2H_PRIOR_ENABLED", "false").lower() in ("1", "true", "yes")
+PREDICTION_MANAGER_PRIOR_ENABLED: bool = os.getenv("PREDICTION_MANAGER_PRIOR_ENABLED", "false").lower() in ("1", "true", "yes")
+PREDICTION_VENUE_CONTEXT_PRIOR_ENABLED: bool = os.getenv("PREDICTION_VENUE_CONTEXT_PRIOR_ENABLED", "false").lower() in ("1", "true", "yes")
+
 # Smile correction (Divos 2020 heavy-tail O/U multipliers).
 # True = aktif (default). Set SMILE_CORRECTION=0 untuk disable saat validasi.
 SMILE_CORRECTION: bool = os.getenv("SMILE_CORRECTION", "1") != "0"

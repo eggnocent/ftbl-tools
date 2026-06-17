@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.database import (
     FotMobMatchLineupPlayer,
+    MatchManagerAssignment,
     Match,
     TeamCanonical,
     TeamProviderId,
@@ -157,6 +158,73 @@ class ScrapePlannerService:
             "steps": steps,
         }
 
+    def build_match_history_context_plan(self, match_id: int) -> dict[str, Any]:
+        match = self.db.query(Match).filter(Match.id == int(match_id)).first()
+        if not match:
+            return {"status": "MATCH_NOT_FOUND", "match_id": match_id}
+        if not match.home_canonical_team_id or not match.away_canonical_team_id:
+            missing = []
+            if not match.home_canonical_team_id:
+                missing.append("home.canonical_team_id")
+            if not match.away_canonical_team_id:
+                missing.append("away.canonical_team_id")
+            return {"status": "TEAM_MAPPING_REQUIRED", "match_id": match_id, "missing": missing}
+        whoscored_match_id = self.match_identity.resolve_whoscored_match_id(match_id)
+        if not whoscored_match_id:
+            return {
+                "status": "MATCH_PROVIDER_MAPPING_REQUIRED",
+                "match_id": match_id,
+                "missing": ["whoscored_match_id"],
+                "candidates": self.match_identity.find_whoscored_match_candidate(match_id),
+            }
+        return {
+            "status": "READY",
+            "match_id": match_id,
+            "whoscored_match_id": whoscored_match_id,
+            "estimated_items": 1,
+            "estimated_duration_hint": "unknown",
+            "steps": [{
+                "provider": "whoscored",
+                "action": "scrape_match_context",
+                "match_id": match_id,
+                "whoscored_match_id": whoscored_match_id,
+            }],
+        }
+
+    def build_match_manager_context_plan(self, match_id: int) -> dict[str, Any]:
+        deps = self.match_identity.prepare_fotmob_match_dependencies(match_id)
+        if deps.get("status") != "READY":
+            return self._match_mapping_required(match_id, deps)
+        fotmob_match_id = self.match_identity.resolve_match_provider_id(match_id, "fotmob")
+        if not fotmob_match_id:
+            return {
+                "status": "MATCH_PROVIDER_MAPPING_REQUIRED",
+                "match_id": match_id,
+                "missing": ["fotmob_match_id"],
+                "candidates": self.match_identity.find_fotmob_match_candidates(match_id),
+            }
+        steps = []
+        requires = []
+        if not self._has_fotmob_lineup(match_id):
+            requires.append("MATCH_LINEUP")
+            steps.extend(self.build_match_lineup_plan(match_id).get("steps") or [])
+        steps.append({
+            "provider": "fotmob",
+            "action": "scrape_manager_context",
+            "match_id": match_id,
+            "fotmob_match_id": fotmob_match_id,
+        })
+        return {
+            "status": "READY",
+            "match_id": match_id,
+            "fotmob_match_id": fotmob_match_id,
+            "requires": requires,
+            "estimated_items": len(steps),
+            "estimated_duration_hint": "unknown",
+            "dependencies": deps,
+            "steps": steps,
+        }
+
     def build_match_all_data_plan(self, match_id: int) -> dict[str, Any]:
         deps = self.identity.prepare_match_scrape_dependencies(match_id)
         if deps.get("status") != "READY":
@@ -184,6 +252,18 @@ class ScrapePlannerService:
                 "execution_status": "SKIPPED_NOT_AVAILABLE",
             },
         ]
+        history_plan = self.build_match_history_context_plan(match_id)
+        if history_plan.get("status") == "READY":
+            steps.extend(history_plan["steps"])
+        else:
+            steps.append({
+                "provider": "whoscored",
+                "action": "scrape_match_context",
+                "match_id": match_id,
+                "execution_status": "SKIPPED_NOT_AVAILABLE",
+                "reason": f"{history_plan.get('status')}: whoscored_match_id",
+                "missing": history_plan.get("missing", []),
+            })
         steps.extend(lineup_plan["steps"])
         player_stats_plan = self.build_match_player_stats_plan(match_id)
         if player_stats_plan.get("status") != "READY":
@@ -192,6 +272,21 @@ class ScrapePlannerService:
             step for step in player_stats_plan["steps"]
             if not (step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup")
         ])
+        manager_plan = self.build_match_manager_context_plan(match_id)
+        if manager_plan.get("status") == "READY":
+            steps.extend([
+                step for step in manager_plan["steps"]
+                if not (step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup")
+            ])
+        else:
+            steps.append({
+                "provider": "fotmob",
+                "action": "scrape_manager_context",
+                "match_id": match_id,
+                "execution_status": "SKIPPED_NOT_AVAILABLE",
+                "reason": manager_plan.get("status"),
+                "missing": manager_plan.get("missing", []),
+            })
         return {
             "status": "READY",
             "match_id": match_id,

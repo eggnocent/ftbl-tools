@@ -69,6 +69,14 @@ from backend.services.fifa_ranking_service import (
     get_latest_fifa_ranking_men,
     scrape_fifa_ranking_men,
 )
+from backend.services.whoscored_match_context_service import (
+    build_history_context_summary,
+    get_match_history_context,
+)
+from backend.services.fotmob_manager_profile_service import (
+    build_manager_context_summary,
+    get_match_manager_context,
+)
 from backend.tools.audit_match_scrape_dependencies import build_audit as build_dependency_audit
 from backend.tools.audit_match_scrape_dependencies import build_missing_impact_report
 from backend.services.nt_service import recompute_nt_stats
@@ -375,6 +383,12 @@ def get_match_data_summary(match_id: int, db: Session = Depends(get_db)):
     fifa_ranking = build_match_fifa_ranking_summary(db, match_id)
     if fifa_ranking:
         payload["fifa_ranking"] = fifa_ranking
+    history_context = build_history_context_summary(db, match_id)
+    if history_context.get("status") == "AVAILABLE":
+        payload["history_context"] = history_context
+    manager_context = build_manager_context_summary(db, match_id)
+    if manager_context.get("status") in {"AVAILABLE", "PARTIAL"}:
+        payload["manager_context"] = manager_context
     return payload
 
 
@@ -1595,6 +1609,11 @@ class FifaRankingScrapeRequest(BaseModel):
     dry_run: bool = False
 
 
+class MatchContextScrapeRequest(BaseModel):
+    mode: str = "missing_only"
+    dry_run: bool = False
+
+
 def _queue_planned_scrape_job(
     db: Session,
     *,
@@ -1726,6 +1745,56 @@ def scrape_match_player_stats_job(match_id: int, db: Session = Depends(get_db)):
     return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
 
 
+@router.post("/scrape/match/{match_id}/history-context")
+def scrape_match_history_context_job(
+    match_id: int,
+    body: MatchContextScrapeRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    body = body or MatchContextScrapeRequest()
+    if body.mode not in {"missing_only", "force_refresh", "dry_run"}:
+        raise HTTPException(status_code=400, detail="unsupported match context scrape mode")
+    plan = ScrapePlannerService(db).build_match_history_context_plan(match_id)
+    if body.dry_run or body.mode == "dry_run":
+        return {"status": "DRY_RUN", "match_id": str(match_id), "plan": plan}
+    if plan.get("status") != "READY":
+        return plan
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="MATCH_HISTORY_CONTEXT",
+        scope_type="match",
+        scope_key=match_id,
+        mode=body.mode,
+        plan=plan,
+    )
+    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id), "job_type": "MATCH_HISTORY_CONTEXT"}
+
+
+@router.post("/scrape/match/{match_id}/manager-context")
+def scrape_match_manager_context_job(
+    match_id: int,
+    body: MatchContextScrapeRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    body = body or MatchContextScrapeRequest()
+    if body.mode not in {"missing_only", "force_refresh", "dry_run"}:
+        raise HTTPException(status_code=400, detail="unsupported match context scrape mode")
+    plan = ScrapePlannerService(db).build_match_manager_context_plan(match_id)
+    if body.dry_run or body.mode == "dry_run":
+        return {"status": "DRY_RUN", "match_id": str(match_id), "plan": plan}
+    if plan.get("status") != "READY":
+        return plan
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="MATCH_MANAGER_CONTEXT",
+        scope_type="match",
+        scope_key=match_id,
+        mode=body.mode,
+        plan=plan,
+    )
+    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id), "job_type": "MATCH_MANAGER_CONTEXT"}
+
+
 @router.post("/scrape/match/{match_id}/all")
 def scrape_match_all_data_job(match_id: int, db: Session = Depends(get_db)):
     plan = ScrapePlannerService(db).build_match_all_data_plan(match_id)
@@ -1740,6 +1809,16 @@ def scrape_match_all_data_job(match_id: int, db: Session = Depends(get_db)):
         plan=plan,
     )
     return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+
+
+@router.get("/matches/{match_id}/history-context")
+def read_match_history_context(match_id: int, db: Session = Depends(get_db)):
+    return get_match_history_context(db, match_id)
+
+
+@router.get("/matches/{match_id}/manager-context")
+def read_match_manager_context(match_id: int, db: Session = Depends(get_db)):
+    return get_match_manager_context(db, match_id)
 
 
 @router.get("/scrape/jobs/{job_id}")

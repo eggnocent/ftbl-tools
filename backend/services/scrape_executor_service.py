@@ -22,7 +22,9 @@ from backend.models.database import (
 from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
 from backend.services.fotmob_lineup_service import scrape_lineup_for_match
 from backend.services.fotmob_player_stats_service import scrape_player_stats_for_match
+from backend.services.fotmob_manager_profile_service import scrape_manager_context_for_match
 from backend.services.fifa_ranking_service import scrape_fifa_ranking_men
+from backend.services.whoscored_match_context_service import scrape_whoscored_match_context_for_match
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrape-job")
 
@@ -51,6 +53,10 @@ def execute_scrape_job(job_id: int) -> dict[str, Any]:
             return execute_match_lineup_job(job)
         if job.job_type == "MATCH_PLAYER_STATS":
             return execute_match_player_stats_job(job)
+        if job.job_type == "MATCH_HISTORY_CONTEXT":
+            return execute_match_context_job(job)
+        if job.job_type == "MATCH_MANAGER_CONTEXT":
+            return execute_match_context_job(job)
         if job.job_type == "MATCH_ALL_DATA":
             return execute_match_all_data_job(job)
         if job.job_type == "FIFA_RANKING":
@@ -130,6 +136,32 @@ def execute_match_player_stats_job(job: ScrapeJob) -> dict[str, Any]:
     try:
         plan = (job.payload_json or {}).get("plan", job.payload_json or {})
         steps = plan.get("steps") or [{"provider": "fotmob", "action": "scrape_player_stats", "match_id": job.scope_key}]
+        if job.total_items != len(steps):
+            service.update_scrape_job_progress(job.id, total_items=len(steps))
+        results = []
+        for step in steps:
+            outcome = _execute_match_step(db, job, step)
+            results.append(outcome)
+            service.update_scrape_job_progress(
+                job.id,
+                processed_delta=1,
+                success_delta=1 if outcome["status"] in {"SUCCESS", "PARTIAL_SUCCESS"} else 0,
+                failed_delta=1 if _is_failed_status(outcome["status"]) else 0,
+                skipped_delta=1 if outcome["status"].startswith("SKIPPED") else 0,
+                result={"items": results},
+                error_summary=outcome.get("error") if outcome["status"] == "FAILED" else None,
+            )
+        return _finish_from_counts(service, job.id, results)
+    finally:
+        db.close()
+
+
+def execute_match_context_job(job: ScrapeJob) -> dict[str, Any]:
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    try:
+        plan = (job.payload_json or {}).get("plan", job.payload_json or {})
+        steps = plan.get("steps") or []
         if job.total_items != len(steps):
             service.update_scrape_job_progress(job.id, total_items=len(steps))
         results = []
@@ -250,6 +282,30 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
         return scrape_lineup_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_player_stats":
         return scrape_player_stats_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+    if step.get("provider") == "fotmob" and step.get("action") == "scrape_manager_context":
+        if step.get("execution_status"):
+            return {
+                "status": step.get("execution_status"),
+                "job_type": job.job_type,
+                "provider": "fotmob",
+                "action": "scrape_manager_context",
+                "match_id": step.get("match_id") or job.scope_key,
+                "reason": step.get("reason"),
+                "missing": step.get("missing", []),
+            }
+        return scrape_manager_context_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+    if step.get("provider") == "whoscored" and step.get("action") == "scrape_match_context":
+        if step.get("execution_status"):
+            return {
+                "status": step.get("execution_status"),
+                "job_type": job.job_type,
+                "provider": "whoscored",
+                "action": "scrape_match_context",
+                "match_id": step.get("match_id") or job.scope_key,
+                "reason": step.get("reason"),
+                "missing": step.get("missing", []),
+            }
+        return scrape_whoscored_match_context_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
     if step.get("provider") == "whoscored" and step.get("action") == "scrape_team_stats":
         return {
             "status": step.get("execution_status", "SKIPPED_NOT_AVAILABLE"),
@@ -457,6 +513,13 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
     lineup_player_rows_updated = sum(int(item.get("lineup_player_rows_updated") or 0) for item in results)
     player_stats_rows_inserted = sum(int(item.get("player_stats_rows_inserted") or 0) for item in results)
     player_stats_rows_updated = sum(int(item.get("player_stats_rows_updated") or 0) for item in results)
+    recent_form_rows_inserted = sum(int(item.get("recent_form_rows_inserted") or 0) for item in results)
+    recent_form_rows_updated = sum(int(item.get("recent_form_rows_updated") or 0) for item in results)
+    previous_meetings_rows_inserted = sum(int(item.get("previous_meetings_rows_inserted") or 0) for item in results)
+    previous_meetings_rows_updated = sum(int(item.get("previous_meetings_rows_updated") or 0) for item in results)
+    manager_assignments_upserted = sum(int(item.get("manager_assignments_upserted") or item.get("assignments_upserted") or 0) for item in results)
+    manager_profiles_inserted = sum(int(item.get("manager_profiles_inserted") or 0) for item in results)
+    manager_profiles_updated = sum(int(item.get("manager_profiles_updated") or 0) for item in results)
     player_stats_items = [
         item for item in results
         if item.get("provider") == "fotmob" and item.get("action") == "scrape_player_stats"
@@ -475,6 +538,11 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
     players_with_rating = sum(int(item.get("players_with_rating") or 0) for item in results)
     players_with_minutes = sum(int(item.get("players_with_minutes") or 0) for item in results)
     players_without_lineup = sum(int(item.get("players_without_lineup") or 0) for item in results)
+    home_recent_form_count = max([int(item.get("home_recent_form_count") or 0) for item in results] or [0])
+    away_recent_form_count = max([int(item.get("away_recent_form_count") or 0) for item in results] or [0])
+    previous_meetings_count = max([int(item.get("previous_meetings_count") or item.get("h2h_count") or 0) for item in results] or [0])
+    managers_found = max([int(item.get("managers_found") or 0) for item in results] or [0])
+    managers_with_profile_id = max([int(item.get("managers_with_profile_id") or 0) for item in results] or [0])
     provider_fetch_attempted = any(bool(item.get("provider_fetch_attempted")) for item in results)
     provider_fetch_success = any(bool(item.get("provider_fetch_success")) for item in results)
     used_cache = any(bool(item.get("used_cache")) for item in results)
@@ -502,12 +570,24 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         "lineup_player_rows_updated": lineup_player_rows_updated,
         "player_stats_rows_inserted": player_stats_rows_inserted,
         "player_stats_rows_updated": player_stats_rows_updated,
+        "recent_form_rows_inserted": recent_form_rows_inserted,
+        "recent_form_rows_updated": recent_form_rows_updated,
+        "previous_meetings_rows_inserted": previous_meetings_rows_inserted,
+        "previous_meetings_rows_updated": previous_meetings_rows_updated,
+        "manager_assignments_upserted": manager_assignments_upserted,
+        "manager_profiles_inserted": manager_profiles_inserted,
+        "manager_profiles_updated": manager_profiles_updated,
         "players_found": players_found,
         "starters_found": starters_found,
         "substitutes_found": substitutes_found,
         "players_with_rating": players_with_rating,
         "players_with_minutes": players_with_minutes,
         "players_without_lineup": players_without_lineup,
+        "home_recent_form_count": home_recent_form_count,
+        "away_recent_form_count": away_recent_form_count,
+        "previous_meetings_count": previous_meetings_count,
+        "managers_found": managers_found,
+        "managers_with_profile_id": managers_with_profile_id,
         "skipped_reasons": skipped_reasons,
         "warnings": sorted(set(warnings)),
     }
@@ -520,4 +600,4 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _is_failed_status(status: str) -> bool:
-    return status in {"FAILED", "TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED", "MATCH_NOT_FOUND"}
+    return status in {"FAILED", "TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED", "MATCH_NOT_FOUND", "MATCH_LINEUP_REQUIRED"}

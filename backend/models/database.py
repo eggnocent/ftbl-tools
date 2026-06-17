@@ -129,6 +129,7 @@ class MatchProviderId(Base):
     provider = Column(Text, nullable=False)
     provider_match_id = Column(Text, nullable=False)
     provider_match_name = Column(Text, nullable=True)
+    provider_match_url = Column(Text, nullable=True)
     confidence = Column(Numeric(5, 4), nullable=False, default=1.0)
     status = Column(Text, nullable=False, default="CANDIDATE")
     source = Column(Text, nullable=False, default="system")
@@ -938,6 +939,10 @@ class FotMobMatchLineup(Base):
     side = Column(Text, nullable=False)
     formation = Column(Text, nullable=True)
     coach_name = Column(Text, nullable=True)
+    manager_name = Column(Text, nullable=True)
+    fotmob_manager_id = Column(Text, nullable=True)
+    manager_profile_url = Column(Text, nullable=True)
+    manager_raw_json = Column(JSON, nullable=True)
     source = Column(Text, nullable=False, default="fotmob")
     scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -1097,6 +1102,166 @@ class FifaTeamRanking(Base):
         UniqueConstraint("snapshot_id", "rank", name="ux_fifa_team_rankings_snapshot_rank"),
         Index("ix_fifa_team_rankings_canonical", "canonical_team_id"),
         Index("ix_fifa_team_rankings_latest_lookup", "ranking_type", "rank"),
+    )
+
+
+class WhoScoredMatchContextRaw(Base):
+    __tablename__ = "whoscored_match_context_raw"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    whoscored_match_id = Column(Text, nullable=False, index=True)
+    whoscored_url = Column(Text, nullable=True)
+    provider = Column(Text, nullable=False, default="whoscored")
+    raw_html = Column(Text, nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "whoscored_match_id", name="uq_whoscored_match_context_raw_match"),
+    )
+
+
+class MatchRecentForm(Base):
+    __tablename__ = "match_recent_form"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=False, index=True)
+    provider_team_id = Column(Text, nullable=True)
+    source = Column(Text, nullable=False, default="whoscored")
+    context_side = Column(Text, nullable=False)
+    form_order = Column(Integer, nullable=False)
+    form_match_provider_id = Column(Text, nullable=True)
+    form_match_date = Column(Date, nullable=True)
+    competition_name = Column(Text, nullable=True)
+    venue_side = Column(Text, nullable=True)
+    opponent_canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    opponent_provider_team_id = Column(Text, nullable=True)
+    opponent_name = Column(Text, nullable=False)
+    team_score = Column(Integer, nullable=True)
+    opponent_score = Column(Integer, nullable=True)
+    result = Column(Text, nullable=True)
+    is_home = Column(Boolean, nullable=True)
+    is_away = Column(Boolean, nullable=True)
+    is_neutral = Column(Boolean, nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "canonical_team_id", "form_order", name="ux_match_recent_form_match_team_order"),
+        Index("ix_match_recent_form_match", "match_id"),
+        Index("ix_match_recent_form_team", "canonical_team_id"),
+    )
+
+
+class MatchPreviousMeeting(Base):
+    __tablename__ = "match_previous_meetings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    source = Column(Text, nullable=False, default="whoscored")
+    meeting_order = Column(Integer, nullable=False)
+    meeting_provider_match_id = Column(Text, nullable=True)
+    meeting_date = Column(Date, nullable=True)
+    competition_name = Column(Text, nullable=True)
+    home_canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    away_canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    home_provider_team_id = Column(Text, nullable=True)
+    away_provider_team_id = Column(Text, nullable=True)
+    home_team_name = Column(Text, nullable=False)
+    away_team_name = Column(Text, nullable=False)
+    home_score = Column(Integer, nullable=True)
+    away_score = Column(Integer, nullable=True)
+    venue_name = Column(Text, nullable=True)
+    venue_country = Column(Text, nullable=True)
+    is_neutral = Column(Boolean, nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "meeting_order", name="ux_match_previous_meetings_match_order"),
+        Index("ix_match_previous_meetings_match", "match_id"),
+    )
+
+
+class MatchVenueContext(Base):
+    __tablename__ = "match_venue_context"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, unique=True, index=True)
+    source = Column(Text, nullable=False, default="whoscored")
+    venue_name = Column(Text, nullable=True)
+    stadium_name = Column(Text, nullable=True)
+    city = Column(Text, nullable=True)
+    country = Column(Text, nullable=True)
+    home_country = Column(Text, nullable=True)
+    away_country = Column(Text, nullable=True)
+    is_neutral = Column(Boolean, nullable=True)
+    neutral_reason = Column(Text, nullable=True)
+    timezone = Column(Text, nullable=True)
+    kickoff_local_time = Column(DateTime, nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class FotMobManagerProfile(Base):
+    __tablename__ = "fotmob_manager_profiles"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    fotmob_manager_id = Column(Text, nullable=False, unique=True, index=True)
+    profile_url = Column(Text, nullable=True)
+    manager_name = Column(Text, nullable=False)
+    nationality = Column(Text, nullable=True)
+    birth_date = Column(Date, nullable=True)
+    age = Column(Integer, nullable=True)
+    current_team_name = Column(Text, nullable=True)
+    current_fotmob_team_id = Column(Text, nullable=True)
+    current_canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    preferred_formation = Column(Text, nullable=True)
+    matches_managed = Column(Integer, nullable=True)
+    wins = Column(Integer, nullable=True)
+    draws = Column(Integer, nullable=True)
+    losses = Column(Integer, nullable=True)
+    win_rate = Column(Numeric(8, 5), nullable=True)
+    goals_for = Column(Integer, nullable=True)
+    goals_against = Column(Integer, nullable=True)
+    goals_for_per_match = Column(Numeric(8, 4), nullable=True)
+    goals_against_per_match = Column(Numeric(8, 4), nullable=True)
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class MatchManagerAssignment(Base):
+    __tablename__ = "match_manager_assignments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Text, nullable=False, index=True)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=False, index=True)
+    fotmob_team_id = Column(Text, nullable=True)
+    side = Column(Text, nullable=False)
+    fotmob_manager_id = Column(Text, nullable=True)
+    manager_name = Column(Text, nullable=True)
+    manager_profile_url = Column(Text, nullable=True)
+    source = Column(Text, nullable=False, default="fotmob")
+    mapping_status = Column(Text, nullable=False, default="OBSERVED_FROM_LINEUP")
+    raw_json = Column(JSON, nullable=True)
+    scraped_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "canonical_team_id", name="ux_match_manager_assignment_match_team"),
+        Index("ix_match_manager_assignment_manager", "fotmob_manager_id"),
     )
 
 
@@ -1484,6 +1649,11 @@ def init_db():
             ("scrape_jobs", "result_json",                             "JSON"),
             ("scrape_jobs", "worker_id",                               "TEXT"),
             ("scrape_jobs", "heartbeat_at",                            "TIMESTAMP"),
+            ("match_provider_ids", "provider_match_url",                "TEXT"),
+            ("fotmob_match_lineups", "manager_name",                    "TEXT"),
+            ("fotmob_match_lineups", "fotmob_manager_id",               "TEXT"),
+            ("fotmob_match_lineups", "manager_profile_url",             "TEXT"),
+            ("fotmob_match_lineups", "manager_raw_json",                "JSON"),
         ]:
             try:
                 conn.execute(
@@ -1618,6 +1788,46 @@ def init_db():
             """
             CREATE INDEX IF NOT EXISTS ix_fifa_team_rankings_latest_lookup
             ON fifa_team_rankings (ranking_type, rank)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_whoscored_match_context_raw_match
+            ON whoscored_match_context_raw (match_id, whoscored_match_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_match_recent_form_match_team_order
+            ON match_recent_form (match_id, canonical_team_id, form_order)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_match_recent_form_match
+            ON match_recent_form (match_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_match_recent_form_team
+            ON match_recent_form (canonical_team_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_match_previous_meetings_match_order
+            ON match_previous_meetings (match_id, meeting_order)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_match_previous_meetings_match
+            ON match_previous_meetings (match_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_match_venue_context_match
+            ON match_venue_context (match_id)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_match_manager_assignment_match_team
+            ON match_manager_assignments (match_id, canonical_team_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_match_manager_assignment_manager
+            ON match_manager_assignments (fotmob_manager_id)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS ix_fotmob_manager_profiles_name
+            ON fotmob_manager_profiles (LOWER(manager_name))
             """,
         ]:
             try:

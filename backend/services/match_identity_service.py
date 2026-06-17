@@ -9,7 +9,7 @@ from typing import Any
 import requests
 from sqlalchemy.orm import Session
 
-from backend.models.database import Match, MatchProviderId, TeamProviderId
+from backend.models.database import Match, MatchProviderId, TeamProviderId, WhoScoredMatch
 from backend.scraper.team_alias import search_terms, team_fuzzy
 from backend.services.team_identity_service import VERIFIED_STATUSES
 
@@ -63,6 +63,7 @@ class MatchIdentityService:
         provider: str,
         provider_match_id: str | int,
         provider_match_name: str | None = None,
+        provider_match_url: str | None = None,
         confidence: float = 1.0,
         status: str = "CANDIDATE",
         source: str = "system",
@@ -112,12 +113,108 @@ class MatchIdentityService:
         ):
             return row
         row.provider_match_name = provider_match_name
+        row.provider_match_url = provider_match_url
         row.confidence = confidence
         row.status = status
         row.source = source
         row.updated_at = datetime.utcnow()
         self.db.flush()
         return row
+
+    def resolve_whoscored_match_id(self, match_id: str | int) -> str | None:
+        return self.resolve_match_provider_id(match_id, "whoscored")
+
+    def resolve_whoscored_match_url(self, match_id: str | int) -> str | None:
+        row = self.get_match_provider_mapping(match_id, "whoscored")
+        if row and row.provider_match_url:
+            return row.provider_match_url
+        provider_id = row.provider_match_id if row else self.resolve_whoscored_match_id(match_id)
+        if not provider_id:
+            return None
+        ws = self.db.query(WhoScoredMatch).filter(
+            WhoScoredMatch.provider == "whoscored",
+            WhoScoredMatch.whoscored_match_id == int(provider_id),
+        ).first()
+        return ws.match_url if ws and ws.match_url else None
+
+    def find_whoscored_match_candidate(self, match_id: str | int) -> list[dict[str, Any]]:
+        match = self.db.query(Match).filter(Match.id == int(match_id)).first()
+        if not match:
+            return []
+        existing = self.db.query(MatchProviderId).filter(
+            MatchProviderId.match_id == str(match_id),
+            MatchProviderId.provider == "whoscored",
+        ).all()
+        candidates = [
+            {
+                "provider": "whoscored",
+                "provider_match_id": row.provider_match_id,
+                "provider_match_name": row.provider_match_name,
+                "provider_match_url": row.provider_match_url,
+                "confidence": float(row.confidence or 0),
+                "status": row.status,
+                "source": row.source,
+                "reason": "existing_match_provider_mapping",
+            }
+            for row in existing
+        ]
+        home_ws = self._team_provider_id(match.home_canonical_team_id, "whoscored")
+        away_ws = self._team_provider_id(match.away_canonical_team_id, "whoscored")
+        if not (home_ws and away_ws):
+            return candidates
+        try:
+            home_ws_int = int(home_ws)
+            away_ws_int = int(away_ws)
+        except (TypeError, ValueError):
+            return candidates
+        q = self.db.query(WhoScoredMatch).filter(
+            WhoScoredMatch.provider == "whoscored",
+            WhoScoredMatch.home_team_id == home_ws_int,
+            WhoScoredMatch.away_team_id == away_ws_int,
+        )
+        if match.match_date:
+            start = match.match_date - timedelta(days=2)
+            end = match.match_date + timedelta(days=2)
+            q = q.filter(WhoScoredMatch.kickoff_time >= start, WhoScoredMatch.kickoff_time <= end)
+        rows = q.order_by(WhoScoredMatch.kickoff_time.desc().nullslast()).limit(10).all()
+        scored: list[dict[str, Any]] = []
+        for row in rows:
+            hours = None
+            if match.match_date and row.kickoff_time:
+                hours = round(abs((row.kickoff_time - match.match_date).total_seconds()) / 3600, 2)
+            confidence = 1.0 if len(rows) == 1 and (hours is None or hours <= 36) else 0.9
+            status = "AUTO_VERIFIED" if confidence >= 0.98 else "CANDIDATE"
+            scored.append({
+                "provider": "whoscored",
+                "provider_match_id": str(row.whoscored_match_id),
+                "provider_match_name": f"{row.home_team_name} vs {row.away_team_name}",
+                "provider_match_url": row.match_url,
+                "confidence": confidence,
+                "status": status,
+                "source": "whoscored_matches",
+                "reason": "EXACT_TEAM_IDS_AND_DATE" if status == "AUTO_VERIFIED" else "AMBIGUOUS_OR_DATE_LOOSE",
+                "date_diff_hours": hours,
+                "home_whoscored_team_id": str(row.home_team_id) if row.home_team_id is not None else None,
+                "away_whoscored_team_id": str(row.away_team_id) if row.away_team_id is not None else None,
+            })
+        candidates.extend(scored)
+        return sorted(candidates, key=lambda c: (-float(c.get("confidence") or 0), str(c.get("provider_match_id") or "")))
+
+    def best_whoscored_match_candidate(self, match_id: str | int) -> dict[str, Any] | None:
+        candidates = [c for c in self.find_whoscored_match_candidate(match_id) if c.get("provider_match_id")]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda c: (-float(c.get("confidence") or 0), str(c.get("provider_match_id"))))
+        best = dict(candidates[0])
+        same = [
+            c for c in candidates
+            if float(c.get("confidence") or 0) >= float(best.get("confidence") or 0) - 0.0001
+        ]
+        if len(same) > 1 and best.get("status") == "AUTO_VERIFIED":
+            best["status"] = "CANDIDATE"
+            best["reason"] = "AMBIGUOUS_MULTIPLE_BEST_CANDIDATES"
+            best["confidence"] = min(float(best.get("confidence") or 0), 0.97)
+        return best
 
     def find_fotmob_match_candidates(self, match_id: str | int) -> list[dict[str, Any]]:
         match = self.db.query(Match).filter(Match.id == int(match_id)).first()
