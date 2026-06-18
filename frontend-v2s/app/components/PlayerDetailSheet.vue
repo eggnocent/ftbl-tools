@@ -1,12 +1,17 @@
 <script setup lang="ts">
 // Halaman detail pemain ala FotMob — buka saat klik pemain di lineup.
-// Sumber: GET /players/detail?name=&team= (PlayerStats source=fotmob).
+// Utama: graph stats dari GET /matches/{match_id}/player-stats.
+// Fallback legacy: GET /players/detail?name=&team=.
 import { ref, watch, computed } from 'vue'
 
 const props = defineProps<{
   open: boolean
   name: string | null
   team: string | null
+  fotmobPlayerId?: string | null
+  graphStats?: Record<string, any> | null
+  statsType?: string | null
+  debugInfo?: Record<string, any> | null
 }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
@@ -18,6 +23,13 @@ const per90 = ref(false)
 
 watch(() => [props.open, props.name], async () => {
   if (!props.open || !props.name) return
+  if (props.graphStats) {
+    data.value = null
+    error.value = null
+    loading.value = false
+    per90.value = false
+    return
+  }
   loading.value = true; error.value = null; data.value = null; per90.value = false
   try {
     data.value = await $fetch(`/players/detail`, {
@@ -25,7 +37,7 @@ watch(() => [props.open, props.name], async () => {
       query: { name: props.name, team: props.team || undefined },
     })
   } catch (e: any) {
-    error.value = e?.data?.detail || 'Data pemain belum ada — scrape Player Stats dulu.'
+    error.value = e?.data?.detail || 'Player profile stats belum tersedia untuk pemain ini.'
   } finally {
     loading.value = false
   }
@@ -44,7 +56,9 @@ function infoVal(title: string): string {
   return String(v)
 }
 const mainPos = computed(() =>
-  info.value.positionDescription?.primaryPosition?.label
+  props.graphStats?.position_label
+  || props.graphStats?.position
+  || info.value.positionDescription?.primaryPosition?.label
   || info.value.positionDescription?.positions?.[0]?.strPos?.label || '-')
 const traits = computed(() => info.value.traits?.items || [])
 
@@ -119,6 +133,41 @@ function ratingCls(r: any): string {
   if (v >= 6.5) return 'bg-orange-400 text-white'
   return 'bg-rose-400 text-white'
 }
+
+function fmtMetric(value: any, digits = 2): string {
+  if (value == null || value === '') return '—'
+  const num = Number(value)
+  if (!Number.isFinite(num)) return String(value)
+  return num.toFixed(digits).replace(/\.?0+$/, '')
+}
+
+const graphMetricRows = computed(() => {
+  const s = props.graphStats || {}
+  return [
+    ['Rating', s.rating, 2],
+    ['Minutes', s.minutes_played, 0],
+    ['Goals', s.goals, 0],
+    ['Assists', s.assists, 0],
+    ['Shots', s.shots, 0],
+    ['Shots on target', s.shots_on_target, 0],
+    ['xG', s.xg, 2],
+    ['xA', s.xa, 2],
+    ['Passes', s.passes, 0],
+    ['Accurate passes', s.accurate_passes, 0],
+    ['Pass accuracy', s.pass_accuracy, 2],
+    ['Chances created', s.chances_created, 0],
+    ['Tackles', s.tackles, 0],
+    ['Interceptions', s.interceptions, 0],
+    ['Clearances', s.clearances, 0],
+    ['Saves', s.saves, 0],
+  ] as [string, any, number][]
+})
+
+const statsTypeLabel = computed(() =>
+  props.statsType === 'PREMATCH_PLAYER_PROFILE_STATS'
+    ? 'Pre-match player profile stats'
+    : 'Player season profile'
+)
 </script>
 
 <template>
@@ -136,6 +185,52 @@ function ratingCls(r: any): string {
         </div>
 
         <div v-if="loading" class="p-6 text-center text-muted-foreground text-sm">Memuat…</div>
+        <div v-else-if="graphStats" class="p-5 space-y-5">
+          <div class="bg-card rounded-2xl border border-border p-4 space-y-3">
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{{ statsTypeLabel }}</p>
+                <p class="text-sm text-muted-foreground mt-1">
+                  {{ graphStats.position_label || graphStats.position || '—' }}
+                  <span v-if="fotmobPlayerId"> · FotMob ID {{ fotmobPlayerId }}</span>
+                </p>
+              </div>
+              <span
+                class="text-xs px-2 py-1 rounded-md font-semibold"
+                :class="graphStats.in_lineup ? 'bg-emerald-100 text-emerald-700' : 'bg-muted text-muted-foreground'"
+              >
+                {{ graphStats.in_lineup ? 'Lineup linked' : 'Squad row' }}
+              </span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 text-sm">
+              <div><div class="font-semibold">{{ graphStats.starter ? 'Starter' : graphStats.substitute ? 'Substitute' : 'Squad' }}</div><div class="text-xs text-muted-foreground">Role</div></div>
+              <div><div class="font-semibold">{{ graphStats.fotmob_team_id || '—' }}</div><div class="text-xs text-muted-foreground">FotMob team</div></div>
+            </div>
+          </div>
+
+          <div class="bg-card rounded-2xl border border-border overflow-hidden">
+            <div class="px-4 py-3 border-b border-border bg-muted/30">
+              <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">Player season profile</p>
+            </div>
+            <div class="divide-y divide-border">
+              <div
+                v-for="[label, value, digits] in graphMetricRows"
+                :key="label"
+                class="px-4 py-2.5 flex items-center justify-between gap-4 text-sm"
+              >
+                <span class="text-muted-foreground">{{ label }}</span>
+                <span class="font-semibold tabular-nums">{{ fmtMetric(value, digits) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="!graphStats"
+            class="bg-card rounded-2xl border border-border p-4 text-sm text-muted-foreground"
+          >
+            Player profile stats belum tersedia untuk pemain ini
+          </div>
+        </div>
         <div v-else-if="error" class="p-6 text-center text-muted-foreground text-sm">{{ error }}</div>
 
         <div v-else-if="data" class="p-5 space-y-6">

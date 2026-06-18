@@ -190,6 +190,7 @@ interface LineupPlayer {
   name: string
   position?: string
   number?: number | null
+  fotmob_player_id?: string | null
 }
 
 interface MissingPlayer {
@@ -575,6 +576,7 @@ function mapGraphPlayer(player: GraphLineupPlayer, index: number): LineupPlayer 
     name: player.player_name,
     position: player.position ?? player.position_label ?? undefined,
     number: Number.isFinite(parsedNumber) ? parsedNumber : index + 1,
+    fotmob_player_id: player.fotmob_player_id ?? null,
   }
 }
 
@@ -859,8 +861,7 @@ const lineupLoaded = ref(false)
 watch(activeTab, (tab) => {
   if (tab === 'statistik' && !statsLoaded.value) {
     statsLoaded.value = true
-    fetchTeamStats()
-    if (!wsStatsLoaded.value) { wsStatsLoaded.value = true; fetchWsStats() }
+    refreshGraphData()
   }
   if (tab === 'odds' && !oddsLoaded.value) {
     oddsLoaded.value = true
@@ -1092,10 +1093,68 @@ interface PlayerStatsData {
 const playerDetailOpen = ref(false)
 const playerDetailName = ref<string | null>(null)
 const playerDetailTeam = ref<string | null>(null)
-function openPlayerDetail(name: string, team: string) {
+const playerDetailFotmobId = ref<string | null>(null)
+const playerDetailGraphStats = ref<GraphPlayerStat | null>(null)
+
+const allGraphPlayerStats = computed<GraphPlayerStat[]>(() => [
+  ...(graphPlayerStats.value?.home ?? []),
+  ...(graphPlayerStats.value?.away ?? []),
+])
+
+const playerStatsByFotmobId = computed(() => {
+  const map = new Map<string, GraphPlayerStat>()
+  for (const player of allGraphPlayerStats.value) {
+    if (player.fotmob_player_id != null) {
+      map.set(String(player.fotmob_player_id), player)
+    }
+  }
+  return map
+})
+
+const graphLineupPlayers = computed<LineupPlayer[]>(() => [
+  ...(lineup.value?.home_starting ?? []),
+  ...(lineup.value?.away_starting ?? []),
+])
+
+const lineupStatsDebug = computed(() => {
+  const lineupIds = graphLineupPlayers.value
+    .map((player) => player.fotmob_player_id)
+    .filter((id): id is string => id != null && String(id).length > 0)
+  const joined = lineupIds.filter((id) => playerStatsByFotmobId.value.has(String(id))).length
+  return {
+    lineupPlayers: graphLineupPlayers.value.length,
+    playerStatsRows: graphPlayerStats.value?.counts?.rows ?? allGraphPlayerStats.value.length,
+    joinedLineupStats: joined,
+    missingLineupStats: Math.max(0, lineupIds.length - joined),
+    statsType: graphPlayerStats.value?.stats_type ?? '—',
+    availableStatsIdsSample: allGraphPlayerStats.value.slice(0, 8).map((player) => String(player.fotmob_player_id)),
+  }
+})
+
+function findGraphPlayerStats(name: string, team: string, fotmobPlayerId?: string | null): GraphPlayerStat | null {
+  if (fotmobPlayerId != null) {
+    const byId = playerStatsByFotmobId.value.get(String(fotmobPlayerId))
+    if (byId) return byId
+  }
+  const expectedSide = team === match.value?.home_team ? 'home' : team === match.value?.away_team ? 'away' : null
+  return allGraphPlayerStats.value.find((player) =>
+    player.player_name === name && (!expectedSide || player.side === expectedSide)
+  ) ?? null
+}
+
+function openPlayerDetail(name: string, team: string, fotmobPlayerId?: string | null) {
   if (!name) return
   playerDetailName.value = name
   playerDetailTeam.value = team
+  playerDetailFotmobId.value = fotmobPlayerId ?? null
+  playerDetailGraphStats.value = findGraphPlayerStats(name, team, fotmobPlayerId)
+  if (!playerDetailGraphStats.value && import.meta.dev) {
+    console.debug('Missing player stat', {
+      player_name: name,
+      lineup_fotmob_player_id: fotmobPlayerId ?? null,
+      available_stats_ids_sample: lineupStatsDebug.value.availableStatsIdsSample,
+    })
+  }
   playerDetailOpen.value = true
 }
 
@@ -1753,9 +1812,19 @@ onUnmounted(() => {
                 <p class="font-semibold text-left text-[#53CBF3] truncate">{{ match.away_team }}</p>
               </div>
               <div class="px-5 py-2 flex items-center justify-between text-xs text-muted-foreground border-t border-border bg-muted/10">
-                <span>{{ homeStats?.matches_played ?? '?' }} pertandingan</span>
-                <span class="text-muted-foreground/40">match played</span>
-                <span>{{ awayStats?.matches_played ?? '?' }} pertandingan</span>
+                <span>Recent form: WhoScored DOM</span>
+                <span class="text-muted-foreground/40">match graph</span>
+                <span>Player stats: FotMob pre-match profile</span>
+              </div>
+            </div>
+
+            <div class="bg-card rounded-2xl border border-border p-4">
+              <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Source</p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-muted-foreground">
+                <span>Recent form: WhoScored DOM</span>
+                <span>Player stats: FotMob pre-match profile</span>
+                <span>Odds: 1xBet</span>
+                <span>FIFA ranking: FotMob</span>
               </div>
             </div>
 
@@ -1862,7 +1931,7 @@ onUnmounted(() => {
             </div>
 
             <!-- 2 kolom eksplisit agar card langsung nempel satu sama lain -->
-            <div class="flex gap-2 items-start">
+            <div v-if="false" class="flex gap-2 items-start">
 
             <!-- ─── Kolom Kiri ─── -->
             <div class="flex-1 space-y-2">
@@ -2541,6 +2610,17 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <details class="bg-card rounded-2xl border border-border p-4 text-xs text-muted-foreground">
+              <summary class="cursor-pointer font-semibold text-foreground">Graph binding debug</summary>
+              <div class="grid grid-cols-2 md:grid-cols-5 gap-2 mt-3">
+                <span>lineup players: {{ lineupStatsDebug.lineupPlayers }}</span>
+                <span>player stats rows: {{ lineupStatsDebug.playerStatsRows }}</span>
+                <span>joined lineup stats: {{ lineupStatsDebug.joinedLineupStats }}</span>
+                <span>missing lineup stats: {{ lineupStatsDebug.missingLineupStats }}</span>
+                <span>stats_type: {{ lineupStatsDebug.statsType }}</span>
+              </div>
+            </details>
+
             <!-- Formasi visual: kedua tim dalam satu lapangan horizontal -->
             <div v-if="lineup!.home_formation && lineup!.away_formation" class="space-y-1.5">
               <div class="flex items-center justify-between px-1">
@@ -2582,7 +2662,7 @@ onUnmounted(() => {
                     v-for="(player, i) in lineup!.home_starting"
                     :key="player.name"
                     class="flex items-center gap-2 py-1.5 border-b border-border/40 last:border-0 cursor-pointer hover:bg-muted/50 rounded px-1 -mx-1"
-                    @click="openPlayerDetail(player.name, match!.home_team)"
+                    @click="openPlayerDetail(player.name, match!.home_team, player.fotmob_player_id)"
                   >
                     <!-- Nomor punggung -->
                     <span class="text-[11px] text-muted-foreground/60 w-5 text-right tabular-nums shrink-0">
@@ -2655,7 +2735,7 @@ onUnmounted(() => {
                     v-for="(player, i) in lineup!.away_starting"
                     :key="player.name"
                     class="flex items-center gap-2 py-1.5 border-b border-border/40 last:border-0 cursor-pointer hover:bg-muted/50 rounded px-1 -mx-1"
-                    @click="openPlayerDetail(player.name, match!.away_team)"
+                    @click="openPlayerDetail(player.name, match!.away_team, player.fotmob_player_id)"
                   >
                     <span class="text-[11px] text-muted-foreground/60 w-5 text-right tabular-nums shrink-0">
                       {{ player.number ?? (i + 1) }}
@@ -3254,6 +3334,10 @@ onUnmounted(() => {
       :open="playerDetailOpen"
       :name="playerDetailName"
       :team="playerDetailTeam"
+      :fotmob-player-id="playerDetailFotmobId"
+      :graph-stats="playerDetailGraphStats"
+      :stats-type="graphPlayerStats?.stats_type ?? null"
+      :debug-info="lineupStatsDebug"
       @close="playerDetailOpen = false"
     />
   </div>
