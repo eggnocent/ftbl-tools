@@ -23,6 +23,9 @@ load_dotenv()
 from backend.models.database import (
     get_db, Match, TeamStats, HeadToHead, Prediction,
     MatchStatistics, Standing, AccuracyLog, MatchOdds, MatchLineup, PlayerStats,
+    FotMobMatchLineup,
+    FotMobMatchLineupPlayer,
+    FotMobMatchPlayerStats,
     SessionLocal,
 )
 from backend.services.odds_service import (
@@ -1834,6 +1837,153 @@ def read_match_history_context(match_id: int, db: Session = Depends(get_db)):
 @router.get("/matches/{match_id}/manager-context")
 def read_match_manager_context(match_id: int, db: Session = Depends(get_db)):
     return get_match_manager_context(db, match_id)
+
+
+@router.get("/matches/{match_id}/lineup")
+def read_match_lineup(match_id: int, db: Session = Depends(get_db)):
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    teams = db.query(FotMobMatchLineup).filter(
+        FotMobMatchLineup.match_id == str(match_id)
+    ).all()
+    players = db.query(FotMobMatchLineupPlayer).filter(
+        FotMobMatchLineupPlayer.match_id == str(match_id)
+    ).order_by(
+        FotMobMatchLineupPlayer.side,
+        FotMobMatchLineupPlayer.lineup_role,
+        FotMobMatchLineupPlayer.id,
+    ).all()
+    if not teams and not players:
+        return {
+            "match_id": str(match_id),
+            "status": "NOT_AVAILABLE",
+            "home_team": match.home_team,
+            "away_team": match.away_team,
+            "counts": {"total_players": 0, "starters": 0, "substitutes": 0},
+            "home": {"team_name": match.home_team, "starters": [], "substitutes": []},
+            "away": {"team_name": match.away_team, "starters": [], "substitutes": []},
+        }
+    team_by_side = {row.side: row for row in teams}
+
+    def _player_payload(row: FotMobMatchLineupPlayer) -> dict:
+        return {
+            "fotmob_player_id": row.fotmob_player_id,
+            "player_name": row.player_name,
+            "shirt_number": row.shirt_number,
+            "position": row.position,
+            "position_label": row.position_label,
+            "lineup_role": row.lineup_role,
+            "rating": row.rating,
+            "minutes_played": row.minutes_played,
+        }
+
+    def _side_payload(side: str, fallback_name: str) -> dict:
+        team = team_by_side.get(side)
+        side_players = [row for row in players if row.side == side]
+        return {
+            "canonical_team_id": team.canonical_team_id if team else None,
+            "fotmob_team_id": team.fotmob_team_id if team else None,
+            "team_name": team.team_name if team else fallback_name,
+            "formation": team.formation if team else None,
+            "manager_name": (team.manager_name or team.coach_name) if team else None,
+            "fotmob_manager_id": team.fotmob_manager_id if team else None,
+            "starters": [_player_payload(row) for row in side_players if row.lineup_role == "starter"],
+            "substitutes": [_player_payload(row) for row in side_players if row.lineup_role == "substitute"],
+            "missing": [_player_payload(row) for row in side_players if row.lineup_role == "missing"],
+        }
+
+    return {
+        "match_id": str(match_id),
+        "status": "AVAILABLE",
+        "source": "fotmob",
+        "fotmob_match_id": (teams[0].fotmob_match_id if teams else players[0].fotmob_match_id),
+        "home_team": match.home_team,
+        "away_team": match.away_team,
+        "counts": {
+            "total_players": len(players),
+            "starters": sum(1 for row in players if row.lineup_role == "starter"),
+            "substitutes": sum(1 for row in players if row.lineup_role == "substitute"),
+            "home_players": sum(1 for row in players if row.side == "home"),
+            "away_players": sum(1 for row in players if row.side == "away"),
+        },
+        "home": _side_payload("home", match.home_team),
+        "away": _side_payload("away", match.away_team),
+    }
+
+
+@router.get("/matches/{match_id}/player-stats")
+def read_match_player_stats(match_id: int, db: Session = Depends(get_db)):
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    rows = db.query(FotMobMatchPlayerStats).filter(
+        FotMobMatchPlayerStats.match_id == str(match_id)
+    ).order_by(
+        FotMobMatchPlayerStats.side,
+        FotMobMatchPlayerStats.player_name,
+    ).all()
+    lineup_ids = {
+        row.fotmob_player_id
+        for row in db.query(FotMobMatchLineupPlayer.fotmob_player_id).filter(
+            FotMobMatchLineupPlayer.match_id == str(match_id)
+        ).all()
+    }
+    has_match_event_metrics = any(row.rating is not None or row.minutes_played is not None for row in rows)
+    stats_type = "MATCH_EVENT_STATS" if has_match_event_metrics else "PREMATCH_PLAYER_PROFILE_STATS"
+
+    def _row_payload(row: FotMobMatchPlayerStats) -> dict:
+        return {
+            "fotmob_player_id": row.fotmob_player_id,
+            "player_name": row.player_name,
+            "canonical_team_id": row.canonical_team_id,
+            "fotmob_team_id": row.fotmob_team_id,
+            "side": row.side,
+            "starter": row.starter,
+            "substitute": row.substitute,
+            "in_lineup": row.fotmob_player_id in lineup_ids,
+            "position": row.position,
+            "position_label": row.position_label,
+            "rating": row.rating,
+            "minutes_played": row.minutes_played,
+            "goals": row.goals,
+            "assists": row.assists,
+            "shots": row.shots,
+            "shots_on_target": row.shots_on_target,
+            "xg": row.xg,
+            "xa": row.xa,
+            "passes": row.passes,
+            "accurate_passes": row.accurate_passes,
+            "pass_accuracy": row.pass_accuracy,
+            "chances_created": row.chances_created,
+            "tackles": row.tackles,
+            "interceptions": row.interceptions,
+            "clearances": row.clearances,
+            "saves": row.saves,
+            "source": row.source,
+        }
+
+    home = [_row_payload(row) for row in rows if row.side == "home"]
+    away = [_row_payload(row) for row in rows if row.side == "away"]
+    return {
+        "match_id": str(match_id),
+        "status": "AVAILABLE" if rows else "NOT_AVAILABLE",
+        "source": "fotmob",
+        "fotmob_match_id": rows[0].fotmob_match_id if rows else None,
+        "stats_type": stats_type,
+        "stats_type_label": "Pre-match player profile stats" if stats_type == "PREMATCH_PLAYER_PROFILE_STATS" else "Match event stats",
+        "counts": {
+            "rows": len(rows),
+            "home": len(home),
+            "away": len(away),
+            "players_with_rating": sum(1 for row in rows if row.rating is not None),
+            "players_with_minutes": sum(1 for row in rows if row.minutes_played is not None),
+            "players_in_lineup": sum(1 for row in rows if row.fotmob_player_id in lineup_ids),
+            "extra_squad_rows": sum(1 for row in rows if row.fotmob_player_id not in lineup_ids),
+        },
+        "home": home,
+        "away": away,
+    }
 
 
 @router.get("/scrape/jobs/{job_id}")

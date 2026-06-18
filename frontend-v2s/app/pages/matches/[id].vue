@@ -19,6 +19,7 @@ import {
   Shield,
   Swords,
   Send,
+  BarChart3,
 } from 'lucide-vue-next'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -268,6 +269,147 @@ interface OddsData {
   value_bets: ValueBet[]
 }
 
+interface GraphOddsSummary {
+  status: string
+  bookmaker: string
+  latest_snapshot_at?: string | null
+  markets_available?: string[]
+  markets?: {
+    '1x2'?: { home?: number; draw?: number; away?: number; overround?: number }
+    over_under?: { over_2_5?: number; under_2_5?: number }
+    btts?: { yes?: number; no?: number }
+    asian_handicap?: { lines?: number[] }
+    double_chance?: { '1x'?: number; '12'?: number; x2?: number }
+  }
+}
+
+interface DataSummary {
+  match_id: string
+  home_team: string
+  away_team: string
+  fifa_ranking?: {
+    home?: { rank?: number; points?: number; rank_change?: number }
+    away?: { rank?: number; points?: number; rank_change?: number }
+    ranking_gap?: number
+    points_gap?: number
+    source?: string
+  }
+  history_context?: {
+    status: string
+    source?: string
+    home_last5_count?: number
+    away_last5_count?: number
+    previous_meetings_count?: number
+    validation_status?: string
+  }
+  manager_context?: {
+    status: string
+    home?: { manager_name?: string; fotmob_manager_id?: string; profile_available?: boolean }
+    away?: { manager_name?: string; fotmob_manager_id?: string; profile_available?: boolean }
+  }
+  odds?: GraphOddsSummary
+}
+
+interface HistoryFormRow {
+  order?: number
+  date?: string | null
+  competition?: string | null
+  opponent_name: string
+  venue_side?: string | null
+  team_score?: number | null
+  opponent_score?: number | null
+  result?: string | null
+}
+
+interface HistoryMeetingRow {
+  order?: number
+  date?: string | null
+  competition?: string | null
+  home_team_name: string
+  away_team_name: string
+  home_score?: number | null
+  away_score?: number | null
+  is_neutral?: boolean | null
+}
+
+interface HistoryContext {
+  status: string
+  source?: string
+  validation_status?: string
+  counts?: { home_recent_form?: number; away_recent_form?: number; previous_meetings?: number }
+  recent_form?: { home?: HistoryFormRow[]; away?: HistoryFormRow[] }
+  previous_meetings?: HistoryMeetingRow[]
+}
+
+interface GraphLineupPlayer {
+  fotmob_player_id?: string | null
+  player_name: string
+  shirt_number?: string | null
+  position?: string | null
+  position_label?: string | null
+  lineup_role?: string
+  rating?: number | null
+  minutes_played?: number | null
+}
+
+interface GraphLineupSide {
+  team_name: string
+  formation?: string | null
+  manager_name?: string | null
+  starters?: GraphLineupPlayer[]
+  substitutes?: GraphLineupPlayer[]
+}
+
+interface GraphLineup {
+  status: string
+  source?: string
+  fotmob_match_id?: string | null
+  counts?: { total_players?: number; starters?: number; substitutes?: number; home_players?: number; away_players?: number }
+  home?: GraphLineupSide
+  away?: GraphLineupSide
+}
+
+interface GraphPlayerStat {
+  fotmob_player_id: string
+  player_name: string
+  side: 'home' | 'away'
+  starter?: boolean | null
+  substitute?: boolean | null
+  in_lineup?: boolean
+  position?: string | null
+  rating?: number | null
+  minutes_played?: number | null
+  goals?: number | null
+  assists?: number | null
+  xg?: number | null
+  xa?: number | null
+  passes?: number | null
+  pass_accuracy?: number | null
+}
+
+interface GraphPlayerStats {
+  status: string
+  source?: string
+  stats_type?: string
+  stats_type_label?: string
+  counts?: { rows?: number; players_in_lineup?: number; extra_squad_rows?: number; players_with_rating?: number; players_with_minutes?: number }
+  home?: GraphPlayerStat[]
+  away?: GraphPlayerStat[]
+}
+
+interface ManagerContext {
+  status: string
+  home?: { manager_name?: string; fotmob_manager_id?: string; profile?: Record<string, unknown> }
+  away?: { manager_name?: string; fotmob_manager_id?: string; profile?: Record<string, unknown> }
+}
+
+interface ScrapeJobStatus {
+  id?: number
+  status: string
+  result_json?: Record<string, unknown> | null
+  error_summary?: string | null
+}
+
 interface StandingRow {
   position: number
   team_name: string
@@ -357,6 +499,205 @@ const awayPosition = computed(() =>
 
 const activeTab = ref('prediksi')
 
+// ─── Match graph data layer ──────────────────────────────────────────────────
+
+const dataSummary = ref<DataSummary | null>(null)
+const historyContext = ref<HistoryContext | null>(null)
+const graphLineup = ref<GraphLineup | null>(null)
+const graphPlayerStats = ref<GraphPlayerStats | null>(null)
+const managerContext = ref<ManagerContext | null>(null)
+const graphPending = ref(false)
+const scrapeAllRunning = ref(false)
+const scrapeAllJob = ref<ScrapeJobStatus | null>(null)
+const scrapeAllError = ref<string | null>(null)
+let scrapeAllPoll: ReturnType<typeof setInterval> | null = null
+
+const terminalJobStatuses = new Set(['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'])
+
+async function fetchDataSummary() {
+  try {
+    dataSummary.value = await $fetch<DataSummary>(
+      `/matches/${matchId.value}/data-summary`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    dataSummary.value = null
+  }
+}
+
+async function fetchHistoryContext() {
+  try {
+    historyContext.value = await $fetch<HistoryContext>(
+      `/matches/${matchId.value}/history-context`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    historyContext.value = null
+  }
+}
+
+async function fetchGraphLineup() {
+  try {
+    graphLineup.value = await $fetch<GraphLineup>(
+      `/matches/${matchId.value}/lineup`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    graphLineup.value = null
+  }
+}
+
+async function fetchGraphPlayerStats() {
+  try {
+    graphPlayerStats.value = await $fetch<GraphPlayerStats>(
+      `/matches/${matchId.value}/player-stats`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    graphPlayerStats.value = null
+  }
+}
+
+async function fetchManagerContext() {
+  try {
+    managerContext.value = await $fetch<ManagerContext>(
+      `/matches/${matchId.value}/manager-context`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    managerContext.value = null
+  }
+}
+
+function mapGraphPlayer(player: GraphLineupPlayer, index: number): LineupPlayer {
+  const parsedNumber = player.shirt_number != null ? Number(player.shirt_number) : null
+  return {
+    name: player.player_name,
+    position: player.position ?? player.position_label ?? undefined,
+    number: Number.isFinite(parsedNumber) ? parsedNumber : index + 1,
+  }
+}
+
+function mapHistoryFormRow(row: HistoryFormRow, side: 'home' | 'away'): H2HEvent {
+  const teamName = side === 'home' ? match.value?.home_team ?? '' : match.value?.away_team ?? ''
+  return {
+    match_date: row.date ?? '',
+    home_team: row.venue_side === 'away' ? row.opponent_name : teamName,
+    away_team: row.venue_side === 'away' ? teamName : row.opponent_name,
+    home_score: row.venue_side === 'away' ? row.opponent_score ?? null : row.team_score ?? null,
+    away_score: row.venue_side === 'away' ? row.team_score ?? null : row.opponent_score ?? null,
+    competition: row.competition ?? undefined,
+  }
+}
+
+function mapGraphDataToLegacyLineup() {
+  const h2hRows = historyContext.value?.previous_meetings ?? []
+  const homeFormRows = historyContext.value?.recent_form?.home ?? []
+  const awayFormRows = historyContext.value?.recent_form?.away ?? []
+  const h2hEvents: H2HEvent[] = h2hRows.map((row) => ({
+    match_date: row.date ?? '',
+    home_team: row.home_team_name,
+    away_team: row.away_team_name,
+    home_score: row.home_score ?? null,
+    away_score: row.away_score ?? null,
+    competition: row.competition ?? undefined,
+  }))
+  const homeWins = h2hEvents.filter((row) => {
+    const localHomeIsHome = row.home_team === match.value?.home_team
+    const localHomeIsAway = row.away_team === match.value?.home_team
+    if (localHomeIsHome) return (row.home_score ?? -1) > (row.away_score ?? -1)
+    if (localHomeIsAway) return (row.away_score ?? -1) > (row.home_score ?? -1)
+    return false
+  }).length
+  const awayWins = h2hEvents.filter((row) => {
+    const localAwayIsHome = row.home_team === match.value?.away_team
+    const localAwayIsAway = row.away_team === match.value?.away_team
+    if (localAwayIsHome) return (row.home_score ?? -1) > (row.away_score ?? -1)
+    if (localAwayIsAway) return (row.away_score ?? -1) > (row.home_score ?? -1)
+    return false
+  }).length
+  const draws = h2hEvents.filter((row) => row.home_score != null && row.home_score === row.away_score).length
+
+  lineup.value = {
+    home_formation: graphLineup.value?.home?.formation ?? undefined,
+    away_formation: graphLineup.value?.away?.formation ?? undefined,
+    home_starting: graphLineup.value?.home?.starters?.map(mapGraphPlayer) ?? [],
+    away_starting: graphLineup.value?.away?.starters?.map(mapGraphPlayer) ?? [],
+    home_missing: [],
+    away_missing: [],
+    home_manager: graphLineup.value?.home?.manager_name ?? managerContext.value?.home?.manager_name,
+    away_manager: graphLineup.value?.away?.manager_name ?? managerContext.value?.away?.manager_name,
+    h2h: {
+      home_wins: homeWins,
+      draws,
+      away_wins: awayWins,
+      events: h2hEvents,
+      home_form: homeFormRows.map((row) => mapHistoryFormRow(row, 'home')),
+      away_form: awayFormRows.map((row) => mapHistoryFormRow(row, 'away')),
+    },
+  }
+}
+
+async function refreshGraphData() {
+  graphPending.value = true
+  try {
+    await Promise.allSettled([
+      fetchDataSummary(),
+      fetchHistoryContext(),
+      fetchGraphLineup(),
+      fetchGraphPlayerStats(),
+      fetchManagerContext(),
+    ])
+    mapGraphDataToLegacyLineup()
+  } finally {
+    graphPending.value = false
+  }
+}
+
+async function pollScrapeAllJob(jobId: number) {
+  try {
+    const status = await $fetch<ScrapeJobStatus>(
+      `/scrape/jobs/${jobId}`,
+      { baseURL: config.public.apiBase }
+    )
+    scrapeAllJob.value = status
+    if (terminalJobStatuses.has(status.status)) {
+      if (scrapeAllPoll) clearInterval(scrapeAllPoll)
+      scrapeAllPoll = null
+      scrapeAllRunning.value = false
+      await refreshGraphData()
+    }
+  } catch (error) {
+    scrapeAllError.value = 'Gagal membaca status job scrape.'
+    if (scrapeAllPoll) clearInterval(scrapeAllPoll)
+    scrapeAllPoll = null
+    scrapeAllRunning.value = false
+  }
+}
+
+async function scrapeAllMatchData() {
+  if (scrapeAllRunning.value) return
+  scrapeAllRunning.value = true
+  scrapeAllError.value = null
+  try {
+    const queued = await $fetch<{ status: string; job_id?: number; job_type?: string }>(
+      `/scrape/match/${matchId.value}/all`,
+      { baseURL: config.public.apiBase, method: 'POST' }
+    )
+    scrapeAllJob.value = { id: queued.job_id, status: queued.status, result_json: queued }
+    if (!queued.job_id) {
+      scrapeAllRunning.value = false
+      await refreshGraphData()
+      return
+    }
+    await pollScrapeAllJob(queued.job_id)
+    scrapeAllPoll = setInterval(() => pollScrapeAllJob(queued.job_id!), 4000)
+  } catch (error) {
+    scrapeAllError.value = 'Scrape all match data gagal dijalankan.'
+    scrapeAllRunning.value = false
+  }
+}
+
 // ─── Team stats ───────────────────────────────────────────────────────────────
 
 const homeStats = ref<TeamStats | null>(null)
@@ -407,12 +748,9 @@ const oddsScraping = ref(false)
 async function fetchOdds() {
   oddsPending.value = true
   try {
-    const data = await $fetch<OddsData>(`/odds/${matchId.value}`, {
-      baseURL: config.public.apiBase,
-    })
-    oddsData.value = data
+    await fetchDataSummary()
   } catch {
-    oddsData.value = null
+    dataSummary.value = null
   } finally {
     oddsPending.value = false
   }
@@ -422,21 +760,10 @@ async function scrapeOdds() {
   if (oddsScraping.value) return
   oddsScraping.value = true
   try {
-    await $fetch(`/scrape/odds/${matchId.value}`, {
-      baseURL: config.public.apiBase,
-      method: 'POST',
-    })
-    // poll sampai data ada
-    let attempts = 0
-    const poll = setInterval(async () => {
-      attempts++
-      await fetchOdds()
-      if (oddsSummary.value != null || attempts >= 12) {
-        clearInterval(poll)
-        oddsScraping.value = false
-      }
-    }, 5000)
+    await scrapeAllMatchData()
   } catch {
+    // scrapeAllMatchData mengatur error state sendiri
+  } finally {
     oddsScraping.value = false
   }
 }
@@ -450,11 +777,14 @@ const lineupScraping = ref(false)
 async function fetchLineup() {
   lineupPending.value = true
   try {
-    const data = await $fetch<Lineup>(
-      `/scrape/sofascore/${matchId.value}`,
-      { baseURL: config.public.apiBase }
-    )
-    lineup.value = data
+    await Promise.allSettled([
+      fetchGraphLineup(),
+      fetchGraphPlayerStats(),
+      fetchManagerContext(),
+      fetchHistoryContext(),
+      fetchDataSummary(),
+    ])
+    mapGraphDataToLegacyLineup()
   } catch {
     lineup.value = null
   } finally {
@@ -466,24 +796,10 @@ async function scrapeLineup() {
   if (lineupScraping.value) return
   lineupScraping.value = true
   try {
-    await $fetch(`/scrape/sofascore/${matchId.value}`, {
-      baseURL: config.public.apiBase,
-      method: 'POST',
-    })
-    let attempts = 0
-    const poll = setInterval(async () => {
-      attempts++
-      await fetchLineup()
-      if (lineup.value?.home_starting?.length || attempts >= 12) {
-        clearInterval(poll)
-        lineupScraping.value = false
-        // Odds juga di-fetch oleh sofascore scrape — refresh UI-nya
-        oddsLoaded.value = false
-        await fetchOdds()
-        oddsLoaded.value = true
-      }
-    }, 5000)
+    await scrapeAllMatchData()
   } catch {
+    // scrapeAllMatchData mengatur error state sendiri
+  } finally {
     lineupScraping.value = false
   }
 }
@@ -544,6 +860,7 @@ watch(activeTab, (tab) => {
   if (tab === 'statistik' && !statsLoaded.value) {
     statsLoaded.value = true
     fetchTeamStats()
+    if (!wsStatsLoaded.value) { wsStatsLoaded.value = true; fetchWsStats() }
   }
   if (tab === 'odds' && !oddsLoaded.value) {
     oddsLoaded.value = true
@@ -553,9 +870,9 @@ watch(activeTab, (tab) => {
     lineupLoaded.value = true
     fetchLineup()
   }
-  if (tab === 'players' && !playerStatsLoaded.value) {
-    playerStatsLoaded.value = true
-    fetchPlayerStats()
+  if (tab === 'players' && !wsStatsLoaded.value) {
+    wsStatsLoaded.value = true
+    fetchWsStats()
   }
 })
 
@@ -646,7 +963,63 @@ function valueBetColorClass(edge: number): string {
   return 'text-[#5478FF]'
 }
 
-const oddsSummary = computed(() => oddsData.value?.summary ?? null)
+function impliedFromOdds(odds: number | undefined | null): number {
+  if (!odds || odds <= 0) return 0
+  return 1 / odds
+}
+
+const graphOdds = computed(() => dataSummary.value?.odds ?? null)
+
+const oddsSummary = computed<OddsSummary | null>(() => {
+  const graph = graphOdds.value
+  if (!graph || ['NOT_AVAILABLE', 'INVALID'].includes(graph.status)) return null
+  const markets = graph.markets ?? {}
+  const oneXTwo = markets['1x2']
+  const overUnder = markets.over_under
+  const btts = markets.btts
+  const doubleChance = markets.double_chance as Record<string, number | undefined> | undefined
+  const summary: OddsSummary = {
+    fetched_at: graph.latest_snapshot_at ?? null,
+    bookmaker_count: 1,
+  }
+  if (oneXTwo?.home && oneXTwo.draw && oneXTwo.away) {
+    summary.h2h = {
+      home: oneXTwo.home,
+      draw: oneXTwo.draw,
+      away: oneXTwo.away,
+      implied_home: impliedFromOdds(oneXTwo.home),
+      implied_draw: impliedFromOdds(oneXTwo.draw),
+      implied_away: impliedFromOdds(oneXTwo.away),
+      vig_pct: oneXTwo.overround != null ? Math.round((oneXTwo.overround - 1) * 1000) / 10 : undefined,
+      count: 1,
+    }
+  }
+  if (overUnder?.over_2_5 && overUnder.under_2_5) {
+    summary.totals_lines = [{
+      line: 2.5,
+      over: overUnder.over_2_5,
+      under: overUnder.under_2_5,
+      implied_over: impliedFromOdds(overUnder.over_2_5),
+      implied_under: impliedFromOdds(overUnder.under_2_5),
+    }]
+  }
+  if (btts?.yes && btts.no) {
+    summary.btts = {
+      home_odds: btts.yes,
+      away_odds: btts.no,
+      implied_yes: impliedFromOdds(btts.yes),
+      implied_no: impliedFromOdds(btts.no),
+    }
+  }
+  if (doubleChance) {
+    summary.double_chance = {
+      '1X': doubleChance['1X'] ?? doubleChance['1x'],
+      '12': doubleChance['12'],
+      X2: doubleChance.X2 ?? doubleChance.x2,
+    }
+  }
+  return summary.h2h || summary.totals_lines || summary.btts || summary.double_chance ? summary : null
+})
 
 // ─── Prediction display helpers ───────────────────────────────────────────────
 
@@ -744,6 +1117,82 @@ async function fetchPlayerStats() {
   }
 }
 
+// ─── WhoScored team stats ──────────────────────────────────────────────────────
+
+interface WsTeamStats {
+  competition: string
+  scope: string
+  team_id: number | null
+  apps: number | null
+  rating: number | null
+  // Summary
+  goals_pm: number | null
+  yellow_pm: number | null
+  red_pm: number | null
+  shots_pm: number | null
+  aerial_won_pm: number | null
+  possession: number | null     // fraction 0–1
+  pass_pct: number | null       // fraction 0–1
+  // Defensive
+  tackle_pm: number | null
+  interception_pm: number | null
+  fouls_pm: number | null
+  offside_given_pm: number | null
+  shots_conceded_pm: number | null
+  // Offensive
+  shots_on_target_pm: number | null
+  dribble_won_pm: number | null
+  foul_given_pm: number | null
+  // xG For
+  xg_total: number | null
+  xg_pm: number | null
+  xg_per_shot_for: number | null
+  shots_for_total: number | null
+  goals_excl_own_total: number | null
+  xg_diff_for: number | null
+  // xGA
+  xga_total: number | null
+  xga_pm: number | null
+  xga_per_shot_against: number | null
+  shots_against_total: number | null
+  goals_conceded_total: number | null
+  xg_diff_against: number | null
+  // Derived
+  shot_on_target_rate: number | null
+  goals_for_minus_xg_total: number | null
+  goals_for_minus_xg_pm: number | null
+  goals_against_minus_xga_total: number | null
+  goals_against_minus_xga_pm: number | null
+  field_completeness: number | null
+}
+
+interface WsStatsResponse {
+  match_id: number
+  home_team: string
+  away_team: string
+  home_ws: string
+  away_ws: string
+  home: WsTeamStats | null
+  away: WsTeamStats | null
+  scraped_at: string | null
+  sources: string[]
+  error?: string
+}
+
+const wsStats = ref<WsStatsResponse | null>(null)
+const wsStatsLoaded = ref(false)
+
+async function fetchWsStats() {
+  try {
+    wsStats.value = await $fetch<WsStatsResponse>(
+      `/match/${matchId.value}/ws-stats`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    wsStats.value = null
+  }
+}
+
 async function scrapePlayerStats() {
   if (playerStatsScraping.value) return
   playerStatsScraping.value = true
@@ -829,8 +1278,13 @@ watch(requestedTab, (tab) => {
   if (tab) activeTab.value = tab
 }, { immediate: true })
 
+onMounted(() => {
+  refreshGraphData()
+})
+
 onUnmounted(() => {
   if (playerStatsPoll)   clearInterval(playerStatsPoll)
+  if (scrapeAllPoll) clearInterval(scrapeAllPoll)
 })
 
 </script>
@@ -876,6 +1330,17 @@ onUnmounted(() => {
             </NuxtLink>
 
             <div class="flex items-center gap-2">
+              <button
+                class="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors"
+                :class="scrapeAllRunning ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#5478FF]/10 text-[#111FA2] hover:bg-[#5478FF]/20'"
+                :disabled="scrapeAllRunning"
+                @click="scrapeAllMatchData"
+              >
+                <Loader2 v-if="scrapeAllRunning" class="w-3.5 h-3.5 animate-spin" />
+                <RefreshCw v-else class="w-3.5 h-3.5" />
+                {{ scrapeAllRunning ? 'Scraping...' : 'Scrape All Match Data' }}
+              </button>
+
               <!-- Status chip -->
               <span
                 :class="[
@@ -961,7 +1426,7 @@ onUnmounted(() => {
                 { key: 'odds', label: 'Odds', icon: DollarSign },
                 { key: 'lineup', label: 'Lineup', icon: Users },
                 { key: 'h2h', label: 'H2H', icon: Clock },
-                { key: 'players', label: 'Pemain', icon: User2 },
+                { key: 'players', label: 'Stats Tim', icon: BarChart3 },
               ]"
               :key="tab.key"
               :class="[
@@ -975,6 +1440,40 @@ onUnmounted(() => {
               <component :is="tab.icon" class="w-4 h-4" />
               {{ tab.label }}
             </button>
+          </div>
+
+          <div
+            v-if="scrapeAllJob || scrapeAllError"
+            class="-mx-8 px-8 py-3 border-t border-border bg-muted/20"
+          >
+            <div class="flex items-center justify-between gap-4 text-xs">
+              <div class="flex items-center gap-3 flex-wrap">
+                <span class="font-semibold text-foreground">Scrape job</span>
+                <span
+                  :class="[
+                    'px-2 py-0.5 rounded-md font-semibold',
+                    scrapeAllJob?.status === 'SUCCESS' ? 'bg-emerald-100 text-emerald-700' :
+                    scrapeAllJob?.status === 'PARTIAL_SUCCESS' ? 'bg-amber-100 text-amber-700' :
+                    scrapeAllJob?.status === 'FAILED' ? 'bg-rose-100 text-rose-700' :
+                    'bg-muted text-muted-foreground',
+                  ]"
+                >
+                  {{ scrapeAllJob?.status ?? 'ERROR' }}
+                </span>
+                <span v-if="scrapeAllJob?.id" class="text-muted-foreground">#{{ scrapeAllJob.id }}</span>
+                <span v-if="scrapeAllError" class="text-rose-600">{{ scrapeAllError }}</span>
+                <span v-else-if="scrapeAllJob?.error_summary" class="text-rose-600">{{ scrapeAllJob.error_summary }}</span>
+              </div>
+              <div class="hidden lg:flex items-center gap-2 text-muted-foreground">
+                <span>Provider mapping</span>
+                <span>History context</span>
+                <span>Lineup</span>
+                <span>Player stats</span>
+                <span>Manager</span>
+                <span>Odds</span>
+                <span>Final audit</span>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1238,7 +1737,7 @@ onUnmounted(() => {
           </template>
 
           <!-- No data state -->
-          <template v-else-if="!homeStats && !awayStats">
+          <template v-else-if="!homeStats && !awayStats && !dataSummary && !historyContext && !graphPlayerStats">
             <div class="bg-card rounded-2xl border border-border p-12 text-center space-y-3">
               <AlertCircle class="w-8 h-8 text-muted-foreground mx-auto" />
               <p class="text-muted-foreground text-sm">Belum ada data statistik untuk kedua tim ini.</p>
@@ -1257,6 +1756,108 @@ onUnmounted(() => {
                 <span>{{ homeStats?.matches_played ?? '?' }} pertandingan</span>
                 <span class="text-muted-foreground/40">match played</span>
                 <span>{{ awayStats?.matches_played ?? '?' }} pertandingan</span>
+              </div>
+            </div>
+
+            <!-- Match graph summary -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
+              <div class="bg-card rounded-2xl border border-border p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">FIFA Ranking</p>
+                  <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 font-semibold">
+                    {{ dataSummary?.fifa_ranking?.source ?? 'fotmob' }}
+                  </span>
+                </div>
+                <div class="grid grid-cols-3 items-center gap-3">
+                  <div class="text-right">
+                    <p class="text-2xl font-bold text-[#5478FF]">#{{ dataSummary?.fifa_ranking?.home?.rank ?? '—' }}</p>
+                    <p class="text-xs text-muted-foreground tabular-nums">{{ dataSummary?.fifa_ranking?.home?.points?.toFixed?.(2) ?? '—' }} pts</p>
+                  </div>
+                  <div class="text-center text-xs text-muted-foreground">
+                    gap<br>
+                    <span class="font-semibold tabular-nums">{{ dataSummary?.fifa_ranking?.ranking_gap ?? '—' }}</span>
+                  </div>
+                  <div>
+                    <p class="text-2xl font-bold text-[#0a5f80]">#{{ dataSummary?.fifa_ranking?.away?.rank ?? '—' }}</p>
+                    <p class="text-xs text-muted-foreground tabular-nums">{{ dataSummary?.fifa_ranking?.away?.points?.toFixed?.(2) ?? '—' }} pts</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bg-card rounded-2xl border border-border p-5 space-y-3">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Last Form L5</p>
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs font-semibold truncate">{{ match.home_team }}</span>
+                    <div class="flex gap-1">
+                      <span
+                        v-for="(row, i) in historyContext?.recent_form?.home?.slice(0, 5) ?? []"
+                        :key="`home-form-${i}`"
+                        :class="['w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center text-white', formColorClass(row.result ?? '')]"
+                      >{{ row.result ?? '?' }}</span>
+                      <span v-if="!(historyContext?.recent_form?.home?.length)" class="text-xs text-muted-foreground">—</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-xs font-semibold truncate">{{ match.away_team }}</span>
+                    <div class="flex gap-1">
+                      <span
+                        v-for="(row, i) in historyContext?.recent_form?.away?.slice(0, 5) ?? []"
+                        :key="`away-form-${i}`"
+                        :class="['w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center text-white', formColorClass(row.result ?? '')]"
+                      >{{ row.result ?? '?' }}</span>
+                      <span v-if="!(historyContext?.recent_form?.away?.length)" class="text-xs text-muted-foreground">—</span>
+                    </div>
+                  </div>
+                </div>
+                <p class="text-xs text-muted-foreground">
+                  H2H: {{ historyContext?.counts?.previous_meetings ?? dataSummary?.history_context?.previous_meetings_count ?? 0 }} pertandingan
+                </p>
+              </div>
+
+              <div class="bg-card rounded-2xl border border-border p-5 space-y-3">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Data Availability</p>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                  <span class="px-2 py-1 rounded bg-muted text-muted-foreground">History: {{ dataSummary?.history_context?.status ?? historyContext?.status ?? '—' }}</span>
+                  <span class="px-2 py-1 rounded bg-muted text-muted-foreground">Lineup: {{ graphLineup?.counts?.starters ?? 0 }} starters</span>
+                  <span class="px-2 py-1 rounded bg-muted text-muted-foreground">Player: {{ graphPlayerStats?.counts?.rows ?? 0 }} rows</span>
+                  <span class="px-2 py-1 rounded bg-muted text-muted-foreground">Odds: {{ graphOdds?.status ?? '—' }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
+              <div class="bg-card rounded-2xl border border-border p-5 space-y-2">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Managers</p>
+                <div class="flex items-center justify-between gap-3 text-sm">
+                  <span class="font-semibold text-[#5478FF] truncate">{{ dataSummary?.manager_context?.home?.manager_name ?? managerContext?.home?.manager_name ?? '—' }}</span>
+                  <span class="text-muted-foreground">vs</span>
+                  <span class="font-semibold text-[#0a5f80] truncate text-right">{{ dataSummary?.manager_context?.away?.manager_name ?? managerContext?.away?.manager_name ?? '—' }}</span>
+                </div>
+              </div>
+              <div class="bg-card rounded-2xl border border-border p-5 space-y-2">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Pre-match player profile stats</p>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-muted-foreground">Squad/profile stats</span>
+                  <span class="font-bold tabular-nums">{{ graphPlayerStats?.counts?.rows ?? 0 }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-muted-foreground">Confirmed starters</span>
+                  <span class="font-bold tabular-nums">{{ graphLineup?.counts?.starters ?? 0 }}</span>
+                </div>
+              </div>
+              <div class="bg-card rounded-2xl border border-border p-5 space-y-2">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">1xBet odds</p>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-muted-foreground">1X2</span>
+                  <span class="font-semibold tabular-nums">
+                    {{ oddsSummary?.h2h ? `${oddsSummary.h2h.home.toFixed(2)} / ${oddsSummary.h2h.draw.toFixed(2)} / ${oddsSummary.h2h.away.toFixed(2)}` : '—' }}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-muted-foreground">Updated</span>
+                  <span class="font-semibold">{{ graphOdds?.latest_snapshot_at ? new Date(graphOdds.latest_snapshot_at).toLocaleString('id-ID') : '—' }}</span>
+                </div>
               </div>
             </div>
 
@@ -1366,27 +1967,58 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- Section: Serangan (Sofascore) -->
-            <div v-if="homeStats?.avg_shots != null || awayStats?.avg_shots != null" class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="px-5 py-2.5 border-b border-border bg-muted/20">
+            <!-- Section: Serangan (WhoScored) -->
+            <div class="bg-card rounded-2xl border border-border overflow-hidden">
+              <div class="px-5 py-2.5 border-b border-border bg-muted/20 flex items-center justify-between">
                 <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Serangan</p>
+                <span v-if="wsStats?.home || wsStats?.away" class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold uppercase tracking-wider">WhoScored</span>
               </div>
               <div class="divide-y divide-border/60">
-                <template v-for="row in [
-                  { label: 'Penguasaan bola', hv: homeStats?.avg_possession != null ? `${homeStats.avg_possession}%` : null, av: awayStats?.avg_possession != null ? `${awayStats.avg_possession}%` : null },
-                  { label: 'Tembakan/match',        hv: formatStat(homeStats?.avg_shots),                  av: formatStat(awayStats?.avg_shots) },
-                  { label: 'Tepat sasaran/match',   hv: formatStat(homeStats?.avg_shots_on_target),        av: formatStat(awayStats?.avg_shots_on_target) },
-                  { label: 'Meleset/match',         hv: formatStat(homeStats?.sc_shots_off_target_pm),     av: formatStat(awayStats?.sc_shots_off_target_pm) },
-                  { label: 'Diblok/match',          hv: formatStat(homeStats?.sc_blocked_shots_pm),        av: formatStat(awayStats?.sc_blocked_shots_pm) },
-                  { label: 'Peluang emas/match',    hv: formatStat(homeStats?.sc_big_chances_pm),          av: formatStat(awayStats?.sc_big_chances_pm) },
-                  { label: 'Peluang diciptakan',    hv: formatStat(homeStats?.big_chances_created_pm),     av: formatStat(awayStats?.big_chances_created_pm) },
-                  { label: 'Peluang terbuang',      hv: formatStat(homeStats?.big_chances_missed_pm),      av: formatStat(awayStats?.big_chances_missed_pm) },
-                  { label: 'Dribel sukses/match',   hv: formatStat(homeStats?.dribbles_pm),                av: formatStat(awayStats?.dribbles_pm) },
-                  { label: 'Tendangan pojok/match', hv: formatStat(homeStats?.avg_corners),                av: formatStat(awayStats?.avg_corners) },
-                  { label: 'Tendangan bebas/match', hv: formatStat(homeStats?.sc_free_kicks_pm),           av: formatStat(awayStats?.sc_free_kicks_pm) },
-                  { label: 'Kena tiang',            hv: formatStat(homeStats?.sc_hit_woodwork, 0),         av: formatStat(awayStats?.sc_hit_woodwork, 0) },
-                  { label: 'Serangan balik',        hv: formatStat(homeStats?.sc_fast_breaks, 0),          av: formatStat(awayStats?.sc_fast_breaks, 0) },
-                ].filter(r => r.hv !== '—' || r.av !== '—')" :key="row.label">
+                <template v-for="row in ([
+                  { label: 'Penguasaan bola',
+                    hv: wsStats?.home?.possession != null ? `${(wsStats.home.possession*100).toFixed(1)}%` : homeStats?.avg_possession != null ? `${homeStats.avg_possession}%` : null,
+                    av: wsStats?.away?.possession != null ? `${(wsStats.away.possession*100).toFixed(1)}%` : awayStats?.avg_possession != null ? `${awayStats.avg_possession}%` : null },
+                  { label: 'Tembakan/match',
+                    hv: wsStats?.home?.shots_pm?.toFixed(1) ?? formatStat(homeStats?.avg_shots),
+                    av: wsStats?.away?.shots_pm?.toFixed(1) ?? formatStat(awayStats?.avg_shots) },
+                  { label: 'Tepat sasaran/match',
+                    hv: wsStats?.home?.shots_on_target_pm?.toFixed(1) ?? formatStat(homeStats?.avg_shots_on_target),
+                    av: wsStats?.away?.shots_on_target_pm?.toFixed(1) ?? formatStat(awayStats?.avg_shots_on_target) },
+                  { label: 'Akurasi tepat sasaran',
+                    hv: wsStats?.home?.shot_on_target_rate != null ? `${(wsStats.home.shot_on_target_rate*100).toFixed(1)}%` : null,
+                    av: wsStats?.away?.shot_on_target_rate != null ? `${(wsStats.away.shot_on_target_rate*100).toFixed(1)}%` : null },
+                  { label: 'Total tembakan',
+                    hv: wsStats?.home?.shots_for_total?.toFixed(0) ?? null,
+                    av: wsStats?.away?.shots_for_total?.toFixed(0) ?? null },
+                  { label: 'xG/match',
+                    hv: wsStats?.home?.xg_pm?.toFixed(3) ?? formatStat(homeStats?.xg_per_match),
+                    av: wsStats?.away?.xg_pm?.toFixed(3) ?? formatStat(awayStats?.xg_per_match) },
+                  { label: 'xG total',
+                    hv: wsStats?.home?.xg_total?.toFixed(2) ?? null,
+                    av: wsStats?.away?.xg_total?.toFixed(2) ?? null },
+                  { label: 'xG/shot',
+                    hv: wsStats?.home?.xg_per_shot_for?.toFixed(3) ?? null,
+                    av: wsStats?.away?.xg_per_shot_for?.toFixed(3) ?? null },
+                  { label: 'Gol (excl. OG)/match',
+                    hv: wsStats?.home?.goals_excl_own_total?.toFixed(2) ?? null,
+                    av: wsStats?.away?.goals_excl_own_total?.toFixed(2) ?? null },
+                  { label: 'xG diff (gol−xG)',
+                    hv: wsStats?.home?.xg_diff_for?.toFixed(2) ?? null,
+                    av: wsStats?.away?.xg_diff_for?.toFixed(2) ?? null },
+                  { label: 'xG diff/match',
+                    hv: wsStats?.home?.goals_for_minus_xg_pm?.toFixed(3) ?? null,
+                    av: wsStats?.away?.goals_for_minus_xg_pm?.toFixed(3) ?? null },
+                  { label: 'Dribel sukses/match',
+                    hv: wsStats?.home?.dribble_won_pm?.toFixed(1) ?? formatStat(homeStats?.dribbles_pm),
+                    av: wsStats?.away?.dribble_won_pm?.toFixed(1) ?? formatStat(awayStats?.dribbles_pm) },
+                  { label: 'Offside diberikan/match',
+                    hv: wsStats?.home?.offside_given_pm?.toFixed(1) ?? null,
+                    av: wsStats?.away?.offside_given_pm?.toFixed(1) ?? null },
+                  { label: 'Tendangan pojok/match',
+                    hv: formatStat(homeStats?.avg_corners),
+                    av: formatStat(awayStats?.avg_corners) },
+                ] as {label:string,hv:string|null,av:string|null}[]).filter(r => r.hv != null && r.hv !== '—' || r.av != null && r.av !== '—')"
+                :key="row.label">
                   <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
                     <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv ?? '—' }}</p>
                     <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
@@ -1401,89 +2033,106 @@ onUnmounted(() => {
             <!-- ─── Kolom Kanan ─── -->
             <div class="flex-1 space-y-2">
 
-            <!-- Section: Jenis Gol -->
-            <div v-if="homeStats?.sc_penalty_goals != null || awayStats?.sc_penalty_goals != null" class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="px-5 py-2.5 border-b border-border bg-muted/20">
-                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Jenis Gol</p>
-              </div>
-              <div class="divide-y divide-border/60">
-                <template v-for="row in [
-                  { label: 'Penalti (cetak/tendang)',
-                    hv: homeStats?.sc_penalty_goals != null ? `${homeStats.sc_penalty_goals}/${homeStats.sc_penalties_taken ?? '?'}` : null,
-                    av: awayStats?.sc_penalty_goals != null ? `${awayStats.sc_penalty_goals}/${awayStats.sc_penalties_taken ?? '?'}` : null },
-                  { label: 'Gol tendangan bebas',
-                    hv: homeStats?.sc_free_kick_goals != null ? `${homeStats.sc_free_kick_goals}/${homeStats.sc_free_kick_shots ?? '?'}` : null,
-                    av: awayStats?.sc_free_kick_goals != null ? `${awayStats.sc_free_kick_goals}/${awayStats.sc_free_kick_shots ?? '?'}` : null },
-                  { label: 'Dari dalam kotak',
-                    hv: homeStats?.sc_goals_inside_box != null ? `${homeStats.sc_goals_inside_box}/${homeStats.sc_shots_inside_box ?? '?'}` : null,
-                    av: awayStats?.sc_goals_inside_box != null ? `${awayStats.sc_goals_inside_box}/${awayStats.sc_shots_inside_box ?? '?'}` : null },
-                  { label: 'Dari luar kotak',
-                    hv: homeStats?.sc_goals_outside_box != null ? `${homeStats.sc_goals_outside_box}/${homeStats.sc_shots_outside_box ?? '?'}` : null,
-                    av: awayStats?.sc_goals_outside_box != null ? `${awayStats.sc_goals_outside_box}/${awayStats.sc_shots_outside_box ?? '?'}` : null },
-                  { label: 'Kiri / Kanan / Sundul',
-                    hv: homeStats?.sc_left_foot_goals != null ? `${homeStats.sc_left_foot_goals}/${homeStats.sc_right_foot_goals ?? '?'}/${homeStats.sc_headed_goals ?? '?'}` : null,
-                    av: awayStats?.sc_left_foot_goals != null ? `${awayStats.sc_left_foot_goals}/${awayStats.sc_right_foot_goals ?? '?'}/${awayStats.sc_headed_goals ?? '?'}` : null },
-                ].filter(r => r.hv != null || r.av != null)" :key="row.label">
-                  <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
-                    <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv ?? '—' }}</p>
-                    <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
-                    <p class="text-left text-sm font-semibold tabular-nums text-foreground">{{ row.av ?? '—' }}</p>
-                  </div>
-                </template>
-              </div>
-            </div>
-
-            <!-- Section: Umpan -->
-            <div v-if="homeStats?.accurate_passes_pct != null || awayStats?.accurate_passes_pct != null || homeStats?.sc_long_balls_pct != null" class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="px-5 py-2.5 border-b border-border bg-muted/20">
-                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Umpan</p>
-              </div>
-              <div class="divide-y divide-border/60">
-                <template v-for="row in [
-                  { label: 'Akurasi umpan',
-                    hv: homeStats?.accurate_passes_pct != null ? `${homeStats.accurate_passes_pct}%` : null,
-                    av: awayStats?.accurate_passes_pct != null ? `${awayStats.accurate_passes_pct}%` : null },
-                  { label: 'Umpan area sendiri',
-                    hv: homeStats?.sc_own_half_passes_pct != null ? (homeStats.sc_own_half_passes_pm != null ? `${homeStats.sc_own_half_passes_pm} (${homeStats.sc_own_half_passes_pct}%)` : `${homeStats.sc_own_half_passes_pct}%`) : null,
-                    av: awayStats?.sc_own_half_passes_pct != null ? (awayStats.sc_own_half_passes_pm != null ? `${awayStats.sc_own_half_passes_pm} (${awayStats.sc_own_half_passes_pct}%)` : `${awayStats.sc_own_half_passes_pct}%`) : null },
-                  { label: 'Umpan area lawan',
-                    hv: homeStats?.sc_opp_half_passes_pct != null ? (homeStats.sc_opp_half_passes_pm != null ? `${homeStats.sc_opp_half_passes_pm} (${homeStats.sc_opp_half_passes_pct}%)` : `${homeStats.sc_opp_half_passes_pct}%`) : null,
-                    av: awayStats?.sc_opp_half_passes_pct != null ? (awayStats.sc_opp_half_passes_pm != null ? `${awayStats.sc_opp_half_passes_pm} (${awayStats.sc_opp_half_passes_pct}%)` : `${awayStats.sc_opp_half_passes_pct}%`) : null },
-                  { label: 'Umpan panjang',
-                    hv: homeStats?.sc_long_balls_pct != null ? (homeStats.sc_long_balls_pm != null ? `${homeStats.sc_long_balls_pm} (${homeStats.sc_long_balls_pct}%)` : `${homeStats.sc_long_balls_pct}%`) : null,
-                    av: awayStats?.sc_long_balls_pct != null ? (awayStats.sc_long_balls_pm != null ? `${awayStats.sc_long_balls_pm} (${awayStats.sc_long_balls_pct}%)` : `${awayStats.sc_long_balls_pct}%`) : null },
-                  { label: 'Umpan silang',
-                    hv: homeStats?.sc_crosses_pct != null ? (homeStats.sc_crosses_pm != null ? `${homeStats.sc_crosses_pm} (${homeStats.sc_crosses_pct}%)` : `${homeStats.sc_crosses_pct}%`) : null,
-                    av: awayStats?.sc_crosses_pct != null ? (awayStats.sc_crosses_pm != null ? `${awayStats.sc_crosses_pm} (${awayStats.sc_crosses_pct}%)` : `${awayStats.sc_crosses_pct}%`) : null },
-                ].filter(r => r.hv != null || r.av != null)" :key="row.label">
-                  <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
-                    <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv ?? '—' }}</p>
-                    <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
-                    <p class="text-left text-sm font-semibold tabular-nums text-foreground">{{ row.av ?? '—' }}</p>
-                  </div>
-                </template>
-              </div>
-            </div>
-
-            <!-- Section: Pertahanan -->
+            <!-- Section: Pertahanan (WhoScored) -->
             <div class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="px-5 py-2.5 border-b border-border bg-muted/20">
+              <div class="px-5 py-2.5 border-b border-border bg-muted/20 flex items-center justify-between">
                 <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Pertahanan</p>
+                <span v-if="wsStats?.home || wsStats?.away" class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold uppercase tracking-wider">WhoScored</span>
               </div>
               <div class="divide-y divide-border/60">
-                <template v-for="row in [
-                  { label: 'Tekel/match',              hv: formatStat(homeStats?.tackles_pm),                    av: formatStat(awayStats?.tackles_pm) },
-                  { label: 'Intersep/match',           hv: formatStat(homeStats?.interceptions_pm),              av: formatStat(awayStats?.interceptions_pm) },
-                  { label: 'Sapuan/match',             hv: formatStat(homeStats?.clearances_pm),                 av: formatStat(awayStats?.clearances_pm) },
-                  { label: 'Penyelamatan/match',       hv: formatStat(homeStats?.sc_saves_pm),                   av: formatStat(awayStats?.sc_saves_pm) },
-                  { label: 'Recovery bola/match',      hv: formatStat(homeStats?.sc_ball_recovery_pm),           av: formatStat(awayStats?.sc_ball_recovery_pm) },
-                  { label: 'Kesalahan→tembakan',       hv: formatStat(homeStats?.sc_errors_leading_to_shot, 0),  av: formatStat(awayStats?.sc_errors_leading_to_shot, 0) },
-                  { label: 'Kesalahan→gol',            hv: formatStat(homeStats?.sc_errors_leading_to_goal, 0),  av: formatStat(awayStats?.sc_errors_leading_to_goal, 0) },
-                  { label: 'Pelanggaran→penalti',      hv: formatStat(homeStats?.sc_penalties_committed, 0),     av: formatStat(awayStats?.sc_penalties_committed, 0) },
-                  { label: 'Kebobolan penalti',        hv: formatStat(homeStats?.sc_penalty_goals_conceded, 0),  av: formatStat(awayStats?.sc_penalty_goals_conceded, 0) },
-                  { label: 'Buang keluar garis',       hv: formatStat(homeStats?.sc_clearances_off_line, 0),     av: formatStat(awayStats?.sc_clearances_off_line, 0) },
-                  { label: 'Tekel pemain terakhir',    hv: formatStat(homeStats?.sc_last_man_tackles, 0),        av: formatStat(awayStats?.sc_last_man_tackles, 0) },
-                ].filter(r => r.hv !== '—' || r.av !== '—')" :key="row.label">
+                <template v-for="row in ([
+                  { label: 'Tembakan kemasukan/match',
+                    hv: wsStats?.home?.shots_conceded_pm?.toFixed(1) ?? null,
+                    av: wsStats?.away?.shots_conceded_pm?.toFixed(1) ?? null },
+                  { label: 'xGA/match',
+                    hv: wsStats?.home?.xga_pm?.toFixed(3) ?? formatStat(homeStats?.xga_per_match),
+                    av: wsStats?.away?.xga_pm?.toFixed(3) ?? formatStat(awayStats?.xga_per_match) },
+                  { label: 'xGA total',
+                    hv: wsStats?.home?.xga_total?.toFixed(2) ?? null,
+                    av: wsStats?.away?.xga_total?.toFixed(2) ?? null },
+                  { label: 'xGA/shot conceded',
+                    hv: wsStats?.home?.xga_per_shot_against?.toFixed(3) ?? null,
+                    av: wsStats?.away?.xga_per_shot_against?.toFixed(3) ?? null },
+                  { label: 'Total tembakan kemasukan',
+                    hv: wsStats?.home?.shots_against_total?.toFixed(0) ?? null,
+                    av: wsStats?.away?.shots_against_total?.toFixed(0) ?? null },
+                  { label: 'Gol kemasukan (dari xGA)',
+                    hv: wsStats?.home?.goals_conceded_total?.toFixed(2) ?? null,
+                    av: wsStats?.away?.goals_conceded_total?.toFixed(2) ?? null },
+                  { label: 'xGA diff (gol−xGA)',
+                    hv: wsStats?.home?.xg_diff_against?.toFixed(2) ?? null,
+                    av: wsStats?.away?.xg_diff_against?.toFixed(2) ?? null },
+                  { label: 'Tekel/match',
+                    hv: wsStats?.home?.tackle_pm?.toFixed(1) ?? formatStat(homeStats?.tackles_pm),
+                    av: wsStats?.away?.tackle_pm?.toFixed(1) ?? formatStat(awayStats?.tackles_pm) },
+                  { label: 'Intersep/match',
+                    hv: wsStats?.home?.interception_pm?.toFixed(1) ?? formatStat(homeStats?.interceptions_pm),
+                    av: wsStats?.away?.interception_pm?.toFixed(1) ?? formatStat(awayStats?.interceptions_pm) },
+                  { label: 'Duel udara menang/match',
+                    hv: wsStats?.home?.aerial_won_pm?.toFixed(1) ?? null,
+                    av: wsStats?.away?.aerial_won_pm?.toFixed(1) ?? null },
+                  { label: 'Sapuan/match',        hv: formatStat(homeStats?.clearances_pm),        av: formatStat(awayStats?.clearances_pm) },
+                  { label: 'Penyelamatan/match',  hv: formatStat(homeStats?.sc_saves_pm),           av: formatStat(awayStats?.sc_saves_pm) },
+                ] as {label:string,hv:string|null,av:string|null}[]).filter(r => r.hv != null && r.hv !== '—' || r.av != null && r.av !== '—')"
+                :key="row.label">
+                  <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
+                    <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv ?? '—' }}</p>
+                    <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
+                    <p class="text-left text-sm font-semibold tabular-nums text-foreground">{{ row.av ?? '—' }}</p>
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <!-- Section: Umpan & Disiplin (WhoScored) -->
+            <div class="bg-card rounded-2xl border border-border overflow-hidden">
+              <div class="px-5 py-2.5 border-b border-border bg-muted/20 flex items-center justify-between">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Umpan & Disiplin</p>
+                <span v-if="wsStats?.home || wsStats?.away" class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold uppercase tracking-wider">WhoScored</span>
+              </div>
+              <div class="divide-y divide-border/60">
+                <template v-for="row in ([
+                  { label: 'Akurasi umpan',
+                    hv: wsStats?.home?.pass_pct != null ? `${(wsStats.home.pass_pct*100).toFixed(1)}%` : homeStats?.accurate_passes_pct != null ? `${homeStats.accurate_passes_pct}%` : null,
+                    av: wsStats?.away?.pass_pct != null ? `${(wsStats.away.pass_pct*100).toFixed(1)}%` : awayStats?.accurate_passes_pct != null ? `${awayStats.accurate_passes_pct}%` : null },
+                  { label: 'Pelanggaran diterima/match',
+                    hv: wsStats?.home?.foul_given_pm?.toFixed(1) ?? null,
+                    av: wsStats?.away?.foul_given_pm?.toFixed(1) ?? null },
+                  { label: 'Pelanggaran dibuat/match',
+                    hv: wsStats?.home?.fouls_pm?.toFixed(1) ?? formatStat(homeStats?.fouls_pm),
+                    av: wsStats?.away?.fouls_pm?.toFixed(1) ?? formatStat(awayStats?.fouls_pm) },
+                  { label: 'Kartu kuning/match',
+                    hv: wsStats?.home?.yellow_pm?.toFixed(2) ?? formatStat(homeStats?.avg_yellow_cards),
+                    av: wsStats?.away?.yellow_pm?.toFixed(2) ?? formatStat(awayStats?.avg_yellow_cards) },
+                  { label: 'Kartu merah/match',
+                    hv: wsStats?.home?.red_pm?.toFixed(2) ?? formatStat(homeStats?.avg_red_cards),
+                    av: wsStats?.away?.red_pm?.toFixed(2) ?? formatStat(awayStats?.avg_red_cards) },
+                ] as {label:string,hv:string|null,av:string|null}[]).filter(r => r.hv != null && r.hv !== '—' || r.av != null && r.av !== '—')"
+                :key="row.label">
+                  <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
+                    <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv ?? '—' }}</p>
+                    <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
+                    <p class="text-left text-sm font-semibold tabular-nums text-foreground">{{ row.av ?? '—' }}</p>
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <!-- Section: Disiplin & Lainnya -->
+            <div
+              v-if="homeStats?.avg_yellow_cards != null || awayStats?.avg_yellow_cards != null
+                    || homeStats?.fouls_pm != null || awayStats?.fouls_pm != null"
+              class="bg-card rounded-2xl border border-border overflow-hidden"
+            >
+              <div class="px-5 py-2.5 border-b border-border bg-muted/20">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Disiplin</p>
+              </div>
+              <div class="divide-y divide-border/60">
+                <template v-for="row in ([
+                  { label: 'Pelanggaran/match',  hv: formatStat(homeStats?.fouls_pm),         av: formatStat(awayStats?.fouls_pm) },
+                  { label: 'Kartu kuning/match', hv: formatStat(homeStats?.avg_yellow_cards),  av: formatStat(awayStats?.avg_yellow_cards) },
+                  { label: 'Kartu merah/match',  hv: formatStat(homeStats?.avg_red_cards),     av: formatStat(awayStats?.avg_red_cards) },
+                ] as {label:string,hv:string,av:string}[]).filter(r => r.hv !== '—' || r.av !== '—')" :key="row.label">
                   <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
                     <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv }}</p>
                     <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
@@ -1493,36 +2142,27 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- Section: Duel & Lainnya -->
-            <div class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="px-5 py-2.5 border-b border-border bg-muted/20">
-                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Duel & Lainnya</p>
+            <!-- Section: Rating WhoScored -->
+            <div v-if="wsStats?.home?.rating != null || wsStats?.away?.rating != null" class="bg-card rounded-2xl border border-border overflow-hidden">
+              <div class="px-5 py-2.5 border-b border-border bg-muted/20 flex items-center justify-between">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Rating Kompetisi</p>
+                <span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold uppercase tracking-wider">WhoScored</span>
               </div>
               <div class="divide-y divide-border/60">
-                <template v-for="row in [
-                  { label: 'Menang duel/match',
-                    hv: homeStats?.sc_duels_won_pm != null ? `${homeStats.sc_duels_won_pm} (${homeStats.sc_duels_won_pct ?? '?'}%)` : '—',
-                    av: awayStats?.sc_duels_won_pm != null ? `${awayStats.sc_duels_won_pm} (${awayStats.sc_duels_won_pct ?? '?'}%)` : '—' },
-                  { label: 'Duel lapangan',
-                    hv: homeStats?.sc_ground_duels_won_pm != null ? `${homeStats.sc_ground_duels_won_pm} (${homeStats.sc_ground_duels_won_pct ?? '?'}%)` : '—',
-                    av: awayStats?.sc_ground_duels_won_pm != null ? `${awayStats.sc_ground_duels_won_pm} (${awayStats.sc_ground_duels_won_pct ?? '?'}%)` : '—' },
-                  { label: 'Duel udara',
-                    hv: homeStats?.sc_aerial_duels_won_pm != null ? `${homeStats.sc_aerial_duels_won_pm} (${homeStats.sc_aerial_duels_won_pct ?? '?'}%)` : '—',
-                    av: awayStats?.sc_aerial_duels_won_pm != null ? `${awayStats.sc_aerial_duels_won_pm} (${awayStats.sc_aerial_duels_won_pct ?? '?'}%)` : '—' },
-                  { label: 'Bola hilang/match',    hv: formatStat(homeStats?.sc_possession_lost_pm),  av: formatStat(awayStats?.sc_possession_lost_pm) },
-                  { label: 'Pelanggaran/match',    hv: formatStat(homeStats?.fouls_pm),               av: formatStat(awayStats?.fouls_pm) },
-                  { label: 'Kartu kuning/match',   hv: formatStat(homeStats?.avg_yellow_cards),       av: formatStat(awayStats?.avg_yellow_cards) },
-                  { label: 'Kartu merah/match',    hv: formatStat(homeStats?.avg_red_cards),          av: formatStat(awayStats?.avg_red_cards) },
-                  { label: 'Offside/match',        hv: formatStat(homeStats?.sc_offsides_pm),         av: formatStat(awayStats?.sc_offsides_pm) },
-                  { label: 'Lemparan ke dalam',    hv: formatStat(homeStats?.sc_throw_ins_pm, 0),     av: formatStat(awayStats?.sc_throw_ins_pm, 0) },
-                  { label: 'Tendangan gawang',     hv: formatStat(homeStats?.sc_goal_kicks_pm, 0),    av: formatStat(awayStats?.sc_goal_kicks_pm, 0) },
-                ].filter(r => r.hv !== '—' || r.av !== '—')" :key="row.label">
-                  <div class="px-5 py-2.5 grid grid-cols-3 items-center gap-2">
-                    <p class="text-right text-sm font-semibold tabular-nums text-foreground">{{ row.hv }}</p>
-                    <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
-                    <p class="text-left text-sm font-semibold tabular-nums text-foreground">{{ row.av }}</p>
-                  </div>
-                </template>
+                <div class="px-5 py-3 grid grid-cols-3 items-center gap-2">
+                  <p :class="['text-right text-lg font-bold tabular-nums', (wsStats.home?.rating ?? 0) >= (wsStats.away?.rating ?? 0) ? 'text-[#5478FF]' : 'text-foreground']">
+                    {{ wsStats.home?.rating?.toFixed(2) ?? '—' }}
+                  </p>
+                  <p class="text-xs text-muted-foreground text-center">Rating WS</p>
+                  <p :class="['text-left text-lg font-bold tabular-nums', (wsStats.away?.rating ?? 0) > (wsStats.home?.rating ?? 0) ? 'text-[#53CBF3]' : 'text-foreground']">
+                    {{ wsStats.away?.rating?.toFixed(2) ?? '—' }}
+                  </p>
+                </div>
+                <div v-if="wsStats.home?.competition || wsStats.away?.competition" class="px-5 py-2 grid grid-cols-3 items-center gap-2">
+                  <p class="text-right text-[10px] text-muted-foreground truncate">{{ wsStats.home?.competition ?? '—' }}</p>
+                  <p class="text-[10px] text-muted-foreground text-center">Kompetisi</p>
+                  <p class="text-left text-[10px] text-muted-foreground truncate">{{ wsStats.away?.competition ?? '—' }}</p>
+                </div>
               </div>
             </div>
 
@@ -1551,8 +2191,7 @@ onUnmounted(() => {
               <div class="space-y-1">
                 <p class="font-semibold">Belum ada data odds</p>
                 <p class="text-sm text-muted-foreground">
-                  Klik "Scrape Odds" untuk ambil dari Sofascore (otomatis fallback ke
-                  The Odds API bila ke-flag). Sebagian match minor mungkin tak punya odds di sumber mana pun.
+                  Odds 1xBet belum tersedia.
                 </p>
               </div>
               <button
@@ -1564,7 +2203,7 @@ onUnmounted(() => {
               >
                 <Loader2 v-if="oddsScraping" class="w-4 h-4 animate-spin" />
                 <DollarSign v-else class="w-4 h-4" />
-                {{ oddsScraping ? 'Mengambil odds…' : 'Scrape Odds' }}
+                {{ oddsScraping ? 'Mengambil data…' : 'Scrape All Match Data' }}
               </button>
             </div>
           </template>
@@ -1575,18 +2214,28 @@ onUnmounted(() => {
             <!-- Meta baris: sumber + timestamp -->
             <div class="flex items-center justify-between gap-4 text-xs text-muted-foreground">
               <span>
-                Sumber: Sofascore/bet365
-                <span v-if="oddsSummary.bookmaker_count"> · {{ oddsSummary.bookmaker_count }} bookmaker</span>
+                Bookmaker: 1xBet
                 <span v-if="oddsSummary.h2h?.vig_pct"> · Vig: {{ oddsSummary.h2h.vig_pct }}%</span>
+                <span v-if="graphOdds?.status === 'STALE'" class="ml-1 text-amber-600">· stale</span>
               </span>
               <span v-if="oddsSummary.fetched_at">
                 Update: {{ new Date(oddsSummary.fetched_at).toLocaleString('id-ID') }}
               </span>
             </div>
 
+            <div v-if="graphOdds?.markets_available?.length" class="flex flex-wrap gap-2">
+              <span
+                v-for="market in graphOdds.markets_available"
+                :key="market"
+                class="text-[10px] font-semibold uppercase tracking-wider px-2 py-1 rounded-md bg-muted text-muted-foreground"
+              >
+                {{ market === '1X2' ? '1X2' : market.replace('_', ' ') }}
+              </span>
+            </div>
+
             <!-- Value bets -->
             <div
-              v-if="oddsData!.value_bets?.length"
+              v-if="false"
               class="rounded-2xl border p-5 space-y-3 bg-emerald-50 border-emerald-200"
             >
               <p class="text-xs font-bold uppercase tracking-wider text-emerald-800">Value Bets</p>
@@ -1858,7 +2507,7 @@ onUnmounted(() => {
               <div class="space-y-1">
                 <p class="font-semibold">Belum ada lineup</p>
                 <p class="text-sm text-muted-foreground">
-                  Lineup tersedia sekitar 1 jam sebelum kickoff
+                  Data lineup belum tersedia di graph match detail.
                 </p>
               </div>
               <button
@@ -1870,13 +2519,27 @@ onUnmounted(() => {
               >
                 <Loader2 v-if="lineupScraping" class="w-4 h-4 animate-spin" />
                 <Users v-else class="w-4 h-4" />
-                {{ lineupScraping ? 'Mengambil lineup…' : 'Scrape Lineup (Sofascore)' }}
+                {{ lineupScraping ? 'Mengambil data…' : 'Scrape All Match Data' }}
               </button>
             </div>
           </template>
 
           <!-- Ada lineup -->
           <template v-else>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="bg-card rounded-2xl border border-border p-4">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">Confirmed starters</p>
+                <p class="text-2xl font-bold tabular-nums">{{ graphLineup?.counts?.starters ?? lineup.home_starting?.length ?? 0 }}</p>
+              </div>
+              <div class="bg-card rounded-2xl border border-border p-4">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">Squad/profile stats</p>
+                <p class="text-2xl font-bold tabular-nums">{{ graphPlayerStats?.counts?.rows ?? 0 }}</p>
+              </div>
+              <div class="bg-card rounded-2xl border border-border p-4">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-1">Stats type</p>
+                <p class="text-sm font-semibold">Pre-match player profile stats</p>
+              </div>
+            </div>
 
             <!-- Formasi visual: kedua tim dalam satu lapangan horizontal -->
             <div v-if="lineup!.home_formation && lineup!.away_formation" class="space-y-1.5">
@@ -2048,28 +2711,21 @@ onUnmounted(() => {
 
             <!-- Actions row: Scrape Player Stats + Refresh Lineup -->
             <div class="flex items-center justify-between flex-wrap gap-2">
-              <p
-                v-if="lineup.sofascore_event_id"
-                class="text-xs text-muted-foreground"
-              >
-                Sofascore Event ID: {{ lineup.sofascore_event_id }}
+              <p class="text-xs text-muted-foreground">
+                FotMob match graph data
               </p>
               <div class="flex items-center gap-2 ml-auto">
-                <!-- Scrape Player Stats (WhoScored) -->
                 <button
-                  :disabled="playerStatsScraping"
+                  :disabled="scrapeAllRunning"
                   :class="[
                     'flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg transition-colors disabled:opacity-40',
-                    playerStatsDone
-                      ? 'text-emerald-600 hover:bg-emerald-50'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                    'text-muted-foreground hover:text-foreground hover:bg-muted',
                   ]"
-                  @click="scrapePlayerStats"
+                  @click="scrapeAllMatchData"
                 >
-                  <Loader2 v-if="playerStatsScraping" class="w-3.5 h-3.5 animate-spin" />
-                  <CheckCircle2 v-else-if="playerStatsDone" class="w-3.5 h-3.5" />
+                  <Loader2 v-if="scrapeAllRunning" class="w-3.5 h-3.5 animate-spin" />
                   <Users v-else class="w-3.5 h-3.5" />
-                  {{ playerStatsScraping ? 'Scraping...' : playerStatsDone ? 'Stats Berhasil' : 'Scrape Player Stats' }}
+                  {{ scrapeAllRunning ? 'Scraping...' : 'Refresh Match Data' }}
                 </button>
                 <button
                   class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
@@ -2103,7 +2759,7 @@ onUnmounted(() => {
               <div class="space-y-1">
                 <p class="font-semibold">Belum ada data H2H</p>
                 <p class="text-sm text-muted-foreground">
-                  Scrape lineup terlebih dahulu untuk mendapatkan H2H dari Sofascore
+                  Jalankan Scrape All Match Data untuk mengambil history context.
                 </p>
               </div>
               <button
@@ -2114,7 +2770,7 @@ onUnmounted(() => {
               >
                 <Loader2 v-if="lineupScraping" class="w-4 h-4 animate-spin" />
                 <Clock v-else class="w-4 h-4" />
-                {{ lineupScraping ? 'Mengambil data…' : 'Scrape H2H (via Sofascore)' }}
+                {{ lineupScraping ? 'Mengambil data…' : 'Scrape All Match Data' }}
               </button>
             </div>
           </template>
@@ -2328,6 +2984,17 @@ onUnmounted(() => {
               </div>
             </template>
 
+            <div
+              v-if="!lineup!.h2h!.events?.length"
+              class="bg-card rounded-2xl border border-border p-8 text-center space-y-2"
+            >
+              <Clock class="w-8 h-8 text-muted-foreground mx-auto" />
+              <p class="font-semibold">Belum ada riwayat pertemuan</p>
+              <p class="text-sm text-muted-foreground">
+                Last Form tetap tersedia untuk kedua tim.
+              </p>
+            </div>
+
             <!-- Daftar pertemuan -->
             <div v-if="lineup!.h2h!.events?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
               <div class="px-5 py-3 border-b border-border bg-muted/30">
@@ -2395,236 +3062,185 @@ onUnmounted(() => {
           </template>
         </div>
 
-        <!-- ══ TAB: PEMAIN ══════════════════════════════════════════════════ -->
+        <!-- ══ TAB: STATS TIM (WhoScored) ═══════════════════════════════════ -->
         <div v-else-if="activeTab === 'players'" class="space-y-5">
 
-          <!-- Scrape button + status -->
+          <!-- Header -->
           <div class="flex items-center justify-between flex-wrap gap-3">
             <div>
-              <h2 class="font-semibold text-foreground">Statistik Pemain</h2>
-              <p class="text-xs text-muted-foreground mt-0.5">Data musim ini dari FotMob</p>
+              <h2 class="font-semibold text-foreground">Statistik Tim</h2>
+              <p class="text-xs text-muted-foreground mt-0.5">Data kompetisi dari WhoScored</p>
             </div>
             <button
-              :disabled="playerStatsScraping"
-              :class="[
-                'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
-                playerStatsDone
-                  ? 'bg-green-500/15 text-green-400 border border-green-500/30'
-                  : 'bg-muted text-foreground hover:bg-muted/70 border border-border'
-              ]"
-              @click="scrapePlayerStats"
+              class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-muted text-muted-foreground hover:text-foreground border border-border transition-colors"
+              @click="wsStatsLoaded = false; fetchWsStats()"
             >
-              <Loader2 v-if="playerStatsScraping" class="w-4 h-4 animate-spin" />
-              <CheckCircle2 v-else-if="playerStatsDone" class="w-4 h-4" />
-              <User2 v-else class="w-4 h-4" />
-              {{ playerStatsScraping ? 'Scraping...' : playerStatsDone ? 'Data Diperbarui' : 'Scrape Player Stats' }}
+              <RefreshCw class="w-3.5 h-3.5" />
+              Refresh
             </button>
           </div>
 
           <!-- No data state -->
           <div
-            v-if="!playerStatsData || (!playerStatsData.home?.length && !playerStatsData.away?.length)"
+            v-if="!wsStats || (!wsStats.home && !wsStats.away)"
             class="bg-card rounded-2xl border border-border p-12 text-center text-muted-foreground"
           >
-            <User2 class="w-10 h-10 mx-auto mb-3 opacity-40" />
-            <p>Belum ada data pemain</p>
-            <p class="text-xs mt-1">Klik "Scrape Player Stats" untuk mengambil data dari FotMob</p>
+            <TrendingUp class="w-10 h-10 mx-auto mb-3 opacity-40" />
+            <p>Tidak ada data WhoScored untuk tim ini</p>
+            <p class="text-xs mt-1">Data tersedia untuk tim WC 2026 (UEFA, CONMEBOL, CAF)</p>
           </div>
 
           <template v-else>
-            <!-- Team tab toggle -->
-            <div class="flex gap-1 bg-muted rounded-lg p-1 w-fit">
-              <button
-                :class="[
-                  'px-4 py-1.5 rounded-md text-sm font-medium transition-colors',
-                  playerTeamTab === 'home' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                ]"
-                @click="playerTeamTab = 'home'"
+            <!-- Source badges -->
+            <div class="flex gap-2 flex-wrap">
+              <span
+                v-if="wsStats.home"
+                class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[#5478FF]/10 text-[#5478FF] border border-[#5478FF]/20"
               >
-                {{ playerStatsData.home_team }}
-              </button>
-              <button
-                :class="[
-                  'px-4 py-1.5 rounded-md text-sm font-medium transition-colors',
-                  playerTeamTab === 'away' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                ]"
-                @click="playerTeamTab = 'away'"
+                <span class="w-1.5 h-1.5 rounded-full bg-[#5478FF]" />
+                {{ wsStats.home_team }}: {{ wsStats.home.competition }}
+                <span class="text-[#5478FF]/60">({{ wsStats.home.apps }} match)</span>
+              </span>
+              <span
+                v-if="wsStats.away"
+                class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[#53CBF3]/10 text-[#0a5f80] border border-[#53CBF3]/20"
               >
-                {{ playerStatsData.away_team }}
-              </button>
+                <span class="w-1.5 h-1.5 rounded-full bg-[#53CBF3]" />
+                {{ wsStats.away_team }}: {{ wsStats.away.competition }}
+                <span class="text-[#0a5f80]/60">({{ wsStats.away.apps }} match)</span>
+              </span>
             </div>
 
-            <!-- Stat type tabs -->
-            <div class="flex gap-4 border-b border-border text-sm">
-              <button
-                v-for="[key, label, icon] in [['summary','Ringkasan', Star], ['attack','Serangan', Swords], ['defense','Bertahan', Shield], ['passing','Umpan', Send]]"
-                :key="key"
-                :class="[
-                  'flex items-center gap-1.5 pb-3 font-medium border-b-2 transition-colors',
-                  playerStatTab === key
-                    ? 'border-[#5478FF] text-[#5478FF]'
-                    : 'border-transparent text-muted-foreground hover:text-foreground'
-                ]"
-                @click="playerStatTab = key as any"
+            <!-- Comparison rows -->
+            <div class="bg-card rounded-2xl border border-border overflow-hidden divide-y divide-border">
+
+              <!-- Helper macro: one comparison row -->
+              <!-- [label, homeVal, awayVal, unit, higherIsBetter, precision] -->
+              <template
+                v-for="[label, hv, av, unit, hib, prec] in ([
+                  ['Rating WS',              wsStats.home?.rating,            wsStats.away?.rating,            '',  true,  2],
+                  ['── SERANGAN ──',         null, null, '', true, 0],
+                  ['Goals / Match',          wsStats.home?.goals_pm,          wsStats.away?.goals_pm,          '',  true,  2],
+                  ['Goals (excl. OG)',       wsStats.home?.goals_excl_own_total,    wsStats.away?.goals_excl_own_total,    '',  true,  2],
+                  ['Shots / Match',          wsStats.home?.shots_pm,          wsStats.away?.shots_pm,          '',  true,  1],
+                  ['Total Shots',            wsStats.home?.shots_for_total,   wsStats.away?.shots_for_total,   '',  true,  0],
+                  ['Shots OT / Match',       wsStats.home?.shots_on_target_pm,wsStats.away?.shots_on_target_pm,'',  true,  1],
+                  ['Shot Accuracy',          wsStats.home?.shot_on_target_rate != null ? wsStats.home.shot_on_target_rate*100 : null, wsStats.away?.shot_on_target_rate != null ? wsStats.away.shot_on_target_rate*100 : null, '%', true,  1],
+                  ['Dribble Won / Match',    wsStats.home?.dribble_won_pm,    wsStats.away?.dribble_won_pm,    '',  true,  1],
+                  ['Offside Given / Match',  wsStats.home?.offside_given_pm,  wsStats.away?.offside_given_pm,  '',  false, 1],
+                  ['Foul Given / Match',     wsStats.home?.foul_given_pm,     wsStats.away?.foul_given_pm,     '',  true,  1],
+                  ['── xG SERANGAN ──',      null, null, '', true, 0],
+                  ['xG / Match',             wsStats.home?.xg_pm,             wsStats.away?.xg_pm,             '',  true,  3],
+                  ['xG Total',               wsStats.home?.xg_total,          wsStats.away?.xg_total,          '',  true,  2],
+                  ['xG / Shot',              wsStats.home?.xg_per_shot_for,       wsStats.away?.xg_per_shot_for,       '',  true,  3],
+                  ['xG Diff (Gol−xG)',       wsStats.home?.xg_diff_for,           wsStats.away?.xg_diff_for,           '',  true,  2],
+                  ['xG Diff / Match',        wsStats.home?.goals_for_minus_xg_pm,        wsStats.away?.goals_for_minus_xg_pm,        '',  true,  3],
+                  ['── PERTAHANAN ──',       null, null, '', true, 0],
+                  ['Shots Conc / Match',     wsStats.home?.shots_conceded_pm, wsStats.away?.shots_conceded_pm, '',  false, 1],
+                  ['Total Shots Against',    wsStats.home?.shots_against_total,wsStats.away?.shots_against_total,'', false, 0],
+                  ['Tackle / Match',         wsStats.home?.tackle_pm,         wsStats.away?.tackle_pm,         '',  true,  1],
+                  ['Intercept / Match',      wsStats.home?.interception_pm,   wsStats.away?.interception_pm,   '',  true,  1],
+                  ['Aerial Won / Match',     wsStats.home?.aerial_won_pm,     wsStats.away?.aerial_won_pm,     '',  true,  1],
+                  ['── xGA PERTAHANAN ──',   null, null, '', true, 0],
+                  ['xGA / Match',            wsStats.home?.xga_pm,            wsStats.away?.xga_pm,            '',  false, 3],
+                  ['xGA Total',              wsStats.home?.xga_total,         wsStats.away?.xga_total,         '',  false, 2],
+                  ['xGA / Shot Conceded',    wsStats.home?.xga_per_shot_against,      wsStats.away?.xga_per_shot_against,      '',  false, 3],
+                  ['Goals Conc (dari xGA)',  wsStats.home?.goals_conceded_total, wsStats.away?.goals_conceded_total, '',  false, 2],
+                  ['xGA Diff (GC−xGA)',      wsStats.home?.xg_diff_against,          wsStats.away?.xg_diff_against,          '',  false, 2],
+                  ['── UMPAN & DISIPLIN ──', null, null, '', true, 0],
+                  ['Possession',             wsStats.home?.possession != null ? wsStats.home.possession*100 : null, wsStats.away?.possession != null ? wsStats.away.possession*100 : null, '%', true, 1],
+                  ['Pass Accuracy',          wsStats.home?.pass_pct != null ? wsStats.home.pass_pct*100 : null, wsStats.away?.pass_pct != null ? wsStats.away.pass_pct*100 : null, '%', true, 1],
+                  ['Fouls / Match',          wsStats.home?.fouls_pm,          wsStats.away?.fouls_pm,          '',  false, 1],
+                  ['Yellow / Match',         wsStats.home?.yellow_pm,         wsStats.away?.yellow_pm,         '',  false, 2],
+                  ['Red / Match',            wsStats.home?.red_pm,            wsStats.away?.red_pm,            '',  false, 2],
+                ] as [string, number|null|undefined, number|null|undefined, string, boolean, number][])"
+                :key="label"
               >
-                <component :is="icon" class="w-3.5 h-3.5" />
-                {{ label }}
-              </button>
-            </div>
+                <!-- Section header rows -->
+                <div
+                  v-if="label.startsWith('──')"
+                  class="px-5 py-1.5 bg-muted/30"
+                >
+                  <span class="text-[9px] font-bold uppercase tracking-widest text-muted-foreground">{{ label.replace(/──\s*|\s*──/g, '') }}</span>
+                </div>
 
-            <!-- Players table -->
-            <div class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="overflow-x-auto">
-                <table class="w-full text-sm">
-                  <thead>
-                    <tr class="text-xs font-semibold uppercase tracking-wider text-muted-foreground bg-muted/30">
-                      <th class="text-left px-5 py-3 min-w-[160px]">Pemain</th>
-                      <th class="text-center px-3 py-3 w-12">Pos</th>
-                      <th class="text-center px-3 py-3 w-14">App</th>
+                <!-- Data rows -->
+                <div v-else-if="hv != null || av != null" class="px-5 py-3">
+                  <!-- Label -->
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs text-muted-foreground font-medium">{{ label }}</span>
+                  </div>
 
-                      <!-- Summary columns -->
-                      <template v-if="playerStatTab === 'summary'">
-                        <th class="text-center px-3 py-3 w-12">Gol</th>
-                        <th class="text-center px-3 py-3 w-12">Assist</th>
-                        <th class="text-center px-3 py-3 w-14">xG</th>
-                        <th class="text-center px-3 py-3 w-14">Rating</th>
-                        <th class="text-center px-3 py-3 w-12">KK</th>
-                        <th class="text-center px-3 py-3 w-12">KM</th>
-                      </template>
-
-                      <!-- Attack columns -->
-                      <template v-else-if="playerStatTab === 'attack'">
-                        <th class="text-center px-3 py-3 w-12">Gol</th>
-                        <th class="text-center px-3 py-3 w-14">Shot/G</th>
-                        <th class="text-center px-3 py-3 w-14">KeyPass</th>
-                        <th class="text-center px-3 py-3 w-14">Dribble</th>
-                        <th class="text-center px-3 py-3 w-14">xG/G</th>
-                        <th class="text-center px-3 py-3 w-16">xG Total</th>
-                      </template>
-
-                      <!-- Defense columns -->
-                      <template v-else-if="playerStatTab === 'defense'">
-                        <th class="text-center px-3 py-3 w-14">Tackle/G</th>
-                        <th class="text-center px-3 py-3 w-14">Intercept</th>
-                        <th class="text-center px-3 py-3 w-14">Clearance</th>
-                        <th class="text-center px-3 py-3 w-14">Aerial</th>
-                        <th class="text-center px-3 py-3 w-12">Foul</th>
-                      </template>
-
-                      <!-- Passing columns -->
-                      <template v-else-if="playerStatTab === 'passing'">
-                        <th class="text-center px-3 py-3 w-12">Assist</th>
-                        <th class="text-center px-3 py-3 w-14">Pass/G</th>
-                        <th class="text-center px-3 py-3 w-16">Akurasi</th>
-                        <th class="text-center px-3 py-3 w-14">KeyPass</th>
-                        <th class="text-center px-3 py-3 w-14">LongBall</th>
-                      </template>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-border">
-                    <tr
-                      v-for="p in (playerTeamTab === 'home' ? playerStatsData.home : playerStatsData.away)"
-                      :key="p.player_id"
-                      class="hover:bg-muted/20 transition-colors"
+                  <!-- Values + bar -->
+                  <div class="flex items-center gap-3">
+                    <!-- Home value -->
+                    <span
+                      class="text-sm font-bold tabular-nums w-16 text-right shrink-0"
+                      :class="hv != null && av != null
+                        ? (hib ? (hv > av ? 'text-[#5478FF]' : hv < av ? 'text-muted-foreground' : 'text-foreground')
+                                : (hv < av ? 'text-[#5478FF]' : hv > av ? 'text-muted-foreground' : 'text-foreground'))
+                        : 'text-foreground'"
                     >
-                      <!-- Name + age -->
-                      <td class="px-5 py-2.5">
-                        <div class="font-medium text-foreground truncate max-w-[160px]" :title="p.player_name">
-                          {{ p.player_name }}
-                        </div>
-                        <div v-if="p.age" class="text-[11px] text-muted-foreground">{{ p.age }}y</div>
-                      </td>
+                      {{ hv != null ? (unit === '%' ? hv.toFixed(prec) + '%' : hv.toFixed(prec)) : '—' }}
+                    </span>
 
-                      <!-- Position -->
-                      <td class="px-3 py-2.5 text-center">
-                        <span
-                          v-if="p.position"
-                          :class="[
-                            'px-1.5 py-0.5 rounded text-[10px] font-bold',
-                            p.position?.startsWith('G') ? 'bg-amber-500/20 text-amber-400' :
-                            p.position?.startsWith('D') ? 'bg-[#5478FF]/15 text-[#5478FF]' :
-                            p.position?.startsWith('M') ? 'bg-emerald-500/15 text-emerald-400' :
-                            'bg-rose-500/15 text-rose-400'
-                          ]"
-                        >
-                          {{ p.position?.split('(')[0].split(',')[0] ?? '—' }}
-                        </span>
-                      </td>
+                    <!-- Comparison bar -->
+                    <div class="flex-1 flex h-2 rounded-full overflow-hidden bg-muted gap-0">
+                      <div
+                        class="h-full rounded-l-full transition-all duration-500"
+                        :class="hv != null && av != null
+                          ? (hib ? (hv >= av ? 'bg-[#5478FF]' : 'bg-[#5478FF]/40') : (hv <= av ? 'bg-[#5478FF]' : 'bg-[#5478FF]/40'))
+                          : 'bg-[#5478FF]/40'"
+                        :style="{
+                          width: hv != null && av != null && (hv + av) > 0
+                            ? `${(hv / (hv + av)) * 100}%`
+                            : hv != null ? '50%' : '0%'
+                        }"
+                      />
+                      <div
+                        class="h-full rounded-r-full transition-all duration-500"
+                        :class="hv != null && av != null
+                          ? (hib ? (av >= hv ? 'bg-[#53CBF3]' : 'bg-[#53CBF3]/40') : (av <= hv ? 'bg-[#53CBF3]' : 'bg-[#53CBF3]/40'))
+                          : 'bg-[#53CBF3]/40'"
+                        :style="{
+                          width: hv != null && av != null && (hv + av) > 0
+                            ? `${(av / (hv + av)) * 100}%`
+                            : av != null ? '50%' : '0%'
+                        }"
+                      />
+                    </div>
 
-                      <!-- Apps -->
-                      <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">{{ p.appearances ?? '—' }}</td>
-
-                      <!-- Summary -->
-                      <template v-if="playerStatTab === 'summary'">
-                        <td class="px-3 py-2.5 text-center tabular-nums font-semibold" :class="(p.goals ?? 0) > 5 ? 'text-green-400' : 'text-foreground'">
-                          {{ p.goals != null ? p.goals.toFixed(0) : '—' }}
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums">{{ p.assists != null ? p.assists.toFixed(0) : '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-sky-400">{{ p.xg_total != null ? p.xg_total.toFixed(2) : '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums">
-                          <span
-                            v-if="p.avg_rating != null"
-                            :class="[
-                              'font-semibold',
-                              p.avg_rating >= 7.5 ? 'text-green-400' :
-                              p.avg_rating >= 6.5 ? 'text-foreground' : 'text-muted-foreground'
-                            ]"
-                          >{{ p.avg_rating.toFixed(2) }}</span>
-                          <span v-else class="text-muted-foreground">—</span>
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-amber-400">{{ p.yellow_cards != null ? p.yellow_cards.toFixed(0) : '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-red-400">{{ p.red_cards != null ? p.red_cards.toFixed(0) : '—' }}</td>
-                      </template>
-
-                      <!-- Attack -->
-                      <template v-else-if="playerStatTab === 'attack'">
-                        <td class="px-3 py-2.5 text-center tabular-nums font-semibold text-foreground">{{ p.goals != null ? p.goals.toFixed(0) : '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">{{ p.shots_pg?.toFixed(1) ?? '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">{{ p.key_passes_pg?.toFixed(1) ?? '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">{{ p.dribbles_pg?.toFixed(1) ?? '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-sky-400">{{ p.xg_pg?.toFixed(2) ?? '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-sky-400">{{ p.xg_total?.toFixed(2) ?? '—' }}</td>
-                      </template>
-
-                      <!-- Defense -->
-                      <template v-else-if="playerStatTab === 'defense'">
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">{{ p.tackles_pg?.toFixed(1) ?? '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
-                          {{ (p as any).interceptions_pg?.toFixed(1) ?? '—' }}
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
-                          {{ (p as any).clearances_pg?.toFixed(1) ?? '—' }}
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
-                          {{ (p as any).aerial_won_pg?.toFixed(1) ?? '—' }}
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
-                          {{ (p as any).fouls_pg?.toFixed(1) ?? '—' }}
-                        </td>
-                      </template>
-
-                      <!-- Passing -->
-                      <template v-else-if="playerStatTab === 'passing'">
-                        <td class="px-3 py-2.5 text-center tabular-nums text-foreground">{{ p.assists != null ? p.assists.toFixed(0) : '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
-                          {{ (p as any).passes_pg?.toFixed(1) ?? '—' }}
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums">
-                          <span v-if="p.pass_accuracy != null" :class="p.pass_accuracy >= 80 ? 'text-green-400' : 'text-muted-foreground'">
-                            {{ p.pass_accuracy.toFixed(1) }}%
-                          </span>
-                          <span v-else class="text-muted-foreground">—</span>
-                        </td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">{{ p.key_passes_pg?.toFixed(1) ?? '—' }}</td>
-                        <td class="px-3 py-2.5 text-center tabular-nums text-muted-foreground">
-                          {{ (p as any).long_balls_pg?.toFixed(1) ?? '—' }}
-                        </td>
-                      </template>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+                    <!-- Away value -->
+                    <span
+                      class="text-sm font-bold tabular-nums w-16 shrink-0"
+                      :class="hv != null && av != null
+                        ? (hib ? (av > hv ? 'text-[#0a5f80]' : av < hv ? 'text-muted-foreground' : 'text-foreground')
+                                : (av < hv ? 'text-[#0a5f80]' : av > hv ? 'text-muted-foreground' : 'text-foreground'))
+                        : 'text-foreground'"
+                    >
+                      {{ av != null ? (unit === '%' ? av.toFixed(prec) + '%' : av.toFixed(prec)) : '—' }}
+                    </span>
+                  </div>
+                </div>
+              </template>
             </div>
+
+            <!-- Team name legend -->
+            <div class="flex items-center justify-between text-xs text-muted-foreground px-1">
+              <span class="flex items-center gap-1.5">
+                <span class="w-3 h-2 rounded bg-[#5478FF] inline-block" />
+                {{ wsStats.home_team }}
+              </span>
+              <span class="flex items-center gap-1.5">
+                {{ wsStats.away_team }}
+                <span class="w-3 h-2 rounded bg-[#53CBF3] inline-block" />
+              </span>
+            </div>
+
+            <!-- Scraped at -->
+            <p v-if="wsStats.scraped_at" class="text-[11px] text-muted-foreground/60 text-center">
+              Data di-scrape: {{ wsStats.scraped_at }}
+            </p>
           </template>
         </div>
         <!-- /tab players -->
