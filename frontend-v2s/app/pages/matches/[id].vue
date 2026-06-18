@@ -411,6 +411,28 @@ interface ScrapeJobStatus {
   error_summary?: string | null
 }
 
+interface MatchTeamStatisticsSide {
+  team_name: string
+  canonical_team_id?: number | null
+  whoscored_team_id?: string | null
+  stats?: Record<string, number | string | null | undefined>
+}
+
+interface MatchTeamStatistics {
+  match_id: string
+  status: string
+  source: string
+  reason?: string
+  home?: MatchTeamStatisticsSide
+  away?: MatchTeamStatisticsSide
+  metadata?: {
+    stage_id?: string | null
+    competition?: string | null
+    updated_at?: string | null
+    field_completeness?: number | null
+  }
+}
+
 interface StandingRow {
   position: number
   team_name: string
@@ -507,6 +529,7 @@ const historyContext = ref<HistoryContext | null>(null)
 const graphLineup = ref<GraphLineup | null>(null)
 const graphPlayerStats = ref<GraphPlayerStats | null>(null)
 const managerContext = ref<ManagerContext | null>(null)
+const teamStatistics = ref<MatchTeamStatistics | null>(null)
 const graphPending = ref(false)
 const scrapeAllRunning = ref(false)
 const scrapeAllJob = ref<ScrapeJobStatus | null>(null)
@@ -567,6 +590,17 @@ async function fetchManagerContext() {
     )
   } catch {
     managerContext.value = null
+  }
+}
+
+async function fetchTeamStatistics() {
+  try {
+    teamStatistics.value = await $fetch<MatchTeamStatistics>(
+      `/matches/${matchId.value}/team-statistics`,
+      { baseURL: config.public.apiBase }
+    )
+  } catch {
+    teamStatistics.value = null
   }
 }
 
@@ -649,6 +683,7 @@ async function refreshGraphData() {
       fetchGraphLineup(),
       fetchGraphPlayerStats(),
       fetchManagerContext(),
+      fetchTeamStatistics(),
     ])
     mapGraphDataToLegacyLineup()
   } finally {
@@ -949,6 +984,25 @@ function formatStat(
 ): string {
   if (val == null) return '—'
   return val.toFixed(digits)
+}
+
+function formatGraphMetric(val: number | string | null | undefined, digits = 2): string {
+  if (val == null || val === '') return '—'
+  const num = Number(val)
+  if (!Number.isFinite(num)) return String(val)
+  return num.toFixed(digits).replace(/\.?0+$/, '')
+}
+
+function teamStatValue(side: 'home' | 'away', key: string): number | string | null | undefined {
+  return teamStatistics.value?.[side]?.stats?.[key]
+}
+
+function teamStatRows(items: { label: string; key: string; digits?: number }[]) {
+  return items.map((item) => ({
+    ...item,
+    home: teamStatValue('home', item.key),
+    away: teamStatValue('away', item.key),
+  }))
 }
 
 // ─── Odds helpers ─────────────────────────────────────────────────────────────
@@ -1796,7 +1850,7 @@ onUnmounted(() => {
           </template>
 
           <!-- No data state -->
-          <template v-else-if="!homeStats && !awayStats && !dataSummary && !historyContext && !graphPlayerStats">
+          <template v-else-if="!teamStatistics && !dataSummary && !historyContext && !graphPlayerStats">
             <div class="bg-card rounded-2xl border border-border p-12 text-center space-y-3">
               <AlertCircle class="w-8 h-8 text-muted-foreground mx-auto" />
               <p class="text-muted-foreground text-sm">Belum ada data statistik untuk kedua tim ini.</p>
@@ -1812,19 +1866,122 @@ onUnmounted(() => {
                 <p class="font-semibold text-left text-[#53CBF3] truncate">{{ match.away_team }}</p>
               </div>
               <div class="px-5 py-2 flex items-center justify-between text-xs text-muted-foreground border-t border-border bg-muted/10">
-                <span>Recent form: WhoScored DOM</span>
+                <span>Team stats: WhoScored TeamStatistics</span>
                 <span class="text-muted-foreground/40">match graph</span>
-                <span>Player stats: FotMob pre-match profile</span>
+                <span>{{ teamStatistics?.status ?? '—' }}</span>
               </div>
             </div>
 
             <div class="bg-card rounded-2xl border border-border p-4">
               <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Source</p>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-muted-foreground">
+                <span>Team stats: WhoScored TeamStatistics</span>
                 <span>Recent form: WhoScored DOM</span>
                 <span>Player stats: FotMob pre-match profile</span>
                 <span>Odds: 1xBet</span>
                 <span>FIFA ranking: FotMob</span>
+              </div>
+            </div>
+
+            <div
+              v-if="teamStatistics?.status === 'NOT_AVAILABLE'"
+              class="bg-card rounded-2xl border border-border p-6 space-y-2"
+            >
+              <p class="font-semibold">WhoScored team statistics belum tersedia untuk stage ini.</p>
+              <p class="text-sm text-muted-foreground">
+                {{ teamStatistics.reason ?? 'WHOSCORED_TEAM_STATISTICS_NOT_AVAILABLE_FOR_STAGE' }}
+              </p>
+            </div>
+
+            <div
+              v-else-if="teamStatistics?.status === 'AVAILABLE' || teamStatistics?.status === 'PARTIAL'"
+              class="bg-card rounded-2xl border border-border overflow-hidden"
+            >
+              <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center justify-between gap-4">
+                <div>
+                  <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">WhoScored Team Statistics</p>
+                  <p class="text-[11px] text-muted-foreground mt-0.5">
+                    {{ teamStatistics.metadata?.competition ?? teamStatistics.metadata?.stage_id ?? 'TeamStatistics' }}
+                  </p>
+                </div>
+                <span
+                  :class="[
+                    'text-[10px] px-2 py-1 rounded-md font-semibold',
+                    teamStatistics.status === 'AVAILABLE' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700',
+                  ]"
+                >
+                  {{ teamStatistics.status }}
+                </span>
+              </div>
+
+              <div class="divide-y divide-border">
+                <div
+                  v-for="section in [
+                    { title: 'Dasar', rows: teamStatRows([
+                      { label: 'xG/match', key: 'xg_for' },
+                      { label: 'xGA/match', key: 'xg_against' },
+                      { label: 'Goals/match', key: 'goals_for' },
+                      { label: 'Goals conceded/match', key: 'goals_against' },
+                    ]) },
+                    { title: 'Serangan', rows: teamStatRows([
+                      { label: 'Shots/match', key: 'shots' },
+                      { label: 'Shots on target/match', key: 'shots_on_target' },
+                      { label: 'Key passes', key: 'key_passes' },
+                      { label: 'Chances created', key: 'chances_created' },
+                      { label: 'Dribbles', key: 'dribbles' },
+                      { label: 'Dribble success', key: 'dribble_success' },
+                    ]) },
+                    { title: 'Penguasaan & Umpan', rows: teamStatRows([
+                      { label: 'Possession', key: 'possession' },
+                      { label: 'Passes', key: 'passes' },
+                      { label: 'Pass accuracy', key: 'pass_success' },
+                      { label: 'Long balls', key: 'long_balls' },
+                      { label: 'Long ball share', key: 'long_ball_share' },
+                      { label: 'Crosses', key: 'crosses' },
+                    ]) },
+                    { title: 'Pertahanan', rows: teamStatRows([
+                      { label: 'Tackles', key: 'tackles' },
+                      { label: 'Interceptions', key: 'interceptions' },
+                      { label: 'Clearances', key: 'clearances' },
+                      { label: 'Blocks', key: 'blocks' },
+                      { label: 'Saves', key: 'saves' },
+                      { label: 'Shots against/match', key: 'shots_against' },
+                    ]) },
+                    { title: 'Disiplin', rows: teamStatRows([
+                      { label: 'Fouls', key: 'fouls' },
+                      { label: 'Yellow cards', key: 'yellow_cards' },
+                      { label: 'Red cards', key: 'red_cards' },
+                    ]) },
+                    { title: 'xG split / venue split', rows: teamStatRows([
+                      { label: 'Home xG', key: 'xg_home' },
+                      { label: 'Home xGA', key: 'xga_home' },
+                      { label: 'Away xG', key: 'xg_away' },
+                      { label: 'Away xGA', key: 'xga_away' },
+                    ]) },
+                  ]"
+                  :key="section.title"
+                  class="p-5"
+                >
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-3">{{ section.title }}</p>
+                  <div class="divide-y divide-border/60">
+                    <div
+                      v-for="row in section.rows"
+                      :key="row.key"
+                      class="py-2 grid grid-cols-3 items-center gap-3 text-sm"
+                    >
+                      <p class="text-right font-semibold tabular-nums">{{ formatGraphMetric(row.home, row.digits ?? 2) }}</p>
+                      <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
+                      <p class="font-semibold tabular-nums">{{ formatGraphMetric(row.away, row.digits ?? 2) }}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="px-5 py-3 bg-muted/20 border-t border-border text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
+                <span>home ws id: {{ teamStatistics.home?.whoscored_team_id ?? '—' }}</span>
+                <span>away ws id: {{ teamStatistics.away?.whoscored_team_id ?? '—' }}</span>
+                <span>field completeness: {{ teamStatistics.metadata?.field_completeness != null ? Math.round(teamStatistics.metadata.field_completeness * 100) + '%' : '—' }}</span>
+                <span>updated: {{ teamStatistics.metadata?.updated_at ? new Date(teamStatistics.metadata.updated_at).toLocaleString('id-ID') : '—' }}</span>
               </div>
             </div>
 

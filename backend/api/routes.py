@@ -26,6 +26,8 @@ from backend.models.database import (
     FotMobMatchLineup,
     FotMobMatchLineupPlayer,
     FotMobMatchPlayerStats,
+    TeamProviderId,
+    WhoScoredTeamStatsCanonical,
     SessionLocal,
 )
 from backend.services.odds_service import (
@@ -406,6 +408,196 @@ def get_match_data_summary(match_id: int, db: Session = Depends(get_db)):
         payload["manager_context"] = manager_context
     payload["odds"] = build_1xbet_odds_summary(db, match_id)
     return payload
+
+
+def _approved_whoscored_team_id(db: Session, canonical_team_id: int | None) -> str | None:
+    if canonical_team_id is None:
+        return None
+    row = db.query(TeamProviderId).filter(
+        TeamProviderId.canonical_team_id == canonical_team_id,
+        TeamProviderId.provider == "whoscored",
+        TeamProviderId.status.in_(["AUTO_VERIFIED", "MANUAL_APPROVED"]),
+    ).order_by(TeamProviderId.updated_at.desc()).first()
+    return str(row.provider_team_id) if row else None
+
+
+def _json_dict(value):
+    if not value:
+        return {}
+    if isinstance(value, dict):
+        return value
+    try:
+        import json as _json
+        parsed = _json.loads(value)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _first_metric(raw: dict, *keys: str):
+    for key in keys:
+        if key in raw and raw[key] is not None:
+            value = raw[key]
+            if isinstance(value, dict):
+                for nested_key in ("value", "raw_value", "per_game", "per90", "total"):
+                    if value.get(nested_key) is not None:
+                        return value[nested_key]
+            return value
+    return None
+
+
+def _per_match(total, apps):
+    if total is None or not apps:
+        return None
+    try:
+        return float(total) / float(apps)
+    except Exception:
+        return None
+
+
+def _ws_stats_payload(row: WhoScoredTeamStatsCanonical | None) -> dict:
+    if row is None:
+        return {}
+    raw = _json_dict(row.stats_json)
+    goals_for = _first_metric(raw, "goals_for", "goals", "goals_pm", "goals_per_match")
+    goals_against = _first_metric(raw, "goals_against", "goals_conceded", "goals_against_pm", "goals_conceded_pm")
+    if goals_for is None:
+        goals_for = _per_match(row.goals_total, row.apps)
+    return {
+        "xg_for": row.xg_for_pm,
+        "xg_against": row.xga_pm,
+        "goals_for": goals_for,
+        "goals_against": goals_against,
+        "shots": row.shots_for_pm,
+        "shots_on_target": row.shots_on_target_for_pm,
+        "shots_against": row.shots_against_pm,
+        "possession": _first_metric(raw, "possession", "possession_pct"),
+        "passes": _first_metric(raw, "passes", "passes_pm", "accurate_passes"),
+        "pass_success": _first_metric(raw, "pass_success", "pass_accuracy", "pass_success_pct"),
+        "key_passes": row.key_passes_pm,
+        "chances_created": _first_metric(raw, "chances_created", "big_chances_created", "key_passes"),
+        "dribbles": _first_metric(raw, "dribbles", "successful_dribbles"),
+        "dribble_success": row.dribble_success_rate,
+        "long_balls": _first_metric(raw, "long_balls", "accurate_long_balls"),
+        "long_ball_share": row.long_ball_share,
+        "crosses": _first_metric(raw, "crosses", "accurate_crosses"),
+        "aerial_won": row.aerial_win_rate,
+        "tackles": _first_metric(raw, "tackles", "tackles_pm"),
+        "interceptions": _first_metric(raw, "interceptions", "interceptions_pm"),
+        "clearances": _first_metric(raw, "clearances", "clearances_pm"),
+        "blocks": _first_metric(raw, "blocks", "blocked_scoring_attempts", "blocked_shots"),
+        "saves": _first_metric(raw, "saves", "saves_pm"),
+        "fouls": _first_metric(raw, "fouls", "fouls_pm", "fouls_committed"),
+        "yellow_cards": _first_metric(raw, "yellow_cards", "yellow_cards_pm"),
+        "red_cards": _first_metric(raw, "red_cards", "red_cards_pm"),
+        "xg_home": _first_metric(raw, "xg_home", "home_xg", "xg_home_pm"),
+        "xga_home": _first_metric(raw, "xga_home", "home_xga", "xga_home_pm"),
+        "xg_away": _first_metric(raw, "xg_away", "away_xg", "xg_away_pm"),
+        "xga_away": _first_metric(raw, "xga_away", "away_xga", "xga_away_pm"),
+    }
+
+
+def _best_ws_team_stats_pair(db: Session, home_ws_id: str | None, away_ws_id: str | None):
+    def _rows(team_id: str | None):
+        if not team_id:
+            return []
+        try:
+            numeric_team_id = int(team_id)
+        except ValueError:
+            return []
+        return db.query(WhoScoredTeamStatsCanonical).filter(
+            WhoScoredTeamStatsCanonical.team_id == numeric_team_id,
+        ).order_by(
+            WhoScoredTeamStatsCanonical.updated_at.desc(),
+            WhoScoredTeamStatsCanonical.field_completeness.desc(),
+        ).all()
+
+    home_rows = _rows(home_ws_id)
+    away_rows = _rows(away_ws_id)
+    if home_rows and away_rows:
+        away_by_key = {
+            (row.season_id, row.stage_id, row.scope): row
+            for row in away_rows
+        }
+        best_pair = None
+        best_score = -1.0
+        for home in home_rows:
+            key = (home.season_id, home.stage_id, home.scope)
+            away = away_by_key.get(key)
+            if not away:
+                continue
+            score = float(home.field_completeness or 0) + float(away.field_completeness or 0)
+            score += 0.01 if (home.scope or "").lower() == "overall" else 0
+            if score > best_score:
+                best_pair = (home, away)
+                best_score = score
+        if best_pair:
+            return best_pair
+    return (home_rows[0] if home_rows else None, away_rows[0] if away_rows else None)
+
+
+@router.get("/matches/{match_id}/team-statistics")
+def read_match_team_statistics(match_id: int, db: Session = Depends(get_db)):
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+
+    home_ws_id = _approved_whoscored_team_id(db, match.home_canonical_team_id)
+    away_ws_id = _approved_whoscored_team_id(db, match.away_canonical_team_id)
+    if not home_ws_id or not away_ws_id:
+        return {
+            "match_id": str(match_id),
+            "status": "NOT_AVAILABLE",
+            "source": "whoscored_team_stats_canonical",
+            "reason": "WHOSCORED_TEAM_MAPPING_REQUIRED",
+            "home": {"team_name": match.home_team, "canonical_team_id": match.home_canonical_team_id, "whoscored_team_id": home_ws_id, "stats": {}},
+            "away": {"team_name": match.away_team, "canonical_team_id": match.away_canonical_team_id, "whoscored_team_id": away_ws_id, "stats": {}},
+        }
+
+    home_row, away_row = _best_ws_team_stats_pair(db, home_ws_id, away_ws_id)
+    if not home_row and not away_row:
+        return {
+            "match_id": str(match_id),
+            "status": "NOT_AVAILABLE",
+            "source": "whoscored_team_stats_canonical",
+            "reason": "WHOSCORED_TEAM_STATISTICS_NOT_AVAILABLE_FOR_STAGE",
+            "home": {"team_name": match.home_team, "canonical_team_id": match.home_canonical_team_id, "whoscored_team_id": home_ws_id, "stats": {}},
+            "away": {"team_name": match.away_team, "canonical_team_id": match.away_canonical_team_id, "whoscored_team_id": away_ws_id, "stats": {}},
+        }
+
+    metadata_row = home_row or away_row
+    completeness_values = [
+        float(row.field_completeness)
+        for row in (home_row, away_row)
+        if row is not None and row.field_completeness is not None
+    ]
+    return {
+        "match_id": str(match_id),
+        "status": "AVAILABLE" if home_row and away_row else "PARTIAL",
+        "source": "whoscored_team_stats_canonical",
+        "home": {
+            "team_name": match.home_team,
+            "canonical_team_id": match.home_canonical_team_id,
+            "whoscored_team_id": home_ws_id,
+            "stats": _ws_stats_payload(home_row),
+        },
+        "away": {
+            "team_name": match.away_team,
+            "canonical_team_id": match.away_canonical_team_id,
+            "whoscored_team_id": away_ws_id,
+            "stats": _ws_stats_payload(away_row),
+        },
+        "metadata": {
+            "stage_id": metadata_row.stage_id if metadata_row else None,
+            "competition": metadata_row.stage_name if metadata_row else None,
+            "league_key_internal": metadata_row.league_key_internal if metadata_row else None,
+            "competition_key_internal": metadata_row.competition_key_internal if metadata_row else None,
+            "season_id": metadata_row.season_id if metadata_row else None,
+            "scope": metadata_row.scope if metadata_row else None,
+            "updated_at": max([row.updated_at for row in (home_row, away_row) if row and row.updated_at], default=None),
+            "field_completeness": (sum(completeness_values) / len(completeness_values)) if completeness_values else None,
+        },
+    }
 
 
 # ─── Stats ────────────────────────────────────────────────────────────────────
