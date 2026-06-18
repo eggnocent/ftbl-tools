@@ -16,6 +16,7 @@ from backend.models.database import (
     FotMobMatchPlayerStats,
     Match,
     MatchManagerAssignment,
+    MatchOdds,
     MatchPreviousMeeting,
     MatchProviderId,
     MatchRecentForm,
@@ -37,7 +38,16 @@ def session():
         db.close()
 
 
-def seed_graph(session, *, fotmob_match=True, whoscored_url=True, manager_profiles=True, stats_join=True):
+def seed_graph(
+    session,
+    *,
+    fotmob_match=True,
+    whoscored_url=True,
+    manager_profiles=True,
+    stats_join=True,
+    previous_meetings=True,
+    odds=True,
+):
     identity = TeamIdentityService(session)
     home = identity.upsert_canonical_team("England", country="England", is_national_team=True)
     away = identity.upsert_canonical_team("Croatia", country="Croatia", is_national_team=True)
@@ -74,16 +84,17 @@ def seed_graph(session, *, fotmob_match=True, whoscored_url=True, manager_profil
             status="AUTO_VERIFIED",
             source="test",
         ))
-    for idx in range(1, 7):
-        session.add(MatchPreviousMeeting(
-            match_id=str(match.id),
-            source="whoscored_dom",
-            meeting_order=idx,
-            home_team_name="England",
-            away_team_name="Croatia",
-            home_score=1,
-            away_score=0,
-        ))
+    if previous_meetings:
+        for idx in range(1, 7):
+            session.add(MatchPreviousMeeting(
+                match_id=str(match.id),
+                source="whoscored_dom",
+                meeting_order=idx,
+                home_team_name="England",
+                away_team_name="Croatia",
+                home_score=1,
+                away_score=0,
+            ))
     for side, team in (("home", home), ("away", away)):
         for idx in range(1, 6):
             session.add(MatchRecentForm(
@@ -180,6 +191,39 @@ def seed_graph(session, *, fotmob_match=True, whoscored_url=True, manager_profil
         points=Decimal("1650.0"),
         mapping_status="MAPPED",
     ))
+    if odds:
+        odds_snapshot_at = datetime.utcnow()
+        session.add_all([
+            MatchOdds(
+                match_id=match.id,
+                source="1xbet",
+                bookmaker="1xBet",
+                market="h2h",
+                home_odds=Decimal("2.10"),
+                draw_odds=Decimal("3.40"),
+                away_odds=Decimal("3.20"),
+                fetched_at=odds_snapshot_at,
+            ),
+            MatchOdds(
+                match_id=match.id,
+                source="1xbet",
+                bookmaker="1xBet",
+                market="totals",
+                home_odds=Decimal("1.90"),
+                away_odds=Decimal("1.95"),
+                over_under_line=2.5,
+                fetched_at=odds_snapshot_at,
+            ),
+            MatchOdds(
+                match_id=match.id,
+                source="1xbet",
+                bookmaker="1xBet",
+                market="btts",
+                home_odds=Decimal("1.85"),
+                away_odds=Decimal("1.90"),
+                fetched_at=odds_snapshot_at,
+            ),
+        ])
     session.commit()
     return match
 
@@ -221,6 +265,27 @@ def test_audit_warns_when_manager_profile_missing(session):
     assert audit["result"] == "WARN"
     assert "HOME_MANAGER_PROFILE_MISSING" in audit["warnings"]
     assert "AWAY_MANAGER_PROFILE_MISSING" in audit["warnings"]
+
+
+def test_audit_allows_empty_previous_meetings_when_validated_form_exists(session):
+    match = seed_graph(session, previous_meetings=False)
+
+    audit = build_audit(session, match.id)
+
+    assert audit["result"] == "WARN"
+    assert "HISTORY_PREVIOUS_MEETINGS_INCOMPLETE" not in audit["failures"]
+    assert "HISTORY_PREVIOUS_MEETINGS_EMPTY" in audit["warnings"]
+    assert audit["ready_for_ui"] is True
+
+
+def test_audit_warns_when_1xbet_odds_missing(session):
+    match = seed_graph(session, odds=False)
+
+    audit = build_audit(session, match.id)
+
+    assert audit["result"] == "WARN"
+    assert "ODDS_1XBET_MISSING" in audit["warnings"]
+    assert audit["odds"]["status"] == "NOT_AVAILABLE"
 
 
 def test_audit_fails_when_player_stats_do_not_join_lineup(session):

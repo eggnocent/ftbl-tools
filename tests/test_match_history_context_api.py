@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.api.routes import router
-from backend.models.database import Base, Match, ScrapeJob, get_db
+from backend.models.database import Base, Match, MatchOdds, ScrapeJob, get_db
 from backend.services.team_identity_service import TeamIdentityService
 from backend.services.whoscored_match_context_service import (
     upsert_match_previous_meetings,
@@ -74,6 +74,28 @@ def test_history_context_api_returns_available_and_summary(client):
     assert payload["status"] == "AVAILABLE"
     assert payload["recent_form"]["home"][0]["result"] == "W"
     assert summary["history_context"]["home_last5_count"] == 1
+    assert summary["odds"]["status"] == "NOT_AVAILABLE"
+
+
+def test_data_summary_includes_1xbet_odds(client):
+    api, db = client
+    match, _, _ = _match(db)
+    db.add(MatchOdds(
+        match_id=match.id,
+        source="1xbet",
+        bookmaker="1xBet",
+        market="h2h",
+        home_odds=2.10,
+        draw_odds=3.40,
+        away_odds=3.20,
+    ))
+    db.commit()
+
+    summary = api.get(f"/api/matches/{match.id}/data-summary").json()
+
+    assert summary["odds"]["status"] == "AVAILABLE"
+    assert summary["odds"]["bookmaker"] == "1xBet"
+    assert summary["odds"]["markets"]["1x2"]["home"] == 2.10
 
 
 def test_history_context_dry_run_does_not_create_job(client):

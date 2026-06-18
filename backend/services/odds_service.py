@@ -10,7 +10,7 @@ Flow:
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,8 @@ from backend.models.database import Match, MatchOdds, MatchLineup, Prediction
 logger = logging.getLogger(__name__)
 
 VALUE_BET_THRESHOLD = 0.07   # edge minimum 7% untuk dianggap value bet
+ODDS_BOOKMAKER = "1xBet"
+ODDS_STALE_AFTER_HOURS = 24
 
 
 def _similarity(a: str, b: str) -> float:
@@ -619,6 +621,201 @@ def get_raw_odds(match_id: int, db: Session) -> list[dict]:
         }
         for o in odds
     ]
+
+
+def build_1xbet_odds_summary(
+    db: Session,
+    match_id: int | str,
+    *,
+    stale_after_hours: int = ODDS_STALE_AFTER_HOURS,
+) -> dict:
+    """Read latest single-book 1xBet odds snapshot for match detail context."""
+    rows = [
+        row for row in db.query(MatchOdds).filter(MatchOdds.match_id == int(match_id)).all()
+        if _is_1xbet(row)
+    ]
+    if not rows:
+        return {
+            "status": "NOT_AVAILABLE",
+            "bookmaker": ODDS_BOOKMAKER,
+            "latest_snapshot_at": None,
+            "markets_available": [],
+            "markets": {},
+            "warnings": ["ODDS_1XBET_MISSING"],
+        }
+
+    dated_rows = [row for row in rows if row.fetched_at is not None]
+    if not dated_rows:
+        return {
+            "status": "INVALID",
+            "bookmaker": ODDS_BOOKMAKER,
+            "latest_snapshot_at": None,
+            "markets_available": sorted({_market_label(row.market) for row in rows}),
+            "markets": {},
+            "warnings": ["ODDS_1XBET_SNAPSHOT_AT_MISSING"],
+        }
+
+    latest_snapshot = max(row.fetched_at for row in dated_rows)
+    snapshot_floor = latest_snapshot - timedelta(minutes=5)
+    snapshot_rows = [
+        row for row in dated_rows
+        if row.fetched_at >= snapshot_floor
+    ]
+    markets = _latest_1xbet_markets(snapshot_rows)
+    market_labels = _market_labels(snapshot_rows)
+    warnings: list[str] = []
+    status = "AVAILABLE"
+    age_hours = _snapshot_age_hours(latest_snapshot)
+    if age_hours is not None and age_hours > stale_after_hours:
+        status = "STALE"
+        warnings.append("ODDS_1XBET_STALE")
+    if not markets:
+        status = "INVALID"
+        warnings.append("ODDS_1XBET_NO_VALID_MARKETS")
+    return {
+        "status": status,
+        "bookmaker": ODDS_BOOKMAKER,
+        "latest_snapshot_at": latest_snapshot.isoformat(),
+        "snapshot_at": latest_snapshot.isoformat(),
+        "source": _latest_source(snapshot_rows),
+        "markets_available": market_labels,
+        "markets": markets,
+        "warnings": sorted(set(warnings)),
+    }
+
+
+def _is_1xbet(row: MatchOdds) -> bool:
+    bookmaker = _normalize_bookmaker(row.bookmaker)
+    source = _normalize_bookmaker(row.source)
+    return bookmaker == "1xbet" or source == "1xbet"
+
+
+def _normalize_bookmaker(value: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", "", (value or "").lower())
+
+
+def _latest_1xbet_markets(rows: list[MatchOdds]) -> dict:
+    markets: dict[str, dict] = {}
+    h2h = _latest_market_row(rows, "h2h", require=("home_odds", "draw_odds", "away_odds"))
+    if h2h:
+        overround = _overround(h2h.home_odds, h2h.draw_odds, h2h.away_odds)
+        markets["1x2"] = {
+            "home": h2h.home_odds,
+            "draw": h2h.draw_odds,
+            "away": h2h.away_odds,
+            "overround": overround,
+            "implied_probability": {
+                "home": _implied(h2h.home_odds),
+                "draw": _implied(h2h.draw_odds),
+                "away": _implied(h2h.away_odds),
+            },
+        }
+
+    total_25 = _line_market_row(rows, "totals", line_attr="over_under_line", line_value=2.5)
+    if total_25:
+        markets["over_under"] = {
+            "over_2_5": total_25.home_odds,
+            "under_2_5": total_25.away_odds,
+            "implied_probability": {
+                "over_2_5": _implied(total_25.home_odds),
+                "under_2_5": _implied(total_25.away_odds),
+            },
+        }
+
+    btts = _latest_market_row(rows, "btts", require=("home_odds", "away_odds"))
+    if btts:
+        markets["btts"] = {
+            "yes": btts.home_odds,
+            "no": btts.away_odds,
+            "implied_probability": {
+                "yes": _implied(btts.home_odds),
+                "no": _implied(btts.away_odds),
+            },
+        }
+
+    ah_rows = [row for row in rows if row.market == "spreads" and row.handicap_line is not None]
+    if ah_rows:
+        markets["asian_handicap"] = {
+            "lines": sorted({row.handicap_line for row in ah_rows if row.handicap_line is not None}),
+        }
+
+    dc = _latest_market_row(rows, "double_chance")
+    if dc:
+        markets["double_chance"] = {
+            "1x": dc.home_odds,
+            "12": dc.draw_odds,
+            "x2": dc.away_odds,
+        }
+    return markets
+
+
+def _latest_market_row(rows: list[MatchOdds], market: str, require: tuple[str, ...] = ()) -> MatchOdds | None:
+    candidates = [row for row in rows if row.market == market]
+    candidates.sort(key=lambda row: row.fetched_at or datetime.min, reverse=True)
+    for row in candidates:
+        if all(getattr(row, attr) is not None for attr in require):
+            return row
+    return candidates[0] if candidates and not require else None
+
+
+def _line_market_row(
+    rows: list[MatchOdds],
+    market: str,
+    *,
+    line_attr: str,
+    line_value: float,
+) -> MatchOdds | None:
+    candidates = [
+        row for row in rows
+        if row.market == market
+        and getattr(row, line_attr) is not None
+        and abs(float(getattr(row, line_attr)) - line_value) < 0.001
+    ]
+    candidates.sort(key=lambda row: row.fetched_at or datetime.min, reverse=True)
+    return candidates[0] if candidates else None
+
+
+def _market_labels(rows: list[MatchOdds]) -> list[str]:
+    order = ["1X2", "OVER_UNDER", "BTTS", "AH", "DC"]
+    labels = {_market_label(row.market) for row in rows}
+    return [label for label in order if label in labels]
+
+
+def _market_label(market: str | None) -> str:
+    return {
+        "h2h": "1X2",
+        "totals": "OVER_UNDER",
+        "btts": "BTTS",
+        "spreads": "AH",
+        "double_chance": "DC",
+    }.get(market or "", (market or "UNKNOWN").upper())
+
+
+def _latest_source(rows: list[MatchOdds]) -> str | None:
+    row = max(rows, key=lambda item: item.fetched_at or datetime.min, default=None)
+    return row.source if row else None
+
+
+def _snapshot_age_hours(snapshot_at: datetime | None) -> float | None:
+    if snapshot_at is None:
+        return None
+    normalized = snapshot_at
+    if normalized.tzinfo is not None:
+        normalized = normalized.astimezone(timezone.utc).replace(tzinfo=None)
+    return (datetime.utcnow() - normalized).total_seconds() / 3600
+
+
+def _implied(odds_decimal: float | None) -> float | None:
+    if not odds_decimal:
+        return None
+    return round(1.0 / float(odds_decimal), 5)
+
+
+def _overround(*odds_values: float | None) -> float | None:
+    implied = [_implied(value) for value in odds_values]
+    if any(value is None for value in implied):
+        return None
+    return round(sum(float(value) for value in implied), 5)
 
 
 def _avg(vals: list) -> float | None:

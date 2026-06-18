@@ -28,6 +28,7 @@ from backend.models.database import (
 from backend.services.fifa_ranking_service import build_match_fifa_ranking_summary
 from backend.services.fotmob_manager_profile_service import build_manager_context_summary
 from backend.services.match_data_result_service import get_match_context_summary
+from backend.services.odds_service import build_1xbet_odds_summary
 from backend.services.whoscored_match_context_service import get_match_history_context
 
 VERIFIED_STATUSES = {"AUTO_VERIFIED", "MANUAL_APPROVED"}
@@ -75,8 +76,11 @@ def build_audit(db: Session, match_id: int | str) -> dict[str, Any]:
         failures.append("FOTMOB_MATCH_ID_MISSING")
 
     history = _history_context(db, match.id)
-    if history["previous_meetings_count"] < 6:
-        failures.append("HISTORY_PREVIOUS_MEETINGS_INCOMPLETE")
+    if history["previous_meetings_count"] < 1:
+        if _history_scrape_validated(history):
+            warnings.append("HISTORY_PREVIOUS_MEETINGS_EMPTY")
+        else:
+            failures.append("HISTORY_PREVIOUS_MEETINGS_INCOMPLETE")
     if history["home_recent_form_count"] < 5:
         failures.append("HISTORY_HOME_RECENT_FORM_INCOMPLETE")
     if history["away_recent_form_count"] < 5:
@@ -112,6 +116,14 @@ def build_audit(db: Session, match_id: int | str) -> dict[str, Any]:
     if fifa["away_rank"] is None:
         failures.append("AWAY_FIFA_RANKING_MISSING")
 
+    odds = _odds_context(db, match.id)
+    if odds["status"] == "NOT_AVAILABLE":
+        warnings.append("ODDS_1XBET_MISSING")
+    elif odds["status"] == "STALE":
+        warnings.append("ODDS_1XBET_STALE")
+    elif odds["status"] not in {"AVAILABLE"}:
+        warnings.append("ODDS_1XBET_INVALID")
+
     data_summary = _data_summary(db, match.id)
     result = "FAIL" if failures else ("WARN" if warnings else "PASS")
     return {
@@ -126,10 +138,14 @@ def build_audit(db: Session, match_id: int | str) -> dict[str, Any]:
         "player_stats": player_stats,
         "manager": manager,
         "fifa_ranking": fifa,
+        "odds": odds,
         "data_summary": data_summary,
         "failures": failures,
         "warnings": warnings,
         "ready_for_ui": result in {"PASS", "WARN"},
+        "ready_for_prematch_analysis": result in {"PASS", "WARN"},
+        "ready_for_prediction_data_layer": result in {"PASS", "WARN"},
+        "ready_for_prediction_production": False,
     }
 
 
@@ -141,6 +157,11 @@ def format_audit(audit: dict[str, Any]) -> str:
     player_stats = audit.get("player_stats") or {}
     manager = audit.get("manager") or {}
     fifa = audit.get("fifa_ranking") or {}
+    odds = audit.get("odds") or {}
+    odds_markets = odds.get("markets") or {}
+    odds_1x2 = odds_markets.get("1x2") or {}
+    odds_ou = odds_markets.get("over_under") or {}
+    odds_btts = odds_markets.get("btts") or {}
     summary = audit.get("data_summary") or {}
     lines = [
         "Match Graph Integrity Audit",
@@ -194,12 +215,27 @@ def format_audit(audit: dict[str, Any]) -> str:
         f"- ranking_gap: {fifa.get('ranking_gap')}",
         f"- points_gap: {fifa.get('points_gap')}",
         "",
+        "Odds:",
+        f"- bookmaker: {odds.get('bookmaker')}",
+        f"- latest_snapshot_at: {odds.get('latest_snapshot_at')}",
+        f"- markets_available: {odds.get('markets_available')}",
+        f"- 1x2_home: {odds_1x2.get('home')}",
+        f"- 1x2_draw: {odds_1x2.get('draw')}",
+        f"- 1x2_away: {odds_1x2.get('away')}",
+        f"- over_2_5: {odds_ou.get('over_2_5')}",
+        f"- under_2_5: {odds_ou.get('under_2_5')}",
+        f"- btts_yes: {odds_btts.get('yes')}",
+        f"- btts_no: {odds_btts.get('no')}",
+        f"- overround_1x2: {odds_1x2.get('overround')}",
+        f"- status: {odds.get('status')}",
+        "",
         "Data summary:",
         f"- history_context: {summary.get('history_context')}",
         f"- lineup: {summary.get('lineup')}",
         f"- player_stats: {summary.get('player_stats')}",
         f"- manager_context: {summary.get('manager_context')}",
         f"- fifa_ranking: {summary.get('fifa_ranking')}",
+        f"- odds: {summary.get('odds')}",
         "",
         "Failures:",
     ]
@@ -268,6 +304,15 @@ def _history_context(db: Session, match_id: int | str) -> dict[str, Any]:
     }
 
 
+def _history_scrape_validated(history: dict[str, Any]) -> bool:
+    return (
+        history.get("source") == "whoscored_dom"
+        and history.get("validation_status") == "MATCHED"
+        and int(history.get("home_recent_form_count") or 0) >= 5
+        and int(history.get("away_recent_form_count") or 0) >= 5
+    )
+
+
 def _lineup_counts(db: Session, match_id: int | str) -> dict[str, int]:
     rows = db.query(FotMobMatchLineupPlayer).filter(FotMobMatchLineupPlayer.match_id == str(match_id)).all()
     return {
@@ -333,9 +378,14 @@ def _fifa_ranking(db: Session, match: Match) -> dict[str, Any]:
     }
 
 
+def _odds_context(db: Session, match_id: int | str) -> dict[str, Any]:
+    return build_1xbet_odds_summary(db, match_id)
+
+
 def _data_summary(db: Session, match_id: int | str) -> dict[str, Any]:
     context_summary = get_match_context_summary(db, match_id)
     fifa_summary = build_match_fifa_ranking_summary(db, match_id)
+    odds_summary = build_1xbet_odds_summary(db, match_id)
     lineup_rows = db.query(func.count(FotMobMatchLineupPlayer.id)).filter(
         FotMobMatchLineupPlayer.match_id == str(match_id)
     ).scalar() or 0
@@ -348,6 +398,7 @@ def _data_summary(db: Session, match_id: int | str) -> dict[str, Any]:
         "player_stats": "AVAILABLE" if player_rows else "NOT_AVAILABLE",
         "manager_context": (context_summary.get("manager_context") or {}).get("status"),
         "fifa_ranking": "AVAILABLE" if fifa_summary else "NOT_AVAILABLE",
+        "odds": odds_summary.get("status"),
     }
 
 
@@ -724,6 +775,18 @@ def _strict_fifa_rows(db: Session, match: Match) -> dict[str, Any]:
     }
 
 
+def _strict_odds_rows(db: Session, match: Match) -> dict[str, Any]:
+    warnings: list[str] = []
+    odds = build_1xbet_odds_summary(db, match.id)
+    if odds.get("status") == "NOT_AVAILABLE":
+        warnings.append("ODDS_1XBET_MISSING")
+    elif odds.get("status") == "STALE":
+        warnings.append("ODDS_1XBET_STALE")
+    elif odds.get("status") not in {"AVAILABLE"}:
+        warnings.append("ODDS_1XBET_INVALID")
+    return {**odds, "failures": [], "warnings": warnings}
+
+
 def build_strict_audit(db: Session, match_id: int | str) -> dict[str, Any]:
     """Full strict audit — all consistency cross-checks in addition to base audit."""
     base = build_audit(db, match_id)
@@ -739,10 +802,11 @@ def build_strict_audit(db: Session, match_id: int | str) -> dict[str, Any]:
     s_stats = _strict_player_stats_rows(db, match)
     s_manager = _strict_manager_rows(db, match)
     s_fifa = _strict_fifa_rows(db, match)
+    s_odds = _strict_odds_rows(db, match)
 
     strict_failures: list[str] = []
     strict_warnings: list[str] = []
-    for section in (s_identity, s_team_ids, s_match_ids, s_history, s_lineup, s_stats, s_manager, s_fifa):
+    for section in (s_identity, s_team_ids, s_match_ids, s_history, s_lineup, s_stats, s_manager, s_fifa, s_odds):
         strict_failures.extend(section.get("failures") or [])
         strict_warnings.extend(section.get("warnings") or [])
 
@@ -756,11 +820,7 @@ def build_strict_audit(db: Session, match_id: int | str) -> dict[str, Any]:
     ready_for_ui = result in {"PASS", "WARN"}
     ready_for_prematch_analysis = ready_for_ui and not strict_failures
     ready_for_prediction_data_layer = ready_for_ui and not strict_failures
-    ready_for_prediction_production = (
-        ready_for_ui
-        and s_stats["stats_type"] == "match_event"
-        and not strict_failures
-    )
+    ready_for_prediction_production = False
 
     return {
         **base,
@@ -775,6 +835,7 @@ def build_strict_audit(db: Session, match_id: int | str) -> dict[str, Any]:
             "player_stats": s_stats,
             "manager": s_manager,
             "fifa": s_fifa,
+            "odds": s_odds,
         },
         "strict_failures": strict_failures,
         "strict_warnings": strict_warnings,
@@ -798,6 +859,11 @@ def format_strict_audit(audit: dict[str, Any]) -> str:
     mgr_details = manager.get("details") or {}
     team_ids = si.get("provider_team_ids") or {}
     fifa = si.get("fifa") or {}
+    odds = si.get("odds") or {}
+    odds_markets = odds.get("markets") or {}
+    odds_1x2 = odds_markets.get("1x2") or {}
+    odds_ou = odds_markets.get("over_under") or {}
+    odds_btts = odds_markets.get("btts") or {}
 
     all_failures = audit.get("all_failures") or []
     all_warnings = audit.get("warnings") or []
@@ -855,6 +921,20 @@ def format_strict_audit(audit: dict[str, Any]) -> str:
         f"- away_rank:   {fifa.get('away_rank')} (canonical_team_id={fifa.get('away_canonical_team_id')})",
         f"- ranking_gap: {fifa.get('ranking_gap')}",
         f"- points_gap:  {fifa.get('points_gap')}",
+        "",
+        "Odds:",
+        f"- bookmaker:          {odds.get('bookmaker')}",
+        f"- latest_snapshot_at: {odds.get('latest_snapshot_at')}",
+        f"- markets_available:  {odds.get('markets_available')}",
+        f"- 1x2_home:           {odds_1x2.get('home')}",
+        f"- 1x2_draw:           {odds_1x2.get('draw')}",
+        f"- 1x2_away:           {odds_1x2.get('away')}",
+        f"- over_2_5:           {odds_ou.get('over_2_5')}",
+        f"- under_2_5:          {odds_ou.get('under_2_5')}",
+        f"- btts_yes:           {odds_btts.get('yes')}",
+        f"- btts_no:            {odds_btts.get('no')}",
+        f"- overround_1x2:      {odds_1x2.get('overround')}",
+        f"- status:             {odds.get('status')}",
         "",
         "Notes:",
         "- no scraping executed",

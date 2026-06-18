@@ -26,7 +26,12 @@ from backend.models.database import (
     SessionLocal,
 )
 from backend.services.odds_service import (
-    fetch_and_save_odds, save_odds_from_markets, get_raw_odds, get_odds_summary, detect_value_bets
+    build_1xbet_odds_summary,
+    fetch_and_save_odds,
+    save_odds_from_markets,
+    get_raw_odds,
+    get_odds_summary,
+    detect_value_bets,
 )
 from backend.scraper.fbref import scrape_fixtures, scrape_team_stats, LEAGUES
 from backend.scraper.understat import (
@@ -396,6 +401,7 @@ def get_match_data_summary(match_id: int, db: Session = Depends(get_db)):
     manager_context = build_manager_context_summary(db, match_id)
     if manager_context.get("status") in {"AVAILABLE", "PARTIAL"}:
         payload["manager_context"] = manager_context
+    payload["odds"] = build_1xbet_odds_summary(db, match_id)
     return payload
 
 
