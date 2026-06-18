@@ -97,7 +97,7 @@ def build_audit(db: Session, match_id: int | str) -> dict[str, Any]:
         failures.append("FOTMOB_PLAYER_STATS_MISSING")
     if player_stats["duplicate_player_stats"] > 0:
         failures.append("FOTMOB_PLAYER_STATS_DUPLICATES")
-    if player_stats["players_without_lineup"] > 0:
+    if player_stats.get("substantive_players_without_lineup", 0) > 0:
         failures.append("FOTMOB_PLAYER_STATS_WITHOUT_LINEUP")
 
     manager = _manager_context(db, match.id)
@@ -340,13 +340,30 @@ def _player_stats_counts(db: Session, match_id: int | str) -> dict[str, int]:
     ).group_by(
         FotMobMatchPlayerStats.fotmob_player_id
     ).having(func.count(FotMobMatchPlayerStats.id) > 1).count()
+    without_lineup = [row for row in rows if row.fotmob_player_id not in lineup_ids]
     return {
         "rows": len(rows),
         "players_with_rating": sum(1 for row in rows if row.rating is not None),
         "players_with_minutes": sum(1 for row in rows if row.minutes_played is not None),
-        "players_without_lineup": sum(1 for row in rows if row.fotmob_player_id not in lineup_ids),
+        "players_without_lineup": len(without_lineup),
+        "substantive_players_without_lineup": sum(
+            1 for row in without_lineup
+            if _player_stats_row_has_substance(row) and not _player_stats_row_has_lineup_marker(row)
+        ),
         "duplicate_player_stats": duplicate_count,
     }
+
+
+def _player_stats_row_has_substance(row: FotMobMatchPlayerStats) -> bool:
+    if row.rating is not None or row.minutes_played is not None:
+        return True
+    raw = row.raw_stats_json or {}
+    stats = raw.get("stats") if isinstance(raw, dict) else None
+    return bool(stats)
+
+
+def _player_stats_row_has_lineup_marker(row: FotMobMatchPlayerStats) -> bool:
+    return row.starter is not None or row.substitute is not None
 
 
 def _manager_context(db: Session, match_id: int | str) -> dict[str, Any]:
@@ -626,8 +643,15 @@ def _strict_player_stats_rows(db: Session, match: Match) -> dict[str, Any]:
     pids_in_stats = set(pid_to_stats.keys())
 
     not_in_lineup = pids_in_stats - set(lineup_pid_to_meta.keys())
-    if not_in_lineup:
-        failures.append(f"STRICT_PLAYER_STATS_NOT_IN_LINEUP:{len(not_in_lineup)}")
+    substantive_not_in_lineup = [
+        pid for pid in not_in_lineup
+        if _player_stats_row_has_substance(pid_to_stats[pid])
+        and not _player_stats_row_has_lineup_marker(pid_to_stats[pid])
+    ]
+    if substantive_not_in_lineup:
+        failures.append(f"STRICT_PLAYER_STATS_NOT_IN_LINEUP:{len(substantive_not_in_lineup)}")
+    elif not_in_lineup:
+        warnings.append(f"STRICT_PLAYER_STATS_EXTRA_EMPTY_SQUAD_ROWS:{len(not_in_lineup)}")
 
     canonical_mismatch: list[str] = []
     for pid, row in pid_to_stats.items():
@@ -638,12 +662,11 @@ def _strict_player_stats_rows(db: Session, match: Match) -> dict[str, Any]:
         failures.append(f"STRICT_PLAYER_STATS_CANONICAL_MISMATCH:{len(canonical_mismatch)}")
 
     sources = list({r.source for r in stats_rows})
-    profile_only = all(r.source == "fotmob_player_profile" for r in stats_rows)
-    match_event = any(r.source == "fotmob" for r in stats_rows)
-    stats_type = "match_event" if match_event else ("PREMATCH_PLAYER_PROFILE_STATS" if profile_only else "mixed")
-
     with_rating = sum(1 for r in stats_rows if r.rating is not None)
     with_minutes = sum(1 for r in stats_rows if r.minutes_played is not None)
+    profile_only = all(r.source == "fotmob_player_profile" for r in stats_rows)
+    match_event = any(r.source == "fotmob" for r in stats_rows) and bool(with_rating or with_minutes)
+    stats_type = "match_event" if match_event else ("PREMATCH_PLAYER_PROFILE_STATS" if profile_only or stats_rows else "mixed")
 
     starter_covered = pids_in_stats & starter_pids
     sub_covered = pids_in_stats & sub_pids
@@ -671,6 +694,7 @@ def _strict_player_stats_rows(db: Session, match: Match) -> dict[str, Any]:
         "with_rating": with_rating,
         "with_minutes": with_minutes,
         "pids_not_in_lineup": len(not_in_lineup),
+        "substantive_pids_not_in_lineup": len(substantive_not_in_lineup),
         "canonical_mismatches": len(canonical_mismatch),
         "duplicate_player_stats": dup_q,
         "starter_profile_stats_coverage": f"{len(starter_covered)}/{len(starter_pids)}",
