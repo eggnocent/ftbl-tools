@@ -558,31 +558,55 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Lineup load failed (non-critical): {e}")
 
-        # 8b. Load player stats — FotMob primary, NAME-JOIN. Lineup tersimpan hanya
-        #     simpan nama+posisi (TANPA player_id) → join by-id mustahil; cocokkan
-        #     nama pemain lineup ke PlayerStats per-tim (prioritas source='fotmob').
+        # 8b. Load player stats — ID-first (fotmob_player_id), name-fallback only when ID unavailable.
+        #     FotmobMatchLineupPlayer punya fotmob_player_id → join ke PlayerStats by ID.
+        #     Legacy MatchLineup (Sofascore) hanya simpan nama → fallback name-join.
         home_players, away_players = None, None
         home_bench_players, away_bench_players = None, None
+        _player_join_report: dict = {}   # untuk snapshot
         try:
             lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
             if lineup_row:
+                import json as _json
                 home_starting = _json.loads(lineup_row.home_starting or "[]")
                 away_starting = _json.loads(lineup_row.away_starting or "[]")
                 home_missing  = _json.loads(lineup_row.home_missing  or "[]")
                 away_missing  = _json.loads(lineup_row.away_missing  or "[]")
                 home_bench    = _json.loads(lineup_row.home_bench    or "[]")
                 away_bench    = _json.loads(lineup_row.away_bench     or "[]")
-                home_players = self._join_lineup_player_stats(home_starting, home_missing, match.home_team)
-                away_players = self._join_lineup_player_stats(away_starting, away_missing, match.away_team)
-                # bench → join terpisah (is_starting=False, dipakai sbg replacement-level
-                # di player module: missing-loss diukur vs pengganti bangku, bukan baseline kasar)
-                home_bench_players = self._join_lineup_player_stats([], home_bench, match.home_team) if home_bench else None
-                away_bench_players = self._join_lineup_player_stats([], away_bench, match.away_team) if away_bench else None
+
+                # Coba ID-first via FotmobMatchLineupPlayer
+                home_players, h_pj = self._join_lineup_player_stats_id_first(
+                    home_starting, home_missing, match.home_team, match_id, "home")
+                away_players, a_pj = self._join_lineup_player_stats_id_first(
+                    away_starting, away_missing, match.away_team, match_id, "away")
+                home_bench_players, _ = self._join_lineup_player_stats_id_first(
+                    [], home_bench, match.home_team, match_id, "home") if home_bench else (None, {})
+                away_bench_players, _ = self._join_lineup_player_stats_id_first(
+                    [], away_bench, match.away_team, match_id, "away") if away_bench else (None, {})
+
+                # Aggregate join report for snapshot
+                _player_join_report = {
+                    "mode": "id_first",
+                    "lineup_players": (len(home_starting) + len(home_missing)
+                                       + len(away_starting) + len(away_missing)),
+                    "joined_by_id": h_pj.get("joined_by_id", 0) + a_pj.get("joined_by_id", 0),
+                    "joined_by_name_fallback": (h_pj.get("joined_by_name_fallback", 0)
+                                                + a_pj.get("joined_by_name_fallback", 0)),
+                    "missing_count": h_pj.get("missing_count", 0) + a_pj.get("missing_count", 0),
+                    "missing": h_pj.get("missing", []) + a_pj.get("missing", []),
+                }
+
+                _mode = "id_first"
                 if home_players:
-                    logger.info(f"       Player stats → {match.home_team}: {len(home_players)} pemain (name-join)"
-                                + (f" +{len(home_bench_players)} bench" if home_bench_players else ""))
+                    logger.info(
+                        f"       Player stats → {match.home_team}: {len(home_players)} pemain "
+                        f"(id={h_pj.get('joined_by_id',0)} name={h_pj.get('joined_by_name_fallback',0)})"
+                        + (f" +{len(home_bench_players)} bench" if home_bench_players else ""))
                 if away_players:
-                    logger.info(f"       Player stats → {match.away_team}: {len(away_players)} pemain (name-join)")
+                    logger.info(
+                        f"       Player stats → {match.away_team}: {len(away_players)} pemain "
+                        f"(id={a_pj.get('joined_by_id',0)} name={a_pj.get('joined_by_name_fallback',0)})")
         except Exception as e:
             logger.warning(f"       Player stats load failed (non-critical): {e}")
 
@@ -809,6 +833,43 @@ class PredictionService:
         _home_btts_rate = get_team_btts_rate(match.home_team, match.league, self.db, venue="home")
         _away_btts_rate = get_team_btts_rate(match.away_team, match.league, self.db, venue="away")
 
+        # [Snapshot] Build prematch graph snapshot — freeze state BEFORE LLM/math.
+        # Tidak mengubah production pick. Untuk corpus + auditability.
+        _history_ctx: dict | None = None
+        try:
+            from backend.services.whoscored_match_context_service import get_match_history_context
+            _history_ctx = get_match_history_context(self.db, match_id)
+        except Exception:
+            pass
+
+        _source_snapshot: dict = {}
+        _feature_snapshot: dict = {}
+        _audit_snapshot: dict = {}
+        try:
+            from backend.core.prediction.snapshot_builder import (
+                build_source_snapshot,
+                build_feature_snapshot,
+                build_audit_snapshot,
+            )
+            _source_snapshot = build_source_snapshot(
+                self.db, match_id, match,
+                home_stats, away_stats, home_lineup, market_odds, _history_ctx,
+            )
+            _feature_snapshot = build_feature_snapshot(
+                self.db, match_id, match,
+                home_stats, away_stats, home_lineup, away_lineup,
+                market_odds, _history_ctx, _player_join_report,
+            )
+            _audit_snapshot = build_audit_snapshot(self.db, match_id)
+            logger.info(
+                f"  [Snapshot] source={_source_snapshot.get('sources',{}).get('team_statistics_home','?')} "
+                f"| form={_source_snapshot.get('sources',{}).get('form_source','?')} "
+                f"| odds={_source_snapshot.get('sources',{}).get('odds','?')} "
+                f"| audit={_audit_snapshot.get('graph_audit_result','?')}"
+            )
+        except Exception as _snap_err:
+            logger.warning(f"  [Snapshot] build failed (non-critical): {_snap_err}")
+
         # 9. Call Ollama (dengan market odds + lineup + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
         result = predict_match(
@@ -939,6 +1000,61 @@ class PredictionService:
                 logger.warning(f"Value bet detection failed (non-critical): {e}")
                 value_bets = []
 
+        # Inject data_quality ke feature_snapshot dan persist snapshots
+        _dq_obj = self._assess_data_quality(
+            home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
+        )
+        if _feature_snapshot:
+            _feature_snapshot["data_quality"] = {
+                "tier": _dq_obj.get("tier"),
+                "graph_audit_result": _audit_snapshot.get("graph_audit_result"),
+                "hard_failures": _audit_snapshot.get("hard_failures", []),
+                "warnings": _audit_snapshot.get("warnings", []),
+                "ready_for_ui": _audit_snapshot.get("ready_for_ui"),
+                "ready_for_prematch_analysis": _audit_snapshot.get("ready_for_prematch_analysis"),
+            }
+
+        # LLM signal snapshot
+        _llm_snap: dict = {}
+        try:
+            from backend.core.prediction.snapshot_builder import build_llm_signal_snapshot
+            _t1 = result.get("react_reasoning") or ""
+            import re as _re
+            _t1_1x2 = (_re.search(r"PICK:?\s*(Home|Away|Draw)", _t1, _re.I) or object()).__class__
+            _parsed_1x2 = result.get("predictions", {}).get("1x2", {}).get("prediction_value") if isinstance(result.get("predictions"), dict) else None
+            _parsed_ah = None
+            _llm_snap = build_llm_signal_snapshot(
+                model=self.model,
+                parsed_1x2=_parsed_1x2,
+                parsed_ah_side=_parsed_ah,
+                enabled=use_llm_turn1,
+            )
+        except Exception:
+            pass
+        if _feature_snapshot:
+            _feature_snapshot["llm_signal"] = _llm_snap
+
+        # Shadow output
+        _shadow: dict = {}
+        try:
+            from backend.core.prediction.snapshot_builder import build_shadow_output
+            _mgr_avail = bool(_feature_snapshot.get("manager", {}).get("home_manager_name"))
+            _fifa_avail = bool(_feature_snapshot.get("national_team", {}).get("home_fifa_rank"))
+            _shadow = build_shadow_output(_player_join_report, _mgr_avail, _fifa_avail)
+        except Exception:
+            pass
+
+        # Persist snapshots to Prediction rows (only when persist=True)
+        if persist and _source_snapshot:
+            try:
+                from backend.core.prediction.snapshot_builder import persist_snapshots_to_predictions
+                persist_snapshots_to_predictions(
+                    self.db, match_id,
+                    _source_snapshot, _feature_snapshot, _audit_snapshot,
+                )
+            except Exception as _sp_err:
+                logger.warning(f"       [Snapshot] persist to DB failed (non-critical): {_sp_err}")
+
         out = {
             "match_id": match_id,
             "home_team": match.home_team,
@@ -955,12 +1071,19 @@ class PredictionService:
             "react_reasoning": result.get("react_reasoning"),
             "prediction_mode": result.get("prediction_mode", "single_shot"),
             "poisson_probs": result.get("poisson_probs"),
-            "data_quality": self._assess_data_quality(
-                home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
-            ),
+            "data_quality": _dq_obj,
             "player_module": player_module,   # Tahap 1: report-only (λ tak disentuh)
             "l5_debug": self._assess_l5(home_stats, away_stats, match.league,
-                                        runtime=result.get("poisson_probs")),  # report audit L5 + runtime
+                                        runtime=result.get("poisson_probs")),
+            # Graph snapshot outputs (observability only, tidak ubah pick)
+            "source_snapshot": _source_snapshot,
+            "feature_snapshot": _feature_snapshot,
+            "audit_snapshot": _audit_snapshot,
+            "graph_readiness": {
+                "ready": not _audit_snapshot.get("hard_failures"),
+                "warnings": _audit_snapshot.get("warnings", []),
+            },
+            "shadow_notes": _shadow,
         }
         _dq = out["data_quality"]
         logger.info(
@@ -1453,6 +1576,115 @@ class PredictionService:
         seasoned = [r for r in domestic if r.season == self._resolve_season(r.league)]
         pool = seasoned or domestic
         return max(pool, key=lambda r: r.matches_played or 0)
+
+    def _join_lineup_player_stats_id_first(
+        self,
+        starting: list,
+        missing: list,
+        team_name: str,
+        match_id: int,
+        side: str,
+    ) -> "tuple[list[dict] | None, dict]":
+        """ID-first join: fotmob_player_id → PlayerStats.
+
+        Priority:
+        1. FotmobMatchLineupPlayer (has fotmob_player_id) → join PlayerStats by fotmob_player_id
+        2. Fallback: name-based join from MatchLineup data (existing logic)
+
+        Returns (player_list, join_report) where join_report tracks mode stats for snapshot.
+        """
+        from backend.models.database import FotMobMatchLineupPlayer
+        report: dict = {"joined_by_id": 0, "joined_by_name_fallback": 0, "missing_count": 0, "missing": []}
+
+        # Try to get FotmobMatchLineupPlayer rows (graph table with real IDs)
+        fotmob_lp_rows = self.db.query(FotMobMatchLineupPlayer).filter(
+            FotMobMatchLineupPlayer.match_id == str(match_id),
+            FotMobMatchLineupPlayer.side == side,
+        ).all()
+
+        if fotmob_lp_rows:
+            # Build lookup from fotmob_player_id → PlayerStats (source=fotmob)
+            player_ids = [r.fotmob_player_id for r in fotmob_lp_rows if r.fotmob_player_id]
+            ps_by_id: dict[str, "PlayerStats"] = {}
+            if player_ids:
+                ps_rows = self.db.query(PlayerStats).filter(
+                    PlayerStats.source == "fotmob",
+                    PlayerStats.fotmob_player_id.in_(player_ids),
+                ).all()
+                ps_by_id = {r.fotmob_player_id: r for r in ps_rows}
+
+            # Map lineup roles to is_starting
+            role_to_starting = {"starter": True, "substitute": False, "missing": False}
+            out = []
+            for lp in fotmob_lp_rows:
+                # Filter to relevant players from starting/missing lists
+                is_start = role_to_starting.get(lp.lineup_role, False)
+                # Only include if player is in the passed starting/missing lists
+                if is_start and not starting:
+                    continue
+                if not is_start and not missing and not starting:
+                    continue
+
+                ps = ps_by_id.get(lp.fotmob_player_id)
+                if ps:
+                    d = {c.name: getattr(ps, c.name) for c in PlayerStats.__table__.columns}
+                    d["is_starting"] = is_start
+                    out.append(d)
+                    report["joined_by_id"] += 1
+                else:
+                    # ID known but no PlayerStats → try name fallback for this player
+                    nm_result = self._join_single_player_by_name(lp.player_name, team_name)
+                    if nm_result:
+                        nm_result["is_starting"] = is_start
+                        out.append(nm_result)
+                        report["joined_by_name_fallback"] += 1
+                    else:
+                        report["missing_count"] += 1
+                        report["missing"].append({
+                            "name": lp.player_name,
+                            "fotmob_player_id": lp.fotmob_player_id,
+                        })
+            if out:
+                logger.info(
+                    f"       [PlayerJoin/id-first] {team_name} {side}: "
+                    f"{report['joined_by_id']} by-id, "
+                    f"{report['joined_by_name_fallback']} name-fallback, "
+                    f"{report['missing_count']} missing"
+                )
+                return out, report
+            # No matches from graph table → fall through to name-only
+
+        # Fallback: name-based join (original logic, but tagged)
+        result = self._join_lineup_player_stats(starting, missing, team_name)
+        if result:
+            n = len(result)
+            report["joined_by_name_fallback"] = n
+            report["missing_count"] = max(0, len(starting) + len(missing) - n)
+            logger.info(f"       [PlayerJoin/name-fallback] {team_name} {side}: {n} matched")
+        return result, report
+
+    def _join_single_player_by_name(self, name: str, team_name: str) -> "dict | None":
+        """Single-player name-based lookup (used as fallback within id-first join)."""
+        from difflib import SequenceMatcher
+        if not name:
+            return None
+        nn = (name or "").lower().strip()
+        tn = (team_name or "").lower().strip()
+        rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+        bn, br = None, 0.0
+        for r in rows:
+            rn = (r.player_name or "").lower().strip()
+            sc = SequenceMatcher(None, nn, rn).ratio()
+            if nn and (nn in rn or rn in nn):
+                sc = max(sc, 0.9)
+            rt = (r.team_name or "").lower().strip()
+            if sc >= 0.8 and rt and tn and (rt == tn or tn in rt or rt in tn):
+                sc += 0.05
+            if sc > br:
+                bn, br = r, sc
+        if bn and br >= 0.86:
+            return {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
+        return None
 
     def _join_lineup_player_stats(self, starting: list, missing: list, team_name: str) -> "list[dict] | None":
         """Cocokkan nama pemain lineup → PlayerStats by fuzzy nama (name-global).

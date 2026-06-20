@@ -412,6 +412,14 @@ class Prediction(Base):
     odds_at_prediction = Column(Text, nullable=True)  # JSON: {h2h:{}, spreads:{}, totals:{}, btts:{}}
     odds_at_close = Column(Text, nullable=True)        # JSON: same structure, fetched near kickoff
 
+    # Graph prediction snapshot — frozen prematch state for corpus collection + auditability
+    source_snapshot = Column(Text, nullable=True)     # JSON: provider IDs, source lineage, odds source
+    feature_snapshot = Column(Text, nullable=True)    # JSON: whitelisted prediction features + metadata
+    audit_snapshot = Column(Text, nullable=True)      # JSON: graph integrity audit result
+    model_version = Column(String, nullable=True)     # e.g. "legacy_plus_snapshot_v1"
+    feature_version = Column(String, nullable=True)   # e.g. "graph_v1"
+    snapshot_created_at = Column(DateTime, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
 
     match = relationship("Match", back_populates="predictions")
@@ -1566,6 +1574,12 @@ def init_db():
             ("standings",        "group_name",             "TEXT"),
             ("predictions",      "raw_confidence",         "REAL"),
             ("predictions",      "is_gated",               "BOOLEAN"),
+            ("predictions",      "source_snapshot",        "TEXT"),
+            ("predictions",      "feature_snapshot",       "TEXT"),
+            ("predictions",      "audit_snapshot",         "TEXT"),
+            ("predictions",      "model_version",          "TEXT"),
+            ("predictions",      "feature_version",        "TEXT"),
+            ("predictions",      "snapshot_created_at",    "TIMESTAMP"),
             ("whoscored_field_registry", "rate_mode",        "TEXT"),
             ("whoscored_team_stats_raw", "rate_mode",        "TEXT"),
             ("whoscored_team_stats_raw", "competition_key_internal", "TEXT"),
