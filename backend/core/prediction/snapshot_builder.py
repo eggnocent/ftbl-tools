@@ -761,39 +761,50 @@ def build_feature_snapshot(
 def build_audit_snapshot(db: "Session", match_id: int) -> dict:
     """Pull graph integrity audit result if available."""
     try:
-        from backend.services.graph_integrity_service import audit_match_graph_integrity
-        result = audit_match_graph_integrity(db, int(match_id))
+        from backend.services.graph_integrity_service import (
+            MatchGraphAuditNotFound,
+            audit_match_graph,
+        )
+        result = audit_match_graph(db, int(match_id), strict=True)
         return {
-            "graph_audit_result": result.get("status", "UNKNOWN"),
+            "graph_audit_result": result.get("result", "UNKNOWN"),
             "graph_audit_reason": None,
-            "hard_failures": result.get("hard_failures", []),
+            "failures": result.get("failures", []),
+            "hard_failures": result.get("failures", []),
             "warnings": result.get("warnings", []),
             "ready_for_ui": result.get("ready_for_ui", False),
             "ready_for_prematch_analysis": result.get("ready_for_prematch_analysis", False),
             "ready_for_prediction_data_layer": result.get("ready_for_prediction_data_layer", False),
+            "ready_for_prediction_production": result.get("ready_for_prediction_production", False),
+            "details": result.get("details", {}),
         }
-    except ImportError:
-        logger.debug("[Snapshot] graph_integrity_service not registered yet")
+    except MatchGraphAuditNotFound as e:
+        logger.debug(f"[Snapshot] audit failed (match_not_found): {e}")
         return {
             "graph_audit_result": "UNAVAILABLE",
-            "graph_audit_reason": "service_not_registered",
+            "graph_audit_reason": "match_not_found",
+            "failures": [],
             "hard_failures": [],
             "warnings": [],
+            "error": str(e)[:240],
             "ready_for_ui": None,
             "ready_for_prematch_analysis": None,
             "ready_for_prediction_data_layer": None,
+            "ready_for_prediction_production": None,
         }
     except Exception as e:
-        reason = "match_not_found" if "not found" in str(e).lower() else "tool_error"
-        logger.debug(f"[Snapshot] audit failed ({reason}): {e}")
+        logger.debug(f"[Snapshot] audit failed (tool_error): {e}")
         return {
             "graph_audit_result": "UNAVAILABLE",
-            "graph_audit_reason": reason,
+            "graph_audit_reason": "tool_error",
+            "failures": [],
             "hard_failures": [],
             "warnings": [],
+            "error": str(e)[:240],
             "ready_for_ui": None,
             "ready_for_prematch_analysis": None,
             "ready_for_prediction_data_layer": None,
+            "ready_for_prediction_production": None,
         }
 
 

@@ -178,28 +178,28 @@ def test_player_prediction_features_disabled_when_no_season_stats():
     assert "prediction_allowed" not in ui
 
 
-def test_audit_snapshot_unavailable_when_service_missing():
-    """When graph_integrity_service is not registered, audit must include reason field."""
+def test_audit_snapshot_unavailable_when_match_missing():
+    """When match is missing, audit must include explicit reason field."""
     from backend.core.prediction.snapshot_builder import build_audit_snapshot
     db = _mock_db()
     snap = build_audit_snapshot(db, 15796)
     assert "graph_audit_result" in snap
     assert snap["graph_audit_result"] == "UNAVAILABLE"
-    assert snap["graph_audit_reason"] == "service_not_registered"
+    assert snap["graph_audit_reason"] == "match_not_found"
 
 
 def test_audit_snapshot_reason_tool_error():
     """When service exists but errors, reason should be tool_error."""
     from backend.core.prediction.snapshot_builder import build_audit_snapshot
     db = _mock_db()
-    with patch("builtins.__import__", side_effect=lambda name, *a, **k: (
-        __import__(name, *a, **k) if "graph_integrity_service" not in name
-        else (_ for _ in ()).throw(RuntimeError("db error"))
-    )):
-        pass  # skip — ImportError path already tested above
-    # Just verify the structure
-    snap = build_audit_snapshot(db, 15796)
+    with patch(
+        "backend.services.graph_integrity_service.audit_match_graph",
+        side_effect=RuntimeError("db error"),
+    ):
+        snap = build_audit_snapshot(db, 15796)
     assert "graph_audit_reason" in snap
+    assert snap["graph_audit_result"] == "UNAVAILABLE"
+    assert snap["graph_audit_reason"] == "tool_error"
 
 
 def test_llm_signal_snapshot_mode():

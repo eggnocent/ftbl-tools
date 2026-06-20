@@ -976,11 +976,34 @@ def main() -> None:
 
     db = SessionLocal()
     try:
-        if args.strict:
-            audit = build_strict_audit(db, args.match_id)
+        from backend.services.graph_integrity_service import audit_match_graph
+
+        service_audit = audit_match_graph(db, int(args.match_id), strict=args.strict)
+        audit = service_audit.get("_raw") or service_audit
+        if args.strict and audit.get("strict"):
+            audit = {
+                **audit,
+                "result": service_audit.get("result"),
+                "failures": service_audit.get("failures", []),
+                "warnings": service_audit.get("warnings", []),
+                "all_failures": service_audit.get("failures", []),
+                "ready_for_ui": service_audit.get("ready_for_ui"),
+                "ready_for_prematch_analysis": service_audit.get("ready_for_prematch_analysis"),
+                "ready_for_prediction_data_layer": service_audit.get("ready_for_prediction_data_layer"),
+                "ready_for_prediction_production": service_audit.get("ready_for_prediction_production"),
+            }
             print(format_strict_audit(audit))
         else:
-            audit = build_audit(db, args.match_id)
+            audit = {
+                **audit,
+                "result": service_audit.get("result"),
+                "failures": service_audit.get("failures", []),
+                "warnings": service_audit.get("warnings", []),
+                "ready_for_ui": service_audit.get("ready_for_ui"),
+                "ready_for_prematch_analysis": service_audit.get("ready_for_prematch_analysis"),
+                "ready_for_prediction_data_layer": service_audit.get("ready_for_prediction_data_layer"),
+                "ready_for_prediction_production": service_audit.get("ready_for_prediction_production"),
+            }
             print(format_audit(audit))
     finally:
         db.close()
