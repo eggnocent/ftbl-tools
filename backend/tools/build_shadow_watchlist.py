@@ -199,7 +199,8 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         output_json: str | None = None, require_real_lambda: bool = False,
         trace_versions: list[str] | None = None,
         prob_engine: str = "shadow_v2", selector: str = "shadow_v2",
-        include_robustness: bool = True) -> dict:
+        include_robustness: bool = True,
+        group_correlated_markets: bool = False) -> dict:
     """Build shadow watchlist across matches. Shadow-only, no production writes."""
     if prob_engine != "shadow_v2":
         raise ValueError(f"build_shadow_watchlist requires prob_engine=shadow_v2, got {prob_engine!r}")
@@ -242,12 +243,28 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
     # Per-match headline tier counts
     summary = {
         "matches":             len([p for p in per_match if not p.get("skipped")]),
+        "match_count":         len([p for p in per_match if not p.get("skipped")]),
+        "candidate_count":     len(all_candidates),
         "robust_watchlist":    sum(1 for p in per_match if p.get("headline_tier") == "ROBUST_WATCHLIST"),
         "sensitive_watchlist": sum(1 for p in per_match if p.get("headline_tier") == "SENSITIVE_WATCHLIST"),
         "fragile_rejected":    sum(1 for p in per_match if p.get("headline_tier") == "FRAGILE_REJECTED"),
         "no_edge":             sum(1 for p in per_match if p.get("headline_tier") == "NO_EDGE"),
         "not_executable":      sum(1 for p in per_match if p.get("headline_tier") in ("NOT_EXECUTABLE", "ELIGIBLE_PENDING_ROBUSTNESS")),
     }
+
+    # ── Correlated market clustering (thesis grouping) ────────────────────────
+    thesis_index: dict = {}
+    if group_correlated_markets:
+        from backend.core.prediction.shadow_market_thesis import group_shadow_candidates_by_thesis
+        # Annotates candidates in-place + returns thesis_groups
+        thesis_index = group_shadow_candidates_by_thesis(all_candidates)
+        summary["thesis_count"] = thesis_index["thesis_count"]
+        summary["primary_candidate_count"] = sum(
+            1 for c in all_candidates if c.get("thesis_role") in ("primary", "standalone")
+        )
+        summary["secondary_correlated_count"] = sum(
+            1 for c in all_candidates if c.get("thesis_role") == "correlated_secondary"
+        )
 
     # Watchlist = candidates in actionable/notable tiers
     watchlist = [c for c in all_candidates
@@ -260,11 +277,14 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         "bookmaker": _BOOKMAKER,
         "warning_banner": list(_BANNER),
         "include_robustness": include_robustness,
+        "group_correlated_markets": group_correlated_markets,
         "summary":  summary,
         "watchlist": watchlist,
         "candidates": all_candidates,
         "per_match": per_match,
     }
+    if group_correlated_markets:
+        out["thesis_groups"] = thesis_index.get("thesis_groups", [])
 
     if output_json:
         Path(output_json).write_text(json.dumps(out, indent=2, default=str))
@@ -280,9 +300,26 @@ def _print_report(out: dict) -> None:
     print(f"  {' | '.join(out['warning_banner'])}")
     print(f"  bookmaker=1xBet | include_robustness={out['include_robustness']}")
     print(f"{'='*70}")
-    print(f"  matches={s['matches']}  robust={s['robust_watchlist']}  "
+    print(f"  matches={s['matches']}  candidates={s.get('candidate_count', 0)}  "
+          f"robust={s['robust_watchlist']}  "
           f"sensitive={s['sensitive_watchlist']}  fragile={s['fragile_rejected']}  "
           f"no_edge={s['no_edge']}  not_executable={s['not_executable']}")
+    if out.get("group_correlated_markets"):
+        print(f"  thesis_count={s.get('thesis_count', 0)}  "
+              f"primary={s.get('primary_candidate_count', 0)}  "
+              f"secondary_correlated={s.get('secondary_correlated_count', 0)}")
+
+    if out.get("thesis_groups"):
+        print(f"\n  Thesis groups (correlated — do NOT stack as independent bets):")
+        for g in out["thesis_groups"]:
+            pc = g["primary_candidate"]
+            tag = "CORRELATED" if g["correlated"] else "standalone"
+            print(f"    [{g['thesis_id']}] match {g['match_id']} ({tag}, n={g['candidate_count']})")
+            print(f"        primary: {pc.get('market')} @ {pc.get('raw_odds')} "
+                  f"edge={pc.get('edge')}")
+            for sc in g["secondary_candidates"]:
+                print(f"        secondary: {sc.get('market')} @ {sc.get('raw_odds')} "
+                      f"(correlated with {pc.get('market')})")
 
     print(f"\n  Per-match headline:")
     for p in out["per_match"]:
@@ -295,10 +332,18 @@ def _print_report(out: dict) -> None:
     if out["watchlist"]:
         print(f"\n  WATCHLIST candidates:")
         for c in out["watchlist"]:
+            role = c.get("thesis_role")
+            role_tag = f"  [{c.get('thesis_id')}:{role}]" if role else ""
             print(f"    [{c['tier']}] {c['match_id']} {c['fixture']} — {c['market']} "
-                  f"@ {c['raw_odds']} (1xBet)")
+                  f"@ {c['raw_odds']} (1xBet){role_tag}")
             print(f"        model={c['model_prob']}  implied={c['devig_implied_prob']}  "
                   f"edge={c['edge']:+.4f}  score={c['score']}")
+            if role == "correlated_secondary":
+                print(f"        ↳ correlated_secondary of {c.get('primary_market')} "
+                      f"(exposure_independent={c.get('exposure_independent')})")
+            elif c.get("correlated_with"):
+                print(f"        primary; correlated_with={c.get('correlated_with')} "
+                      f"(exposure_independent={c.get('exposure_independent')})")
             rb = c["robustness"]
             if rb.get("available"):
                 print(f"        robustness={rb['classification']} "
@@ -324,6 +369,8 @@ def main() -> None:
     ap.add_argument("--odds-bookmaker", default="1xBet")
     ap.add_argument("--include-robustness", action="store_true",
                     help="Run robustness audit for each eligible candidate")
+    ap.add_argument("--group-correlated-markets", action="store_true",
+                    help="Cluster correlated candidates by thesis (avoid double-counting exposure)")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
@@ -342,6 +389,7 @@ def main() -> None:
         require_real_lambda=args.require_real_legacy_lambda,
         trace_versions=trace_versions, prob_engine=args.prob_engine,
         selector=args.selector, include_robustness=args.include_robustness,
+        group_correlated_markets=args.group_correlated_markets,
     )
     if not args.quiet:
         _print_report(out)

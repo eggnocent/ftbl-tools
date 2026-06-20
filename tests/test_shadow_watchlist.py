@@ -282,3 +282,101 @@ def test_watchlist_no_odds_match_not_executable():
     assert out["per_match"][0]["headline_tier"] == "NOT_EXECUTABLE"
     assert out["summary"]["not_executable"] == 1
     assert len(out["watchlist"]) == 0
+
+
+# ── Phase 10.5: correlated market grouping ────────────────────────────────────
+
+def _mock_sim_three_low_totals():
+    """15789 with 3 eligible low-totals candidates (correlated thesis)."""
+    return {
+        "match_id": 15789, "fixture": "Uzbekistan vs Colombia", "league": "FIFA World Cup",
+        "odds_available": True,
+        "shadow_selector_v2": {
+            "metadata": {"reliability_tier": "HIGH"},
+            "eligible_count": 3,
+            "markets": [
+                {"market": "UNDER_2_5", "market_type": "TOTALS", "eligible": True,
+                 "reason": "ELIGIBLE", "quote_bound": True, "raw_odds": 1.976,
+                 "model_prob": 0.604, "implied_prob": 0.4879, "devig_implied_prob": 0.4879,
+                 "edge": 0.1161, "score": 0.066618},
+                {"market": "UNDER_3_5", "market_type": "TOTALS", "eligible": True,
+                 "reason": "ELIGIBLE", "quote_bound": True, "raw_odds": 1.32,
+                 "model_prob": 0.783, "implied_prob": 0.7149, "devig_implied_prob": 0.7149,
+                 "edge": 0.0681, "score": 0.050656},
+                {"market": "BTTS_NO", "market_type": "BTTS", "eligible": True,
+                 "reason": "ELIGIBLE", "quote_bound": True, "raw_odds": 1.616,
+                 "model_prob": 0.674, "implied_prob": 0.5811, "devig_implied_prob": 0.5811,
+                 "edge": 0.0929, "score": 0.056353},
+            ],
+        },
+    }
+
+
+def test_grouping_flag_clusters_low_totals():
+    from backend.tools import build_shadow_watchlist as mod
+
+    def _fake_rob(match_id, market, **kw):
+        return {"robustness": {"classification": "ROBUST", "pass_rate": 1.0,
+                               "min_edge": 0.05, "median_edge": 0.10},
+                "variance_audit": {"warnings": ["VARIANCE_SAMPLE_SMALL_N_LT_30"]}}
+
+    mock_db = MagicMock()
+    with patch("backend.models.database.SessionLocal", return_value=mock_db), \
+         patch("backend.tools.simulate_graph_shadow_markets.simulate_match",
+               return_value=_mock_sim_three_low_totals()), \
+         patch("backend.tools.audit_totals_edge_robustness.run", side_effect=_fake_rob):
+        out = mod.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+                      include_robustness=True, group_correlated_markets=True)
+
+    # JSON serializable
+    json.loads(json.dumps(out, default=str))
+
+    s = out["summary"]
+    assert s["candidate_count"] == 3
+    assert s["thesis_count"] == 1
+    assert s["primary_candidate_count"] == 1
+    assert s["secondary_correlated_count"] == 2
+    # robust_watchlist counts per-match headline (the thesis), not all 3 markets
+    assert s["robust_watchlist"] == 1
+
+    # Thesis group structure
+    groups = out["thesis_groups"]
+    assert len(groups) == 1
+    g = groups[0]
+    assert g["thesis_id"] == "LOW_TOTALS_THESIS"
+    assert g["primary_candidate"]["market"] == "UNDER_2_5"
+    sec = {c["market"] for c in g["secondary_candidates"]}
+    assert sec == {"UNDER_3_5", "BTTS_NO"}
+
+    # Candidate-level labels
+    by_market = {c["market"]: c for c in out["candidates"]}
+    assert by_market["UNDER_2_5"]["thesis_role"] == "primary"
+    assert by_market["UNDER_2_5"]["exposure_independent"] is False
+    assert by_market["UNDER_3_5"]["thesis_role"] == "correlated_secondary"
+    assert by_market["UNDER_3_5"]["primary_market"] == "UNDER_2_5"
+    assert by_market["BTTS_NO"]["thesis_role"] == "correlated_secondary"
+    for m in ("UNDER_2_5", "UNDER_3_5", "BTTS_NO"):
+        assert by_market[m]["exposure_warning"] == "CORRELATED_MARKETS_DO_NOT_TREAT_AS_INDEPENDENT"
+
+
+def test_grouping_disabled_no_thesis_keys():
+    from backend.tools import build_shadow_watchlist as mod
+
+    def _fake_rob(match_id, market, **kw):
+        return {"robustness": {"classification": "ROBUST", "pass_rate": 1.0,
+                               "min_edge": 0.05, "median_edge": 0.10},
+                "variance_audit": {"warnings": []}}
+
+    mock_db = MagicMock()
+    with patch("backend.models.database.SessionLocal", return_value=mock_db), \
+         patch("backend.tools.simulate_graph_shadow_markets.simulate_match",
+               return_value=_mock_sim_three_low_totals()), \
+         patch("backend.tools.audit_totals_edge_robustness.run", side_effect=_fake_rob):
+        out = mod.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+                      include_robustness=True, group_correlated_markets=False)
+
+    assert "thesis_groups" not in out
+    assert "thesis_count" not in out["summary"]
+    # candidates not annotated when grouping disabled
+    for c in out["candidates"]:
+        assert "thesis_role" not in c
