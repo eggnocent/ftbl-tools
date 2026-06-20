@@ -201,10 +201,76 @@ def _build_v2_prob_result(lam_h: float, lam_a: float, match_context: dict,
     )
 
 
+def _production_prob_parity(lam_h: float, lam_a: float,
+                             match_context: dict, enriched: dict) -> dict:
+    """Compare engine v2 output vs direct _compute_ensemble_markets call with same inputs.
+
+    Since v2 delegates to ensemble, delta should be near-zero (sanity/parity check).
+    Shadow-only — no DB write.
+    """
+    from backend.core.math.ensemble import _compute_ensemble_markets
+    home_stats = enriched.get("home_stats") or {}
+    away_stats = enriched.get("away_stats") or {}
+    var_h  = home_stats.get("var_goals_overall") or home_stats.get("var_goals_home")
+    var_a  = away_stats.get("var_goals_overall") or away_stats.get("var_goals_away")
+    mp_h   = home_stats.get("matches_played")
+    mp_a   = away_stats.get("matches_played")
+    n_min  = min(mp_h, mp_a) if (mp_h and mp_a) else (mp_h or mp_a)
+    is_cup = bool(match_context.get("is_cup", False))
+    is_nt  = bool(match_context.get("is_nt", False))
+    league = match_context.get("league")
+
+    # Direct production ensemble call
+    ens = _compute_ensemble_markets(
+        lam_home=lam_h, lam_away=lam_a,
+        var_home=var_h, var_away=var_a,
+        is_cup=is_cup, is_nt=is_nt, n_matches=n_min, match_league=league,
+    )
+    prod_like = {
+        "home_win": round(ens["p1x2"]["home"] / 100, 4),
+        "draw":     round(ens["p1x2"]["draw"]  / 100, 4),
+        "away_win": round(ens["p1x2"]["away"]  / 100, 4),
+        "over_2_5": round(ens["ou_table"].get("2.5", 50.0) / 100, 4),
+        "btts_yes": round(ens["p_btts"]["yes"] / 100, 4),
+        "model_used": ens["model_used"],
+    }
+
+    # Engine v2 call (should match exactly, since it delegates to same function)
+    v2r = _build_v2_prob_result(lam_h, lam_a, match_context, enriched)
+    v2_out = {
+        "home_win": v2r["markets"]["1x2"]["home"],
+        "draw":     v2r["markets"]["1x2"]["draw"],
+        "away_win": v2r["markets"]["1x2"]["away"],
+        "over_2_5": v2r["markets"]["totals"].get("over_2_5"),
+        "btts_yes": v2r["markets"]["btts"]["yes"],
+        "distribution": v2r["metadata"]["distribution"],
+    }
+
+    def _delta(a, b):
+        if a is None or b is None:
+            return None
+        return round(a - b, 6)
+
+    return {
+        "production_like_probs": prod_like,
+        "shadow_engine_v2_probs_using_legacy_lambda": v2_out,
+        "prob_delta": {
+            "home_win": _delta(v2_out["home_win"], prod_like["home_win"]),
+            "draw":     _delta(v2_out["draw"],     prod_like["draw"]),
+            "away_win": _delta(v2_out["away_win"], prod_like["away_win"]),
+            "over_2_5": _delta(v2_out["over_2_5"], prod_like["over_2_5"]),
+            "btts_yes": _delta(v2_out["btts_yes"], prod_like["btts_yes"]),
+        },
+        "note": "delta≈0 confirms v2 faithfully delegates to production ensemble math",
+        "used_for_final_prediction": False,
+    }
+
+
 def _evaluate_match_v2(db, match_id: int, match_info: dict,
                        lam_h: float, lam_a: float, lam_source: str,
                        gf: dict, include_ablation: bool,
-                       prob_engines: list[str] | None = None) -> dict:
+                       prob_engines: list[str] | None = None,
+                       include_production_prob_parity: bool = False) -> dict:
     """Run v2 shadow trace for one match. Called from evaluate_match when trace_version includes v2."""
     from backend.models.database import Match
     from backend.core.prediction.lambda_trace_v2 import build_lambda_trace_v2
@@ -381,6 +447,10 @@ def _evaluate_match_v2(db, match_id: int, match_info: dict,
         "cap_summary":            trace_v2.get("cap_summary"),
         "warnings":               trace_v2.get("warnings", []),
         "prob_engine_comparison": prob_engine_comparison,
+        "production_prob_parity": (
+            _production_prob_parity(_lam_h, _lam_a, _mctx, feature_snapshot)
+            if include_production_prob_parity else None
+        ),
         "used_for_final_prediction": False,
     }
 
@@ -397,7 +467,8 @@ class _FallbackMatch:
 def evaluate_match(db, match_id: int, include_ablation: bool = True,
                    require_real_lambda: bool = False,
                    trace_versions: list[str] | None = None,
-                   prob_engines: list[str] | None = None) -> dict:
+                   prob_engines: list[str] | None = None,
+                   include_production_prob_parity: bool = False) -> dict:
     """Run full shadow lambda evaluation for one match."""
     from backend.core.prediction.lambda_trace import build_lambda_trace
     from backend.core.prediction.shadow_market_probs import compute_full_shadow_markets, market_delta
@@ -520,6 +591,7 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True,
             lam_h=_lam_h_use, lam_a=_lam_a_use, lam_source=lam_source,
             gf=gf, include_ablation=include_ablation,
             prob_engines=prob_engines,
+            include_production_prob_parity=include_production_prob_parity,
         )
         result["lambda_trace_v2_result"] = v2
 
@@ -531,7 +603,8 @@ def run(match_ids: list[int], include_ablation: bool = True,
         require_real_lambda: bool = False,
         snapshot_json: str | None = None,
         trace_versions: list[str] | None = None,
-        prob_engines: list[str] | None = None) -> dict:
+        prob_engines: list[str] | None = None,
+        include_production_prob_parity: bool = False) -> dict:
     """Run evaluation for all match_ids, return full report dict."""
     from backend.models.database import SessionLocal
 
@@ -549,7 +622,8 @@ def run(match_ids: list[int], include_ablation: bool = True,
                 result = evaluate_match(db, mid, include_ablation=include_ablation,
                                         require_real_lambda=require_real_lambda,
                                         trace_versions=versions,
-                                        prob_engines=prob_engines)
+                                        prob_engines=prob_engines,
+                                        include_production_prob_parity=include_production_prob_parity)
                 results.append(result)
                 logger.warning("  ✓ match %s (%s vs %s)", mid,
                                result.get("home_team"), result.get("away_team"))
@@ -709,6 +783,10 @@ def main() -> None:
         help="Comma-separated trace versions to run: v1,v2 (default: v1)"
     )
     parser.add_argument(
+        "--include-production-prob-parity", action="store_true", default=False,
+        help="Add production_prob_parity section: v2 output vs direct ensemble call (delta should ≈0)"
+    )
+    parser.add_argument(
         "--prob-engine", default="simple_poisson_v1",
         help="Comma-separated probability engines: simple_poisson_v1,shadow_v2 (default: simple_poisson_v1)"
     )
@@ -721,7 +799,8 @@ def main() -> None:
                  require_real_lambda=args.require_real_legacy_lambda,
                  snapshot_json=args.snapshot_json,
                  trace_versions=trace_versions,
-                 prob_engines=prob_engines)
+                 prob_engines=prob_engines,
+                 include_production_prob_parity=args.include_production_prob_parity)
 
     if not args.quiet:
         _print_report(report)

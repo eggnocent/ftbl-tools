@@ -15,7 +15,9 @@ logger = logging.getLogger(__name__)
 
 _ENGINE = "shadow_probability_engine_v2"
 _MAX_GOALS = 7
-_SANITY_TOL = 0.015  # tolerance for sum-to-1 checks (matrix truncation can push ~1%)
+_SANITY_TOL = 0.015        # sum-to-1 tolerance (matrix truncation)
+_EXTREME_VAR_MULT = 5.0    # var > 5×mean → flag as extreme
+_BTTS_SHIFT_WARN_PP = 0.08 # BTTS shift vs Poisson baseline above this → warning
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -24,6 +26,48 @@ def _poisson_pmf(k: int, lam: float) -> float:
     if lam <= 0:
         return 1.0 if k == 0 else 0.0
     return math.exp(-lam) * (lam ** k) / math.factorial(k)
+
+
+def _poisson_btts(lam_h: float, lam_a: float) -> float:
+    """Poisson-independence BTTS yes = P(H≥1) × P(A≥1)."""
+    ph0 = math.exp(-lam_h) if lam_h > 0 else 1.0
+    pa0 = math.exp(-lam_a) if lam_a > 0 else 1.0
+    return round((1.0 - ph0) * (1.0 - pa0), 4)
+
+
+def _resolve_dc_rho(is_cup: bool, is_nt: bool, league: str | None) -> tuple[float, str, str, bool, str | None]:
+    """Return (rho, competition_key, source, fallback_used, fallback_reason).
+
+    Replicates ensemble.py rho resolution for diagnostic purposes only.
+    Does not influence any prediction — shadow diagnostic only.
+    """
+    from backend.core.config import DC_RHO_DEFAULT, DC_RHO_CUP_DEFAULT
+    fallback_reason: str | None = None
+    try:
+        from backend.core.math.dc_fit import load_dc_rho
+        rho_league, rho_cup = load_dc_rho()
+        rho_source = "dc_rho_json"
+        fallback_used = False
+    except Exception as e:
+        rho_league, rho_cup = DC_RHO_DEFAULT, DC_RHO_CUP_DEFAULT
+        rho_source = "dc_rho_config_fallback"
+        fallback_used = True
+        fallback_reason = str(e)
+
+    if is_nt:
+        from backend.core.config import DC_RHO_NT_DEFAULT
+        return DC_RHO_NT_DEFAULT, "nt", "dc_rho_config", False, None
+    if league:
+        from backend.core.config import DC_RHO_UEFA_CLUB
+        if league in DC_RHO_UEFA_CLUB:
+            return DC_RHO_UEFA_CLUB[league], f"UEFA_{league}", "dc_rho_config", False, None
+        elif is_cup:
+            return rho_cup, "cup", rho_source, fallback_used, fallback_reason
+        else:
+            return rho_league, "league", rho_source, fallback_used, fallback_reason
+    if is_cup:
+        return rho_cup, "cup", rho_source, fallback_used, fallback_reason
+    return rho_league, "league", rho_source, fallback_used, fallback_reason
 
 
 def _truncation_mass(lam_h: float, lam_a: float, max_goals: int = _MAX_GOALS) -> float:
@@ -105,6 +149,48 @@ def build_shadow_probabilities_v2(
     # Record in metadata if caller provided one.
     rho_override = (dc_context or {}).get("rho_override")
 
+    # ── Variance diagnostics ──────────────────────────────────────────────────
+    var_valid = (
+        var_home is not None and var_home > 0
+        and var_away is not None and var_away > 0
+        and (n_matches is None or n_matches >= 10)
+    )
+    var_fallback_reason: str | None = None
+    if var_home is None and var_away is None:
+        var_fallback_reason = "no_variance_context"
+    elif n_matches is not None and n_matches < 10:
+        var_fallback_reason = f"n_matches={n_matches}_lt_10"
+    elif var_home is not None and var_away is not None:
+        if var_home <= 0 or var_away <= 0:
+            var_fallback_reason = "variance_lte_zero"
+        # NB params check (var <= mean → NB not applicable, Poisson is correct)
+        elif (lambda_home > 0 and var_home is not None and var_home <= lambda_home) or \
+             (lambda_away > 0 and var_away is not None and var_away <= lambda_away):
+            var_fallback_reason = "variance_lte_mean_underdispersed"
+
+    # Extreme variance guard
+    if var_home is not None and lambda_home > 0 and var_home > _EXTREME_VAR_MULT * lambda_home:
+        warnings.append(f"VARIANCE_EXTREME_HOME_var={round(var_home,3)}_gt_{_EXTREME_VAR_MULT}x_mean={round(lambda_home,3)}")
+    if var_away is not None and lambda_away > 0 and var_away > _EXTREME_VAR_MULT * lambda_away:
+        warnings.append(f"VARIANCE_EXTREME_AWAY_var={round(var_away,3)}_gt_{_EXTREME_VAR_MULT}x_mean={round(lambda_away,3)}")
+
+    # ── NB params diagnostic ──────────────────────────────────────────────────
+    nb_params_out: dict | None = None
+    if var_home is not None and var_away is not None:
+        from backend.core.math.poisson import _nb_params as _nbp
+        _nbh = _nbp(lambda_home, var_home)
+        _nba = _nbp(lambda_away, var_away)
+        if _nbh and _nba:
+            nb_params_out = {
+                "home_r": round(_nbh[0], 4), "home_p": round(_nbh[1], 4),
+                "away_r": round(_nba[0], 4), "away_p": round(_nba[1], 4),
+            }
+
+    # ── DC rho diagnostic (shadow audit only, does not affect ensemble call) ──
+    _dc_rho, _dc_comp_key, _dc_source, _dc_fallback, _dc_fb_reason = _resolve_dc_rho(
+        is_cup=is_cup, is_nt=is_nt, league=league
+    )
+
     # ── Run production ensemble math (shadow-only call, no DB write) ──
     ens = _compute_ensemble_markets(
         lam_home=lambda_home,
@@ -153,6 +239,16 @@ def build_shadow_probabilities_v2(
     no_p  = round(btts["no"]  / 100, 4)
     _sanity_check({"yes": yes_p, "no": no_p}, "btts", warnings)
 
+    # BTTS shift vs Poisson independence baseline
+    _poisson_btts_baseline = _poisson_btts(lambda_home, lambda_away)
+    _btts_shift = round(abs(yes_p - _poisson_btts_baseline), 4)
+    if _btts_shift > _BTTS_SHIFT_WARN_PP:
+        warnings.append(
+            f"BTTS_SHIFT_GT_{int(_BTTS_SHIFT_WARN_PP*100)}PP_REQUIRES_VARIANCE_REVIEW"
+            f"_shift={round(_btts_shift*100,1)}pp_ensemble={round(yes_p*100,1)}"
+            f"%_poisson={round(_poisson_btts_baseline*100,1)}%"
+        )
+
     # ── AH proxy — from ensemble ah_table ──
     ah_table = ens.get("ah_table", {})
     home_m05_pct = ah_table.get("-0.50", 50.0)
@@ -195,13 +291,39 @@ def build_shadow_probabilities_v2(
             },
             "ah_proxy": ah_proxy,
         },
+        "variance_context": {
+            "available":       var_home is not None and var_away is not None,
+            "var_home":        var_home,
+            "var_away":        var_away,
+            "home_mean":       round(lambda_home, 3),
+            "away_mean":       round(lambda_away, 3),
+            "n_matches":       n_matches,
+            "source":          "TeamStats.var_goals_overall_or_home_away",
+            "valid":           var_valid,
+            "fallback_reason": var_fallback_reason,
+        },
+        "nb_params": nb_params_out,
+        "dc_context": {
+            "enabled":          True,
+            "rho":              round(_dc_rho, 4),
+            "rho_source":       _dc_source,
+            "competition_key":  _dc_comp_key,
+            "fallback_used":    _dc_fallback,
+            "fallback_reason":  _dc_fb_reason,
+        },
+        "btts_diagnostics": {
+            "ensemble_btts_yes":  round(yes_p, 4),
+            "poisson_btts_yes":   _poisson_btts_baseline,
+            "shift_pp":           round(_btts_shift * 100, 2),
+            "shift_flag":         _btts_shift > _BTTS_SHIFT_WARN_PP,
+        },
         "metadata": {
             "matrix_size":   f"{_MAX_GOALS}x{_MAX_GOALS}",
             "correction":    correction,
             "distribution":  distribution,
             "model_used":    model_used,
             "fallback":      fallback,
-            "rho_source":    "dc_rho_json" if rho_override is None else "caller_override_not_applied",
+            "rho_source":    _dc_source if rho_override is None else "caller_override_not_applied",
             "truncation_mass":              trunc,
             "matrix_sum_before_normalization": round(1.0 - trunc, 6),
             "normalized": True,
