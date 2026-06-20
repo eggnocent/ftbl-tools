@@ -1,0 +1,276 @@
+"""
+Tests for Phase 11 — shadow watchlist forward tracking.
+
+Covers freeze tool (freeze_shadow_watchlist_snapshots) + result update shell
+(update_shadow_watchlist_results). Uses an isolated in-memory SQLite DB so no
+production data is touched.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+
+# ── Isolated in-memory DB ──────────────────────────────────────────────────────
+
+@pytest.fixture
+def mem_db(monkeypatch):
+    """Spin up an isolated in-memory SQLite with the real schema."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    import backend.models.database as dbmod
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    dbmod.Base.metadata.create_all(bind=engine)
+    TestSession = sessionmaker(bind=engine)
+
+    # Tools do `from backend.models.database import SessionLocal, ... init_db`
+    # at call time, so patching the module attributes is picked up.
+    monkeypatch.setattr(dbmod, "SessionLocal", TestSession)
+    monkeypatch.setattr(dbmod, "init_db", lambda: None)
+
+    return TestSession, engine, dbmod
+
+
+def _seed_match(dbmod, TestSession, match_id=15789, fixture="Uzbekistan vs Colombia",
+                kickoff_offset_hours=6, status="scheduled",
+                home_score=None, away_score=None):
+    from backend.models.database import Match
+    s = TestSession()
+    ko = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=kickoff_offset_hours)
+    m = Match(id=match_id, home_team=fixture.split(" vs ")[0],
+              away_team=fixture.split(" vs ")[1], league="FIFA World Cup",
+              match_date=ko, status=status, home_score=home_score, away_score=away_score)
+    s.add(m); s.commit(); s.close()
+
+
+# ── Mock watchlist output (what build_shadow_watchlist.run returns) ────────────
+
+def _watchlist_out(grouped=True):
+    primary = {
+        "match_id": 15789, "fixture": "Uzbekistan vs Colombia", "league": "FIFA World Cup",
+        "market": "UNDER_2_5", "market_type": "TOTALS", "side": "under", "line": 2.5,
+        "bookmaker": "1xBet", "raw_odds": 1.976, "quote_bound": True,
+        "raw_implied_prob": 0.5061, "devig_implied_prob": 0.4879,
+        "model_prob": 0.604, "edge": 0.1161, "score": 0.066618,
+        "tier": "ROBUST_WATCHLIST", "trace_version": "v2",
+        "prob_engine": "shadow_probability_engine_v2",
+        "selector_version": "shadow_market_selector_v2",
+        "odds_snapshot_at": "2026-06-18T01:01:32",
+        "confidence_label": "shadow_uncalibrated_high",
+        "warning_banner": ["SHADOW_ONLY", "UNCALIBRATED", "NOT_PRODUCTION",
+                           "DO_NOT_PLACE_BET_AUTOMATICALLY"],
+        "robustness": {"available": True, "classification": "ROBUST", "pass_rate": 1.0,
+                       "min_edge": 0.0941, "median_edge": 0.1161,
+                       "warnings": ["VARIANCE_SAMPLE_SMALL_N_LT_30",
+                                    "VARIANCE_SOURCE_NOT_POINT_IN_TIME"]},
+        "warnings": ["VARIANCE_SAMPLE_SMALL_N_LT_30", "VARIANCE_SOURCE_NOT_POINT_IN_TIME"],
+        "production_allowed": False, "used_for_final_prediction": False,
+    }
+    secondary = {
+        **primary, "market": "UNDER_3_5", "line": 3.5, "raw_odds": 1.32,
+        "model_prob": 0.783, "edge": 0.0681, "score": 0.0507,
+    }
+    if grouped:
+        primary["thesis_id"] = "LOW_TOTALS_THESIS"
+        primary["thesis_role"] = "primary"
+        primary["correlated_with"] = ["UNDER_3_5", "BTTS_NO"]
+        primary["exposure_independent"] = False
+        secondary["thesis_id"] = "LOW_TOTALS_THESIS"
+        secondary["thesis_role"] = "correlated_secondary"
+        secondary["primary_market"] = "UNDER_2_5"
+        secondary["exposure_independent"] = False
+    return {
+        "candidates": [primary, secondary],
+        "per_match": [
+            {"match_id": 15789, "fixture": "Uzbekistan vs Colombia",
+             "headline_tier": "ROBUST_WATCHLIST", "eligible_count": 2},
+            {"match_id": 15796, "fixture": "Brazil vs Haiti",
+             "headline_tier": "NO_EDGE", "eligible_count": 0},
+            {"match_id": 15786, "fixture": "Portugal vs Congo DR",
+             "headline_tier": "NOT_EXECUTABLE", "eligible_count": 0},
+        ],
+        "summary": {},
+    }
+
+
+# ── 1. Robust primary candidate can be frozen ─────────────────────────────────
+
+def test_robust_primary_frozen(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789, 15796, 15786],
+                     prob_engine="shadow_v2", selector="shadow_v2")
+    assert out["summary"]["frozen"] == 1
+    fr = out["frozen_snapshots"]
+    assert len(fr) == 1
+    assert fr[0]["market"] == "UNDER_2_5"
+    assert fr[0]["thesis_role"] == "primary"
+
+
+# ── 2. Secondary correlated NOT frozen as independent exposure ─────────────────
+
+def test_secondary_not_frozen(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    frozen_markets = {f["market"] for f in out["frozen_snapshots"]}
+    assert "UNDER_3_5" not in frozen_markets  # secondary excluded
+    assert out["summary"]["frozen"] == 1
+
+
+# ── 3 & 4. NO_EDGE / NOT_EXECUTABLE matches skipped ───────────────────────────
+
+def test_no_edge_and_not_executable_skipped(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789, 15796, 15786],
+                     prob_engine="shadow_v2", selector="shadow_v2")
+    assert out["summary"]["skipped_no_edge"] == 1
+    assert out["summary"]["skipped_not_executable"] == 1
+
+
+# ── 5. POST_KICKOFF blocked ────────────────────────────────────────────────────
+
+def test_post_kickoff_blocked(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=-3)  # already kicked off
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    assert out["summary"]["frozen"] == 0
+    assert out["summary"]["skipped_post_kickoff"] == 1
+
+
+def test_post_kickoff_allowed_with_flag(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=-3)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+                     allow_post_kickoff=True)
+    assert out["summary"]["frozen"] == 1
+    assert out["frozen_snapshots"][0]["is_pre_kickoff"] is False
+
+
+# ── 6. Duplicate snapshot prevented ────────────────────────────────────────────
+
+def test_duplicate_prevented(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+        out2 = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    assert out2["summary"]["frozen"] == 0
+    assert out2["summary"]["duplicates"] == 1
+
+
+# ── 7-12. Frozen snapshot content + guardrails ────────────────────────────────
+
+def test_frozen_snapshot_fields_and_guardrails(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    r = out["frozen_snapshots"][0]
+    assert r["raw_odds"] == 1.976                       # 7
+    assert r["odds_snapshot_at"] == "2026-06-18T01:01:32"  # 8
+    assert r["thesis_id"] == "LOW_TOTALS_THESIS"        # 9
+    assert "SHADOW_ONLY" in r["warning_banner"]         # 10
+    assert "NOT_PRODUCTION" in r["warning_banner"]      # 10
+    assert r["used_for_final_prediction"] is False      # 11
+    assert r["production_allowed"] is False             # 12
+
+    # Persisted row reflects the same
+    from backend.models.database import GraphShadowWatchlistSnapshot
+    s = TestSession()
+    row = s.query(GraphShadowWatchlistSnapshot).filter_by(match_id=15789).first()
+    assert row.used_for_final_prediction is False
+    assert row.production_allowed is False
+    assert row.result_status == "pending"
+    s.close()
+
+
+# ── 13 & 14. No Prediction / Match.best_bet writes ────────────────────────────
+
+def test_no_prediction_or_best_bet_writes(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    from backend.models.database import Prediction, Match
+    s = TestSession()
+    assert s.query(Prediction).count() == 0
+    m = s.query(Match).filter_by(id=15789).first()
+    assert m.best_bet is None
+    s.close()
+
+
+# ── 15 & 16. No LLM / no market_service in source ─────────────────────────────
+
+def test_no_llm_no_market_service_in_source():
+    import inspect
+    import backend.tools.freeze_shadow_watchlist_snapshots as fz
+    import backend.tools.update_shadow_watchlist_results as up
+    for mod in (fz, up):
+        src = inspect.getsource(mod)
+        for banned in ("openai", "ollama", "llm_service", "chat_completion",
+                       "_python_select_markets", "market_service", ".best_bet ="):
+            assert banned not in src, f"{mod.__name__}: banned ref {banned!r}"
+
+
+# ── 17. Output JSON serializable ───────────────────────────────────────────────
+
+def test_freeze_output_json_serializable(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    json.loads(json.dumps(out, default=str))
+
+
+# ── 18. Update result shell handles pending safely ────────────────────────────
+
+def test_update_results_pending_when_no_score(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)  # scheduled, no score
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    from backend.tools import update_shadow_watchlist_results as up
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    out = up.run()
+    assert out["summary"]["evaluated"] == 0
+    assert out["summary"]["still_pending"] == 1
+
+
+def test_update_results_evaluates_finished_match(mem_db):
+    TestSession, engine, dbmod = mem_db
+    # Finished 1-0 → total 1 → UNDER_2_5 hits
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=-5,
+                status="finished", home_score=1, away_score=0)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    from backend.tools import update_shadow_watchlist_results as up
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+               allow_post_kickoff=True)
+    out = up.run()
+    assert out["summary"]["evaluated"] == 1
+    ev = out["evaluated"][0]
+    assert ev["market"] == "UNDER_2_5"
+    assert ev["market_hit"] is True
+    assert ev["profit_units_1u"] == round(1.976 - 1.0, 4)
+    assert ev["result_status"] == "evaluated"
+    assert ev["used_for_final_prediction"] is False

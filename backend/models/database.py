@@ -1473,6 +1473,73 @@ class GraphForwardEvalResult(Base):
     updated_at      = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class GraphShadowWatchlistSnapshot(Base):
+    """Point-in-time freeze of a shadow watchlist candidate (Phase 11).
+
+    SHADOW-ONLY forward-tracking table. NEVER touches Prediction or
+    Match.best_bet. used_for_final_prediction / production_allowed are
+    hardcoded False. Frozen pre-kickoff; results/CLV filled later by
+    update_shadow_watchlist_results.py.
+    """
+    __tablename__ = "graph_shadow_watchlist_snapshots"
+
+    id              = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id     = Column(String, nullable=False, index=True)   # uuid per freeze run
+    match_id        = Column(Integer, nullable=False, index=True)
+    fixture         = Column(String, nullable=True)
+    kickoff_at      = Column(DateTime, nullable=True)
+    bookmaker       = Column(String, nullable=False, default="1xBet")
+    odds_snapshot_at = Column(String, nullable=True)
+
+    trace_version   = Column(String, nullable=True)
+    prob_engine     = Column(String, nullable=True)
+    selector_version = Column(String, nullable=True)
+
+    thesis_id       = Column(String, nullable=True, index=True)
+    thesis_role     = Column(String, nullable=True)
+    market          = Column(String, nullable=False)
+    side            = Column(String, nullable=True)
+    line            = Column(Float, nullable=True)
+
+    raw_odds            = Column(Float, nullable=True)
+    raw_implied_prob    = Column(Float, nullable=True)
+    devig_implied_prob  = Column(Float, nullable=True)
+    model_prob          = Column(Float, nullable=True)
+    edge                = Column(Float, nullable=True)
+    score               = Column(Float, nullable=True)
+
+    tier                     = Column(String, nullable=True, index=True)
+    robustness_classification = Column(String, nullable=True)
+    robustness_pass_rate     = Column(Float, nullable=True)
+    min_edge                 = Column(Float, nullable=True)
+    median_edge              = Column(Float, nullable=True)
+
+    warnings_json   = Column(Text, nullable=True)
+    banner_json     = Column(Text, nullable=True)
+    correlated_with_json = Column(Text, nullable=True)   # sibling markets (metadata, not exposure)
+
+    used_for_final_prediction = Column(Boolean, nullable=False, default=False)
+    production_allowed         = Column(Boolean, nullable=False, default=False)
+
+    frozen_at       = Column(DateTime, default=datetime.utcnow)
+    source_cutoff   = Column(String, nullable=True)
+    is_pre_kickoff  = Column(Boolean, nullable=True)
+
+    result_status   = Column(String, nullable=False, default="pending")  # pending|evaluated|void|postponed
+    outcome_json    = Column(Text, nullable=True)
+    closing_odds_json = Column(Text, nullable=True)
+    clv_json        = Column(Text, nullable=True)
+
+    created_at      = Column(DateTime, default=datetime.utcnow)
+    updated_at      = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("match_id", "market", "odds_snapshot_at",
+                         name="uq_shadow_watchlist_match_market_snap"),
+        Index("ix_shadow_watchlist_status", "result_status"),
+    )
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     PlayerStats.__table__.create(bind=engine, checkfirst=True)
