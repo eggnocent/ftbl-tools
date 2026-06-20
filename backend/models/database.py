@@ -482,7 +482,8 @@ class PlayerStats(Base):
     team_name        = Column(String, nullable=False)
     canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
     fotmob_team_id   = Column(String, nullable=True)
-    fotmob_player_id = Column(String, nullable=True)
+    fotmob_player_id    = Column(String, nullable=True)
+    fotmob_mapping_tier = Column(String, nullable=True)  # "provider_exact" | "heuristic" | None
     league           = Column(String, nullable=True)
     season           = Column(String, nullable=True)
     source           = Column(String, default="sofascore")  # "whoscored" | "sofascore"
@@ -1483,6 +1484,7 @@ def init_db():
             ("player_stats", "canonical_team_id",       "INTEGER"),
             ("player_stats", "fotmob_team_id",          "TEXT"),
             ("player_stats", "fotmob_player_id",        "TEXT"),
+            ("player_stats", "fotmob_mapping_tier",     "TEXT"),
             ("team_stats",   "xg_last5",               "REAL"),
             ("team_stats",   "xga_last5",              "REAL"),
             ("team_stats",   "goals_for_last5",        "REAL"),

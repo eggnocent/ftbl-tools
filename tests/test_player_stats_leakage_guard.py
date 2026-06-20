@@ -285,18 +285,27 @@ def test_player_stats_ui_has_no_prediction_allowed_in_live_db():
         db.close()
 
 
-def test_season_stats_prediction_allowed_false_until_backfill():
-    """prediction_allowed in player_stats_prediction must be False until ID backfill."""
+def test_season_stats_shadow_only_after_heuristic_backfill():
+    """After heuristic backfill: prediction_allowed=True but production_allowed=False,
+    shadow_allowed=True (PLAYER_GRAPH_FEATURE_MODE=shadow default)."""
     from backend.models.database import SessionLocal
     from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
     db = SessionLocal()
     try:
         snap = _fotmob_player_join_section(db, 15796, match_status="scheduled")
         pred = snap["player_stats_prediction"]
-        assert pred["prediction_allowed"] is False
-        assert pred["reason"] == "season_stats_id_backfill_missing"
-        assert snap["player_prediction_features_available"] is False
-        assert snap["prediction_player_join_mode"] == "disabled"
+        # Data is joined and prematch safe → prediction_allowed=True
+        assert pred["prediction_allowed"] is True
+        # All heuristic, no provider_exact → production NOT allowed
+        assert pred["production_allowed"] is False
+        # Shadow enabled in default mode
+        assert pred["shadow_allowed"] is True
+        assert pred["joined_provider_exact"] == 0
+        assert pred["joined_heuristic_approved"] > 0
+        assert pred["reason"] == "heuristic_id_backfill_shadow_only"
+        # Overall features available for shadow
+        assert snap["player_prediction_features_available"] is True
+        assert "shadow" in snap["prediction_player_join_mode"]
     finally:
         db.close()
 
@@ -310,7 +319,9 @@ def test_season_stats_prediction_allowed_false_until_backfill():
     (15789, 22),   # Uzbekistan vs Colombia — profile stats, scheduled
     (15787, 22),   # England vs Croatia — profile stats, scheduled
 ])
-def test_sample_matches_ui_display_allowed(match_id, expected_ui_players):
+def test_sample_matches_ui_display_and_shadow(match_id, expected_ui_players):
+    """After heuristic backfill: display_allowed=True, shadow_allowed=True (safe prematch),
+    production_allowed=False (no provider_exact coverage)."""
     from backend.models.database import SessionLocal
     from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
     db = SessionLocal()
@@ -319,8 +330,14 @@ def test_sample_matches_ui_display_allowed(match_id, expected_ui_players):
         ui = snap["player_stats_ui"]
         assert ui["display_allowed"] is True, f"match {match_id}: display should be allowed"
         assert ui["joined_match_stats"] == expected_ui_players
-        # prediction must be disabled (no backfill)
-        assert snap["player_prediction_features_available"] is False
+        assert ui["safe_as_prematch_candidate"] is True
+        # Shadow features available after backfill
+        assert snap["player_prediction_features_available"] is True
+        pred = snap["player_stats_prediction"]
+        assert pred["shadow_allowed"] is True
+        assert pred["production_allowed"] is False  # heuristic only, not provider_exact
+        assert pred["joined_provider_exact"] == 0
+        assert pred["joined_heuristic_approved"] > 0
     finally:
         db.close()
 
@@ -357,14 +374,19 @@ def test_backfill_dry_run_does_not_commit():
 
 
 def test_backfill_result_keys():
+    """Backfill result dict must use tier-based keys (not 'trusted_backfilled')."""
     from backend.tools.backfill_player_stats_fotmob_id import run_backfill
     db = MagicMock()
     db.query.return_value.filter.return_value.all.return_value = []
     db.query.return_value.filter.return_value.limit.return_value.all.return_value = []
     results = run_backfill(db, dry_run=True, limit=0)
-    assert "trusted_backfilled" in results
-    assert "candidate_only" in results
+    # Tier-based keys — no "trusted_backfilled" (old API)
+    assert "provider_exact" in results
+    assert "heuristic" in results
+    assert "candidate_skipped" in results
     assert "no_match" in results
+    assert "already_had_tier" in results
+    assert "trusted_backfilled" not in results
 
 
 def test_backfill_name_ratio():
@@ -372,3 +394,115 @@ def test_backfill_name_ratio():
     from backend.tools.backfill_player_stats_fotmob_id import _ratio
     assert _ratio("Cristiano Ronaldo", "Cristiano Ronaldo") == 1.0
     assert _ratio("Ronaldo", "Ronaldo C") < 0.90
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Mapping tier governance tests
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_tier_from_reason_heuristic():
+    """All name/club/apps disambiguation reasons map to 'heuristic', not 'provider_exact'."""
+    from backend.tools.backfill_player_stats_fotmob_id import _tier_from_reason
+    heuristic_reasons = [
+        "unique_name", "club_preferred", "club_preferred_no_cup",
+        "club_most_apps", "nt_only", "nt_most_apps",
+    ]
+    for reason in heuristic_reasons:
+        assert _tier_from_reason(reason) == "heuristic", (
+            f"reason={reason!r} should be 'heuristic', not 'provider_exact'"
+        )
+
+
+def test_tier_from_reason_candidate_not_committed():
+    """Candidate reasons should not produce a committable tier."""
+    from backend.tools.backfill_player_stats_fotmob_id import _tier_from_reason
+    # Candidates are never committed to DB, but if they somehow get a tier it's not heuristic
+    assert _tier_from_reason("ambiguous_club_multi") == "candidate"
+    assert _tier_from_reason("ambiguous_nt_multi") == "candidate"
+
+
+def test_production_not_allowed_without_provider_exact():
+    """production_allowed must be False when all mappings are heuristic (no provider_exact)."""
+    from backend.models.database import SessionLocal
+    from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
+    db = SessionLocal()
+    try:
+        snap = _fotmob_player_join_section(db, 15796, match_status="scheduled", kickoff_at=_kickoff(3))
+        pred = snap["player_stats_prediction"]
+        assert pred["joined_provider_exact"] == 0
+        assert pred["production_allowed"] is False, (
+            "production must be disabled when provider_exact_coverage=0"
+        )
+        assert pred["provider_exact_coverage"] == 0.0
+    finally:
+        db.close()
+
+
+def test_shadow_allowed_true_when_heuristic_and_safe_prematch():
+    """shadow_allowed=True if heuristic backfill + profile safe prematch + mode=shadow."""
+    from backend.models.database import SessionLocal
+    from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
+    db = SessionLocal()
+    try:
+        snap = _fotmob_player_join_section(db, 15789, match_status="scheduled", kickoff_at=_kickoff(3))
+        pred = snap["player_stats_prediction"]
+        assert pred["shadow_allowed"] is True
+        assert pred["joined_heuristic_approved"] > 0
+        assert pred["production_allowed"] is False
+    finally:
+        db.close()
+
+
+def test_post_kickoff_disables_shadow():
+    """15786 Portugal vs Congo DR — scraped after kickoff → shadow_allowed=False."""
+    from backend.models.database import SessionLocal
+    from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
+    db = SessionLocal()
+    try:
+        # 15786 was scraped post-kickoff (has minutes_played=90)
+        snap = _fotmob_player_join_section(db, 15786, match_status="scheduled", kickoff_at=_kickoff(3))
+        pred = snap["player_stats_prediction"]
+        ui = snap["player_stats_ui"]
+        # UI shows post-kickoff
+        assert ui["safe_as_prematch_candidate"] is False
+        # Season stats exist but shadow blocked because profile not safe
+        assert pred["joined_season_stats"] > 0
+        assert pred["shadow_allowed"] is False
+        assert pred["production_allowed"] is False
+        assert pred["reason"] == "player_profile_not_prematch_safe"
+    finally:
+        db.close()
+
+
+def test_player_stats_prediction_breakdown_keys():
+    """player_stats_prediction must contain all new governance breakdown fields."""
+    from backend.models.database import SessionLocal
+    from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
+    db = SessionLocal()
+    try:
+        snap = _fotmob_player_join_section(db, 15796, match_status="scheduled")
+        pred = snap["player_stats_prediction"]
+        required_keys = {
+            "joined_season_stats", "joined_provider_exact",
+            "joined_heuristic_approved", "joined_candidate",
+            "provider_exact_coverage", "prediction_allowed",
+            "production_allowed", "shadow_allowed", "reason",
+        }
+        assert required_keys <= set(pred.keys()), (
+            f"Missing keys: {required_keys - set(pred.keys())}"
+        )
+    finally:
+        db.close()
+
+
+def test_player_graph_feature_mode_in_snapshot():
+    """player_graph_feature_mode must be present in snapshot output."""
+    from backend.models.database import SessionLocal
+    from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
+    db = SessionLocal()
+    try:
+        snap = _fotmob_player_join_section(db, 15796, match_status="scheduled")
+        assert "player_graph_feature_mode" in snap
+        assert snap["player_graph_feature_mode"] in ("disabled", "shadow", "full")
+    finally:
+        db.close()

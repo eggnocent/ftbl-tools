@@ -269,18 +269,26 @@ def test_fotmob_player_join_section_with_real_db():
         assert ui["safe_as_prematch_candidate"] is True   # profile source + scheduled
         # scraped_before_kickoff: True when kickoff_at passed; None when omitted
         assert ui["scraped_before_kickoff"] in (True, None)
-        # But top-level prediction mode must still be checked via season stats
+        # Prediction section — now backfilled (heuristic tier)
         pred = snap["player_stats_prediction"]
         assert pred["source"] == "PlayerStats"
         assert pred["join_key"] == "fotmob_player_id"
-        assert pred["joined_season_stats"] == 0   # not backfilled yet
-        assert pred["prediction_allowed"] is False
-        assert pred["reason"] == "season_stats_id_backfill_missing"
+        assert pred["joined_season_stats"] > 0     # backfilled with heuristic IDs
+        assert "joined_provider_exact" in pred
+        assert "joined_heuristic_approved" in pred
+        assert "shadow_allowed" in pred
+        assert "production_allowed" in pred
+        # No provider_exact → production NOT allowed, shadow OK
+        assert pred["joined_provider_exact"] == 0
+        assert pred["production_allowed"] is False
+        assert pred["shadow_allowed"] is True       # safe prematch + heuristic available
+        assert pred["reason"] == "heuristic_id_backfill_shadow_only"
 
-        # Overall
-        assert snap["player_prediction_features_available"] is False
-        assert snap["player_prediction_reason"] == "season_stats_id_backfill_missing"
-        assert snap["prediction_player_join_mode"] == "disabled"
+        # Overall: shadow features available
+        assert snap["player_prediction_features_available"] is True
+        assert snap["player_prediction_reason"] == "heuristic_id_backfill_shadow_only"
+        assert "shadow" in snap["prediction_player_join_mode"]
+        assert snap["player_graph_feature_mode"] in ("shadow", "disabled", "full")
     finally:
         db.close()
 

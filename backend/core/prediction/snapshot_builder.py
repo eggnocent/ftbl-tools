@@ -19,6 +19,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# ── Player graph feature mode ──────────────────────────────────────────────────
+# PLAYER_GRAPH_FEATURE_MODE controls how player season stats are used.
+#   "disabled" — no player features computed or used
+#   "shadow"   — compute and store in snapshot, but NEVER touch prediction math/picks
+#   "full"     — use in production prediction; ONLY if provider_exact coverage
+#                meets _PROVIDER_EXACT_THRESHOLD and no hard audit failures
+# Default: shadow (safe — computes features for corpus collection without risk)
+_GRAPH_FEATURE_MODE: str = os.environ.get("PLAYER_GRAPH_FEATURE_MODE", "shadow").lower()
+_PROVIDER_EXACT_THRESHOLD: float = float(os.environ.get("PLAYER_PROVIDER_EXACT_THRESHOLD", "0.80"))
+
 _NT_COMPETITIONS: set[str] = set()   # populated lazily from espn.py sentinel
 
 
@@ -494,29 +504,65 @@ def _fotmob_player_join_section(
         ).all()
         ps_by_id = {r.fotmob_player_id: r for r in ps_rows}
         ps_joined = len(ps_by_id)
-        ps_available = ps_joined > 0
 
-        ps_reason = None if ps_available else "season_stats_id_backfill_missing"
+        # Tier breakdown and mapping method counts
+        n_provider_exact = sum(1 for r in ps_by_id.values() if getattr(r, "fotmob_mapping_tier", None) == "provider_exact")
+        n_heuristic      = sum(1 for r in ps_by_id.values() if getattr(r, "fotmob_mapping_tier", None) == "heuristic")
+        n_untagged       = ps_joined - n_provider_exact - n_heuristic
+
+        provider_exact_coverage = n_provider_exact / ps_joined if ps_joined else 0.0
+
+        ps_available = ps_joined > 0
+        ui_safe = base["player_stats_ui"].get("safe_as_prematch_candidate", False)
+
+        # shadow_allowed: have data + safe prematch + mode not disabled
+        shadow_allowed = (
+            ps_available
+            and ui_safe
+            and _GRAPH_FEATURE_MODE != "disabled"
+        )
+        # production_allowed: strict gate — provider_exact coverage meets threshold
+        # + mode=full + no untagged mappings + prematch safe
+        production_allowed = (
+            shadow_allowed
+            and _GRAPH_FEATURE_MODE == "full"
+            and n_provider_exact >= int(_PROVIDER_EXACT_THRESHOLD * ps_joined)
+            and n_untagged == 0
+        )
+
+        # Determine reason tag
+        if production_allowed:
+            ps_reason = None
+        elif shadow_allowed:
+            ps_reason = "heuristic_id_backfill_shadow_only"
+        elif ps_available and not ui_safe:
+            ps_reason = "player_profile_not_prematch_safe"
+        elif ps_available and _GRAPH_FEATURE_MODE == "disabled":
+            ps_reason = "player_graph_feature_mode_disabled"
+        else:
+            ps_reason = "season_stats_id_backfill_missing"
+
         base["player_stats_prediction"] = {
             "source": "PlayerStats",
             "join_key": "fotmob_player_id",
             "joined_season_stats": ps_joined,
-            "prediction_allowed": ps_available,
+            "joined_provider_exact": n_provider_exact,
+            "joined_heuristic_approved": n_heuristic,
+            "joined_candidate": 0,              # candidates are never committed to DB
+            "provider_exact_coverage": round(provider_exact_coverage, 3),
+            "prediction_allowed": ps_available and ui_safe,
+            "production_allowed": production_allowed,
+            "shadow_allowed": shadow_allowed,
             "reason": ps_reason,
         }
 
         # ── Overall prediction features availability ──────────────────────────
-        # Gate on BOTH season stats availability AND pre-match safety.
-        # PlayerStats are season aggregates (not match-event data), so no leakage
-        # from the stats themselves — but if profile was scraped post-kickoff we
-        # can't trust the player identity/enrichment context (which players were
-        # selected, their status, etc.) came from a clean pre-match state.
-        ui_safe = base["player_stats_ui"].get("safe_as_prematch_candidate", False)
-        prediction_ok = ps_available and ui_safe
-
-        if prediction_ok:
-            pred_mode = "id_first_season_stats"
+        if production_allowed:
+            pred_mode = "id_first_season_stats_production"
             pred_reason = None
+        elif shadow_allowed:
+            pred_mode = "id_first_season_stats_shadow"
+            pred_reason = "heuristic_id_backfill_shadow_only"
         elif ps_available and not ui_safe:
             pred_mode = "disabled"
             pred_reason = "player_profile_not_prematch_safe"
@@ -524,9 +570,11 @@ def _fotmob_player_join_section(
             pred_mode = "disabled"
             pred_reason = "season_stats_id_backfill_missing"
 
+        # player_prediction_features_available reflects shadow OR production
         base["prediction_player_join_mode"] = pred_mode
-        base["player_prediction_features_available"] = prediction_ok
+        base["player_prediction_features_available"] = shadow_allowed or production_allowed
         base["player_prediction_reason"] = pred_reason
+        base["player_graph_feature_mode"] = _GRAPH_FEATURE_MODE
 
         return base
 
