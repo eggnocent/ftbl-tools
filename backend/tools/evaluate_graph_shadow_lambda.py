@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
-# Ablation variants: full trace + 5 "without-X" variants
+# Ablation variants: full trace + 5 "without-X" variants (v1 component names)
 _ABLATION_VARIANTS: list[tuple[str, frozenset[str]]] = [
     ("full_trace",                frozenset()),
     ("without_team_strength",     frozenset({"team_strength_signal"})),
@@ -35,6 +35,16 @@ _ABLATION_VARIANTS: list[tuple[str, frozenset[str]]] = [
     ("without_fifa_ranking",      frozenset({"fifa_ranking_signal"})),
     ("without_manager_context",   frozenset({"manager_context_signal"})),
     ("without_player_shadow",     frozenset({"player_shadow_signal"})),
+]
+
+# Ablation variants for v2 (different component name prefixes)
+_ABLATION_VARIANTS_V2: list[tuple[str, frozenset[str]]] = [
+    ("full_trace",                frozenset()),
+    ("without_team_strength",     frozenset({"team_strength_v2"})),
+    ("without_venue_condition",   frozenset({"venue_condition_v2"})),
+    ("without_fifa_ranking",      frozenset({"fifa_ranking_v2"})),
+    ("without_player_starter",    frozenset({"player_starter_aggregate_v2"})),
+    ("without_manager_context",   frozenset({"manager_context_v2"})),
 ]
 
 
@@ -148,8 +158,129 @@ def build_prediction_features(db, match_id: int, mode: str = "snapshot") -> dict
     return _bpf(db, match_id, mode=mode)
 
 
+def _evaluate_match_v2(db, match_id: int, match_info: dict,
+                       lam_h: float, lam_a: float, lam_source: str,
+                       gf: dict, include_ablation: bool) -> dict:
+    """Run v2 shadow trace for one match. Called from evaluate_match when trace_version includes v2."""
+    from backend.models.database import Match
+    from backend.core.prediction.lambda_trace_v2 import build_lambda_trace_v2
+    from backend.core.prediction.shadow_market_probs import compute_full_shadow_markets, market_delta
+
+    # Fetch match ORM object for v2 (needs league etc.)
+    match_orm = db.query(Match).filter(Match.id == match_id).first()
+
+    # feature_snapshot from graph features (team_strength section contains xG data)
+    ts = gf.get("team_strength", {})
+    home_ts = ts.get("home") or {}
+    away_ts = ts.get("away") or {}
+    feature_snapshot = {
+        "home_stats": home_ts,
+        "away_stats": away_ts,
+    }
+
+    trace_v2 = build_lambda_trace_v2(
+        match=match_orm or _FallbackMatch(match_info),
+        legacy_lambda={"home": lam_h, "away": lam_a},
+        feature_snapshot=feature_snapshot,
+        graph_data=gf,
+        odds_data=None,
+        include_trace=True,
+    )
+
+    shadow_h_v2 = trace_v2["shadow_lambda"]["home"]
+    shadow_a_v2 = trace_v2["shadow_lambda"]["away"]
+    _lam_h = lam_h if lam_h is not None else 1.3
+    _lam_a = lam_a if lam_a is not None else 1.3
+
+    legacy_mkts_v2  = compute_full_shadow_markets(_lam_h, _lam_a)
+    shadow_mkts_v2  = compute_full_shadow_markets(shadow_h_v2, shadow_a_v2)
+    mkt_delta_v2    = market_delta(legacy_mkts_v2, shadow_mkts_v2)
+
+    ablation_v2: dict = {}
+    if include_ablation:
+        for variant_name, skip_set in _ABLATION_VARIANTS_V2:
+            abl_t = build_lambda_trace_v2(
+                match=match_orm or _FallbackMatch(match_info),
+                legacy_lambda={"home": lam_h, "away": lam_a},
+                feature_snapshot=feature_snapshot,
+                graph_data=gf,
+                odds_data=None,
+                skip_components=skip_set,
+                include_trace=False,
+            )
+            abl_sh = abl_t["shadow_lambda"]["home"]
+            abl_sa = abl_t["shadow_lambda"]["away"]
+            ablation_v2[variant_name] = {
+                "skip_components": sorted(skip_set),
+                "shadow_lambda_home": abl_sh,
+                "shadow_lambda_away": abl_sa,
+                "delta_home_pct": round((abl_sh - _lam_h) / _lam_h * 100, 3) if _lam_h else 0.0,
+                "delta_away_pct": round((abl_sa - _lam_a) / _lam_a * 100, 3) if _lam_a else 0.0,
+                "used_for_final_prediction": False,
+            }
+
+        full_dh = ablation_v2.get("full_trace", {}).get("delta_home_pct", 0.0)
+        full_da = ablation_v2.get("full_trace", {}).get("delta_away_pct", 0.0)
+        contribs_v2: list[dict] = []
+        for variant_name, skip_set in _ABLATION_VARIANTS_V2[1:]:
+            comp_name = next(iter(skip_set))
+            wo = ablation_v2.get(variant_name, {})
+            wo_dh = wo.get("delta_home_pct", 0.0)
+            wo_da = wo.get("delta_away_pct", 0.0)
+            contribs_v2.append({
+                "component": comp_name,
+                "home_contribution_pp": round(full_dh - wo_dh, 4),
+                "away_contribution_pp": round(full_da - wo_da, 4),
+                "is_primary_contributor": False,
+            })
+        if contribs_v2:
+            max_c = max(contribs_v2, key=lambda x: abs(x["home_contribution_pp"]))
+            max_c["is_primary_contributor"] = True
+        ablation_v2["contributions"] = contribs_v2
+
+    return {
+        "trace_version":          "v2",
+        "shadow_lambda":          {"home": shadow_h_v2, "away": shadow_a_v2,
+                                   "used_for_final_prediction": False},
+        "lambda_delta_pct":       {
+            "home": round((_lam_h and (shadow_h_v2 - _lam_h) / _lam_h * 100 or 0), 3),
+            "away": round((_lam_a and (shadow_a_v2 - _lam_a) / _lam_a * 100 or 0), 3),
+        },
+        "shadow_market_probs":    shadow_mkts_v2,
+        "market_delta":           mkt_delta_v2,
+        "lambda_trace_v2":        trace_v2,
+        "lambda_trace_components": [
+            {
+                "component": c.get("component"),
+                "enabled":   c.get("enabled"),
+                "input_mode": c.get("input_mode"),
+                "reliability": c.get("reliability"),
+                "home_adj_pct": round((c.get("home_adj_pct") or 0.0) * 100, 3),
+                "away_adj_pct": round((c.get("away_adj_pct") or 0.0) * 100, 3),
+                "cap_pct":    round((c.get("cap_pct") or 0.0) * 100, 1),
+                "reason":     c.get("reason"),
+            }
+            for c in trace_v2.get("components", [])
+        ],
+        "ablation_v2":            ablation_v2 if include_ablation else {},
+        "cap_summary":            trace_v2.get("cap_summary"),
+        "warnings":               trace_v2.get("warnings", []),
+        "used_for_final_prediction": False,
+    }
+
+
+class _FallbackMatch:
+    """Minimal stand-in for ORM Match when DB object unavailable."""
+    def __init__(self, match_info: dict):
+        self.league     = match_info.get("league", "")
+        self.home_team  = match_info.get("home_team", "")
+        self.away_team  = match_info.get("away_team", "")
+        self.match_date = None
+
+
 def evaluate_match(db, match_id: int, include_ablation: bool = True,
-                   require_real_lambda: bool = False) -> dict:
+                   require_real_lambda: bool = False,
+                   trace_versions: list[str] | None = None) -> dict:
     """Run full shadow lambda evaluation for one match."""
     from backend.core.prediction.lambda_trace import build_lambda_trace
     from backend.core.prediction.shadow_market_probs import compute_full_shadow_markets, market_delta
@@ -228,7 +359,9 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True,
             max_contrib["is_primary_contributor"] = True
         ablation["contributions"] = ablation_contributions  # type: ignore[assignment]
 
-    return {
+    versions_to_run = trace_versions or ["v1"]
+
+    result: dict = {
         "match_id": match_id,
         "home_team": match_info.get("home_team"),
         "away_team": match_info.get("away_team"),
@@ -240,40 +373,53 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True,
             "away": _lam_a_use,
             "source": lam_source,
         },
-        "shadow_lambda": {
-            "home": shadow_h,
-            "away": shadow_a,
-            "used_for_final_prediction": False,
-        },
-        "lambda_delta_pct": {
-            "home": round(trace["delta"]["home_pct"] * 100, 3),
-            "away": round(trace["delta"]["away_pct"] * 100, 3),
-        },
         "shadow_probability_engine": "simple_poisson_v1",
         "not_used_for_market_selection": True,
-        "legacy_market_probs": legacy_mkts,
-        "shadow_market_probs": shadow_mkts,
-        "market_delta": mkt_delta,
-        "top_contributor": top_comp["name"] if top_comp else None,
-        "top_contributor_home_adj_pct": round(
-            top_comp["home_adjustment_pct"] * 100, 3) if top_comp else 0.0,
-        "lambda_trace_components": [_component_validity_row(c) for c in trace["components"]],
-        "warnings": trace.get("warnings", []),
-        "ablation": ablation if include_ablation else {},
         "used_for_final_prediction": False,
     }
+
+    # v1 results
+    if "v1" in versions_to_run:
+        result.update({
+            "shadow_lambda":     {"home": shadow_h, "away": shadow_a,
+                                  "used_for_final_prediction": False},
+            "lambda_delta_pct":  {"home": round(trace["delta"]["home_pct"] * 100, 3),
+                                  "away": round(trace["delta"]["away_pct"] * 100, 3)},
+            "legacy_market_probs": legacy_mkts,
+            "shadow_market_probs": shadow_mkts,
+            "market_delta":      mkt_delta,
+            "top_contributor":   top_comp["name"] if top_comp else None,
+            "top_contributor_home_adj_pct": round(
+                top_comp["home_adjustment_pct"] * 100, 3) if top_comp else 0.0,
+            "lambda_trace_components": [_component_validity_row(c) for c in trace["components"]],
+            "warnings":          trace.get("warnings", []),
+            "ablation":          ablation if include_ablation else {},
+        })
+
+    # v2 results (appended alongside v1)
+    if "v2" in versions_to_run:
+        v2 = _evaluate_match_v2(
+            db=db, match_id=match_id, match_info=match_info,
+            lam_h=_lam_h_use, lam_a=_lam_a_use, lam_source=lam_source,
+            gf=gf, include_ablation=include_ablation,
+        )
+        result["lambda_trace_v2_result"] = v2
+
+    return result
 
 
 def run(match_ids: list[int], include_ablation: bool = True,
         output_json: str | None = None,
         require_real_lambda: bool = False,
-        snapshot_json: str | None = None) -> dict:
+        snapshot_json: str | None = None,
+        trace_versions: list[str] | None = None) -> dict:
     """Run evaluation for all match_ids, return full report dict."""
     from backend.models.database import SessionLocal
 
     if snapshot_json:
         load_materialized_snapshots(snapshot_json)
 
+    versions = trace_versions or ["v1"]
     db = SessionLocal()
     results: list[dict] = []
     errors: list[dict] = []
@@ -282,7 +428,8 @@ def run(match_ids: list[int], include_ablation: bool = True,
         for mid in match_ids:
             try:
                 result = evaluate_match(db, mid, include_ablation=include_ablation,
-                                        require_real_lambda=require_real_lambda)
+                                        require_real_lambda=require_real_lambda,
+                                        trace_versions=versions)
                 results.append(result)
                 logger.warning("  ✓ match %s (%s vs %s)", mid,
                                result.get("home_team"), result.get("away_team"))
@@ -435,12 +582,18 @@ def main() -> None:
         "--snapshot-json", default=None,
         help="Path to JSON output from materialize_shadow_prediction_snapshot (provides real λ)"
     )
+    parser.add_argument(
+        "--trace-version", default="v1",
+        help="Comma-separated trace versions to run: v1,v2 (default: v1)"
+    )
     args = parser.parse_args()
 
     match_ids = [int(x.strip()) for x in args.match_ids.split(",") if x.strip()]
+    trace_versions = [v.strip() for v in args.trace_version.split(",") if v.strip()]
     report = run(match_ids, include_ablation=args.include_ablation, output_json=args.output_json,
                  require_real_lambda=args.require_real_legacy_lambda,
-                 snapshot_json=args.snapshot_json)
+                 snapshot_json=args.snapshot_json,
+                 trace_versions=trace_versions)
 
     if not args.quiet:
         _print_report(report)
