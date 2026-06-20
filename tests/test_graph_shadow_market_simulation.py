@@ -377,7 +377,137 @@ def test_prob_engine_shadow_v2_bookmaker_still_1xbet():
     assert result["implied_odds_summary"]["bookmaker"] == "1xBet"
 
 
-# ── 12. Real DB integration ────────────────────────────────────────────────────
+# ── 12. Shadow market selector v2 wiring ──────────────────────────────────────
+
+def test_selector_shadow_v2_adds_result_key():
+    """simulate_match with selector=shadow_v2 + prob_engine=shadow_v2 must add shadow_selector_v2."""
+    from backend.tools.simulate_graph_shadow_markets import simulate_match
+    mock_db = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Brazil"; mock_match.away_team = "Haiti"
+    mock_match.league = "FIFA World Cup"
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary",
+               return_value=_mock_odds()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.4, "lambda_away": 0.9},
+            "delta": {"home_pct": 0.02, "away_pct": -0.03},
+            "components": [], "warnings": [],
+        }
+        result = simulate_match(
+            mock_db, 99999, materialized=_mock_snap(),
+            trace_versions=["v1"],
+            prob_engine="shadow_v2",
+            selector="shadow_v2",
+        )
+    assert "shadow_selector_v2" in result
+    sel = result["shadow_selector_v2"]
+    if sel is not None:
+        assert sel["bookmaker"] == "1xBet"
+        assert sel["used_for_final_prediction"] is False
+        assert sel["production_write"] is False
+
+
+def test_selector_shadow_v2_missing_odds_no_crash():
+    """simulate_match with selector=shadow_v2 must not crash when odds are missing."""
+    from backend.tools.simulate_graph_shadow_markets import simulate_match
+    mock_db = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Portugal"; mock_match.away_team = "Congo DR"
+    mock_match.league = "FIFA World Cup"
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary",
+               return_value=None), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf(nt=True)), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.8, "lambda_away": 0.76},
+            "delta": {"home_pct": 0.06, "away_pct": -0.05},
+            "components": [], "warnings": [],
+        }
+        result = simulate_match(
+            mock_db, 99999, materialized=_mock_snap(1.7, 0.8),
+            trace_versions=["v1"], prob_engine="shadow_v2", selector="shadow_v2",
+        )
+    assert "error" not in result
+    sel = result.get("shadow_selector_v2")
+    if sel is not None:
+        assert "NO_1XBET_ODDS_AVAILABLE" in sel.get("warnings", [])
+        assert sel["best_shadow_bet"] is None
+
+
+def test_selector_shadow_v2_no_production_writes():
+    """selector=shadow_v2 must not write DB even when odds are available."""
+    from backend.tools.simulate_graph_shadow_markets import run
+    mock_session = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Brazil"; mock_match.away_team = "Haiti"
+    mock_match.league = "FIFA World Cup"
+    mock_session.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary",
+               return_value=_mock_odds()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}), \
+         patch("backend.models.database.SessionLocal", return_value=mock_session):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.4, "lambda_away": 0.9},
+            "delta": {"home_pct": 0.02, "away_pct": -0.03},
+            "components": [], "warnings": [],
+        }
+        report = run([99999], snapshot_json=None,
+                     prob_engine="shadow_v2", selector="shadow_v2")
+
+    mock_session.add.assert_not_called()
+    mock_session.commit.assert_not_called()
+    assert report["used_for_final_prediction"] is False
+
+
+def test_selector_shadow_v2_bookmaker_1xbet():
+    """Selector must not reference any other bookmaker."""
+    from backend.tools.simulate_graph_shadow_markets import simulate_match
+    mock_db = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Brazil"; mock_match.away_team = "Haiti"
+    mock_match.league = "FIFA World Cup"
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary",
+               return_value=_mock_odds()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.4, "lambda_away": 0.9},
+            "delta": {"home_pct": 0.02, "away_pct": -0.03},
+            "components": [], "warnings": [],
+        }
+        result = simulate_match(
+            mock_db, 99999, materialized=_mock_snap(),
+            trace_versions=["v1"], prob_engine="shadow_v2", selector="shadow_v2",
+        )
+    assert result["bookmaker"] == "1xBet"
+    sel = result.get("shadow_selector_v2")
+    if sel:
+        assert sel["bookmaker"] == "1xBet"
+
+
+# ── 13. Real DB integration ────────────────────────────────────────────────────
 
 @pytest.mark.integration
 def test_real_db_simulate_four_matches():

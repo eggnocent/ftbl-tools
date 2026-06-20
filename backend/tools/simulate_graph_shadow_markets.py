@@ -190,13 +190,35 @@ def _build_v2_probs_for_simulate(lam_h: float, lam_a: float,
     )
 
 
+_VALID_SELECTORS = frozenset({"none", "shadow_v2"})
+
+
+def _get_legacy_best_bet(db, match_id: int) -> dict | None:
+    """Read stored production best_bet from DB (read-only, no writes)."""
+    try:
+        from backend.models.database import Prediction
+        preds = db.query(Prediction).filter(Prediction.match_id == match_id).all()
+        for p in preds:
+            if p.best_bet:
+                import json as _json
+                bb = p.best_bet
+                if isinstance(bb, str):
+                    bb = _json.loads(bb)
+                return bb
+    except Exception as e:
+        logger.debug(f"_get_legacy_best_bet({match_id}): {e}")
+    return None
+
+
 def simulate_match(db, match_id: int, materialized: dict | None = None,
                    trace_versions: list[str] | None = None,
-                   prob_engine: str = "simple_poisson_v1") -> dict:
+                   prob_engine: str = "simple_poisson_v1",
+                   selector: str = "none") -> dict:
     """Simulate shadow market comparison for one match.
 
     trace_versions: ["v1"] (default), ["v2"], or ["v1", "v2"] for both.
     prob_engine: "simple_poisson_v1" (default) or "shadow_v2".
+    selector: "none" (default) or "shadow_v2" (shadow market selector v2).
     """
     from backend.models.database import Match
 
@@ -433,6 +455,48 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
             "market_selection_changed":    False,
         }
 
+        # ── Shadow market selector v2 (if requested) ─────────────────────────
+        shadow_selector_result: dict | None = None
+        shadow_selector_comparison: dict | None = None
+        if selector == "shadow_v2" and _use_v2_engine:
+            from backend.core.prediction.shadow_market_selector_v2 import (
+                select_shadow_markets_v2, compare_shadow_vs_legacy,
+            )
+            # Use shadow lambda probs for selection
+            _sha_probs = _sha_v2 if _use_v2_engine else None
+            # Reliability context from v2 components
+            _team_tier = "HIGH"
+            if trace_v2:
+                ts_comp = v2_component_detail.get("team_strength_v2", {})
+                rel = ts_comp.get("reliability") or "MEDIUM"
+                if rel in ("LOW", "NOT_AVAILABLE"):
+                    _team_tier = "LOW"
+                elif rel in ("HIGH",):
+                    _team_tier = "HIGH"
+                else:
+                    _team_tier = "MEDIUM"
+            _var_warns = (shadow_mkts.get("_v2_warnings") or []) if _use_v2_engine else []
+            _rel_ctx = {
+                "team_stats_tier": _team_tier,
+                "player_coverage": 0.0,
+                "variance_warnings": _var_warns,
+            }
+            if _sha_probs:
+                shadow_selector_result = select_shadow_markets_v2(
+                    shadow_probs=_sha_probs,
+                    odds_summary=odds,
+                    match_context=_match_context,
+                    reliability_context=_rel_ctx,
+                )
+            # Compare to stored legacy best_bet (read-only)
+            legacy_bb = _get_legacy_best_bet(db, match_id)
+            if shadow_selector_result is not None:
+                shadow_selector_comparison = compare_shadow_vs_legacy(
+                    shadow_selector_result, legacy_bb
+                )
+        elif selector == "shadow_v2" and not _use_v2_engine:
+            logger.warning(f"[simulate] match {match_id}: --selector shadow_v2 requires --prob-engine shadow_v2")
+
         _active_engine = _ENGINE_V2 if _use_v2_engine else _ENGINE_V1
         return {
             "match_id": match_id,
@@ -478,6 +542,8 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
                 "bookmaker": _BOOKMAKER,
                 "fetched_at": (odds or {}).get("fetched_at"),
             },
+            "shadow_selector_v2": shadow_selector_result,
+            "shadow_selector_comparison": shadow_selector_comparison,
         }
 
     except Exception as e:
@@ -507,7 +573,8 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         output_json: str | None = None,
         require_real_lambda: bool = False,
         trace_versions: list[str] | None = None,
-        prob_engine: str = "simple_poisson_v1") -> dict:
+        prob_engine: str = "simple_poisson_v1",
+        selector: str = "none") -> dict:
     versions = trace_versions or ["v1"]
     _validate_trace_versions(versions)
 
@@ -542,7 +609,7 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                                     "not_used_for_market_selection": True})
                     continue
             r = simulate_match(db, mid, materialized=mat, trace_versions=versions,
-                               prob_engine=prob_engine)
+                               prob_engine=prob_engine, selector=selector)
             results.append(r)
             if "error" in r:
                 errors += 1
@@ -605,6 +672,21 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         ),
     }
 
+    # Shadow selector summary
+    shadow_bet_count = sum(
+        1 for r in good_results
+        if (r.get("shadow_selector_v2") or {}).get("best_shadow_bet") is not None
+    )
+    _inelig_agg: dict[str, int] = {}
+    for r in good_results:
+        for reason, count in (r.get("shadow_selector_v2") or {}).get("ineligible_reasons", {}).items():
+            _inelig_agg[reason] = _inelig_agg.get(reason, 0) + count
+    shadow_selector_summary = {
+        "shadow_bet_count": shadow_bet_count,
+        "no_bet_count": len(good_results) - shadow_bet_count,
+        "ineligible_reasons": _inelig_agg,
+    } if selector == "shadow_v2" else None
+
     _active_engine = _ENGINE_V2 if prob_engine == "shadow_v2" else _ENGINE_V1
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -631,6 +713,7 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
             ) if prob_deltas else 0.0,
         },
         "v2_summary": v2_summary,
+        "shadow_selector_summary": shadow_selector_summary,
     }
 
     if output_json:
@@ -654,11 +737,16 @@ def _print_report(report: dict) -> None:
             continue
         print(f"Match {r['match_id']}: {r['fixture']} ({r['league']})")
         ll = r["legacy"]["lambda"]
-        sl = r["graph_shadow"]["lambda"]
-        dp = r["lambda_delta_pct"]
-        print(f"  λ legacy: home={ll['home']:.3f}  away={ll['away']:.3f}  source={r['lambda_source']}")
-        print(f"  λ shadow: home={sl['home']:.3f}  away={sl['away']:.3f}  [NOT used for picks]")
-        print(f"  Δ λ:      home={dp['home']:+.2f}%  away={dp['away']:+.2f}%")
+        _gs = r.get("graph_shadow_v2") or r.get("graph_shadow_v1") or {}
+        sl = _gs.get("lambda", {"home": None, "away": None})
+        dp = r.get("lambda_delta_pct") or {}
+        print(f"  λ legacy: home={ll['home']:.3f}  away={ll['away']:.3f}  source={r.get('lambda_source', '?')}")
+        if sl.get('home') is not None:
+            print(f"  λ shadow: home={sl['home']:.3f}  away={sl['away']:.3f}  [NOT used for picks]")
+        else:
+            print(f"  λ shadow: (no shadow lambda — legacy used)")
+        if dp:
+            print(f"  Δ λ:      home={dp['home']:+.2f}%  away={dp['away']:+.2f}%")
         print(f"  Top contributor: {r.get('top_contributor')}")
         print(f"  Odds available: {r['odds_available']} (bookmaker: {r['bookmaker']})")
 
@@ -676,6 +764,24 @@ def _print_report(report: dict) -> None:
             print(f"  ⚡ DECISION DELTA: {dd.get('reason')}")
         else:
             print(f"  ≡ No decision delta (shadow does not change pick or value flag)")
+
+        sel = r.get("shadow_selector_v2")
+        if sel is not None:
+            bb = sel.get("best_shadow_bet")
+            elig = sel.get("eligible_count", 0)
+            total = len(sel.get("markets", []))
+            print(f"  [Selector v2] eligible={elig}/{total}  warnings={sel.get('warnings', [])}")
+            if bb:
+                print(f"    BEST: {bb.get('market')} {bb.get('label')}  "
+                      f"model={bb.get('model_prob', 0):.3f}  "
+                      f"edge={bb.get('edge', 0):+.3f}  "
+                      f"score={bb.get('score', 0):.4f}  "
+                      f"label={bb.get('confidence_label')}")
+            else:
+                print(f"    BEST: no eligible bet")
+            cmp = r.get("shadow_selector_comparison")
+            if cmp:
+                print(f"    vs legacy: {cmp.get('decision_delta')}  legacy_market={cmp.get('legacy_market')}")
         print()
 
 
@@ -696,6 +802,8 @@ def main() -> None:
                     help="Comma-separated trace versions: v1,v2 (default: v1)")
     ap.add_argument("--prob-engine", default="simple_poisson_v1",
                     help="Probability engine: simple_poisson_v1 (default) or shadow_v2")
+    ap.add_argument("--selector", default="none", choices=sorted(_VALID_SELECTORS),
+                    help="Shadow market selector: none (default) or shadow_v2")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -725,7 +833,8 @@ def main() -> None:
                  output_json=args.output_json,
                  require_real_lambda=args.require_real_legacy_lambda,
                  trace_versions=trace_versions,
-                 prob_engine=_pe)
+                 prob_engine=_pe,
+                 selector=args.selector)
     if not args.quiet:
         _print_report(report)
         _print_summary(report)
@@ -753,6 +862,14 @@ def _print_summary(report: dict) -> None:
         print(f"    odds warnings: {v2s.get('matches_with_odds_warning', 0)}")
         print(f"    low reliability team_strength: {v2s.get('matches_with_low_reliability_team_strength', 0)}")
         print(f"    any odds_sanity adj≠0: {v2s.get('any_odds_sanity_adj_nonzero', False)}")
+    sel_s = report.get("shadow_selector_summary")
+    if sel_s:
+        print(f"\n  Shadow Selector v2:")
+        print(f"    Bets found: {sel_s.get('shadow_bet_count', 0)}  "
+              f"No bet: {sel_s.get('no_bet_count', 0)}")
+        if sel_s.get("ineligible_reasons"):
+            for k, cnt in sorted(sel_s["ineligible_reasons"].items()):
+                print(f"    {k}: {cnt}")
     print(f"  used_for_final_prediction=False | not_used_for_market_selection=True")
     print(f"{'='*65}\n")
 
