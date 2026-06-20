@@ -1413,6 +1413,66 @@ class ScrapeJob(Base):
     )
 
 
+class GraphForwardEvalSnapshot(Base):
+    """PIT (point-in-time) prematch snapshot for graph shadow forward evaluation.
+
+    snapshot_at MUST be < kickoff_at (enforced in code, marked POST_KICKOFF_BLOCKED if violated).
+    Multiple snapshots per match are allowed (T_48H, T_24H, T_12H, T_6H, T_1H, T_30M, T_CURRENT).
+    Duplicate labels are blocked by default (use force=True to create additional rows).
+
+    Never writes to Prediction, AccuracyLog, or Match tables.
+    used_for_final_prediction=False always.
+    """
+    __tablename__ = "graph_forward_eval_snapshots"
+
+    id                      = Column(Integer, primary_key=True, autoincrement=True)
+    match_id                = Column(Integer, nullable=False, index=True)
+    fixture                 = Column(String, nullable=True)
+    kickoff_at              = Column(DateTime, nullable=True)
+    snapshot_at             = Column(DateTime, nullable=False)
+    snapshot_label          = Column(String, nullable=False, default="T_CURRENT")
+    is_pre_kickoff          = Column(Boolean, nullable=False, default=True)
+    minutes_before_kickoff  = Column(Integer, nullable=True)
+    odds_bookmaker          = Column(String, nullable=True, default="1xBet")
+    feature_snapshot_json   = Column(Text, nullable=True)   # home_stats, away_stats only
+    legacy_lambda_json      = Column(Text, nullable=True)   # {"home": x, "away": y}
+    graph_shadow_lambda_json = Column(Text, nullable=True)  # {"home": x, "away": y}
+    legacy_probs_json       = Column(Text, nullable=True)   # {home_win, draw, away_win}
+    shadow_probs_json       = Column(Text, nullable=True)   # {home_win, draw, away_win}
+    odds_snapshot_json      = Column(Text, nullable=True)   # 1xBet implied at snapshot time
+    lambda_trace_json       = Column(Text, nullable=True)   # full lambda_trace output
+    dataset_reliability_json = Column(Text, nullable=True)  # reliability per group
+    graph_audit_json        = Column(Text, nullable=True)   # hard failure count, warnings
+    lambda_warnings_json    = Column(Text, nullable=True)   # warnings from compute_legacy_lambda
+    forced                  = Column(Boolean, nullable=False, default=False)  # True if --force
+    created_at              = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_gfe_snap_match_id", "match_id"),
+        Index("ix_gfe_snap_label", "match_id", "snapshot_label"),
+    )
+
+
+class GraphForwardEvalResult(Base):
+    """Match result ingested after the match finishes.
+
+    Separate from feature_snapshot_json — update_forward_eval_results.py writes here
+    and NEVER touches feature_snapshot_json.
+    result_source: espn_db | manual | espn_api
+    """
+    __tablename__ = "graph_forward_eval_results"
+
+    match_id        = Column(Integer, primary_key=True)  # one row per match
+    home_score      = Column(Integer, nullable=True)
+    away_score      = Column(Integer, nullable=True)
+    result_1x2      = Column(String, nullable=True)   # home_win | draw | away_win
+    total_goals     = Column(Integer, nullable=True)
+    btts_result     = Column(Boolean, nullable=True)
+    finished_at     = Column(DateTime, nullable=True)
+    result_source   = Column(String, nullable=True)
+    updated_at      = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     PlayerStats.__table__.create(bind=engine, checkfirst=True)
