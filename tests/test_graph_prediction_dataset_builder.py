@@ -46,7 +46,7 @@ def test_dataset_fifa_null_for_club_match():
     db = SessionLocal()
     try:
         club_match = (db.query(Match)
-                      .filter(Match.league.notin_(list(_NT_COMPETITIONS.keys())))
+                      .filter(Match.league.notin_(list(_NT_COMPETITIONS)))
                       .filter(Match.status == "finished")
                       .first())
     finally:
@@ -212,8 +212,10 @@ def test_dataset_four_wc_matches():
         assert r["feature_schema_version"] == "graph_v1"
         # All base fields present
         for field in ["home_xg_per_match", "away_xg_per_match", "home_xga_per_match",
-                      "away_xga_per_match", "h2h_count", "history"]:
+                      "away_xga_per_match", "history"]:
             assert field in r, f"Missing field '{field}' for match {r['match_id']}"
+        # h2h_count is nested inside history
+        assert "h2h_count" in r["history"], f"Missing history.h2h_count for match {r['match_id']}"
 
 
 # ── 12. Lambda computer: no LLM import ──────────────────────────────────────

@@ -31,8 +31,13 @@ def compute_legacy_lambda(
     match_league: str,
     *,
     market_odds: dict | None = None,
+    include_trace: bool = False,
 ) -> tuple[float, float, dict]:
     """Return (lam_home, lam_away, meta) — same math as llm_service, no LLM.
+
+    If include_trace=True, meta["trace"] contains a per-step dict:
+      {raw_lambda, cup_dampen, nt_shrinkage, offeff_correction,
+       l5_momentum, l5_defensive_momentum, dc_blend, final_lambda}
 
     Requires:
       home_stats / away_stats already enriched by prediction_service
@@ -196,4 +201,82 @@ def compute_legacy_lambda(
     meta["lambda_home_final"] = lam_home
     meta["lambda_away_final"] = lam_away
     meta["lambda_source"] = "legacy_prediction_pipeline"
+
+    if include_trace:
+        meta["trace"] = _build_trace(meta["steps"], lam_home_raw, lam_away_raw,
+                                     lam_home, lam_away)
+
     return lam_home, lam_away, meta
+
+
+def _build_trace(steps: list[dict], raw_h: float, raw_a: float,
+                 final_h: float, final_a: float) -> dict:
+    """Build per-step trace dict from steps list."""
+    def _find(name, key_h="home_after", key_a="away_after"):
+        for s in steps:
+            if s["name"] == name:
+                return {
+                    "home": s.get(key_h, s.get("home", raw_h)),
+                    "away": s.get(key_a, s.get("away", raw_a)),
+                    "applied": True,
+                }
+        return {"applied": False}
+
+    cup_step = next((s for s in steps if "cup_dampen" in s["name"]), None)
+    offeff_h = next((s for s in steps if s["name"] == "off_eff_home"), None)
+    offeff_a = next((s for s in steps if s["name"] == "off_eff_away"), None)
+    offeff = None
+    if offeff_h or offeff_a:
+        offeff = {
+            "home": {"factor": offeff_h["factor"] if offeff_h else 1.0,
+                     "before": offeff_h["before"] if offeff_h else None,
+                     "after":  offeff_h["after"]  if offeff_h else None},
+            "away": {"factor": offeff_a["factor"] if offeff_a else 1.0,
+                     "before": offeff_a["before"] if offeff_a else None,
+                     "after":  offeff_a["after"]  if offeff_a else None},
+            "applied": True,
+        }
+
+    l5_step = next((s for s in steps if s["name"] == "l5_momentum"), None)
+    l5def_step = next((s for s in steps if s["name"] == "l5_def_momentum"), None)
+    dc_step = next((s for s in steps if s["name"] == "dc_ratings_blend"), None)
+
+    return {
+        "raw_lambda": {"home": raw_h, "away": raw_a},
+        "cup_dampen": {
+            "home": cup_step.get("home") if cup_step else raw_h,
+            "away": cup_step.get("away") if cup_step else raw_a,
+            "applied": cup_step is not None,
+            "league": cup_step.get("league") if cup_step else None,
+        },
+        "nt_shrinkage": _find("nt_shrinkage", "home_after", "away_after"),
+        "offeff_correction": offeff or {"applied": False},
+        "l5_momentum": {
+            "home_before": l5_step["home_before"] if l5_step else None,
+            "home_after":  l5_step["home_after"]  if l5_step else None,
+            "away_before": l5_step["away_before"] if l5_step else None,
+            "away_after":  l5_step["away_after"]  if l5_step else None,
+            "l5_weight":   l5_step["l5_w"]        if l5_step else None,
+            "applied":     l5_step is not None,
+        },
+        "l5_defensive_momentum": {
+            "home_mult": l5def_step["home_mult"] if l5def_step else None,
+            "away_mult": l5def_step["away_mult"] if l5def_step else None,
+            "home_before": l5def_step["home_before"] if l5def_step else None,
+            "home_after":  l5def_step["home_after"]  if l5def_step else None,
+            "away_before": l5def_step["away_before"] if l5def_step else None,
+            "away_after":  l5def_step["away_after"]  if l5def_step else None,
+            "applied":     l5def_step is not None,
+        },
+        "dc_blend": {
+            "dc_weight":       dc_step["dc_w"]          if dc_step else None,
+            "dc_lambda_home":  dc_step["dc_lambda_home"] if dc_step else None,
+            "dc_lambda_away":  dc_step["dc_lambda_away"] if dc_step else None,
+            "home_before": dc_step["home_before"] if dc_step else None,
+            "home_after":  dc_step["home_after"]  if dc_step else None,
+            "away_before": dc_step["away_before"] if dc_step else None,
+            "away_after":  dc_step["away_after"]  if dc_step else None,
+            "applied":     dc_step is not None,
+        },
+        "final_lambda": {"home": final_h, "away": final_a},
+    }

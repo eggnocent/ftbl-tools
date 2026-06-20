@@ -281,8 +281,22 @@ def simulate_match(db, match_id: int, materialized: dict | None = None) -> dict:
         }
 
 
+def _resolve_ready_match_ids(db) -> list[int]:
+    """Return match IDs that are scheduled + have 1xBet odds available."""
+    from backend.models.database import Match, MatchOdds
+    from sqlalchemy import exists
+
+    rows = (db.query(Match.id)
+              .filter(Match.status == "scheduled")
+              .filter(exists().where(MatchOdds.match_id == Match.id))
+              .order_by(Match.match_date)
+              .all())
+    return [r[0] for r in rows]
+
+
 def run(match_ids: list[int], snapshot_json: str | None = None,
-        output_json: str | None = None) -> dict:
+        output_json: str | None = None,
+        require_real_lambda: bool = False) -> dict:
     from backend.models.database import SessionLocal
 
     # Load materialized snapshots if provided
@@ -298,9 +312,22 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
     db = SessionLocal()
     results = []
     errors = 0
+    skip_no_real_lambda = 0
     try:
         for mid in match_ids:
-            r = simulate_match(db, mid, materialized=materialized_index.get(int(mid)))
+            mat = materialized_index.get(int(mid))
+            if require_real_lambda:
+                ll = (mat or {}).get("legacy_lambda", {})
+                if ll.get("home") is None or ll.get("away") is None:
+                    logger.warning(f"  SKIP {mid}: real legacy λ not available (--require-real-legacy-lambda)")
+                    skip_no_real_lambda += 1
+                    results.append({"match_id": mid,
+                                    "skipped": True,
+                                    "reason": "real_lambda_not_available",
+                                    "used_for_final_prediction": False,
+                                    "not_used_for_market_selection": True})
+                    continue
+            r = simulate_match(db, mid, materialized=mat)
             results.append(r)
             if "error" in r:
                 errors += 1
@@ -313,15 +340,47 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
     finally:
         db.close()
 
+    # Summary stats across successful results
+    good_results = [r for r in results if "error" not in r and not r.get("skipped")]
+    with_real_lambda = sum(1 for r in good_results
+                           if r.get("lambda_source") not in ("placeholder_1_3", None))
+    with_odds = sum(1 for r in good_results if r.get("odds_available"))
+    decision_delta_count = sum(
+        1 for r in good_results
+        if r.get("decision_delta", {}).get("changed_best_side_1x2") or
+           r.get("decision_delta", {}).get("changed_value_flag")
+    )
+    value_flag_delta = sum(1 for r in good_results
+                           if r.get("decision_delta", {}).get("changed_value_flag"))
+    lambda_deltas_home = [abs(r.get("lambda_delta_pct", {}).get("home", 0))
+                          for r in good_results]
+    prob_deltas = [abs(r.get("markets", {}).get("1x2_home", {})
+                       .get("prob_delta") or 0)
+                   for r in good_results]
+
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "engine": _ENGINE,
         "bookmaker": _BOOKMAKER,
         "used_for_final_prediction": False,
         "not_used_for_market_selection": True,
-        "match_count": len(results),
+        "match_count": len(match_ids),
         "error_count": errors,
+        "skipped_count": skip_no_real_lambda,
         "results": results,
+        "summary": {
+            "match_count": len(match_ids),
+            "with_real_legacy_lambda": with_real_lambda,
+            "with_1xbet_odds": with_odds,
+            "decision_delta_count": decision_delta_count,
+            "value_flag_delta_count": value_flag_delta,
+            "avg_abs_lambda_delta_pct": round(
+                sum(lambda_deltas_home) / len(lambda_deltas_home), 3
+            ) if lambda_deltas_home else 0.0,
+            "avg_abs_home_win_prob_delta": round(
+                sum(prob_deltas) / len(prob_deltas), 4
+            ) if prob_deltas else 0.0,
+        },
     }
 
     if output_json:
@@ -373,21 +432,57 @@ def _print_report(report: dict) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     ap = argparse.ArgumentParser(description="Graph shadow market simulation (Phase 4)")
-    ap.add_argument("--match-ids", required=True, help="Comma-separated match IDs")
+    grp = ap.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--match-ids", help="Comma-separated match IDs")
+    grp.add_argument("--scope", choices=["ready-matches"],
+                     help="Scope: 'ready-matches' = scheduled + 1xBet odds available")
+    ap.add_argument("--odds-bookmaker", default="1xBet",
+                    help="Bookmaker filter label (informational, default 1xBet)")
     ap.add_argument("--snapshot-json", default=None,
                     help="Materialized shadow snapshots JSON (from materialize tool)")
+    ap.add_argument("--require-real-legacy-lambda", action="store_true",
+                    help="Skip matches without real legacy λ (no placeholder fallback)")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
     if args.quiet:
         logging.getLogger().setLevel(logging.WARNING)
 
-    ids = [int(x.strip()) for x in args.match_ids.split(",")]
-    report = run(ids, snapshot_json=args.snapshot_json, output_json=args.output_json)
+    if args.scope == "ready-matches":
+        from backend.models.database import SessionLocal
+        db = SessionLocal()
+        try:
+            ids = _resolve_ready_match_ids(db)
+        finally:
+            db.close()
+        logger.info(f"[scope=ready-matches] Found {len(ids)} scheduled matches with 1xBet odds")
+    else:
+        ids = [int(x.strip()) for x in args.match_ids.split(",")]
+
+    report = run(ids,
+                 snapshot_json=args.snapshot_json,
+                 output_json=args.output_json,
+                 require_real_lambda=args.require_real_legacy_lambda)
     if not args.quiet:
         _print_report(report)
+        _print_summary(report)
     if report["error_count"] > 0:
         sys.exit(1)
+
+
+def _print_summary(report: dict) -> None:
+    s = report.get("summary", {})
+    print(f"\n{'='*65}")
+    print("Summary:")
+    print(f"  Matches: {s.get('match_count', 0)}  "
+          f"Real λ: {s.get('with_real_legacy_lambda', 0)}  "
+          f"With 1xBet odds: {s.get('with_1xbet_odds', 0)}")
+    print(f"  Decision delta: {s.get('decision_delta_count', 0)}  "
+          f"Value flag delta: {s.get('value_flag_delta_count', 0)}")
+    print(f"  Avg |Δλ| home: {s.get('avg_abs_lambda_delta_pct', 0):.2f}%  "
+          f"Avg |Δp| home_win: {s.get('avg_abs_home_win_prob_delta', 0):.4f}")
+    print(f"  used_for_final_prediction=False | not_used_for_market_selection=True")
+    print(f"{'='*65}\n")
 
 
 if __name__ == "__main__":
