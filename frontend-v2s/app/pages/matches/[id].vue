@@ -292,7 +292,7 @@ interface OddsData {
 
 interface OddsRefreshResponse {
   match_id: number
-  status: 'SUCCESS' | 'FAILED'
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED'
   bookmaker: string
   latest_snapshot_at?: string | null
   markets?: string[]
@@ -1024,6 +1024,14 @@ async function fetchOdds() {
 
 async function scrapeOdds() {
   if (oddsScraping.value) return
+  if (!needsOddsRefresh.value) {
+    oddsRefreshError.value = null
+    await Promise.allSettled([
+      fetchDataSummary(),
+      fetchPredictionReadiness(),
+    ])
+    return
+  }
   oddsScraping.value = true
   oddsRefreshError.value = null
   try {
@@ -1031,7 +1039,7 @@ async function scrapeOdds() {
       `/scrape/match/${matchId.value}/odds`,
       { baseURL: config.public.apiBase, method: 'POST' }
     )
-    if (res.status !== 'SUCCESS') {
+    if (res.status !== 'SUCCESS' && res.status !== 'SKIPPED') {
       oddsRefreshError.value = res.reason ?? 'Odds 1xBet tidak ditemukan'
     }
     await Promise.allSettled([
@@ -2867,6 +2875,7 @@ onUnmounted(() => {
                 </p>
               </div>
               <button
+                v-if="needsOddsRefresh"
                 data-tour="scrape-odds"
                 :disabled="oddsScraping"
                 class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all"
@@ -3177,6 +3186,7 @@ onUnmounted(() => {
             <!-- Refresh -->
             <div class="flex justify-end">
               <button
+                v-if="needsOddsRefresh"
                 class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
                 :disabled="oddsScraping"
                 @click="scrapeOdds"

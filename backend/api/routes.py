@@ -415,6 +415,13 @@ def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db))
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
+    return {
+        "match_id": match_id,
+        "prediction_readiness": _build_match_prediction_readiness(db, match_id),
+    }
+
+
+def _build_match_prediction_readiness(db: Session, match_id: int) -> dict:
     from backend.core.prediction.snapshot_builder import build_audit_snapshot
     from backend.services.prediction_readiness_service import build_prediction_readiness
 
@@ -424,16 +431,13 @@ def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db))
         for row in prediction_rows
         if row.prediction_type
     } or None
-    return {
-        "match_id": match_id,
-        "prediction_readiness": build_prediction_readiness(
-            audit_snapshot=build_audit_snapshot(db, match_id),
-            market_odds=get_odds_summary(match_id, db),
-            model_result=model_result,
-            persist_requested=False,
-            backtest=False,
-        ),
-    }
+    return build_prediction_readiness(
+        audit_snapshot=build_audit_snapshot(db, match_id),
+        market_odds=get_odds_summary(match_id, db),
+        model_result=model_result,
+        persist_requested=False,
+        backtest=False,
+    )
 
 
 def _approved_whoscored_team_id(db: Session, canonical_team_id: int | None) -> str | None:
@@ -1454,7 +1458,34 @@ def refresh_match_1xbet_odds(match_id: int, db: Session = Depends(get_db)):
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
-    rows_inserted = fetch_and_save_odds(match_id, db)
+    readiness = _build_match_prediction_readiness(db, match_id)
+    if "REFRESH_1XBET_ODDS" not in (readiness.get("required_action_codes") or []):
+        summary = build_1xbet_odds_summary(db, match_id)
+        return {
+            "match_id": match_id,
+            "status": "SKIPPED",
+            "bookmaker": "1xBet",
+            "reason": "ODDS_REFRESH_NOT_REQUIRED",
+            "latest_snapshot_at": summary.get("latest_snapshot_at") if summary else None,
+            "markets": summary.get("markets_available", []) if summary else [],
+            "rows_inserted": 0,
+            "prediction_readiness": readiness,
+        }
+    try:
+        rows_inserted = fetch_and_save_odds(match_id, db)
+    except Exception as exc:
+        logger.warning("[Odds] 1xBet refresh failed for match %s: %s", match_id, exc, exc_info=True)
+        summary = build_1xbet_odds_summary(db, match_id)
+        return {
+            "match_id": match_id,
+            "status": "FAILED",
+            "bookmaker": "1xBet",
+            "reason": "ODDS_REFRESH_FAILED",
+            "latest_snapshot_at": summary.get("latest_snapshot_at") if summary else None,
+            "markets": summary.get("markets_available", []) if summary else [],
+            "rows_inserted": 0,
+            "prediction_readiness": _build_match_prediction_readiness(db, match_id),
+        }
     summary = build_1xbet_odds_summary(db, match_id)
     if rows_inserted <= 0:
         return {
@@ -1465,6 +1496,7 @@ def refresh_match_1xbet_odds(match_id: int, db: Session = Depends(get_db)):
             "latest_snapshot_at": summary.get("latest_snapshot_at") if summary else None,
             "markets": summary.get("markets_available", []) if summary else [],
             "rows_inserted": 0,
+            "prediction_readiness": _build_match_prediction_readiness(db, match_id),
         }
     return {
         "match_id": match_id,
@@ -1473,6 +1505,7 @@ def refresh_match_1xbet_odds(match_id: int, db: Session = Depends(get_db)):
         "latest_snapshot_at": summary.get("latest_snapshot_at"),
         "markets": summary.get("markets_available", []),
         "rows_inserted": rows_inserted,
+        "prediction_readiness": _build_match_prediction_readiness(db, match_id),
     }
 
 

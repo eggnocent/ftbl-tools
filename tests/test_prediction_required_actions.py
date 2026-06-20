@@ -119,6 +119,11 @@ def test_refresh_match_1xbet_odds_endpoint_success(monkeypatch):
     match.id = 15789
     db = MagicMock()
     db.query.return_value.filter.return_value.first.return_value = match
+    monkeypatch.setattr(
+        routes,
+        "_build_match_prediction_readiness",
+        lambda db, match_id: {"required_action_codes": ["REFRESH_1XBET_ODDS"]},
+    )
     monkeypatch.setattr(routes, "fetch_and_save_odds", lambda match_id, db: 31)
     monkeypatch.setattr(routes, "build_1xbet_odds_summary", lambda db, match_id: {
         "latest_snapshot_at": "2026-06-20T10:00:00",
@@ -131,3 +136,34 @@ def test_refresh_match_1xbet_odds_endpoint_success(monkeypatch):
     assert response["bookmaker"] == "1xBet"
     assert response["rows_inserted"] == 31
     assert response["markets"] == ["1X2", "OVER_UNDER", "BTTS", "AH", "DC"]
+
+
+def test_refresh_match_1xbet_odds_endpoint_skips_when_refresh_not_required(monkeypatch):
+    from backend.api import routes
+
+    match = MagicMock()
+    match.id = 15796
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = match
+    readiness = {
+        "ready_for_market_selection": True,
+        "ready_for_value_bet": True,
+        "reason_codes": ["DRY_RUN"],
+        "required_action_codes": [],
+        "required_actions": [],
+    }
+    fetch_mock = MagicMock(return_value=31)
+    monkeypatch.setattr(routes, "_build_match_prediction_readiness", lambda db, match_id: readiness)
+    monkeypatch.setattr(routes, "fetch_and_save_odds", fetch_mock)
+    monkeypatch.setattr(routes, "build_1xbet_odds_summary", lambda db, match_id: {
+        "latest_snapshot_at": "2026-06-19T23:56:37.829385",
+        "markets_available": ["1X2", "OVER_UNDER", "BTTS", "AH", "DC"],
+    })
+
+    response = routes.refresh_match_1xbet_odds(15796, db=db)
+
+    assert response["status"] == "SKIPPED"
+    assert response["reason"] == "ODDS_REFRESH_NOT_REQUIRED"
+    assert response["rows_inserted"] == 0
+    assert response["prediction_readiness"] == readiness
+    fetch_mock.assert_not_called()
