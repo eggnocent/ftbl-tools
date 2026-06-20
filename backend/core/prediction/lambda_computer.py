@@ -1,0 +1,199 @@
+"""
+Legacy lambda computation — replicates llm_service.predict_match() steps 1–7
+WITHOUT calling the LLM. Input: enriched stats dicts already processed by
+prediction_service (cup blend, HA-Cal, adj_lambda, dc_lambda pre-populated).
+
+Used exclusively by shadow/audit tools. NOT imported by production prediction path.
+"""
+from __future__ import annotations
+
+import math
+import os
+
+from backend.core.math.poisson import _apply_l5_momentum
+from backend.core.config import _UEFA_COMPETITIONS, _DOMESTIC_CUPS, _NT_COMPETITIONS
+
+_NT_MEAN_ATK = 1.35
+_NT_MEAN_DEF = 1.35
+
+_UEFA_DAMPEN: dict[str, tuple[float, float]] = {
+    "Champions League":  (0.97, 0.94),
+    "Europa League":     (0.95, 0.90),
+    "Conference League": (0.93, 0.88),
+}
+
+_HIGH_VARIANCE_LEAGUES = {"Premier League", "Serie A", "La Liga"}
+
+
+def compute_legacy_lambda(
+    home_stats: dict,
+    away_stats: dict,
+    match_league: str,
+    *,
+    market_odds: dict | None = None,
+) -> tuple[float, float, dict]:
+    """Return (lam_home, lam_away, meta) — same math as llm_service, no LLM.
+
+    Requires:
+      home_stats / away_stats already enriched by prediction_service
+      (cup venue blend, HA-Cal, adj_lambda, dc_lambda, dc_blend_w pre-set).
+
+    Returns meta dict explaining each adjustment step.
+    """
+    meta: dict = {"steps": [], "warnings": []}
+
+    # Step 1: Raw λ selection
+    lam_home_raw = float(
+        home_stats.get("adj_lambda") or
+        home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
+        home_stats.get("xg_last5")      or home_stats.get("xg_per_match") or 1.3
+    )
+    lam_away_raw = float(
+        away_stats.get("adj_lambda") or
+        away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
+        away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
+    )
+    _raw_source_h = ("adj_lambda" if home_stats.get("adj_lambda") else
+                     "xg_home_last5" if home_stats.get("xg_home_last5") else
+                     "xg_home_pm" if home_stats.get("xg_home_pm") else
+                     "xg_last5" if home_stats.get("xg_last5") else
+                     "xg_per_match" if home_stats.get("xg_per_match") else "default_1_3")
+    _raw_source_a = ("adj_lambda" if away_stats.get("adj_lambda") else
+                     "xg_away_last5" if away_stats.get("xg_away_last5") else
+                     "xg_away_pm" if away_stats.get("xg_away_pm") else
+                     "xg_last5" if away_stats.get("xg_last5") else
+                     "xg_per_match" if away_stats.get("xg_per_match") else "default_1_3")
+    meta["steps"].append({
+        "name": "raw_lambda_selection",
+        "home": lam_home_raw, "away": lam_away_raw,
+        "source_home": _raw_source_h, "source_away": _raw_source_a,
+    })
+    if _raw_source_h == "default_1_3" or _raw_source_a == "default_1_3":
+        meta["warnings"].append("LAMBDA_PLACEHOLDER_1_3")
+
+    lam_home = lam_home_raw
+    lam_away = lam_away_raw
+
+    # Step 2: Cup dampen
+    if match_league in _UEFA_COMPETITIONS:
+        h_src = home_stats.get("stats_source", home_stats.get("league", ""))
+        a_src = away_stats.get("stats_source", away_stats.get("league", ""))
+        fh, fa = _UEFA_DAMPEN.get(match_league, (0.93, 0.88))
+        if h_src != match_league:
+            lam_home = round(lam_home * fh, 3)
+        if a_src != match_league:
+            lam_away = round(lam_away * fa, 3)
+        if lam_home != lam_home_raw or lam_away != lam_away_raw:
+            meta["steps"].append({"name": "cup_dampen_uefa", "league": match_league,
+                                   "home": lam_home, "away": lam_away})
+    elif match_league in _DOMESTIC_CUPS:
+        lam_home = round(lam_home * 0.93, 3)
+        lam_away = round(lam_away * 0.90, 3)
+        meta["steps"].append({"name": "cup_dampen_domestic", "league": match_league,
+                               "home": lam_home, "away": lam_away})
+
+    # Step 3: NT shrinkage
+    if match_league in _NT_COMPETITIONS:
+        _h_has_shots = bool(home_stats.get("avg_shots"))
+        _a_has_shots = bool(away_stats.get("avg_shots"))
+        _shrink_h = 0.10 if _h_has_shots else 0.18
+        _shrink_a = 0.10 if _a_has_shots else 0.18
+        _pre_h, _pre_a = lam_home, lam_away
+        lam_home = round(lam_home * (1 - _shrink_h) + _NT_MEAN_ATK * _shrink_h, 3)
+        lam_away = round(lam_away * (1 - _shrink_a) + _NT_MEAN_DEF * _shrink_a, 3)
+        meta["steps"].append({"name": "nt_shrinkage",
+                               "home_before": _pre_h, "home_after": lam_home,
+                               "away_before": _pre_a, "away_after": lam_away,
+                               "shrink_h": _shrink_h, "shrink_a": _shrink_a})
+
+    # Step 4: Finishing efficiency (OffEff)
+    _gf_h = home_stats.get("avg_goals_for")
+    _xg_h = home_stats.get("xg_per_match")
+    if _gf_h and _xg_h and float(_xg_h) > 0 and not home_stats.get("adj_lambda"):
+        _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
+        if abs(_off_eff_h - 1.0) > 0.05:
+            _ph = lam_home
+            lam_home = round(lam_home * _off_eff_h, 3)
+            meta["steps"].append({"name": "off_eff_home", "factor": _off_eff_h,
+                                   "before": _ph, "after": lam_home})
+    _gf_a = away_stats.get("avg_goals_for")
+    _xg_a = away_stats.get("xg_per_match")
+    if _gf_a and _xg_a and float(_xg_a) > 0 and not away_stats.get("adj_lambda"):
+        _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
+        if abs(_off_eff_a - 1.0) > 0.05:
+            _pa = lam_away
+            lam_away = round(lam_away * _off_eff_a, 3)
+            meta["steps"].append({"name": "off_eff_away", "factor": _off_eff_a,
+                                   "before": _pa, "after": lam_away})
+
+    # Step 5: L5 momentum
+    _l5_w = 0.50 if match_league in _HIGH_VARIANCE_LEAGUES else 0.30
+    _ph, _pa = lam_home, lam_away
+    lam_home = _apply_l5_momentum(
+        lam_home, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm"),
+        l5_weight=_l5_w,
+    )
+    lam_away = _apply_l5_momentum(
+        lam_away, away_stats.get("xg_away_last5"), away_stats.get("xg_away_pm"),
+        l5_weight=_l5_w,
+    )
+    if lam_home != _ph or lam_away != _pa:
+        meta["steps"].append({"name": "l5_momentum", "l5_w": _l5_w,
+                               "home_before": _ph, "home_after": lam_home,
+                               "away_before": _pa, "away_after": lam_away})
+
+    # Step 6: L5 defensive momentum
+    _l5def_enabled = os.getenv("L5_DEF_MOMENTUM_ENABLED", "true").lower() in ("1", "true", "yes")
+    if _l5def_enabled:
+        _is_nt_l5 = match_league in _NT_COMPETITIONS
+        _cap = float(os.getenv("L5_DEF_MOMENTUM_NT_CAP", "0.02") if _is_nt_l5
+                     else os.getenv("L5_DEF_MOMENTUM_CAP", "0.03"))
+        _beta = 0.03
+
+        def _def_mult(xga_l5, xga_base):
+            if not xga_l5 or not xga_base or xga_base <= 0:
+                return 1.0
+            ratio = max(-1.0, min(1.0, (xga_l5 - xga_base) / max(xga_base, 0.25)))
+            return max(1 - _cap, min(1 + _cap, math.exp(_beta * ratio)))
+
+        _hd = _def_mult(
+            home_stats.get("xga_home_last5") or home_stats.get("xga_last5"),
+            home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or home_stats.get("xga_pm"),
+        )
+        _ad = _def_mult(
+            away_stats.get("xga_away_last5") or away_stats.get("xga_last5"),
+            away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or away_stats.get("xga_pm"),
+        )
+        _lh_b, _la_b = lam_home, lam_away
+        lam_away = round(lam_away * _hd, 3)
+        lam_home = round(lam_home * _ad, 3)
+        if abs(_hd - 1) > 1e-6 or abs(_ad - 1) > 1e-6:
+            meta["steps"].append({"name": "l5_def_momentum", "cap": _cap,
+                                   "home_mult": _ad, "away_mult": _hd,
+                                   "home_before": _lh_b, "home_after": lam_home,
+                                   "away_before": _la_b, "away_after": lam_away})
+
+    # Step 7: DC ratings blend
+    _dc_w = home_stats.get("dc_blend_w")
+    _dc_lh = home_stats.get("dc_lambda")
+    _dc_la = away_stats.get("dc_lambda")
+    if _dc_w and _dc_lh and _dc_la:
+        _pre_h, _pre_a = lam_home, lam_away
+        lam_home = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
+        lam_away = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)
+        meta["steps"].append({"name": "dc_ratings_blend", "dc_w": _dc_w,
+                               "dc_lambda_home": _dc_lh, "dc_lambda_away": _dc_la,
+                               "home_before": _pre_h, "home_after": lam_home,
+                               "away_before": _pre_a, "away_after": lam_away})
+
+    # Step 8: (NT market anchor — skip: complex, requires market_service import + full odds)
+    # The anchor only fires for x-confed NT with full odds; rare (~5/366 cases).
+    if home_stats.get("dc_source") == "nt" and market_odds:
+        meta["steps"].append({"name": "nt_market_anchor_skipped",
+                               "reason": "lambda_computer_does_not_replicate_anchor"})
+        meta["warnings"].append("NT_MARKET_ANCHOR_SKIPPED")
+
+    meta["lambda_home_final"] = lam_home
+    meta["lambda_away_final"] = lam_away
+    meta["lambda_source"] = "legacy_prediction_pipeline"
+    return lam_home, lam_away, meta

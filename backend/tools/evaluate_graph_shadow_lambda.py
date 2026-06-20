@@ -59,6 +59,45 @@ def _stored_lambdas(db, match_id: int) -> tuple[float | None, float | None]:
     return None, None
 
 
+# Module-level cache for materialized snapshots loaded from --snapshot-json
+_MATERIALIZED_SNAPSHOTS: dict[int, dict] = {}
+
+
+def load_materialized_snapshots(path: str) -> None:
+    """Load pre-computed real legacy lambdas from materialize tool output."""
+    global _MATERIALIZED_SNAPSHOTS
+    with open(path) as f:
+        data = json.load(f)
+    for r in data.get("results", []):
+        mid = r.get("match_id")
+        ll = r.get("legacy_lambda", {})
+        if mid and ll.get("home") is not None and ll.get("away") is not None:
+            _MATERIALIZED_SNAPSHOTS[int(mid)] = r
+
+
+def _real_lambdas(db, match_id: int, require_real: bool = False) -> tuple[float | None, float | None, str]:
+    """Return (lam_h, lam_a, source). Checks materialized snapshots first."""
+    # 1. Materialized snapshot (from materialize_shadow_prediction_snapshot tool)
+    snap = _MATERIALIZED_SNAPSHOTS.get(int(match_id))
+    if snap:
+        ll = snap.get("legacy_lambda", {})
+        lh, la = ll.get("home"), ll.get("away")
+        if lh is not None and la is not None:
+            return float(lh), float(la), "materialized_snapshot"
+    # 2. Stored prediction row
+    lh, la = _stored_lambdas(db, match_id)
+    if lh is not None and la is not None:
+        return lh, la, "stored_prediction"
+    # 3. Fallback or fail
+    if require_real:
+        raise RuntimeError(
+            f"Match {match_id}: real legacy λ not available. "
+            "Run materialize_shadow_prediction_snapshot first, "
+            "then pass --snapshot-json to the evaluator."
+        )
+    return None, None, "placeholder_1_3"
+
+
 def _top_contributor(components: list[dict]) -> dict | None:
     """Return the enabled component with the largest absolute home_adjustment_pct."""
     enabled = [c for c in components if c.get("enabled") and not c.get("ablation_skipped")]
@@ -109,7 +148,8 @@ def build_prediction_features(db, match_id: int, mode: str = "snapshot") -> dict
     return _bpf(db, match_id, mode=mode)
 
 
-def evaluate_match(db, match_id: int, include_ablation: bool = True) -> dict:
+def evaluate_match(db, match_id: int, include_ablation: bool = True,
+                   require_real_lambda: bool = False) -> dict:
     """Run full shadow lambda evaluation for one match."""
     from backend.core.prediction.lambda_trace import build_lambda_trace
     from backend.core.prediction.shadow_market_probs import compute_full_shadow_markets, market_delta
@@ -118,9 +158,9 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True) -> dict:
     gf = build_prediction_features(db, match_id, mode="snapshot")
     match_info = gf.get("match", {})
 
-    # 2. Read legacy λ (from stored prediction or placeholder)
-    lam_h, lam_a = _stored_lambdas(db, match_id)
-    has_stored_lambda = lam_h is not None and lam_a is not None
+    # 2. Read legacy λ (materialized snapshot > stored prediction > placeholder/fail)
+    lam_h, lam_a, lam_source = _real_lambdas(db, match_id, require_real=require_real_lambda)
+    has_real_lambda = lam_source != "placeholder_1_3"
 
     # 3. Full trace
     trace = build_lambda_trace(
@@ -198,7 +238,7 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True) -> dict:
         "legacy_lambda": {
             "home": _lam_h_use,
             "away": _lam_a_use,
-            "source": "stored_prediction" if has_stored_lambda else "placeholder_1_3",
+            "source": lam_source,
         },
         "shadow_lambda": {
             "home": shadow_h,
@@ -225,9 +265,15 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True) -> dict:
 
 
 def run(match_ids: list[int], include_ablation: bool = True,
-        output_json: str | None = None) -> dict:
+        output_json: str | None = None,
+        require_real_lambda: bool = False,
+        snapshot_json: str | None = None) -> dict:
     """Run evaluation for all match_ids, return full report dict."""
     from backend.models.database import SessionLocal
+
+    if snapshot_json:
+        load_materialized_snapshots(snapshot_json)
+
     db = SessionLocal()
     results: list[dict] = []
     errors: list[dict] = []
@@ -235,7 +281,8 @@ def run(match_ids: list[int], include_ablation: bool = True,
     try:
         for mid in match_ids:
             try:
-                result = evaluate_match(db, mid, include_ablation=include_ablation)
+                result = evaluate_match(db, mid, include_ablation=include_ablation,
+                                        require_real_lambda=require_real_lambda)
                 results.append(result)
                 logger.warning("  ✓ match %s (%s vs %s)", mid,
                                result.get("home_team"), result.get("away_team"))
@@ -380,10 +427,20 @@ def main() -> None:
         "--quiet", action="store_true", default=False,
         help="Suppress human-readable output"
     )
+    parser.add_argument(
+        "--require-real-legacy-lambda", action="store_true", default=False,
+        help="Fail if real legacy λ is not available (no stored prediction or materialized snapshot)"
+    )
+    parser.add_argument(
+        "--snapshot-json", default=None,
+        help="Path to JSON output from materialize_shadow_prediction_snapshot (provides real λ)"
+    )
     args = parser.parse_args()
 
     match_ids = [int(x.strip()) for x in args.match_ids.split(",") if x.strip()]
-    report = run(match_ids, include_ablation=args.include_ablation, output_json=args.output_json)
+    report = run(match_ids, include_ablation=args.include_ablation, output_json=args.output_json,
+                 require_real_lambda=args.require_real_legacy_lambda,
+                 snapshot_json=args.snapshot_json)
 
     if not args.quiet:
         _print_report(report)
