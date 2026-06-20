@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from backend.services.prediction_readiness_service import build_prediction_readiness
+
+
+def _audit(*, result="WARN", warnings=None, odds_status="AVAILABLE", ready=True):
+    return {
+        "graph_audit_result": result,
+        "warnings": list(warnings or []),
+        "ready_for_prediction_data_layer": ready,
+        "details": {
+            "odds": {
+                "status": odds_status,
+                "markets_available": ["1X2", "OVER_UNDER", "BTTS", "AH", "DC"],
+            }
+        },
+    }
+
+
+def _fresh_1xbet():
+    return {
+        "h2h": {"implied_home": 0.5, "implied_draw": 0.25, "implied_away": 0.25},
+        "totals": {"implied_over": 0.52, "implied_under": 0.48},
+        "spreads": {"implied_home": 0.5, "implied_away": 0.5},
+        "btts": {"implied_yes": 0.51, "implied_no": 0.49},
+        "double_chance": {"1X": 1.2, "12": 1.1, "X2": 1.8},
+        "fetched_at": "2026-06-20T10:00:00",
+    }
+
+
+def _model_result():
+    return {
+        "poisson_probs": {"home": 0.55, "draw": 0.25, "away": 0.20},
+        "predictions": {
+            "1x2": {"prediction_value": "Home", "home_prob": 0.55},
+        },
+    }
+
+
+def test_odds_missing_keeps_probability_but_blocks_market_and_value():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(warnings=["ODDS_1XBET_MISSING"], odds_status="NOT_AVAILABLE"),
+        market_odds=None,
+        model_result=_model_result(),
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is False
+    assert readiness["ready_for_value_bet"] is False
+    assert "ODDS_1XBET_MISSING" in readiness["reason_codes"]
+
+
+def test_odds_stale_keeps_probability_but_blocks_market():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(warnings=["ODDS_1XBET_STALE"], odds_status="STALE"),
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is False
+    assert "ODDS_1XBET_STALE" in readiness["reason_codes"]
+
+
+def test_audit_fail_blocks_probability_model():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(result="FAIL", ready=False),
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_probability_model"] is False
+    assert readiness["ready_for_market_selection"] is False
+    assert "AUDIT_FAIL" in readiness["reason_codes"]
+
+
+def test_dry_run_sets_persist_false():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_market_selection"] is True
+    assert readiness["ready_for_value_bet"] is True
+    assert readiness["ready_for_persist"] is False
+    assert "DRY_RUN" in readiness["reason_codes"]
+
+
+def test_fresh_1xbet_available_sets_market_true():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=True,
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is True
+    assert readiness["ready_for_value_bet"] is True
+    assert readiness["ready_for_persist"] is True
+    assert readiness["reason_codes"] == []
+
+
+def test_selected_market_missing_blocks_market_selection():
+    odds = _fresh_1xbet()
+    odds.pop("spreads")
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=odds,
+        model_result={
+            "poisson_probs": {"home": 0.55, "draw": 0.25, "away": 0.20},
+            "asian_handicap": {"side": "Home", "line": "-0.5"},
+        },
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is False
+    assert "MARKET_AH_MISSING" in readiness["reason_codes"]
+
+
+def test_player_shadow_warning_does_not_block_probability_model():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(warnings=["PLAYER_FEATURE_SHADOW_ONLY"]),
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is True
+    assert "PLAYER_FEATURE_SHADOW_ONLY" not in readiness["reason_codes"]
+
+
+def test_player_post_kickoff_warning_does_not_block_probability_model():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(warnings=["PLAYER_POST_KICKOFF_BLOCKED"]),
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is True
+    assert "PLAYER_POST_KICKOFF_BLOCKED" in readiness["reason_codes"]

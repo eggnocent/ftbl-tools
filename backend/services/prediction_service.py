@@ -845,6 +845,7 @@ class PredictionService:
         _source_snapshot: dict = {}
         _feature_snapshot: dict = {}
         _audit_snapshot: dict = {}
+        _prediction_readiness: dict = {}
         try:
             from backend.core.prediction.snapshot_builder import (
                 build_source_snapshot,
@@ -908,6 +909,36 @@ class PredictionService:
 
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")
+
+        try:
+            from backend.services.prediction_readiness_service import build_prediction_readiness
+            _prediction_readiness = build_prediction_readiness(
+                audit_snapshot=_audit_snapshot,
+                market_odds=market_odds,
+                model_result=result,
+                persist_requested=bool(persist),
+                backtest=bool(backtest),
+            )
+            if _feature_snapshot:
+                _feature_snapshot["prediction_readiness"] = _prediction_readiness
+            if not _prediction_readiness.get("ready_for_market_selection"):
+                if result.get("best_bet"):
+                    logger.info(
+                        "       [Readiness] best_bet cleared: "
+                        f"{_prediction_readiness.get('reason_codes', [])}"
+                    )
+                result["best_bet"] = None
+                result["market_selection_note"] = _prediction_readiness.get("note")
+        except Exception as _readiness_err:
+            logger.warning(f"       [Readiness] gate failed (non-critical): {_readiness_err}")
+            _prediction_readiness = {
+                "ready_for_probability_model": True,
+                "ready_for_market_selection": True,
+                "ready_for_value_bet": True,
+                "ready_for_persist": bool(persist and not backtest),
+                "reason_codes": ["READINESS_GATE_ERROR"],
+                "note": str(_readiness_err)[:240],
+            }
 
         # 10. Hapus prediksi lama + simpan baru — HANYA bila persist=True.
         # Mode no-persist (default backtest): state produksi tak disentuh sama sekali.
@@ -991,7 +1022,7 @@ class PredictionService:
 
         # 12. Deteksi value bets (operasi di atas baris Prediction tersimpan → skip saat no-persist)
         value_bets = []
-        if persist:
+        if persist and _prediction_readiness.get("ready_for_value_bet"):
             try:
                 value_bets = odds_service.detect_value_bets(match_id, self.db)
                 if value_bets:
@@ -999,6 +1030,11 @@ class PredictionService:
             except Exception as e:
                 logger.warning(f"Value bet detection failed (non-critical): {e}")
                 value_bets = []
+        elif persist:
+            logger.info(
+                "       Value bets skipped by readiness gate: "
+                f"{_prediction_readiness.get('reason_codes', [])}"
+            )
 
         # Inject data_quality ke feature_snapshot dan persist snapshots
         _dq_obj = self._assess_data_quality(
@@ -1013,6 +1049,7 @@ class PredictionService:
                 "ready_for_ui": _audit_snapshot.get("ready_for_ui"),
                 "ready_for_prematch_analysis": _audit_snapshot.get("ready_for_prematch_analysis"),
             }
+            _feature_snapshot["prediction_readiness"] = _prediction_readiness
 
         # LLM signal snapshot
         _llm_snap: dict = {}
@@ -1079,6 +1116,7 @@ class PredictionService:
             "source_snapshot": _source_snapshot,
             "feature_snapshot": _feature_snapshot,
             "audit_snapshot": _audit_snapshot,
+            "prediction_readiness": _prediction_readiness,
             "graph_readiness": {
                 "ready": not _audit_snapshot.get("hard_failures"),
                 "warnings": _audit_snapshot.get("warnings", []),
