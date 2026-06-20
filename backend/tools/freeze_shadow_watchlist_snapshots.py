@@ -67,6 +67,7 @@ def _freeze_candidate(db, snapshot_id: str, match, cand: dict, now: datetime,
 
     rb = cand.get("robustness") or {}
     warnings = cand.get("warnings") or (rb.get("warnings") if rb.get("available") else []) or []
+    warnings = list(warnings)
     banner = list(cand.get("warning_banner") or [])
     if cand.get("exposure_banner"):
         banner = list(dict.fromkeys(banner + cand["exposure_banner"]))
@@ -74,6 +75,20 @@ def _freeze_candidate(db, snapshot_id: str, match, cand: dict, now: datetime,
     source_cutoff = "season_aggregate_no_explicit_cutoff"
     if "VARIANCE_SOURCE_NOT_POINT_IN_TIME" in warnings and "VARIANCE_SOURCE_NOT_POINT_IN_TIME" not in banner:
         banner.append("VARIANCE_SOURCE_NOT_POINT_IN_TIME")
+
+    # ── PIT hygiene: post-kickoff freeze is RETROSPECTIVE_DEBUG, excluded from metrics ──
+    if is_pre_kickoff:
+        snapshot_mode = "FORWARD"
+        is_retro = False
+        excluded = False
+        exclusion_reason = None
+    else:
+        snapshot_mode = "RETROSPECTIVE_DEBUG"
+        is_retro = True
+        excluded = True
+        exclusion_reason = "POST_KICKOFF_DEBUG_FREEZE"
+        if "RETROSPECTIVE_DEBUG_NOT_FORWARD_SAMPLE" not in warnings:
+            warnings.append("RETROSPECTIVE_DEBUG_NOT_FORWARD_SAMPLE")
 
     row = GraphShadowWatchlistSnapshot(
         snapshot_id=snapshot_id,
@@ -109,12 +124,28 @@ def _freeze_candidate(db, snapshot_id: str, match, cand: dict, now: datetime,
         frozen_at=now.replace(tzinfo=None),
         source_cutoff=source_cutoff,
         is_pre_kickoff=is_pre_kickoff,
+        snapshot_mode=snapshot_mode,
+        is_retrospective_debug=is_retro,
+        excluded_from_metrics=excluded,
+        exclusion_reason=exclusion_reason,
         result_status="pending",
     )
     db.add(row)
     db.commit()
 
-    return "frozen", {
+    pit_provenance = {
+        "frozen_at":             now.isoformat(),
+        "kickoff_at":            kickoff.isoformat() if kickoff else None,
+        "odds_snapshot_at":      odds_snapshot_at,
+        "source_cutoff":         source_cutoff,
+        "is_pre_kickoff":        is_pre_kickoff,
+        "snapshot_mode":         snapshot_mode,
+        "excluded_from_metrics": excluded,
+        "warnings":              warnings,
+    }
+
+    status = "frozen_forward" if snapshot_mode == "FORWARD" else "frozen_retrospective_debug"
+    return status, {
         "snapshot_id":   snapshot_id,
         "match_id":      match.id,
         "fixture":       cand.get("fixture"),
@@ -138,6 +169,11 @@ def _freeze_candidate(db, snapshot_id: str, match, cand: dict, now: datetime,
         "frozen_at":     now.isoformat(),
         "is_pre_kickoff": is_pre_kickoff,
         "source_cutoff": source_cutoff,
+        "snapshot_mode": snapshot_mode,
+        "is_retrospective_debug": is_retro,
+        "excluded_from_metrics": excluded,
+        "exclusion_reason": exclusion_reason,
+        "pit_provenance": pit_provenance,
         "used_for_final_prediction": False,
         "production_allowed": False,
     }
@@ -183,7 +219,8 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
     snapshot_id = uuid.uuid4().hex
 
     frozen_snapshots: list[dict] = []
-    counts = {"frozen": 0, "duplicates": 0, "skipped_post_kickoff": 0}
+    counts = {"frozen_forward": 0, "frozen_retrospective_debug": 0,
+              "duplicates": 0, "skipped_post_kickoff": 0}
 
     db = SessionLocal()
     try:
@@ -196,8 +233,11 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
             if match is None:
                 continue
             status, row = _freeze_candidate(db, snapshot_id, match, cand, now, allow_post_kickoff)
-            if status == "frozen":
-                counts["frozen"] += 1
+            if status == "frozen_forward":
+                counts["frozen_forward"] += 1
+                frozen_snapshots.append(row)
+            elif status == "frozen_retrospective_debug":
+                counts["frozen_retrospective_debug"] += 1
                 frozen_snapshots.append(row)
             elif status == "duplicate":
                 counts["duplicates"] += 1
@@ -211,10 +251,14 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
     skipped_not_exec = sum(1 for p in per_match
                            if p.get("headline_tier") in ("NOT_EXECUTABLE", "ELIGIBLE_PENDING_ROBUSTNESS"))
 
+    excluded_from_metrics = sum(1 for r in frozen_snapshots if r.get("excluded_from_metrics"))
+
     summary = {
         "matches_scanned":        len([p for p in per_match if not p.get("skipped")]),
         "watchlist_candidates":   len(to_freeze),
-        "frozen":                 counts["frozen"],
+        "frozen_forward":         counts["frozen_forward"],
+        "frozen_retrospective_debug": counts["frozen_retrospective_debug"],
+        "excluded_from_metrics":  excluded_from_metrics,
         "skipped_no_edge":        skipped_no_edge,
         "skipped_not_executable": skipped_not_exec,
         "skipped_post_kickoff":   counts["skipped_post_kickoff"],
@@ -245,18 +289,22 @@ def _print_report(out: dict) -> None:
     print(f"  SHADOW_ONLY | NOT_PRODUCTION | bookmaker=1xBet")
     print(f"  snapshot_id={out['snapshot_id']}")
     print(f"{'='*70}")
-    print(f"  scanned={s['matches_scanned']}  watchlist_candidates={s['watchlist_candidates']}  "
-          f"frozen={s['frozen']}")
+    print(f"  scanned={s['matches_scanned']}  watchlist_candidates={s['watchlist_candidates']}")
+    print(f"  frozen_forward={s['frozen_forward']}  "
+          f"frozen_retrospective_debug={s['frozen_retrospective_debug']}  "
+          f"excluded_from_metrics={s['excluded_from_metrics']}")
     print(f"  skipped_no_edge={s['skipped_no_edge']}  "
           f"skipped_not_executable={s['skipped_not_executable']}  "
           f"skipped_post_kickoff={s['skipped_post_kickoff']}  duplicates={s['duplicates']}")
     if out["frozen_snapshots"]:
         print(f"\n  Frozen:")
         for r in out["frozen_snapshots"]:
-            print(f"    [{r['tier']}] {r['match_id']} {r['fixture']} — {r['market']} "
-                  f"@ {r['raw_odds']} (1xBet)  [{r['thesis_id']}:{r['thesis_role']}]")
+            print(f"    [{r['tier']} / {r['snapshot_mode']}] {r['match_id']} {r['fixture']} — "
+                  f"{r['market']} @ {r['raw_odds']} (1xBet)  [{r['thesis_id']}:{r['thesis_role']}]")
             print(f"        model={r['model_prob']}  implied={r['devig_implied_prob']}  "
                   f"edge={r['edge']}  kickoff={r['kickoff_at']}  pre_kickoff={r['is_pre_kickoff']}")
+            if r.get("excluded_from_metrics"):
+                print(f"        ⚠ EXCLUDED_FROM_METRICS reason={r.get('exclusion_reason')}")
             print(f"        warnings={r['warnings']}")
             print(f"        production_allowed={r['production_allowed']}  "
                   f"used_for_final_prediction={r['used_for_final_prediction']}")

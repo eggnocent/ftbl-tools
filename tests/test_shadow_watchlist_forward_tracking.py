@@ -106,11 +106,13 @@ def test_robust_primary_frozen(mem_db):
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
         out = fz.run(match_ids=[15789, 15796, 15786],
                      prob_engine="shadow_v2", selector="shadow_v2")
-    assert out["summary"]["frozen"] == 1
+    assert out["summary"]["frozen_forward"] == 1  # pre-kickoff → FORWARD
     fr = out["frozen_snapshots"]
     assert len(fr) == 1
     assert fr[0]["market"] == "UNDER_2_5"
     assert fr[0]["thesis_role"] == "primary"
+    assert fr[0]["snapshot_mode"] == "FORWARD"
+    assert fr[0]["excluded_from_metrics"] is False
 
 
 # ── 2. Secondary correlated NOT frozen as independent exposure ─────────────────
@@ -123,7 +125,7 @@ def test_secondary_not_frozen(mem_db):
         out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
     frozen_markets = {f["market"] for f in out["frozen_snapshots"]}
     assert "UNDER_3_5" not in frozen_markets  # secondary excluded
-    assert out["summary"]["frozen"] == 1
+    assert out["summary"]["frozen_forward"] == 1
 
 
 # ── 3 & 4. NO_EDGE / NOT_EXECUTABLE matches skipped ───────────────────────────
@@ -147,19 +149,51 @@ def test_post_kickoff_blocked(mem_db):
     from backend.tools import freeze_shadow_watchlist_snapshots as fz
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
         out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
-    assert out["summary"]["frozen"] == 0
+    assert out["summary"]["frozen_forward"] == 0
+    assert out["summary"]["frozen_retrospective_debug"] == 0
     assert out["summary"]["skipped_post_kickoff"] == 1
 
 
-def test_post_kickoff_allowed_with_flag(mem_db):
+def test_post_kickoff_allowed_creates_retrospective_debug(mem_db):
     TestSession, engine, dbmod = mem_db
     _seed_match(dbmod, TestSession, kickoff_offset_hours=-3)
     from backend.tools import freeze_shadow_watchlist_snapshots as fz
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
         out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
                      allow_post_kickoff=True)
-    assert out["summary"]["frozen"] == 1
-    assert out["frozen_snapshots"][0]["is_pre_kickoff"] is False
+    # Phase 11.5: post-kickoff freeze is RETROSPECTIVE_DEBUG, excluded from metrics
+    assert out["summary"]["frozen_forward"] == 0
+    assert out["summary"]["frozen_retrospective_debug"] == 1
+    assert out["summary"]["excluded_from_metrics"] == 1
+    r = out["frozen_snapshots"][0]
+    assert r["snapshot_mode"] == "RETROSPECTIVE_DEBUG"
+    assert r["is_retrospective_debug"] is True
+    assert r["excluded_from_metrics"] is True
+    assert r["exclusion_reason"] == "POST_KICKOFF_DEBUG_FREEZE"
+    assert r["is_pre_kickoff"] is False
+    assert "RETROSPECTIVE_DEBUG_NOT_FORWARD_SAMPLE" in r["warnings"]
+    # PIT provenance block present
+    pp = r["pit_provenance"]
+    assert pp["snapshot_mode"] == "RETROSPECTIVE_DEBUG"
+    assert pp["excluded_from_metrics"] is True
+    assert pp["is_pre_kickoff"] is False
+
+
+def test_forward_snapshot_has_pit_provenance(mem_db):
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession)  # pre-kickoff
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    r = out["frozen_snapshots"][0]
+    assert r["snapshot_mode"] == "FORWARD"
+    pp = r["pit_provenance"]
+    assert pp["snapshot_mode"] == "FORWARD"
+    assert pp["is_pre_kickoff"] is True
+    assert pp["excluded_from_metrics"] is False
+    assert "frozen_at" in pp and "kickoff_at" in pp and "odds_snapshot_at" in pp
+    # Source-not-PIT warning retained
+    assert "VARIANCE_SOURCE_NOT_POINT_IN_TIME" in pp["warnings"]
 
 
 # ── 6. Duplicate snapshot prevented ────────────────────────────────────────────
@@ -171,7 +205,7 @@ def test_duplicate_prevented(mem_db):
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
         fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
         out2 = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
-    assert out2["summary"]["frozen"] == 0
+    assert out2["summary"]["frozen_forward"] == 0
     assert out2["summary"]["duplicates"] == 1
 
 
@@ -256,16 +290,21 @@ def test_update_results_pending_when_no_score(mem_db):
     assert out["summary"]["still_pending"] == 1
 
 
-def test_update_results_evaluates_finished_match(mem_db):
+def test_update_results_evaluates_forward_after_finish(mem_db):
+    """Realistic forward flow: freeze pre-kickoff (FORWARD), match finishes, evaluate."""
     TestSession, engine, dbmod = mem_db
-    # Finished 1-0 → total 1 → UNDER_2_5 hits
-    _seed_match(dbmod, TestSession, kickoff_offset_hours=-5,
-                status="finished", home_score=1, away_score=0)
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=6)  # pre-kickoff
     from backend.tools import freeze_shadow_watchlist_snapshots as fz
     from backend.tools import update_shadow_watchlist_results as up
+    from backend.models.database import Match
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
-        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
-               allow_post_kickoff=True)
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
+    # Match finishes 1-0 → total 1 → UNDER_2_5 hits
+    s = TestSession()
+    m = s.query(Match).filter_by(id=15789).first()
+    m.status = "finished"; m.home_score = 1; m.away_score = 0
+    s.commit(); s.close()
+
     out = up.run()
     assert out["summary"]["evaluated"] == 1
     ev = out["evaluated"][0]
@@ -274,3 +313,37 @@ def test_update_results_evaluates_finished_match(mem_db):
     assert ev["profit_units_1u"] == round(1.976 - 1.0, 4)
     assert ev["result_status"] == "evaluated"
     assert ev["used_for_final_prediction"] is False
+
+
+def test_update_results_skips_retrospective_debug_by_default(mem_db):
+    """RETROSPECTIVE_DEBUG snapshots are excluded from metrics by default."""
+    TestSession, engine, dbmod = mem_db
+    # Finished match, frozen with allow_post_kickoff → RETROSPECTIVE_DEBUG
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=-5,
+                status="finished", home_score=1, away_score=0)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    from backend.tools import update_shadow_watchlist_results as up
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+               allow_post_kickoff=True)
+    # Default: skip retrospective debug
+    out = up.run()
+    assert out["summary"]["evaluated"] == 0
+    assert out["summary"]["skipped_retrospective_debug"] == 1
+    assert out["skipped_retrospective_debug"][0]["reason"] == \
+        "SKIPPED_RETROSPECTIVE_DEBUG_EXCLUDED_FROM_METRICS"
+
+
+def test_update_results_includes_retrospective_debug_with_flag(mem_db):
+    """Only with explicit flag are RETROSPECTIVE_DEBUG rows evaluated."""
+    TestSession, engine, dbmod = mem_db
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=-5,
+                status="finished", home_score=1, away_score=0)
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+    from backend.tools import update_shadow_watchlist_results as up
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist_out()):
+        fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+               allow_post_kickoff=True)
+    out = up.run(include_retrospective_debug=True)
+    assert out["summary"]["evaluated"] == 1
+    assert out["evaluated"][0]["market_hit"] is True

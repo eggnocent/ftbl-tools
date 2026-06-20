@@ -82,14 +82,21 @@ def _clv(raw_implied: float | None, closing_implied: float | None) -> dict | Non
     }
 
 
-def run(snapshot_id: str | None = None, output_json: str | None = None) -> dict:
-    """Resolve pending frozen snapshots that now have a final score. Shadow-only."""
+def run(snapshot_id: str | None = None, output_json: str | None = None,
+        include_retrospective_debug: bool = False) -> dict:
+    """Resolve pending frozen snapshots that now have a final score. Shadow-only.
+
+    By default ONLY evaluates snapshot_mode=FORWARD. RETROSPECTIVE_DEBUG rows
+    (post-kickoff debug freezes) are skipped — they are excluded from metrics —
+    unless include_retrospective_debug=True.
+    """
     from backend.models.database import SessionLocal, GraphShadowWatchlistSnapshot, init_db
 
     init_db()
 
     db = SessionLocal()
     evaluated, still_pending, unsupported = [], [], []
+    skipped_retrospective_debug = []
     try:
         q = db.query(GraphShadowWatchlistSnapshot).filter(
             GraphShadowWatchlistSnapshot.result_status == "pending")
@@ -98,6 +105,14 @@ def run(snapshot_id: str | None = None, output_json: str | None = None) -> dict:
         rows = q.all()
 
         for r in rows:
+            # PIT hygiene: skip retrospective-debug rows unless explicitly included.
+            if (r.snapshot_mode == "RETROSPECTIVE_DEBUG" or r.excluded_from_metrics) \
+                    and not include_retrospective_debug:
+                skipped_retrospective_debug.append({
+                    "match_id": r.match_id, "market": r.market,
+                    "reason": "SKIPPED_RETROSPECTIVE_DEBUG_EXCLUDED_FROM_METRICS",
+                })
+                continue
             score = _final_score(db, r.match_id)
             if score is None:
                 still_pending.append({"match_id": r.match_id, "market": r.market})
@@ -134,14 +149,17 @@ def run(snapshot_id: str | None = None, output_json: str | None = None) -> dict:
         "tool": "update_shadow_watchlist_results",
         "used_for_final_prediction": False,
         "production_write": False,
+        "include_retrospective_debug": include_retrospective_debug,
         "summary": {
             "evaluated":   len(evaluated),
             "still_pending": len(still_pending),
             "unsupported_market": len(unsupported),
+            "skipped_retrospective_debug": len(skipped_retrospective_debug),
         },
         "evaluated": evaluated,
         "still_pending": still_pending,
         "unsupported_market": unsupported,
+        "skipped_retrospective_debug": skipped_retrospective_debug,
     }
     if output_json:
         Path(output_json).write_text(json.dumps(out, indent=2, default=str))
@@ -154,16 +172,20 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Update Shadow Watchlist Results (Phase 11 shell)")
     ap.add_argument("--snapshot-id", default=None, help="Limit to one freeze run")
     ap.add_argument("--output-json", default=None)
+    ap.add_argument("--include-retrospective-debug", action="store_true",
+                    help="Also evaluate RETROSPECTIVE_DEBUG rows (normally excluded from metrics)")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
     if args.quiet:
         logging.getLogger().setLevel(logging.WARNING)
 
-    out = run(snapshot_id=args.snapshot_id, output_json=args.output_json)
+    out = run(snapshot_id=args.snapshot_id, output_json=args.output_json,
+              include_retrospective_debug=args.include_retrospective_debug)
     if not args.quiet:
         s = out["summary"]
         print(f"\nShadow watchlist results: evaluated={s['evaluated']}  "
-              f"pending={s['still_pending']}  unsupported={s['unsupported_market']}")
+              f"pending={s['still_pending']}  unsupported={s['unsupported_market']}  "
+              f"skipped_retrospective_debug={s['skipped_retrospective_debug']}")
         for e in out["evaluated"]:
             print(f"  {e['match_id']} {e.get('fixture','')} {e['market']} @ {e['raw_odds']}: "
                   f"hit={e['market_hit']} P/L={e['profit_units_1u']}u ({e['result_status']})")

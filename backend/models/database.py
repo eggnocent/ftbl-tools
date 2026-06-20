@@ -1525,6 +1525,13 @@ class GraphShadowWatchlistSnapshot(Base):
     source_cutoff   = Column(String, nullable=True)
     is_pre_kickoff  = Column(Boolean, nullable=True)
 
+    # PIT hygiene (Phase 11.5): FORWARD = valid pre-kickoff forward sample;
+    # RETROSPECTIVE_DEBUG = post-kickoff debug freeze, excluded from all metrics.
+    snapshot_mode         = Column(String, nullable=False, default="FORWARD")
+    is_retrospective_debug = Column(Boolean, nullable=False, default=False)
+    excluded_from_metrics = Column(Boolean, nullable=False, default=False)
+    exclusion_reason      = Column(String, nullable=True)
+
     result_status   = Column(String, nullable=False, default="pending")  # pending|evaluated|void|postponed
     outcome_json    = Column(Text, nullable=True)
     closing_odds_json = Column(Text, nullable=True)
@@ -1797,6 +1804,11 @@ def init_db():
             ("fotmob_match_lineups", "fotmob_manager_id",               "TEXT"),
             ("fotmob_match_lineups", "manager_profile_url",             "TEXT"),
             ("fotmob_match_lineups", "manager_raw_json",                "JSON"),
+            # Phase 11.5 — shadow watchlist PIT hygiene
+            ("graph_shadow_watchlist_snapshots", "snapshot_mode",          "TEXT"),
+            ("graph_shadow_watchlist_snapshots", "is_retrospective_debug", "BOOLEAN"),
+            ("graph_shadow_watchlist_snapshots", "excluded_from_metrics",  "BOOLEAN"),
+            ("graph_shadow_watchlist_snapshots", "exclusion_reason",       "TEXT"),
         ]:
             try:
                 conn.execute(
