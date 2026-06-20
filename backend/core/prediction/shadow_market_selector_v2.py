@@ -59,6 +59,42 @@ _RELIABILITY_EDGE_HAIRCUT_LOW   = 0.02
 _RELIABILITY_EDGE_HAIRCUT_PLAYER = 0.01
 _PLAYER_COVERAGE_THRESHOLD      = 0.75
 
+# Shadow-only warning banner — guards against accidental production use.
+_SHADOW_BANNER = ["SHADOW_ONLY", "UNCALIBRATED", "NOT_PRODUCTION", "DO_NOT_PLACE_BET_AUTOMATICALLY"]
+
+
+def _shadow_tier(candidate: dict, robustness: dict | None) -> str:
+    """Shadow recommendation tier for one market candidate.
+
+    NOT_EXECUTABLE: no raw 1xBet quote bound (or model/odds missing).
+    NO_EDGE:        quote bound but selector thresholds not passed.
+    FRAGILE_REJECTED / ROBUST_WATCHLIST / SENSITIVE_WATCHLIST: eligible + robustness known.
+    ELIGIBLE_PENDING_ROBUSTNESS: eligible but robustness audit not run.
+    """
+    reason = candidate.get("reason")
+    quote_bound = candidate.get("quote_bound", False)
+    eligible = candidate.get("eligible", False)
+
+    if reason in ("RAW_ODDS_NOT_BOUND", "ODDS_NOT_AVAILABLE", "MODEL_PROB_MISSING") or not quote_bound:
+        return "NOT_EXECUTABLE"
+    if not eligible:
+        return "NO_EDGE"
+
+    rb = robustness or {}
+    if not rb.get("available"):
+        return "ELIGIBLE_PENDING_ROBUSTNESS"
+    cls = rb.get("classification")
+    if cls == "FRAGILE":
+        return "FRAGILE_REJECTED"
+    if cls == "SENSITIVE":
+        return "SENSITIVE_WATCHLIST"
+    if cls == "ROBUST":
+        # Any hard quote/data failure in robustness warnings demotes to NOT_EXECUTABLE.
+        if any("RAW_ODDS" in w or "NOT_BOUND" in w for w in (rb.get("warnings") or [])):
+            return "NOT_EXECUTABLE"
+        return "ROBUST_WATCHLIST"
+    return "ELIGIBLE_PENDING_ROBUSTNESS"
+
 
 # ── Odds extraction helpers ───────────────────────────────────────────────────
 
@@ -263,6 +299,7 @@ def select_shadow_markets_v2(
     match_context: dict | None = None,
     reliability_context: dict | None = None,
     selector_config: dict | None = None,
+    robustness_index: dict | None = None,
 ) -> dict:
     """Shadow-only market selection. Never used for final prediction.
 
@@ -272,6 +309,9 @@ def select_shadow_markets_v2(
         match_context: {is_nt, is_cup, league}
         reliability_context: {team_stats_tier, player_coverage, variance_warnings}
         selector_config: override edge thresholds, disable market types, etc.
+        robustness_index: optional {market_id: {classification, pass_rate, min_edge,
+            median_edge, warnings}} from audit_totals_edge_robustness — attaches
+            robustness metadata + shadow tier per candidate (shadow reporting only).
     """
     warnings_out: list[str] = []
     cfg = selector_config or {}
@@ -399,6 +439,22 @@ def select_shadow_markets_v2(
             reliability_tier=team_tier, haircut=haircut,
         ))
 
+    # ── Attach robustness metadata + shadow tier per candidate ────────────────
+    for c in candidates:
+        rb_raw = (robustness_index or {}).get(c["market"])
+        if rb_raw is not None:
+            c["robustness"] = {
+                "available":      True,
+                "classification": rb_raw.get("classification"),
+                "pass_rate":      rb_raw.get("pass_rate"),
+                "min_edge":       rb_raw.get("min_edge"),
+                "median_edge":    rb_raw.get("median_edge"),
+                "warnings":       rb_raw.get("warnings", []),
+            }
+        else:
+            c["robustness"] = {"available": False, "reason": "ROBUSTNESS_AUDIT_NOT_RUN"}
+        c["shadow_tier"] = _shadow_tier(c, c["robustness"])
+
     # ── Score eligible markets ────────────────────────────────────────────────
     eligible = [c for c in candidates if c["eligible"]]
     for c in eligible:
@@ -424,6 +480,10 @@ def select_shadow_markets_v2(
             "quote_bound":      best.get("quote_bound", False),
             "odds_snapshot_at": odds_snapshot_at,
             "confidence_label": f"shadow_uncalibrated_{rel_label}",
+            "robustness":       best.get("robustness"),
+            "shadow_tier":      best.get("shadow_tier"),
+            "production_allowed": False,
+            "warning_banner":   list(_SHADOW_BANNER),
             "used_for_final_prediction": False,
         }
 
@@ -444,6 +504,7 @@ def select_shadow_markets_v2(
         "best_shadow_bet":           best_shadow_bet,
         "ineligible_reasons":        ineligible_reasons,
         "warnings":                  warnings_out,
+        "warning_banner":            list(_SHADOW_BANNER),
         "metadata": {
             "edge_threshold":      min_edge,
             "min_probability":     min_prob,
