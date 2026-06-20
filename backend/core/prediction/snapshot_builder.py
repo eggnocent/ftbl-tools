@@ -506,15 +506,26 @@ def _fotmob_player_join_section(
         }
 
         # ── Overall prediction features availability ──────────────────────────
-        if ps_available:
+        # Gate on BOTH season stats availability AND pre-match safety.
+        # PlayerStats are season aggregates (not match-event data), so no leakage
+        # from the stats themselves — but if profile was scraped post-kickoff we
+        # can't trust the player identity/enrichment context (which players were
+        # selected, their status, etc.) came from a clean pre-match state.
+        ui_safe = base["player_stats_ui"].get("safe_as_prematch_candidate", False)
+        prediction_ok = ps_available and ui_safe
+
+        if prediction_ok:
             pred_mode = "id_first_season_stats"
             pred_reason = None
+        elif ps_available and not ui_safe:
+            pred_mode = "disabled"
+            pred_reason = "player_profile_not_prematch_safe"
         else:
             pred_mode = "disabled"
             pred_reason = "season_stats_id_backfill_missing"
 
         base["prediction_player_join_mode"] = pred_mode
-        base["player_prediction_features_available"] = ps_available
+        base["player_prediction_features_available"] = prediction_ok
         base["player_prediction_reason"] = pred_reason
 
         return base

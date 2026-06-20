@@ -368,7 +368,7 @@ def test_backfill_result_keys():
 
 
 def test_backfill_name_ratio():
-    """_name_ratio must be ≥0.90 for exact match."""
-    from backend.tools.backfill_player_stats_fotmob_id import _name_ratio
-    assert _name_ratio("Cristiano Ronaldo", "Cristiano Ronaldo") == 1.0
-    assert _name_ratio("Ronaldo", "Ronaldo C") < 0.90
+    """_ratio helper must return 1.0 for exact match and <0.90 for different names."""
+    from backend.tools.backfill_player_stats_fotmob_id import _ratio
+    assert _ratio("Cristiano Ronaldo", "Cristiano Ronaldo") == 1.0
+    assert _ratio("Ronaldo", "Ronaldo C") < 0.90
