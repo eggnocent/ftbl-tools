@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 _KNOWN_REASONS = frozenset({
     "ELIGIBLE", "NEGATIVE_EDGE", "EDGE_BELOW_THRESHOLD", "PROB_BELOW_MIN",
     "ODDS_NOT_AVAILABLE", "MODEL_PROB_MISSING", "LOW_RELIABILITY_EDGE_HAIRCUT",
+    "RAW_ODDS_NOT_BOUND",
 })
 
 
@@ -235,17 +236,40 @@ def _audit_match(sim_result: dict) -> dict:
         mtype  = bb.get("market_type") or src_m.get("market_type", "")
         rg     = reliability_gates.get(mkt_id, {})
         sl     = (ped.get("shadow_lambda") or {})
+        raw_odds = bb.get("raw_odds")
+        raw_impl = bb.get("raw_implied_prob") or (round(1.0 / raw_odds, 4) if raw_odds else None)
+        odds_snap = bb.get("odds_snapshot_at") or meta.get("odds_snapshot_at")
+        # Overround: for totals pair, 1/over + 1/under; for h2h, from vig_pct
+        overround: float | None = None
+        if mtype == "TOTALS" and raw_odds:
+            line = _infer_line(mkt_id)
+            if line is not None:
+                other_dir = "over" if mkt_id.startswith("UNDER") else "under"
+                from backend.core.prediction.shadow_market_selector_v2 import _totals_raw_odds
+                other_raw = _totals_raw_odds(
+                    sim_result.get("implied_odds_summary") or {}, line, other_dir
+                )
+                if other_raw:
+                    overround = round(1.0 / raw_odds + 1.0 / other_raw, 4)
         best_bet_detail = {
             "market":                   mkt_id,
             "market_type":              mtype,
             "label":                    src_m.get("label"),
             "model_prob":               bb.get("model_prob"),
             "implied_prob":             bb.get("implied_prob"),
+            "devig_implied_prob":       bb.get("devig_implied_prob") or bb.get("implied_prob"),
+            "raw_implied_prob":         raw_impl,
             "edge":                     bb.get("edge"),
-            "raw_odds":                 bb.get("odds"),
+            "raw_odds":                 raw_odds,
+            "quote_bound":              bb.get("quote_bound", False),
             "devig_method":             "shin_or_proportional",
             "bookmaker":                sel.get("bookmaker", "1xBet"),
+            "odds_snapshot_at":         odds_snap,
+            "overround":                overround,
             "line":                     _infer_line(mkt_id),
+            "side":                     ("over" if mkt_id.startswith("OVER") else
+                                         "under" if mkt_id.startswith("UNDER") else
+                                         mkt_id.split("_")[-1].lower() if "_" in mkt_id else None),
             "market_source":            "1xBet_totals_lines" if mtype == "TOTALS" else f"1xBet_{mtype.lower()}",
             "prob_engine":              (ped.get("shadow_lambda") or {}).get("engine", "shadow_probability_engine_v2"),
             "trace_version":            "v2",
@@ -448,9 +472,15 @@ def _print_audit(out: dict) -> None:
             print(f"     implied_prob:              {bb.get('implied_prob')}")
             print(f"     edge:                      {bb.get('edge'):+.4f}")
             print(f"     raw_odds:                  {bb.get('raw_odds')}")
+            print(f"     quote_bound:               {bb.get('quote_bound')}")
+            print(f"     raw_implied_prob:          {bb.get('raw_implied_prob')}")
+            print(f"     devig_implied_prob:        {bb.get('devig_implied_prob')}")
+            print(f"     overround:                 {bb.get('overround')}")
             print(f"     devig_method:              {bb.get('devig_method')}")
             print(f"     bookmaker:                 {bb.get('bookmaker')}")
+            print(f"     odds_snapshot_at:          {bb.get('odds_snapshot_at')}")
             print(f"     line:                      {bb.get('line')}")
+            print(f"     side:                      {bb.get('side')}")
             print(f"     market_source:             {bb.get('market_source')}")
             print(f"     prob_engine:               {bb.get('prob_engine')}")
             print(f"     trace_version:             {bb.get('trace_version')}")

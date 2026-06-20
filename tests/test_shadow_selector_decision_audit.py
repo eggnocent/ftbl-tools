@@ -17,7 +17,9 @@ def _mock_selector_result(eligible_market_id="UNDER_2_5", eligible=True, warning
     m_under = {
         "market": "UNDER_2_5", "market_type": "TOTALS", "label": "Under 2.5",
         "model_prob": 0.604, "implied_prob": 0.488, "edge": 0.116,
-        "effective_min_edge": 0.04, "odds": None,
+        "effective_min_edge": 0.04,
+        "raw_odds": 3.3, "quote_bound": True,
+        "raw_implied_prob": round(1/3.3, 4), "devig_implied_prob": 0.488,
         "eligible": eligible, "reason": "ELIGIBLE" if eligible else "EDGE_BELOW_THRESHOLD",
     }
     m_over = {
@@ -35,7 +37,9 @@ def _mock_selector_result(eligible_market_id="UNDER_2_5", eligible=True, warning
     bb = {
         "market": "UNDER_2_5", "market_type": "TOTALS",
         "model_prob": 0.604, "implied_prob": 0.488, "edge": 0.116,
-        "score": 0.0666, "odds": None,
+        "devig_implied_prob": 0.488, "raw_implied_prob": round(1/3.3, 4),
+        "score": 0.0666,
+        "raw_odds": 3.3, "quote_bound": True, "odds_snapshot_at": "2026-06-19T23:56:37",
         "confidence_label": "shadow_uncalibrated_medium",
         "used_for_final_prediction": False,
     } if eligible else None
@@ -171,7 +175,9 @@ def test_eligible_market_has_required_fields():
     assert bb is not None
     required = [
         "market", "model_prob", "implied_prob", "edge", "raw_odds",
-        "devig_method", "bookmaker", "line", "market_source",
+        "quote_bound", "devig_implied_prob", "raw_implied_prob",
+        "devig_method", "bookmaker", "odds_snapshot_at",
+        "line", "side", "market_source",
         "prob_engine", "trace_version", "selector_threshold",
         "final_required_edge", "reliability_multiplier",
         "score", "confidence_label", "calibration_applied", "reason_passed",

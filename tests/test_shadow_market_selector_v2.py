@@ -281,6 +281,7 @@ def test_reason_codes_stable():
     known_reasons = {
         "ELIGIBLE", "NEGATIVE_EDGE", "EDGE_BELOW_THRESHOLD", "PROB_BELOW_MIN",
         "ODDS_NOT_AVAILABLE", "MODEL_PROB_MISSING", "LOW_RELIABILITY_EDGE_HAIRCUT",
+        "RAW_ODDS_NOT_BOUND",
     }
     result = _call(odds_summary=_odds_with_home_value())
     for m in result["markets"]:

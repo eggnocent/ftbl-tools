@@ -91,6 +91,39 @@ def _btts_implied(odds_summary: dict | None) -> dict[str, float | None]:
     return {"yes": btts.get("implied_yes"), "no": btts.get("implied_no")}
 
 
+def _totals_raw_odds(odds_summary: dict | None, line: float, direction: str) -> float | None:
+    """Raw decimal odds for a totals line from 1xBet ladder. None if not in ladder."""
+    field = "over" if direction == "over" else "under"
+    for row in (odds_summary or {}).get("totals_lines") or []:
+        if abs(float(row.get("line", -99)) - line) < 0.01:
+            val = row.get(field)
+            return float(val) if val is not None else None
+    return None
+
+
+def _ah_raw_odds_exact(odds_summary: dict | None, line_home: float, side: str) -> float | None:
+    """Raw decimal odds for AH at exact line_home from 1xBet ladder.
+
+    Returns None if line is not an exact entry (interpolated lines have no raw quote).
+    """
+    field = "home" if side == "home" else "away"
+    for row in (odds_summary or {}).get("spreads_lines") or []:
+        if abs(float(row.get("line", -99)) - line_home) < 0.01:
+            val = row.get(field)
+            return float(val) if val is not None else None
+    return None
+
+
+def _btts_raw_odds(odds_summary: dict | None, pick: str) -> float | None:
+    """Raw decimal odds for BTTS Yes (home_odds) or No (away_odds)."""
+    btts = (odds_summary or {}).get("btts") or {}
+    if pick.upper() == "YES":
+        val = btts.get("home_odds")
+    else:
+        val = btts.get("away_odds")
+    return float(val) if val is not None else None
+
+
 def _ah_implied_at(odds_summary: dict | None, line_home: float, side: str) -> float | None:
     """Interpolate implied probability from spreads_lines at `line_home` for given side."""
     lines = (odds_summary or {}).get("spreads_lines") or []
@@ -156,24 +189,43 @@ def _dc_implied(odds_summary: dict | None, pick: str, h2h_i: dict) -> float | No
 
 def _candidate(market_id: str, market_type: str, label: str,
                model_prob: float | None, implied_prob: float | None,
-               odds: float | None, min_edge: float, min_prob: float,
+               raw_odds: float | None, min_edge: float, min_prob: float,
                reliability_tier: str, haircut: float) -> dict:
-    """Build one market candidate row."""
+    """Build one market candidate row.
+
+    raw_odds: actual decimal quote from 1xBet ladder (None if interpolated or derived).
+    quote_bound: True only when raw_odds comes from a real 1xBet market entry.
+    """
     effective_min_edge = min_edge + haircut
+    quote_bound = raw_odds is not None
+    raw_implied = round(1.0 / raw_odds, 4) if raw_odds else None
 
     if model_prob is None:
         return {
             "market": market_id, "market_type": market_type, "label": label,
             "model_prob": None, "implied_prob": implied_prob, "edge": None,
-            "odds": odds, "eligible": False,
-            "reason": "MODEL_PROB_MISSING",
+            "raw_odds": None, "quote_bound": False, "raw_implied_prob": None,
+            "devig_implied_prob": implied_prob,
+            "eligible": False, "reason": "MODEL_PROB_MISSING",
         }
     if implied_prob is None:
         return {
             "market": market_id, "market_type": market_type, "label": label,
             "model_prob": round(model_prob, 4), "implied_prob": None, "edge": None,
-            "odds": odds, "eligible": False,
-            "reason": "ODDS_NOT_AVAILABLE",
+            "raw_odds": None, "quote_bound": False, "raw_implied_prob": None,
+            "devig_implied_prob": None,
+            "eligible": False, "reason": "ODDS_NOT_AVAILABLE",
+        }
+    if not quote_bound:
+        # implied exists (derived/interpolated) but no real 1xBet quote bound
+        return {
+            "market": market_id, "market_type": market_type, "label": label,
+            "model_prob": round(model_prob, 4),
+            "implied_prob": round(implied_prob, 4), "edge": round(model_prob - implied_prob, 4),
+            "raw_odds": None, "quote_bound": False, "raw_implied_prob": None,
+            "devig_implied_prob": round(implied_prob, 4),
+            "effective_min_edge": round(effective_min_edge, 4),
+            "eligible": False, "reason": "RAW_ODDS_NOT_BOUND",
         }
 
     edge = round(model_prob - implied_prob, 4)
@@ -194,7 +246,10 @@ def _candidate(market_id: str, market_type: str, label: str,
         "implied_prob": round(implied_prob, 4),
         "edge": edge,
         "effective_min_edge": round(effective_min_edge, 4),
-        "odds": odds,
+        "raw_odds": raw_odds,
+        "quote_bound": True,
+        "raw_implied_prob": raw_implied,
+        "devig_implied_prob": round(implied_prob, 4),
         "eligible": (reason == "ELIGIBLE"),
         "reason": reason,
     }
@@ -267,8 +322,11 @@ def select_shadow_markets_v2(
     # ── Build market candidates ───────────────────────────────────────────────
     candidates: list[dict] = []
 
+    # Snapshot timestamp for quote binding
+    odds_snapshot_at = (odds_summary or {}).get("fetched_at")
+
     # 1x2
-    for side, prob, impl, raw_odds_key in [
+    for side, prob, impl, raw_key in [
         ("HOME", p_home, h2h_i.get("home"), "odds_home"),
         ("DRAW", p_draw, h2h_i.get("draw"), "odds_draw"),
         ("AWAY", p_away, h2h_i.get("away"), "odds_away"),
@@ -276,12 +334,12 @@ def select_shadow_markets_v2(
         candidates.append(_candidate(
             market_id=f"1X2_{side}", market_type="1X2", label=f"1X2 {side.title()}",
             model_prob=prob, implied_prob=impl,
-            odds=h2h_i.get(raw_odds_key),
+            raw_odds=h2h_i.get(raw_key),
             min_edge=min_edge["1X2"], min_prob=min_prob["1X2"],
             reliability_tier=team_tier, haircut=haircut,
         ))
 
-    # Totals
+    # Totals — raw decimal odds from ladder (exact line match required)
     for line in [1.5, 2.5, 3.5]:
         lbl = f"{line:.1f}".replace(".", "_")
         over_p  = ptotals.get(f"over_{lbl}")
@@ -289,27 +347,30 @@ def select_shadow_markets_v2(
         over_i  = _totals_implied(odds_summary, line)
         under_i = (round(1.0 - over_i, 4) if over_i is not None else None)
         for direction, prob, impl in [("OVER", over_p, over_i), ("UNDER", under_p, under_i)]:
+            raw = _totals_raw_odds(odds_summary, line,
+                                   "over" if direction == "OVER" else "under")
             candidates.append(_candidate(
                 market_id=f"{direction}_{lbl}", market_type="TOTALS",
                 label=f"{direction.title()} {line}",
-                model_prob=prob, implied_prob=impl, odds=None,
+                model_prob=prob, implied_prob=impl, raw_odds=raw,
                 min_edge=min_edge["TOTALS"], min_prob=min_prob["TOTALS"],
                 reliability_tier=team_tier, haircut=haircut,
             ))
 
-    # BTTS
+    # BTTS — raw decimal odds from btts["home_odds"/"away_odds"]
     for pick, prob, impl in [
         ("YES", pbtts.get("yes"), btts_i.get("yes")),
         ("NO",  pbtts.get("no"),  btts_i.get("no")),
     ]:
+        raw = _btts_raw_odds(odds_summary, pick)
         candidates.append(_candidate(
             market_id=f"BTTS_{pick}", market_type="BTTS", label=f"BTTS {pick.title()}",
-            model_prob=prob, implied_prob=impl, odds=None,
+            model_prob=prob, implied_prob=impl, raw_odds=raw,
             min_edge=min_edge["BTTS"], min_prob=min_prob["BTTS"],
             reliability_tier=team_tier, haircut=haircut,
         ))
 
-    # AH proxy
+    # AH proxy — raw odds only for exact-match lines; interpolated lines → None → RAW_ODDS_NOT_BOUND
     ah_specs = [
         ("HOME_-0_5", "home_-0_5", -0.5, "home"),
         ("AWAY_+0_5", "away_+0_5", -0.5, "away"),
@@ -319,20 +380,21 @@ def select_shadow_markets_v2(
     for market_id, prob_key, ah_line, side in ah_specs:
         prob = pah.get(prob_key)
         impl = _ah_implied_at(odds_summary, ah_line, side)
+        raw  = _ah_raw_odds_exact(odds_summary, ah_line, side)
         candidates.append(_candidate(
             market_id=f"AH_{market_id}", market_type="AH_PROXY",
             label=f"AH {market_id.replace('_', ' ')}",
-            model_prob=prob, implied_prob=impl, odds=None,
+            model_prob=prob, implied_prob=impl, raw_odds=raw,
             min_edge=min_edge["AH_PROXY"], min_prob=min_prob["AH_PROXY"],
             reliability_tier=team_tier, haircut=haircut,
         ))
 
-    # Double Chance (coherent with 1x2 direction)
+    # Double Chance — implied derived from h2h (no explicit DC market from 1xBet) → no raw quote
     for pick, prob in p_dc.items():
         impl = _dc_implied(odds_summary, pick, h2h_i)
         candidates.append(_candidate(
             market_id=f"DC_{pick}", market_type="DC", label=f"Double Chance {pick}",
-            model_prob=prob, implied_prob=impl, odds=None,
+            model_prob=prob, implied_prob=impl, raw_odds=None,
             min_edge=min_edge["DC"], min_prob=min_prob["DC"],
             reliability_tier=team_tier, haircut=haircut,
         ))
@@ -350,13 +412,17 @@ def select_shadow_markets_v2(
         best = max(eligible, key=lambda x: x.get("score", 0.0))
         rel_label = team_tier.lower()
         best_shadow_bet = {
-            "market":      best["market"],
-            "market_type": best["market_type"],
-            "model_prob":  best["model_prob"],
-            "implied_prob": best["implied_prob"],
-            "edge":        best["edge"],
-            "score":       best.get("score", 0.0),
-            "odds":        best["odds"],
+            "market":           best["market"],
+            "market_type":      best["market_type"],
+            "model_prob":       best["model_prob"],
+            "implied_prob":     best["implied_prob"],
+            "devig_implied_prob": best.get("devig_implied_prob"),
+            "raw_implied_prob": best.get("raw_implied_prob"),
+            "edge":             best["edge"],
+            "score":            best.get("score", 0.0),
+            "raw_odds":         best.get("raw_odds"),
+            "quote_bound":      best.get("quote_bound", False),
+            "odds_snapshot_at": odds_snapshot_at,
             "confidence_label": f"shadow_uncalibrated_{rel_label}",
             "used_for_final_prediction": False,
         }
@@ -386,6 +452,7 @@ def select_shadow_markets_v2(
             "haircut_applied":     round(haircut, 4),
             "calibration_applied": False,
             "reason":              "SHADOW_ONLY_UNCALIBRATED",
+            "odds_snapshot_at":    odds_snapshot_at,
         },
     }
 
