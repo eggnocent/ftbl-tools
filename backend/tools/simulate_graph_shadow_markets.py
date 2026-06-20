@@ -43,6 +43,36 @@ def build_lambda_trace(**kwargs) -> dict:
     return _blt(**kwargs)
 
 
+def build_lambda_trace_v2_fn(match, legacy_lambda, feature_snapshot, graph_data,
+                              odds_data=None, include_trace=True) -> dict:
+    """Module-level wrapper — allows patching in tests."""
+    from backend.core.prediction.lambda_trace_v2 import build_lambda_trace_v2 as _blt2
+    return _blt2(match=match, legacy_lambda=legacy_lambda,
+                 feature_snapshot=feature_snapshot, graph_data=graph_data,
+                 odds_data=odds_data, include_trace=include_trace)
+
+
+def _feature_snapshot_from_gf(gf: dict) -> dict:
+    """Extract home_stats/away_stats from graph features for v2 (uses team_strength section)."""
+    ts = gf.get("team_strength", {})
+    return {
+        "home_stats": ts.get("home") or {},
+        "away_stats": ts.get("away") or {},
+    }
+
+
+_VALID_TRACE_VERSIONS = frozenset({"v1", "v2"})
+
+
+def _validate_trace_versions(versions: list[str]) -> None:
+    invalid = [v for v in versions if v not in _VALID_TRACE_VERSIONS]
+    if invalid:
+        raise ValueError(
+            f"Invalid trace version(s): {invalid}. "
+            f"Valid options: {sorted(_VALID_TRACE_VERSIONS)}"
+        )
+
+
 def _implied_1x2(odds_summary: dict | None) -> dict:
     """Extract 1xBet de-vig implied 1x2 probabilities from odds summary."""
     if not odds_summary:
@@ -133,8 +163,12 @@ def _decision_delta(legacy_mkts: dict, shadow_mkts: dict,
     return out
 
 
-def simulate_match(db, match_id: int, materialized: dict | None = None) -> dict:
-    """Simulate shadow market comparison for one match."""
+def simulate_match(db, match_id: int, materialized: dict | None = None,
+                   trace_versions: list[str] | None = None) -> dict:
+    """Simulate shadow market comparison for one match.
+
+    trace_versions: ["v1"] (default), ["v2"], or ["v1", "v2"] for both.
+    """
     from backend.models.database import Match
 
     match = db.query(Match).filter(Match.id == match_id).first()
@@ -157,18 +191,46 @@ def simulate_match(db, match_id: int, materialized: dict | None = None) -> dict:
         if lam_source == "placeholder_1_3":
             lam_warnings.append("LAMBDA_PLACEHOLDER_1_3")
 
-        # Graph features + shadow λ
+        versions = trace_versions or ["v1"]
+
+        # Graph features (common for all versions)
         gf = build_prediction_features(db, match_id, mode="snapshot")
-        trace = build_lambda_trace(
-            match_id=match_id,
-            legacy_lambda_home=lam_h,
-            legacy_lambda_away=lam_a,
-            graph_features=gf,
-            mode="shadow",
-            include_shadow_probabilities=False,
-        )
-        shadow_h = trace["graph_shadow"]["lambda_home"]
-        shadow_a = trace["graph_shadow"]["lambda_away"]
+
+        # ── v1 trace ──────────────────────────────────────────────────────────
+        trace_v1 = shadow_h_v1 = shadow_a_v1 = None
+        if "v1" in versions:
+            trace_v1 = build_lambda_trace(
+                match_id=match_id,
+                legacy_lambda_home=lam_h,
+                legacy_lambda_away=lam_a,
+                graph_features=gf,
+                mode="shadow",
+                include_shadow_probabilities=False,
+            )
+            shadow_h_v1 = trace_v1["graph_shadow"]["lambda_home"]
+            shadow_a_v1 = trace_v1["graph_shadow"]["lambda_away"]
+
+        # ── v2 trace ──────────────────────────────────────────────────────────
+        trace_v2 = shadow_h_v2 = shadow_a_v2 = None
+        if "v2" in versions:
+            fs = _feature_snapshot_from_gf(gf)
+            trace_v2 = build_lambda_trace_v2_fn(
+                match=match,
+                legacy_lambda={"home": lam_h, "away": lam_a},
+                feature_snapshot=fs,
+                graph_data=gf,
+                odds_data=None,
+                include_trace=True,
+            )
+            shadow_h_v2 = trace_v2["shadow_lambda"]["home"]
+            shadow_a_v2 = trace_v2["shadow_lambda"]["away"]
+
+        # Primary shadow for market comparison: prefer v2 when run alone; else v1
+        pri_trace = trace_v2 if ("v2" in versions and "v1" not in versions) else trace_v1
+        if pri_trace is None:
+            pri_trace = trace_v2 or trace_v1
+        shadow_h = (shadow_h_v2 if pri_trace is trace_v2 else shadow_h_v1) or lam_h
+        shadow_a = (shadow_a_v2 if pri_trace is trace_v2 else shadow_a_v1) or lam_a
 
         # Market probabilities (simple Poisson, not production ensemble)
         from backend.core.prediction.shadow_market_probs import (
@@ -178,65 +240,114 @@ def simulate_match(db, match_id: int, materialized: dict | None = None) -> dict:
         shadow_mkts = compute_full_shadow_markets(shadow_h, shadow_a)
         mkt_delta_out = market_delta(legacy_mkts, shadow_mkts)
 
+        # v1 and v2 market probs (when both requested)
+        mkts_v1 = compute_full_shadow_markets(shadow_h_v1, shadow_a_v1) if shadow_h_v1 else None
+        mkts_v2 = compute_full_shadow_markets(shadow_h_v2, shadow_a_v2) if shadow_h_v2 else None
+
         # Odds (read-only, 1xBet)
         odds = get_odds_summary(match_id, db)
         impl_1x2 = _implied_1x2(odds)
         impl_ou = _implied_ou(odds, line=2.5)
         impl_btts = _implied_btts(odds)
 
-        # Edge computation
-        leg_home_prob = legacy_mkts["1x2"]["home_win"]
-        sha_home_prob = shadow_mkts["1x2"]["home_win"]
-        leg_ou_prob   = legacy_mkts["totals"]["over_2_5"]
-        sha_ou_prob   = shadow_mkts["totals"]["over_2_5"]
-        leg_btts_prob = legacy_mkts["btts"]["yes"]
-        sha_btts_prob = shadow_mkts["btts"]["yes"]
-
+        # Implied values
         impl_home = impl_1x2.get("home")
         impl_over = impl_ou.get("implied_over")
         impl_btts_yes = impl_btts.get("implied_yes")
 
+        def _market_row(leg_p, sha_p, impl_p, delta_key):
+            return {
+                "legacy":     {"prob": leg_p, "implied": impl_p,
+                               "edge": _edge(leg_p, impl_p)},
+                "shadow":     {"prob": sha_p, "implied": impl_p,
+                               "edge": _edge(sha_p, impl_p)},
+                "prob_delta": mkt_delta_out.get(delta_key),
+            }
+
         markets = {
-            "1x2_home": {
-                "legacy":  {"prob": leg_home_prob, "implied": impl_home,
-                            "edge": _edge(leg_home_prob, impl_home)},
-                "shadow":  {"prob": sha_home_prob, "implied": impl_home,
-                            "edge": _edge(sha_home_prob, impl_home)},
-                "prob_delta": mkt_delta_out.get("1x2.home_win"),
-            },
-            "1x2_draw": {
-                "legacy":  {"prob": legacy_mkts["1x2"]["draw"],
-                            "implied": impl_1x2.get("draw"),
-                            "edge": _edge(legacy_mkts["1x2"]["draw"], impl_1x2.get("draw"))},
-                "shadow":  {"prob": shadow_mkts["1x2"]["draw"],
-                            "implied": impl_1x2.get("draw"),
-                            "edge": _edge(shadow_mkts["1x2"]["draw"], impl_1x2.get("draw"))},
-                "prob_delta": mkt_delta_out.get("1x2.draw"),
-            },
-            "over_2_5": {
-                "legacy":  {"prob": leg_ou_prob, "implied": impl_over,
-                            "edge": _edge(leg_ou_prob, impl_over)},
-                "shadow":  {"prob": sha_ou_prob, "implied": impl_over,
-                            "edge": _edge(sha_ou_prob, impl_over)},
-                "prob_delta": mkt_delta_out.get("totals.over_2_5"),
-            },
-            "btts_yes": {
-                "legacy":  {"prob": leg_btts_prob, "implied": impl_btts_yes,
-                            "edge": _edge(leg_btts_prob, impl_btts_yes)},
-                "shadow":  {"prob": sha_btts_prob, "implied": impl_btts_yes,
-                            "edge": _edge(sha_btts_prob, impl_btts_yes)},
-                "prob_delta": mkt_delta_out.get("btts.yes"),
-            },
+            "1x2_home": _market_row(
+                legacy_mkts["1x2"]["home_win"], shadow_mkts["1x2"]["home_win"],
+                impl_home, "1x2.home_win"),
+            "1x2_draw": _market_row(
+                legacy_mkts["1x2"]["draw"], shadow_mkts["1x2"]["draw"],
+                impl_1x2.get("draw"), "1x2.draw"),
+            "1x2_away": _market_row(
+                legacy_mkts["1x2"]["away_win"], shadow_mkts["1x2"]["away_win"],
+                impl_1x2.get("away"), "1x2.away_win"),
+            "over_2_5": _market_row(
+                legacy_mkts["totals"]["over_2_5"], shadow_mkts["totals"]["over_2_5"],
+                impl_over, "totals.over_2_5"),
+            "btts_yes": _market_row(
+                legacy_mkts["btts"]["yes"], shadow_mkts["btts"]["yes"],
+                impl_btts_yes, "btts.yes"),
         }
+
+        # v1 vs v2 side-by-side
+        v1_v2_compare: dict = {}
+        if mkts_v1 and mkts_v2:
+            for mk in ["home_win", "draw", "away_win"]:
+                v1_v2_compare[f"1x2_{mk}"] = {
+                    "v1": round(mkts_v1["1x2"][mk], 4),
+                    "v2": round(mkts_v2["1x2"][mk], 4),
+                    "delta_v2_minus_v1": round(mkts_v2["1x2"][mk] - mkts_v1["1x2"][mk], 4),
+                }
 
         # Decision delta: does shadow change value flag or best side?
         decision = _decision_delta(legacy_mkts, shadow_mkts, impl_1x2)
 
-        # Top contributor
-        comps = trace.get("components", [])
-        enabled_comps = [c for c in comps if c.get("enabled") and not c.get("ablation_skipped")]
-        top_comp = (max(enabled_comps, key=lambda c: abs(c.get("home_adjustment_pct", 0.0)),
-                       default=None) if enabled_comps else None)
+        # Top contributors
+        def _top_comp_name(trace: dict | None, adj_key: str = "home_adjustment_pct"):
+            if not trace:
+                return None
+            comps = trace.get("components", [])
+            ec = [c for c in comps if c.get("enabled") and not c.get("ablation_skipped")]
+            if not ec:
+                return None
+            top = max(ec, key=lambda c: abs(c.get(adj_key, 0.0) or c.get("home_adj_pct", 0.0)))
+            return top.get("name") or top.get("component")
+
+        # v2 component detail
+        v2_component_detail: dict = {}
+        if trace_v2:
+            for comp in trace_v2.get("components", []):
+                cname = comp.get("component", "")
+                v2_component_detail[cname] = {
+                    "enabled":      comp.get("enabled"),
+                    "input_mode":   comp.get("input_mode"),
+                    "reliability":  comp.get("reliability"),
+                    "home_apps":    comp.get("home_apps"),
+                    "away_apps":    comp.get("away_apps"),
+                    "cap_pct":      comp.get("cap_pct"),
+                    "home_adj_pct": comp.get("home_adj_pct"),
+                    "away_adj_pct": comp.get("away_adj_pct"),
+                    "adjustment_pct": comp.get("adjustment_pct"),
+                    "reason":       comp.get("reason"),
+                    "warnings":     comp.get("warnings"),
+                }
+
+        # Guardrail checks
+        v2_hard_cap_applied = (trace_v2 or {}).get("cap_summary", {}).get("hard_cap_applied", False)
+        v2_delta_home = (
+            round((shadow_h_v2 - lam_h) / lam_h * 100, 3)
+            if shadow_h_v2 and lam_h else None
+        )
+        v2_odds_sanity_warns = (
+            v2_component_detail.get("odds_sanity_1xbet_v2", {}).get("warnings", [])
+            if trace_v2 else []
+        )
+        v2_odds_sanity_adj = (
+            v2_component_detail.get("odds_sanity_1xbet_v2", {}).get("home_adj_pct", None)
+        )
+        guardrails = {
+            "v2_hard_cap_applied":         v2_hard_cap_applied,
+            "v2_delta_pct_home":           v2_delta_home,
+            "v2_delta_exceeds_15pct":      (abs(v2_delta_home) > 15.0 if v2_delta_home else False),
+            "v2_odds_sanity_adj_nonzero":  bool(v2_odds_sanity_adj and v2_odds_sanity_adj != 0.0),
+            "v2_odds_sanity_warnings":     v2_odds_sanity_warns,
+            "used_for_final_prediction":   False,
+            "production_prediction_changed": False,
+            "market_selection_changed":    False,
+        }
 
         return {
             "match_id": match_id,
@@ -249,18 +360,29 @@ def simulate_match(db, match_id: int, materialized: dict | None = None) -> dict:
             "not_used_for_market_selection": True,
             "lambda_source": lam_source,
             "lambda_warnings": lam_warnings,
+            "trace_versions_run": versions,
             "legacy": {
                 "lambda": {"home": lam_h, "away": lam_a},
             },
-            "graph_shadow": {
-                "lambda": {"home": shadow_h, "away": shadow_a},
-            },
-            "lambda_delta_pct": {
-                "home": round(trace["delta"]["home_pct"] * 100, 3),
-                "away": round(trace["delta"]["away_pct"] * 100, 3),
-            },
-            "top_contributor": top_comp["name"] if top_comp else None,
+            "graph_shadow_v1": {
+                "lambda": {"home": shadow_h_v1, "away": shadow_a_v1},
+                "delta_home_pct": round(trace_v1["delta"]["home_pct"] * 100, 3) if trace_v1 else None,
+                "delta_away_pct": round(trace_v1["delta"]["away_pct"] * 100, 3) if trace_v1 else None,
+                "top_contributor": _top_comp_name(trace_v1, "home_adjustment_pct"),
+            } if trace_v1 else None,
+            "graph_shadow_v2": {
+                "lambda": {"home": shadow_h_v2, "away": shadow_a_v2},
+                "delta_home_pct": v2_delta_home,
+                "delta_away_pct": round((shadow_a_v2 - lam_a) / lam_a * 100, 3)
+                                  if shadow_a_v2 and lam_a else None,
+                "top_contributor": _top_comp_name(trace_v2, "home_adj_pct"),
+                "hard_cap_applied": v2_hard_cap_applied,
+                "cap_summary": (trace_v2 or {}).get("cap_summary"),
+            } if trace_v2 else None,
             "markets": markets,
+            "v1_v2_prob_compare": v1_v2_compare,
+            "v2_component_detail": v2_component_detail,
+            "guardrails": guardrails,
             "decision_delta": decision,
             "implied_odds_summary": {
                 "1x2": impl_1x2,
@@ -296,7 +418,11 @@ def _resolve_ready_match_ids(db) -> list[int]:
 
 def run(match_ids: list[int], snapshot_json: str | None = None,
         output_json: str | None = None,
-        require_real_lambda: bool = False) -> dict:
+        require_real_lambda: bool = False,
+        trace_versions: list[str] | None = None) -> dict:
+    versions = trace_versions or ["v1"]
+    _validate_trace_versions(versions)
+
     from backend.models.database import SessionLocal
 
     # Load materialized snapshots if provided
@@ -327,7 +453,7 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                                     "used_for_final_prediction": False,
                                     "not_used_for_market_selection": True})
                     continue
-            r = simulate_match(db, mid, materialized=mat)
+            r = simulate_match(db, mid, materialized=mat, trace_versions=versions)
             results.append(r)
             if "error" in r:
                 errors += 1
@@ -358,6 +484,38 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                        .get("prob_delta") or 0)
                    for r in good_results]
 
+    # v2 aggregate guardrails
+    v2_deltas = [
+        abs(r.get("graph_shadow_v2", {}).get("delta_home_pct") or 0)
+        for r in good_results if r.get("graph_shadow_v2")
+    ]
+    v2_summary = {
+        "max_abs_lambda_delta_v2":         max(v2_deltas) if v2_deltas else None,
+        "avg_abs_lambda_delta_v2":         round(sum(v2_deltas) / len(v2_deltas), 3)
+                                           if v2_deltas else None,
+        "matches_with_hard_cap_applied":   sum(
+            1 for r in good_results
+            if (r.get("graph_shadow_v2") or {}).get("hard_cap_applied")
+        ),
+        "matches_with_odds_warning":       sum(
+            1 for r in good_results
+            if (r.get("guardrails") or {}).get("v2_odds_sanity_warnings")
+        ),
+        "matches_delta_exceeds_15pct":     sum(
+            1 for r in good_results
+            if (r.get("guardrails") or {}).get("v2_delta_exceeds_15pct")
+        ),
+        "matches_with_low_reliability_team_strength": sum(
+            1 for r in good_results
+            if (r.get("v2_component_detail", {}).get("team_strength_v2", {})
+                .get("reliability") in ("LOW", "NOT_AVAILABLE"))
+        ),
+        "any_odds_sanity_adj_nonzero":     any(
+            (r.get("guardrails") or {}).get("v2_odds_sanity_adj_nonzero")
+            for r in good_results
+        ),
+    }
+
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "engine": _ENGINE,
@@ -368,6 +526,7 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         "error_count": errors,
         "skipped_count": skip_no_real_lambda,
         "results": results,
+        "trace_versions": versions,
         "summary": {
             "match_count": len(match_ids),
             "with_real_legacy_lambda": with_real_lambda,
@@ -381,6 +540,7 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                 sum(prob_deltas) / len(prob_deltas), 4
             ) if prob_deltas else 0.0,
         },
+        "v2_summary": v2_summary,
     }
 
     if output_json:
@@ -442,11 +602,16 @@ def main() -> None:
                     help="Materialized shadow snapshots JSON (from materialize tool)")
     ap.add_argument("--require-real-legacy-lambda", action="store_true",
                     help="Skip matches without real legacy λ (no placeholder fallback)")
+    ap.add_argument("--trace-version", default="v1",
+                    help="Comma-separated trace versions: v1,v2 (default: v1)")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
     if args.quiet:
         logging.getLogger().setLevel(logging.WARNING)
+
+    trace_versions = [v.strip() for v in args.trace_version.split(",") if v.strip()]
+    _validate_trace_versions(trace_versions)
 
     if args.scope == "ready-matches":
         from backend.models.database import SessionLocal
@@ -462,7 +627,8 @@ def main() -> None:
     report = run(ids,
                  snapshot_json=args.snapshot_json,
                  output_json=args.output_json,
-                 require_real_lambda=args.require_real_legacy_lambda)
+                 require_real_lambda=args.require_real_legacy_lambda,
+                 trace_versions=trace_versions)
     if not args.quiet:
         _print_report(report)
         _print_summary(report)
@@ -472,6 +638,7 @@ def main() -> None:
 
 def _print_summary(report: dict) -> None:
     s = report.get("summary", {})
+    v2s = report.get("v2_summary", {})
     print(f"\n{'='*65}")
     print("Summary:")
     print(f"  Matches: {s.get('match_count', 0)}  "
@@ -481,6 +648,14 @@ def _print_summary(report: dict) -> None:
           f"Value flag delta: {s.get('value_flag_delta_count', 0)}")
     print(f"  Avg |Δλ| home: {s.get('avg_abs_lambda_delta_pct', 0):.2f}%  "
           f"Avg |Δp| home_win: {s.get('avg_abs_home_win_prob_delta', 0):.4f}")
+    if v2s:
+        print(f"\n  V2 guardrails:")
+        print(f"    max |Δλ|v2: {v2s.get('max_abs_lambda_delta_v2', 'N/A')}")
+        print(f"    avg |Δλ|v2: {v2s.get('avg_abs_lambda_delta_v2', 'N/A')}")
+        print(f"    hard cap applied: {v2s.get('matches_with_hard_cap_applied', 0)}")
+        print(f"    odds warnings: {v2s.get('matches_with_odds_warning', 0)}")
+        print(f"    low reliability team_strength: {v2s.get('matches_with_low_reliability_team_strength', 0)}")
+        print(f"    any odds_sanity adj≠0: {v2s.get('any_odds_sanity_adj_nonzero', False)}")
     print(f"  used_for_final_prediction=False | not_used_for_market_selection=True")
     print(f"{'='*65}\n")
 
