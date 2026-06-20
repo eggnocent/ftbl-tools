@@ -182,9 +182,29 @@ def get_odds_summary_v2(match_id: int, db) -> dict | None:
     return None
 
 
+def _build_v2_prob_result(lam_h: float, lam_a: float, match_context: dict,
+                          enriched: dict) -> dict:
+    """Call shadow_probability_engine_v2 with variance context from enriched TeamStats."""
+    from backend.core.prediction.shadow_probability_engine_v2 import build_shadow_probabilities_v2
+    home_stats = enriched.get("home_stats") or {}
+    away_stats = enriched.get("away_stats") or {}
+    var_h   = home_stats.get("var_goals_overall") or home_stats.get("var_goals_home")
+    var_a   = away_stats.get("var_goals_overall") or away_stats.get("var_goals_away")
+    mp_h    = home_stats.get("matches_played")
+    mp_a    = away_stats.get("matches_played")
+    n_min   = min(mp_h, mp_a) if (mp_h and mp_a) else (mp_h or mp_a)
+    return build_shadow_probabilities_v2(
+        lambda_home=lam_h,
+        lambda_away=lam_a,
+        match_context=match_context,
+        variance_context={"var_home": var_h, "var_away": var_a, "n_matches": n_min},
+    )
+
+
 def _evaluate_match_v2(db, match_id: int, match_info: dict,
                        lam_h: float, lam_a: float, lam_source: str,
-                       gf: dict, include_ablation: bool) -> dict:
+                       gf: dict, include_ablation: bool,
+                       prob_engines: list[str] | None = None) -> dict:
     """Run v2 shadow trace for one match. Called from evaluate_match when trace_version includes v2."""
     from backend.models.database import Match
     from backend.core.prediction.lambda_trace_v2 import build_lambda_trace_v2
@@ -225,6 +245,71 @@ def _evaluate_match_v2(db, match_id: int, match_info: dict,
     legacy_mkts_v2  = compute_full_shadow_markets(_lam_h, _lam_a)
     shadow_mkts_v2  = compute_full_shadow_markets(shadow_h_v2, shadow_a_v2)
     mkt_delta_v2    = market_delta(legacy_mkts_v2, shadow_mkts_v2)
+
+    # ── shadow_v2 prob engine comparison (if requested) ──────────────────────
+    _engines = prob_engines or ["simple_poisson_v1"]
+    prob_engine_comparison: dict = {}
+    if "shadow_v2" in _engines:
+        _mctx = {
+            "is_nt":   bool(match_info.get("is_national_team_match")),
+            "is_cup":  False,
+            "league":  match_info.get("league"),
+        }
+        leg_v2e = _build_v2_prob_result(_lam_h, _lam_a, _mctx, feature_snapshot)
+        sha_v2e = _build_v2_prob_result(shadow_h_v2, shadow_a_v2, _mctx, feature_snapshot)
+        # Delta v2_engine(legacy) vs simple_poisson(legacy) for home_win
+        leg_v1_hw = legacy_mkts_v2.get("1x2", {}).get("home_win", 0)
+        leg_v2_hw = leg_v2e["markets"]["1x2"]["home"]
+        sha_v1_hw = shadow_mkts_v2.get("1x2", {}).get("home_win", 0)
+        sha_v2_hw = sha_v2e["markets"]["1x2"]["home"]
+        prob_engine_comparison = {
+            "legacy_lambda": {
+                "simple_poisson_v1": {
+                    "home_win": round(leg_v1_hw, 4),
+                    "draw":     round(legacy_mkts_v2.get("1x2", {}).get("draw", 0), 4),
+                    "away_win": round(legacy_mkts_v2.get("1x2", {}).get("away_win", 0), 4),
+                    "over_2_5": round(legacy_mkts_v2.get("totals", {}).get("over_2_5", 0), 4),
+                    "btts_yes": round(legacy_mkts_v2.get("btts", {}).get("yes", 0), 4),
+                },
+                "shadow_probability_engine_v2": {
+                    "home_win": leg_v2e["markets"]["1x2"]["home"],
+                    "draw":     leg_v2e["markets"]["1x2"]["draw"],
+                    "away_win": leg_v2e["markets"]["1x2"]["away"],
+                    "over_2_5": leg_v2e["markets"]["totals"].get("over_2_5"),
+                    "btts_yes": leg_v2e["markets"]["btts"]["yes"],
+                    "distribution": leg_v2e["metadata"]["distribution"],
+                    "model_used":   leg_v2e["metadata"]["model_used"],
+                    "warnings":     leg_v2e["warnings"],
+                },
+                "delta_v2_minus_v1_home_win": round(leg_v2_hw - leg_v1_hw, 4),
+            },
+            "shadow_lambda": {
+                "simple_poisson_v1": {
+                    "home_win": round(sha_v1_hw, 4),
+                    "draw":     round(shadow_mkts_v2.get("1x2", {}).get("draw", 0), 4),
+                    "away_win": round(shadow_mkts_v2.get("1x2", {}).get("away_win", 0), 4),
+                    "over_2_5": round(shadow_mkts_v2.get("totals", {}).get("over_2_5", 0), 4),
+                    "btts_yes": round(shadow_mkts_v2.get("btts", {}).get("yes", 0), 4),
+                },
+                "shadow_probability_engine_v2": {
+                    "home_win": sha_v2e["markets"]["1x2"]["home"],
+                    "draw":     sha_v2e["markets"]["1x2"]["draw"],
+                    "away_win": sha_v2e["markets"]["1x2"]["away"],
+                    "over_2_5": sha_v2e["markets"]["totals"].get("over_2_5"),
+                    "btts_yes": sha_v2e["markets"]["btts"]["yes"],
+                    "distribution": sha_v2e["metadata"]["distribution"],
+                    "model_used":   sha_v2e["metadata"]["model_used"],
+                    "warnings":     sha_v2e["warnings"],
+                },
+                "delta_v2_minus_v1_home_win": round(sha_v2_hw - sha_v1_hw, 4),
+            },
+            "engine_delta_shadow": {
+                "home_win_v2_vs_v1": round(sha_v2_hw - sha_v1_hw, 4),
+                "note": "shadow_v2_engine(shadow_lambda) − simple_poisson_v1(shadow_lambda)",
+            },
+            "shadow_v2_full_legacy":  leg_v2e,
+            "shadow_v2_full_shadow":  sha_v2e,
+        }
 
     ablation_v2: dict = {}
     if include_ablation:
@@ -295,6 +380,7 @@ def _evaluate_match_v2(db, match_id: int, match_info: dict,
         "ablation_v2":            ablation_v2 if include_ablation else {},
         "cap_summary":            trace_v2.get("cap_summary"),
         "warnings":               trace_v2.get("warnings", []),
+        "prob_engine_comparison": prob_engine_comparison,
         "used_for_final_prediction": False,
     }
 
@@ -310,7 +396,8 @@ class _FallbackMatch:
 
 def evaluate_match(db, match_id: int, include_ablation: bool = True,
                    require_real_lambda: bool = False,
-                   trace_versions: list[str] | None = None) -> dict:
+                   trace_versions: list[str] | None = None,
+                   prob_engines: list[str] | None = None) -> dict:
     """Run full shadow lambda evaluation for one match."""
     from backend.core.prediction.lambda_trace import build_lambda_trace
     from backend.core.prediction.shadow_market_probs import compute_full_shadow_markets, market_delta
@@ -432,6 +519,7 @@ def evaluate_match(db, match_id: int, include_ablation: bool = True,
             db=db, match_id=match_id, match_info=match_info,
             lam_h=_lam_h_use, lam_a=_lam_a_use, lam_source=lam_source,
             gf=gf, include_ablation=include_ablation,
+            prob_engines=prob_engines,
         )
         result["lambda_trace_v2_result"] = v2
 
@@ -442,7 +530,8 @@ def run(match_ids: list[int], include_ablation: bool = True,
         output_json: str | None = None,
         require_real_lambda: bool = False,
         snapshot_json: str | None = None,
-        trace_versions: list[str] | None = None) -> dict:
+        trace_versions: list[str] | None = None,
+        prob_engines: list[str] | None = None) -> dict:
     """Run evaluation for all match_ids, return full report dict."""
     from backend.models.database import SessionLocal
 
@@ -459,7 +548,8 @@ def run(match_ids: list[int], include_ablation: bool = True,
             try:
                 result = evaluate_match(db, mid, include_ablation=include_ablation,
                                         require_real_lambda=require_real_lambda,
-                                        trace_versions=versions)
+                                        trace_versions=versions,
+                                        prob_engines=prob_engines)
                 results.append(result)
                 logger.warning("  ✓ match %s (%s vs %s)", mid,
                                result.get("home_team"), result.get("away_team"))
@@ -472,9 +562,11 @@ def run(match_ids: list[int], include_ablation: bool = True,
     # Ablation summary across all matches
     ablation_summary = _aggregate_ablation_summary(results)
 
+    _engines = prob_engines or ["simple_poisson_v1"]
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "shadow_probability_engine": "simple_poisson_v1",
+        "shadow_probability_engines": _engines,
+        "shadow_probability_engine": "simple_poisson_v1",  # backward compat
         "not_used_for_market_selection": True,
         "used_for_final_prediction": False,
         "match_count": len(results),
@@ -616,14 +708,20 @@ def main() -> None:
         "--trace-version", default="v1",
         help="Comma-separated trace versions to run: v1,v2 (default: v1)"
     )
+    parser.add_argument(
+        "--prob-engine", default="simple_poisson_v1",
+        help="Comma-separated probability engines: simple_poisson_v1,shadow_v2 (default: simple_poisson_v1)"
+    )
     args = parser.parse_args()
 
     match_ids = [int(x.strip()) for x in args.match_ids.split(",") if x.strip()]
     trace_versions = [v.strip() for v in args.trace_version.split(",") if v.strip()]
+    prob_engines   = [e.strip() for e in args.prob_engine.split(",") if e.strip()]
     report = run(match_ids, include_ablation=args.include_ablation, output_json=args.output_json,
                  require_real_lambda=args.require_real_legacy_lambda,
                  snapshot_json=args.snapshot_json,
-                 trace_versions=trace_versions)
+                 trace_versions=trace_versions,
+                 prob_engines=prob_engines)
 
     if not args.quiet:
         _print_report(report)

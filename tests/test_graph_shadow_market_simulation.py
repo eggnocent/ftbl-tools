@@ -255,6 +255,130 @@ def test_simulate_no_sharp_wording():
 
 # ── 10. Real DB integration ────────────────────────────────────────────────────
 
+# ── 11. prob_engine=shadow_v2 flag wiring ─────────────────────────────────────
+
+def test_prob_engine_shadow_v2_sets_engine_label():
+    """simulate_match with prob_engine=shadow_v2 must report engine=shadow_probability_engine_v2."""
+    from backend.tools.simulate_graph_shadow_markets import simulate_match
+    mock_db = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Brazil"
+    mock_match.away_team = "Haiti"
+    mock_match.league = "FIFA World Cup"
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary", return_value=None), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.4, "lambda_away": 0.9},
+            "delta": {"home_pct": 0.02, "away_pct": -0.03},
+            "components": [],
+            "warnings": [],
+        }
+        result = simulate_match(mock_db, 99999, materialized=_mock_snap(),
+                                trace_versions=["v1"], prob_engine="shadow_v2")
+
+    assert result["engine"] == "shadow_probability_engine_v2"
+    assert result["prob_engine"] == "shadow_probability_engine_v2"
+    assert result["used_for_final_prediction"] is False
+    assert result["not_used_for_market_selection"] is True
+
+
+def test_prob_engine_shadow_v2_not_used_for_final():
+    """prob_engine=shadow_v2 must still enforce used_for_final_prediction=False."""
+    from backend.tools.simulate_graph_shadow_markets import simulate_match
+    mock_db = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "England"
+    mock_match.away_team = "Croatia"
+    mock_match.league = "FIFA World Cup"
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary", return_value=None), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf(nt=True)), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.3, "lambda_away": 1.1},
+            "delta": {"home_pct": 0.0, "away_pct": 0.0},
+            "components": [],
+            "warnings": [],
+        }
+        result = simulate_match(mock_db, 99999, materialized=_mock_snap(1.3, 1.1),
+                                trace_versions=["v1"], prob_engine="shadow_v2")
+
+    assert result["used_for_final_prediction"] is False
+    assert result["not_used_for_market_selection"] is True
+
+
+def test_prob_engine_shadow_v2_no_db_write():
+    """run() with prob_engine=shadow_v2 must not call db.add or db.commit."""
+    from backend.tools.simulate_graph_shadow_markets import run
+    mock_session = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Brazil"
+    mock_match.away_team = "Haiti"
+    mock_match.league = "FIFA World Cup"
+    mock_session.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary", return_value=None), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}), \
+         patch("backend.models.database.SessionLocal", return_value=mock_session):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.45, "lambda_away": 0.87},
+            "delta": {"home_pct": 0.035, "away_pct": -0.033},
+            "components": [],
+            "warnings": [],
+        }
+        report = run([99999], snapshot_json=None, prob_engine="shadow_v2")
+
+    mock_session.add.assert_not_called()
+    mock_session.commit.assert_not_called()
+    assert report["used_for_final_prediction"] is False
+
+
+def test_prob_engine_shadow_v2_bookmaker_still_1xbet():
+    """prob_engine=shadow_v2 must not change bookmaker label."""
+    from backend.tools.simulate_graph_shadow_markets import simulate_match
+    mock_db = MagicMock()
+    mock_match = MagicMock()
+    mock_match.home_team = "Brazil"
+    mock_match.away_team = "Haiti"
+    mock_match.league = "FIFA World Cup"
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.tools.simulate_graph_shadow_markets.get_odds_summary",
+               return_value=_mock_odds()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_prediction_features",
+               return_value=_mock_gf()), \
+         patch("backend.tools.simulate_graph_shadow_markets.build_lambda_trace") as mt, \
+         patch("backend.tools.simulate_graph_shadow_markets._enrich_stats_for_match_v2",
+               return_value={"home_stats": {}, "away_stats": {}}):
+        mt.return_value = {
+            "graph_shadow": {"lambda_home": 1.45, "lambda_away": 0.87},
+            "delta": {"home_pct": 0.035, "away_pct": -0.033},
+            "components": [],
+            "warnings": [],
+        }
+        result = simulate_match(mock_db, 99999, materialized=_mock_snap(),
+                                trace_versions=["v1"], prob_engine="shadow_v2")
+
+    assert result["bookmaker"] == "1xBet"
+    assert result["implied_odds_summary"]["bookmaker"] == "1xBet"
+
+
+# ── 12. Real DB integration ────────────────────────────────────────────────────
+
 @pytest.mark.integration
 def test_real_db_simulate_four_matches():
     """Run simulation with materialized snapshots for 4 WC matches."""

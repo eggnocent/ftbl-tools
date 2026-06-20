@@ -23,8 +23,11 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
-_ENGINE = "simple_poisson_v1"
+_ENGINE_V1 = "simple_poisson_v1"
+_ENGINE_V2 = "shadow_probability_engine_v2"
+_ENGINE = _ENGINE_V1  # default / backward-compat label
 _BOOKMAKER = "1xBet"
+_VALID_PROB_ENGINES = frozenset({"simple_poisson_v1", "shadow_v2"})
 
 
 # Thin wrappers for testability (same pattern as evaluate_graph_shadow_lambda.py)
@@ -168,11 +171,32 @@ def _decision_delta(legacy_mkts: dict, shadow_mkts: dict,
     return out
 
 
+def _build_v2_probs_for_simulate(lam_h: float, lam_a: float,
+                                  match_context: dict, enriched: dict) -> dict:
+    """Call shadow_probability_engine_v2. Returns engine v2 result dict."""
+    from backend.core.prediction.shadow_probability_engine_v2 import build_shadow_probabilities_v2
+    home_stats = enriched.get("home_stats") or {}
+    away_stats = enriched.get("away_stats") or {}
+    var_h   = home_stats.get("var_goals_overall") or home_stats.get("var_goals_home")
+    var_a   = away_stats.get("var_goals_overall") or away_stats.get("var_goals_away")
+    mp_h    = home_stats.get("matches_played")
+    mp_a    = away_stats.get("matches_played")
+    n_min   = min(mp_h, mp_a) if (mp_h and mp_a) else (mp_h or mp_a)
+    return build_shadow_probabilities_v2(
+        lambda_home=lam_h,
+        lambda_away=lam_a,
+        match_context=match_context,
+        variance_context={"var_home": var_h, "var_away": var_a, "n_matches": n_min},
+    )
+
+
 def simulate_match(db, match_id: int, materialized: dict | None = None,
-                   trace_versions: list[str] | None = None) -> dict:
+                   trace_versions: list[str] | None = None,
+                   prob_engine: str = "simple_poisson_v1") -> dict:
     """Simulate shadow market comparison for one match.
 
     trace_versions: ["v1"] (default), ["v2"], or ["v1", "v2"] for both.
+    prob_engine: "simple_poisson_v1" (default) or "shadow_v2".
     """
     from backend.models.database import Match
 
@@ -253,15 +277,60 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
         shadow_h = (shadow_h_v2 if pri_trace is trace_v2 else shadow_h_v1) or lam_h
         shadow_a = (shadow_a_v2 if pri_trace is trace_v2 else shadow_a_v1) or lam_a
 
-        # Market probabilities (simple Poisson, not production ensemble)
+        # Market probabilities
         from backend.core.prediction.shadow_market_probs import (
             compute_full_shadow_markets, market_delta,
         )
-        legacy_mkts = compute_full_shadow_markets(lam_h, lam_a)
-        shadow_mkts = compute_full_shadow_markets(shadow_h, shadow_a)
+
+        _use_v2_engine = prob_engine == "shadow_v2"
+        _match_context = {
+            "is_nt":   bool(gf.get("match", {}).get("is_national_team_match")),
+            "is_cup":  False,
+            "league":  match.league,
+        }
+        # Enriched stats needed for NB variance when using v2 engine
+        _enriched_fs = _enrich_stats_for_match_v2(db, match) if _use_v2_engine else {}
+
+        if _use_v2_engine:
+            # shadow_probability_engine_v2: NB/Poisson blend + DC (production math, shadow-only)
+            _leg_v2 = _build_v2_probs_for_simulate(lam_h, lam_a, _match_context, _enriched_fs)
+            _sha_v2 = _build_v2_probs_for_simulate(shadow_h, shadow_a, _match_context, _enriched_fs)
+            # Adapt to v1-compatible market dict for downstream _market_row
+            def _v2_to_v1(v2r):
+                m = v2r["markets"]
+                tot = m.get("totals", {})
+                return {
+                    "engine": _ENGINE_V2,
+                    "not_used_for_market_selection": True,
+                    "1x2": {
+                        "home_win": m["1x2"]["home"],
+                        "draw":     m["1x2"]["draw"],
+                        "away_win": m["1x2"]["away"],
+                    },
+                    "totals": {
+                        "over_2_5": tot.get("over_2_5"),
+                        "under_2_5": tot.get("under_2_5"),
+                    },
+                    "btts": {"yes": m["btts"]["yes"], "no": m["btts"]["no"]},
+                    "ah_proxy": m.get("ah_proxy", {}),
+                    "_v2_metadata": v2r.get("metadata", {}),
+                    "_v2_warnings": v2r.get("warnings", []),
+                }
+            legacy_mkts = _v2_to_v1(_leg_v2)
+            shadow_mkts = _v2_to_v1(_sha_v2)
+            prob_engine_detail = {
+                "engine": _ENGINE_V2,
+                "legacy_lambda": _leg_v2,
+                "shadow_lambda": _sha_v2,
+            }
+        else:
+            legacy_mkts = compute_full_shadow_markets(lam_h, lam_a)
+            shadow_mkts = compute_full_shadow_markets(shadow_h, shadow_a)
+            prob_engine_detail = {"engine": _ENGINE_V1}
+
         mkt_delta_out = market_delta(legacy_mkts, shadow_mkts)
 
-        # v1 and v2 market probs (when both requested)
+        # v1 and v2 λ market probs side-by-side (always simple_poisson for lambda trace compare)
         mkts_v1 = compute_full_shadow_markets(shadow_h_v1, shadow_a_v1) if shadow_h_v1 else None
         mkts_v2 = compute_full_shadow_markets(shadow_h_v2, shadow_a_v2) if shadow_h_v2 else None
 
@@ -364,13 +433,16 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
             "market_selection_changed":    False,
         }
 
+        _active_engine = _ENGINE_V2 if _use_v2_engine else _ENGINE_V1
         return {
             "match_id": match_id,
             "fixture": f"{match.home_team} vs {match.away_team}",
             "league": match.league,
             "bookmaker": _BOOKMAKER,
             "odds_available": bool(odds),
-            "engine": _ENGINE,
+            "engine": _active_engine,
+            "prob_engine": _active_engine,
+            "prob_engine_detail": prob_engine_detail,
             "used_for_final_prediction": False,
             "not_used_for_market_selection": True,
             "lambda_source": lam_source,
@@ -434,7 +506,8 @@ def _resolve_ready_match_ids(db) -> list[int]:
 def run(match_ids: list[int], snapshot_json: str | None = None,
         output_json: str | None = None,
         require_real_lambda: bool = False,
-        trace_versions: list[str] | None = None) -> dict:
+        trace_versions: list[str] | None = None,
+        prob_engine: str = "simple_poisson_v1") -> dict:
     versions = trace_versions or ["v1"]
     _validate_trace_versions(versions)
 
@@ -468,7 +541,8 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                                     "used_for_final_prediction": False,
                                     "not_used_for_market_selection": True})
                     continue
-            r = simulate_match(db, mid, materialized=mat, trace_versions=versions)
+            r = simulate_match(db, mid, materialized=mat, trace_versions=versions,
+                               prob_engine=prob_engine)
             results.append(r)
             if "error" in r:
                 errors += 1
@@ -531,9 +605,10 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         ),
     }
 
+    _active_engine = _ENGINE_V2 if prob_engine == "shadow_v2" else _ENGINE_V1
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "engine": _ENGINE,
+        "engine": _active_engine,
         "bookmaker": _BOOKMAKER,
         "used_for_final_prediction": False,
         "not_used_for_market_selection": True,
@@ -619,6 +694,8 @@ def main() -> None:
                     help="Skip matches without real legacy λ (no placeholder fallback)")
     ap.add_argument("--trace-version", default="v1",
                     help="Comma-separated trace versions: v1,v2 (default: v1)")
+    ap.add_argument("--prob-engine", default="simple_poisson_v1",
+                    help="Probability engine: simple_poisson_v1 (default) or shadow_v2")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -627,6 +704,10 @@ def main() -> None:
 
     trace_versions = [v.strip() for v in args.trace_version.split(",") if v.strip()]
     _validate_trace_versions(trace_versions)
+    _pe = args.prob_engine.strip()
+    if _pe not in _VALID_PROB_ENGINES:
+        print(f"Error: --prob-engine must be one of {sorted(_VALID_PROB_ENGINES)}", file=sys.stderr)
+        sys.exit(1)
 
     if args.scope == "ready-matches":
         from backend.models.database import SessionLocal
@@ -643,7 +724,8 @@ def main() -> None:
                  snapshot_json=args.snapshot_json,
                  output_json=args.output_json,
                  require_real_lambda=args.require_real_legacy_lambda,
-                 trace_versions=trace_versions)
+                 trace_versions=trace_versions,
+                 prob_engine=_pe)
     if not args.quiet:
         _print_report(report)
         _print_summary(report)
