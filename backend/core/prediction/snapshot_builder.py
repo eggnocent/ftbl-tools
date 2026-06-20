@@ -210,35 +210,119 @@ def _history_section(history_ctx: dict | None) -> dict:
     }
 
 
-def _lineup_section(
-    home_lineup: dict | None,
-    away_lineup: dict | None,
-    player_join_report: dict | None,
-) -> dict:
-    if not home_lineup and not away_lineup:
-        return {
-            "home_formation": None,
-            "away_formation": None,
-            "starters_count": 0,
-            "player_stats_joined": 0,
-            "joined_by_id": 0,
-            "joined_by_name_fallback": 0,
-            "missing_player_stats_count": 0,
-            "player_join_mode": None,
-        }
-    h_start = len(home_lineup.get("starting") or []) if home_lineup else 0
-    a_start = len(away_lineup.get("starting") or []) if away_lineup else 0
-    pj = player_join_report or {}
-    return {
-        "home_formation": home_lineup.get("formation") if home_lineup else None,
-        "away_formation": away_lineup.get("formation") if away_lineup else None,
-        "starters_count": h_start + a_start,
-        "player_stats_joined": pj.get("joined_by_id", 0) + pj.get("joined_by_name_fallback", 0),
-        "joined_by_id": pj.get("joined_by_id", 0),
-        "joined_by_name_fallback": pj.get("joined_by_name_fallback", 0),
-        "missing_player_stats_count": pj.get("missing_count", 0),
-        "player_join_mode": pj.get("mode", "name_only"),
+def _fotmob_lineup_section(db: "Session", match_id: int) -> dict:
+    """Read lineup directly from FotMobMatchLineup/Player — same source as /lineup UI endpoint."""
+    base = {
+        "source": "fotmob_lineup_graph",
+        "lineup_available": False,
+        "home_starters_count": 0,
+        "away_starters_count": 0,
+        "total_lineup_players": 0,
+        "formation_home": None,
+        "formation_away": None,
+        "fotmob_match_id": None,
     }
+    try:
+        from backend.models.database import FotMobMatchLineup, FotMobMatchLineupPlayer
+        teams = db.query(FotMobMatchLineup).filter(
+            FotMobMatchLineup.match_id == str(match_id)
+        ).all()
+        players = db.query(FotMobMatchLineupPlayer).filter(
+            FotMobMatchLineupPlayer.match_id == str(match_id)
+        ).all()
+        if not teams and not players:
+            return base
+        team_by_side = {t.side: t for t in teams}
+        h_team = team_by_side.get("home")
+        a_team = team_by_side.get("away")
+        h_starters = sum(1 for p in players if p.side == "home" and p.lineup_role == "starter")
+        a_starters = sum(1 for p in players if p.side == "away" and p.lineup_role == "starter")
+        fotmob_mid = (teams[0].fotmob_match_id if teams else
+                      (players[0].fotmob_match_id if players else None))
+        return {
+            "source": "fotmob_lineup_graph",
+            "lineup_available": True,
+            "home_starters_count": h_starters,
+            "away_starters_count": a_starters,
+            "total_lineup_players": len(players),
+            "formation_home": h_team.formation if h_team else None,
+            "formation_away": a_team.formation if a_team else None,
+            "fotmob_match_id": fotmob_mid,
+        }
+    except Exception as e:
+        logger.debug(f"[Snapshot] fotmob_lineup_section failed: {e}")
+        return base
+
+
+def _fotmob_player_join_section(db: "Session", match_id: int) -> dict:
+    """Join FotMobMatchLineupPlayer → FotMobMatchPlayerStats by fotmob_player_id.
+
+    Two tiers:
+    - match_stats: FotMobMatchPlayerStats (per-match ratings/minutes) — same as /player-stats UI
+    - season_stats: PlayerStats (season xG/defensive/etc) — joined by fotmob_player_id; 0 until
+      PlayerStats.fotmob_player_id gets backfilled.
+    """
+    base = {
+        "mode": None,
+        "lineup_players": 0,
+        "match_stats_rows": 0,
+        "joined_match_stats": 0,
+        "season_stats_rows": 0,
+        "joined_season_stats": 0,
+        "joined_by_name_fallback": 0,
+        "missing_player_stats_count": 0,
+        "missing": [],
+    }
+    try:
+        from backend.models.database import FotMobMatchLineupPlayer, FotMobMatchPlayerStats, PlayerStats
+        lp_rows = db.query(FotMobMatchLineupPlayer).filter(
+            FotMobMatchLineupPlayer.match_id == str(match_id)
+        ).all()
+        if not lp_rows:
+            return base
+
+        player_ids = [r.fotmob_player_id for r in lp_rows if r.fotmob_player_id]
+        if not player_ids:
+            return {**base, "lineup_players": len(lp_rows), "mode": "no_ids"}
+
+        # Tier 1: per-match stats (FotMobMatchPlayerStats) — same source as UI /player-stats
+        ms_rows = db.query(FotMobMatchPlayerStats).filter(
+            FotMobMatchPlayerStats.match_id == str(match_id),
+            FotMobMatchPlayerStats.fotmob_player_id.in_(player_ids),
+        ).all()
+        ms_by_id = {r.fotmob_player_id: r for r in ms_rows}
+
+        # Tier 2: season stats (PlayerStats) — join by fotmob_player_id (backfill pending)
+        ps_rows = db.query(PlayerStats).filter(
+            PlayerStats.fotmob_player_id.in_(player_ids)  # type: ignore[union-attr]
+        ).all()
+        ps_by_id = {r.fotmob_player_id: r for r in ps_rows}
+
+        missing = []
+        for lp in lp_rows:
+            fid = lp.fotmob_player_id
+            if fid not in ms_by_id and fid not in ps_by_id:
+                missing.append({
+                    "name": lp.player_name,
+                    "fotmob_player_id": fid,
+                    "side": lp.side,
+                    "lineup_role": lp.lineup_role,
+                })
+
+        return {
+            "mode": "id_first",
+            "lineup_players": len(lp_rows),
+            "match_stats_rows": len(ms_rows),
+            "joined_match_stats": len(ms_by_id),
+            "season_stats_rows": len(ps_rows),
+            "joined_season_stats": len(ps_by_id),
+            "joined_by_name_fallback": 0,
+            "missing_player_stats_count": len(missing),
+            "missing": missing,
+        }
+    except Exception as e:
+        logger.debug(f"[Snapshot] fotmob_player_join_section failed: {e}")
+        return base
 
 
 def _manager_section(db: "Session", match_id: int) -> dict:
@@ -385,11 +469,11 @@ def build_feature_snapshot(
     match,
     home_stats: dict,
     away_stats: dict,
-    home_lineup: dict | None,
-    away_lineup: dict | None,
+    home_lineup: dict | None,   # kept for API compat — snapshot reads graph tables directly
+    away_lineup: dict | None,   # kept for API compat — snapshot reads graph tables directly
     market_odds: dict | None,
     history_ctx: dict | None,
-    player_join_report: dict | None,
+    player_join_report: dict | None,   # kept for API compat — snapshot recomputes from graph
 ) -> dict:
     league = getattr(match, "league", None)
     return {
@@ -401,7 +485,9 @@ def build_feature_snapshot(
         "home_team_stats_selection": _home_away_condition(home_stats, league, "home"),
         "away_team_stats_selection": _home_away_condition(away_stats, league, "away"),
         "history": _history_section(history_ctx),
-        "lineup": _lineup_section(home_lineup, away_lineup, player_join_report),
+        # lineup and player_join read from FotMobMatchLineup/Player (same source as UI endpoint)
+        "lineup": _fotmob_lineup_section(db, match_id),
+        "player_join": _fotmob_player_join_section(db, match_id),
         "manager": _manager_section(db, match_id),
         "national_team": _national_team_section(db, match_id, league),
         "odds": _odds_section(market_odds),
@@ -417,16 +503,30 @@ def build_audit_snapshot(db: "Session", match_id: int) -> dict:
         result = audit_match_graph_integrity(db, int(match_id))
         return {
             "graph_audit_result": result.get("status", "UNKNOWN"),
+            "graph_audit_reason": None,
             "hard_failures": result.get("hard_failures", []),
             "warnings": result.get("warnings", []),
             "ready_for_ui": result.get("ready_for_ui", False),
             "ready_for_prematch_analysis": result.get("ready_for_prematch_analysis", False),
             "ready_for_prediction_data_layer": result.get("ready_for_prediction_data_layer", False),
         }
-    except Exception as e:
-        logger.debug(f"[Snapshot] audit failed (non-critical): {e}")
+    except ImportError:
+        logger.debug("[Snapshot] graph_integrity_service not registered yet")
         return {
             "graph_audit_result": "UNAVAILABLE",
+            "graph_audit_reason": "service_not_registered",
+            "hard_failures": [],
+            "warnings": [],
+            "ready_for_ui": None,
+            "ready_for_prematch_analysis": None,
+            "ready_for_prediction_data_layer": None,
+        }
+    except Exception as e:
+        reason = "match_not_found" if "not found" in str(e).lower() else "tool_error"
+        logger.debug(f"[Snapshot] audit failed ({reason}): {e}")
+        return {
+            "graph_audit_result": "UNAVAILABLE",
+            "graph_audit_reason": reason,
             "hard_failures": [],
             "warnings": [],
             "ready_for_ui": None,
