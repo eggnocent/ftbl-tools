@@ -706,48 +706,84 @@ def scrape_and_store_whoscored_match_context(
 
 def get_match_history_context(db: Session, match_id: str | int) -> dict[str, Any]:
     source = _preferred_history_source(db, match_id)
-    if not source:
-        return {"match_id": str(match_id), "status": "NOT_SCRAPED", "message": "History context is not available yet."}
-    venue = db.query(MatchVenueContext).filter(
-        MatchVenueContext.match_id == str(match_id),
-        MatchVenueContext.source == source,
-    ).first()
-    forms = db.query(MatchRecentForm).filter(
+
+    # Fetch FotMob form as potential fallback (always, cheaply)
+    fotmob_forms = db.query(MatchRecentForm).filter(
         MatchRecentForm.match_id == str(match_id),
-        MatchRecentForm.source == source,
-    ).order_by(
-        MatchRecentForm.context_side, MatchRecentForm.form_order
-    ).all()
-    meetings = db.query(MatchPreviousMeeting).filter(
-        MatchPreviousMeeting.match_id == str(match_id),
-        MatchPreviousMeeting.source == source,
-    ).order_by(
-        MatchPreviousMeeting.meeting_order
-    ).all()
+        MatchRecentForm.source == "fotmob",
+    ).order_by(MatchRecentForm.context_side, MatchRecentForm.form_order).all()
+    fotmob_home = [r for r in fotmob_forms if r.context_side == "home"]
+    fotmob_away = [r for r in fotmob_forms if r.context_side == "away"]
+
+    if not source and not fotmob_forms:
+        return {"match_id": str(match_id), "status": "NOT_SCRAPED", "message": "History context is not available yet."}
+
+    venue = None
+    ws_home_forms: list = []
+    ws_away_forms: list = []
+    meetings: list = []
+
+    if source:
+        venue = db.query(MatchVenueContext).filter(
+            MatchVenueContext.match_id == str(match_id),
+            MatchVenueContext.source == source,
+        ).first()
+        forms = db.query(MatchRecentForm).filter(
+            MatchRecentForm.match_id == str(match_id),
+            MatchRecentForm.source == source,
+        ).order_by(MatchRecentForm.context_side, MatchRecentForm.form_order).all()
+        ws_home_forms = [r for r in forms if r.context_side == "home"]
+        ws_away_forms = [r for r in forms if r.context_side == "away"]
+        meetings = db.query(MatchPreviousMeeting).filter(
+            MatchPreviousMeeting.match_id == str(match_id),
+            MatchPreviousMeeting.source == source,
+        ).order_by(MatchPreviousMeeting.meeting_order).all()
+
+    # Use FotMob form when WhoScored form is absent or sparse (<5 rows per side)
+    fallback_source = None
+    fallback_reason = None
+    if len(ws_home_forms) < 5 or len(ws_away_forms) < 5:
+        if fotmob_forms:
+            home_forms = fotmob_home if len(fotmob_home) > len(ws_home_forms) else ws_home_forms
+            away_forms = fotmob_away if len(fotmob_away) > len(ws_away_forms) else ws_away_forms
+            fallback_source = "fotmob"
+            fallback_reason = "WHOSCORED_FORM_SPARSE" if source else "WHOSCORED_HISTORY_NOT_SCRAPED"
+        else:
+            home_forms = ws_home_forms
+            away_forms = ws_away_forms
+    else:
+        home_forms = ws_home_forms
+        away_forms = ws_away_forms
+
+    all_form_rows = home_forms + away_forms
     counts = {
-        "home_recent_form": sum(1 for row in forms if row.context_side == "home"),
-        "away_recent_form": sum(1 for row in forms if row.context_side == "away"),
+        "home_recent_form": len(home_forms),
+        "away_recent_form": len(away_forms),
         "previous_meetings": len(meetings),
     }
     validation = _latest_validation_payload(db, match_id)
+    form_source = source if (home_forms and home_forms[0].source != "fotmob") else (fallback_source if fallback_source else source)
     return {
         "match_id": str(match_id),
         "status": "AVAILABLE",
         "source": source,
+        "form_source": form_source,
+        "fallback_source": fallback_source,
+        "fallback_reason": fallback_reason,
         "validated_against_local_match": bool(validation),
         "validation_status": validation.get("status") if validation else None,
         "validation": validation,
         "sources": {
-            "recent_form": source if forms else None,
+            "recent_form": form_source,
             "previous_meetings": source if meetings else None,
             "venue": source if venue else None,
         },
         "counts": counts,
-        "scraped_at": _latest_scraped_at([venue, *forms, *meetings]),
+        "scraped_at": _latest_scraped_at([venue, *all_form_rows, *meetings]),
         "venue": _venue_payload(venue),
         "recent_form": {
-            "home": [_form_payload(row) for row in forms if row.context_side == "home"],
-            "away": [_form_payload(row) for row in forms if row.context_side == "away"],
+            "home": [_form_payload(row) for row in home_forms],
+            "away": [_form_payload(row) for row in away_forms],
         },
         "previous_meetings": [_meeting_payload(row) for row in meetings],
     }

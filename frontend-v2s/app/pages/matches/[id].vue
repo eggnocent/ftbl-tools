@@ -418,6 +418,45 @@ interface MatchTeamStatisticsSide {
   stats?: Record<string, number | string | null | undefined>
 }
 
+interface AllFieldsField {
+  raw_field_name: string
+  canonical_field: string
+  display_name: string
+  home_value: number | null
+  away_value: number | null
+  source: 'canonical' | 'stats_json' | 'raw_only'
+  shown_in_curated_ui: boolean
+}
+
+interface AllFieldsGroup {
+  category: string
+  fields: AllFieldsField[]
+}
+
+interface AllFieldsUnmapped {
+  raw_field_name: string
+  category: string | null
+  home_value: number | null
+  away_value: number | null
+}
+
+interface AllFieldsCoverage {
+  field_registry_count: number
+  raw_fields_count: number
+  canonical_fields_count: number
+  displayed_fields: number
+  hidden_fields: number
+  unmapped_raw: number
+  null_fields: number
+}
+
+interface AllFieldsPayload {
+  groups: AllFieldsGroup[]
+  unmapped_raw_fields: AllFieldsUnmapped[]
+  null_fields: string[]
+  coverage: AllFieldsCoverage
+}
+
 interface MatchTeamStatistics {
   match_id: string
   status: string
@@ -430,7 +469,11 @@ interface MatchTeamStatistics {
     competition?: string | null
     updated_at?: string | null
     field_completeness?: number | null
+    field_registry_count?: number | null
+    raw_fields_count?: number | null
+    canonical_fields_count?: number | null
   }
+  all_fields?: AllFieldsPayload | null
 }
 
 interface StandingRow {
@@ -522,6 +565,68 @@ const awayPosition = computed(() =>
 
 const activeTab = ref('prediksi')
 
+// ─── H2H tab state ────────────────────────────────────────────────────────────
+const h2hData = ref<any | null>(null)
+const h2hLoading = ref(false)
+const h2hLoaded = ref(false)
+const wsH2hUrl = ref('')
+const wsH2hScraping = ref(false)
+const wsH2hError = ref<string | null>(null)
+
+async function fetchH2hData() {
+  if (!matchId.value) return
+  h2hLoading.value = true
+  try {
+    h2hData.value = await $fetch<any>(`/matches/${matchId.value}/h2h`, {
+      baseURL: config.public.apiBase,
+    })
+  } catch {
+    h2hData.value = null
+  } finally {
+    h2hLoading.value = false
+  }
+}
+
+async function scrapeWsH2h() {
+  if (!wsH2hUrl.value.trim() || !matchId.value) return
+  wsH2hScraping.value = true
+  wsH2hError.value = null
+  try {
+    // simpan URL ke match
+    await $fetch(`/scrape/whoscored/url/${matchId.value}`, {
+      baseURL: config.public.apiBase,
+      method: 'POST',
+      body: { url: wsH2hUrl.value.trim() },
+    })
+    // trigger scrape history context
+    const res = await $fetch<any>(`/scrape/match/${matchId.value}/history-context`, {
+      baseURL: config.public.apiBase,
+      method: 'POST',
+    })
+    // poll sampai selesai
+    const jobId = res?.job_id
+    if (jobId) {
+      let done = false
+      for (let i = 0; i < 60 && !done; i++) {
+        await new Promise(r => setTimeout(r, 3000))
+        const status = await $fetch<any>(`/scrape/jobs/${jobId}`, {
+          baseURL: config.public.apiBase,
+        }).catch(() => null)
+        if (status && ['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'].includes(status.status)) {
+          done = true
+        }
+      }
+    }
+    // refresh h2h
+    await fetchH2hData()
+    wsH2hUrl.value = ''
+  } catch (e: any) {
+    wsH2hError.value = e?.data?.detail || 'Gagal scrape WhoScored H2H'
+  } finally {
+    wsH2hScraping.value = false
+  }
+}
+
 // ─── Match graph data layer ──────────────────────────────────────────────────
 
 const dataSummary = ref<DataSummary | null>(null)
@@ -530,6 +635,9 @@ const graphLineup = ref<GraphLineup | null>(null)
 const graphPlayerStats = ref<GraphPlayerStats | null>(null)
 const managerContext = ref<ManagerContext | null>(null)
 const teamStatistics = ref<MatchTeamStatistics | null>(null)
+const wsStatsMode = ref<'summary' | 'all_fields'>('summary')
+const allFieldsLoading = ref(false)
+const allFieldsError = ref<string | null>(null)
 const graphPending = ref(false)
 const scrapeAllRunning = ref(false)
 const scrapeAllJob = ref<ScrapeJobStatus | null>(null)
@@ -602,6 +710,36 @@ async function fetchTeamStatistics() {
   } catch {
     teamStatistics.value = null
   }
+}
+
+async function switchToAllFields() {
+  if (wsStatsMode.value === 'all_fields') return
+  if (teamStatistics.value?.all_fields) {
+    wsStatsMode.value = 'all_fields'
+    return
+  }
+  allFieldsLoading.value = true
+  allFieldsError.value = null
+  try {
+    const data = await $fetch<MatchTeamStatistics>(
+      `/matches/${matchId.value}/team-statistics?include_all_fields=true`,
+      { baseURL: config.public.apiBase }
+    )
+    if (teamStatistics.value) {
+      teamStatistics.value = { ...teamStatistics.value, all_fields: data.all_fields, metadata: data.metadata }
+    } else {
+      teamStatistics.value = data
+    }
+    wsStatsMode.value = 'all_fields'
+  } catch (e: unknown) {
+    allFieldsError.value = e instanceof Error ? e.message : 'Failed to load all fields'
+  } finally {
+    allFieldsLoading.value = false
+  }
+}
+
+function switchToSummary() {
+  wsStatsMode.value = 'summary'
 }
 
 function mapGraphPlayer(player: GraphLineupPlayer, index: number): LineupPlayer {
@@ -893,6 +1031,13 @@ const statsLoaded = ref(false)
 const oddsLoaded = ref(false)
 const lineupLoaded = ref(false)
 
+// Re-build lineup whenever manager data or graphLineup resolves (could race)
+watch([graphLineup, managerContext], () => {
+  if (graphLineup.value && lineup.value) {
+    mapGraphDataToLegacyLineup()
+  }
+})
+
 watch(activeTab, (tab) => {
   if (tab === 'statistik' && !statsLoaded.value) {
     statsLoaded.value = true
@@ -905,6 +1050,10 @@ watch(activeTab, (tab) => {
   if ((tab === 'lineup' || tab === 'h2h') && !lineupLoaded.value) {
     lineupLoaded.value = true
     fetchLineup()
+  }
+  if (tab === 'h2h' && !h2hLoaded.value) {
+    h2hLoaded.value = true
+    fetchH2hData()
   }
   if (tab === 'players' && !wsStatsLoaded.value) {
     wsStatsLoaded.value = true
@@ -1904,17 +2053,42 @@ onUnmounted(() => {
                     {{ teamStatistics.metadata?.competition ?? teamStatistics.metadata?.stage_id ?? 'TeamStatistics' }}
                   </p>
                 </div>
-                <span
-                  :class="[
-                    'text-[10px] px-2 py-1 rounded-md font-semibold',
-                    teamStatistics.status === 'AVAILABLE' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700',
-                  ]"
-                >
-                  {{ teamStatistics.status }}
-                </span>
+                <div class="flex items-center gap-2">
+                  <!-- Mode toggle -->
+                  <div class="flex rounded-md border border-border overflow-hidden text-[11px] font-semibold">
+                    <button
+                      :class="['px-3 py-1.5 transition-colors', wsStatsMode === 'summary' ? 'bg-primary text-primary-foreground' : 'bg-muted/40 text-muted-foreground hover:bg-muted/70']"
+                      @click="switchToSummary"
+                    >
+                      Summary
+                    </button>
+                    <button
+                      :class="['px-3 py-1.5 transition-colors flex items-center gap-1', wsStatsMode === 'all_fields' ? 'bg-primary text-primary-foreground' : 'bg-muted/40 text-muted-foreground hover:bg-muted/70']"
+                      :disabled="allFieldsLoading"
+                      @click="switchToAllFields"
+                    >
+                      <span v-if="allFieldsLoading" class="w-3 h-3 border border-current border-t-transparent rounded-full animate-spin" />
+                      All Fields
+                    </button>
+                  </div>
+                  <span
+                    :class="[
+                      'text-[10px] px-2 py-1 rounded-md font-semibold',
+                      teamStatistics.status === 'AVAILABLE' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700',
+                    ]"
+                  >
+                    {{ teamStatistics.status }}
+                  </span>
+                </div>
               </div>
 
-              <div class="divide-y divide-border">
+              <!-- Error state for all_fields -->
+              <div v-if="allFieldsError && wsStatsMode === 'all_fields'" class="px-5 py-4 text-sm text-red-500">
+                {{ allFieldsError }}
+              </div>
+
+              <!-- Summary mode -->
+              <div v-else-if="wsStatsMode === 'summary'" class="divide-y divide-border">
                 <div
                   v-for="section in [
                     { title: 'Dasar', rows: teamStatRows([
@@ -1972,6 +2146,115 @@ onUnmounted(() => {
                       <p class="text-right font-semibold tabular-nums">{{ formatGraphMetric(row.home, row.digits ?? 2) }}</p>
                       <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
                       <p class="font-semibold tabular-nums">{{ formatGraphMetric(row.away, row.digits ?? 2) }}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- All Fields mode -->
+              <div v-else-if="wsStatsMode === 'all_fields' && teamStatistics.all_fields" class="divide-y divide-border">
+                <!-- Group sections -->
+                <div
+                  v-for="group in teamStatistics.all_fields.groups"
+                  :key="group.category"
+                  class="p-5"
+                >
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-3">{{ group.category.replace(/-/g, ' ') }}</p>
+                  <div class="divide-y divide-border/60">
+                    <div
+                      v-for="field in group.fields"
+                      :key="field.raw_field_name"
+                      class="py-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm"
+                    >
+                      <p class="text-right font-semibold tabular-nums">
+                        {{ field.home_value != null ? Number(field.home_value.toFixed(2)) : '—' }}
+                      </p>
+                      <div class="flex flex-col items-center gap-0.5 min-w-0 px-1">
+                        <p class="text-xs text-muted-foreground text-center leading-tight">{{ field.display_name }}</p>
+                        <div class="flex gap-1 flex-wrap justify-center">
+                          <span
+                            v-if="field.shown_in_curated_ui"
+                            class="text-[8px] px-1 py-0.5 rounded bg-blue-100 text-blue-700 font-bold uppercase tracking-wider"
+                          >curated</span>
+                          <span
+                            v-if="field.source === 'canonical'"
+                            class="text-[8px] px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold uppercase tracking-wider"
+                          >canonical</span>
+                          <span
+                            v-else-if="field.source === 'stats_json'"
+                            class="text-[8px] px-1 py-0.5 rounded bg-sky-100 text-sky-700 font-bold uppercase tracking-wider"
+                          >json</span>
+                          <span
+                            v-else
+                            class="text-[8px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 font-bold uppercase tracking-wider"
+                          >raw</span>
+                        </div>
+                      </div>
+                      <p class="font-semibold tabular-nums">
+                        {{ field.away_value != null ? Number(field.away_value.toFixed(2)) : '—' }}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Unmapped raw fields -->
+                <div v-if="teamStatistics.all_fields.unmapped_raw_fields.length" class="p-5">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-3">
+                    Unmapped Raw Fields ({{ teamStatistics.all_fields.unmapped_raw_fields.length }})
+                  </p>
+                  <div class="divide-y divide-border/60">
+                    <div
+                      v-for="field in teamStatistics.all_fields.unmapped_raw_fields"
+                      :key="field.raw_field_name"
+                      class="py-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm"
+                    >
+                      <p class="text-right font-semibold tabular-nums">
+                        {{ field.home_value != null ? Number(field.home_value.toFixed(2)) : '—' }}
+                      </p>
+                      <div class="flex flex-col items-center gap-0.5 px-1">
+                        <p class="text-xs text-muted-foreground text-center leading-tight">{{ field.raw_field_name }}</p>
+                        <span class="text-[8px] px-1 py-0.5 rounded bg-gray-100 text-gray-600 font-bold uppercase tracking-wider">unmapped</span>
+                      </div>
+                      <p class="font-semibold tabular-nums">
+                        {{ field.away_value != null ? Number(field.away_value.toFixed(2)) : '—' }}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Null fields list -->
+                <div v-if="teamStatistics.all_fields.null_fields.length" class="p-5">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
+                    Null Fields — no data for either team ({{ teamStatistics.all_fields.null_fields.length }})
+                  </p>
+                  <div class="flex flex-wrap gap-1">
+                    <span
+                      v-for="f in teamStatistics.all_fields.null_fields"
+                      :key="f"
+                      class="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-400 font-mono"
+                    >{{ f }}</span>
+                  </div>
+                </div>
+
+                <!-- Coverage panel -->
+                <div class="px-5 py-4 bg-muted/10">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Coverage</p>
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div class="rounded-md bg-muted/40 px-3 py-2">
+                      <p class="text-muted-foreground text-[10px]">Registry</p>
+                      <p class="font-semibold tabular-nums">{{ teamStatistics.all_fields.coverage.field_registry_count }}</p>
+                    </div>
+                    <div class="rounded-md bg-muted/40 px-3 py-2">
+                      <p class="text-muted-foreground text-[10px]">Raw fields</p>
+                      <p class="font-semibold tabular-nums">{{ teamStatistics.all_fields.coverage.raw_fields_count }}</p>
+                    </div>
+                    <div class="rounded-md bg-muted/40 px-3 py-2">
+                      <p class="text-muted-foreground text-[10px]">Displayed</p>
+                      <p class="font-semibold tabular-nums">{{ teamStatistics.all_fields.coverage.displayed_fields }}</p>
+                    </div>
+                    <div class="rounded-md bg-muted/40 px-3 py-2">
+                      <p class="text-muted-foreground text-[10px]">Null / unmapped</p>
+                      <p class="font-semibold tabular-nums">{{ teamStatistics.all_fields.coverage.null_fields }} / {{ teamStatistics.all_fields.coverage.unmapped_raw }}</p>
                     </div>
                   </div>
                 </div>
@@ -2980,24 +3263,23 @@ onUnmounted(() => {
         <!-- ┌─────────────────────────────────────┐
              │  TAB 5: H2H                         │
              └─────────────────────────────────────┘ -->
-        <div v-else-if="activeTab === 'h2h'" class="space-y-6">
+        <div v-else-if="activeTab === 'h2h'" class="space-y-5">
+
           <!-- Loading -->
-          <template v-if="lineupPending">
+          <template v-if="h2hLoading">
             <div class="bg-card rounded-2xl border border-border p-6 space-y-3">
-              <Skeleton class="h-16 w-full" />
-              <Skeleton v-for="i in 5" :key="i" class="h-12 w-full" />
+              <Skeleton class="h-12 w-full" />
+              <Skeleton v-for="i in 5" :key="i" class="h-10 w-full" />
             </div>
           </template>
 
-          <!-- Tidak ada H2H -->
-          <template v-else-if="!lineup?.h2h?.events?.length && !lineup?.h2h?.home_form?.length && !lineup?.h2h?.away_form?.length && !(lineup?.h2h?.home_wins || lineup?.h2h?.draws || lineup?.h2h?.away_wins)">
+          <!-- Belum ada data -->
+          <template v-else-if="!h2hData || h2hData.status === 'NOT_SCRAPED'">
             <div class="bg-card rounded-2xl border border-border p-12 flex flex-col items-center gap-5 text-center">
               <Clock class="w-10 h-10 text-muted-foreground" />
               <div class="space-y-1">
                 <p class="font-semibold">Belum ada data H2H</p>
-                <p class="text-sm text-muted-foreground">
-                  Jalankan Scrape All Match Data untuk mengambil history context.
-                </p>
+                <p class="text-sm text-muted-foreground">Jalankan Scrape All Match Data untuk mengambil data.</p>
               </div>
               <button
                 :disabled="lineupScraping"
@@ -3012,290 +3294,237 @@ onUnmounted(() => {
             </div>
           </template>
 
-          <!-- Ada H2H -->
+          <!-- Ada data -->
           <template v-else>
 
-            <!-- Record bar -->
-            <div class="bg-card rounded-2xl border border-border p-5 space-y-4">
-              <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Rekor Pertemuan
-                <span class="font-normal ml-1 text-muted-foreground/60">
-                  ({{ (lineup!.h2h!.home_wins ?? 0) + (lineup!.h2h!.draws ?? 0) + (lineup!.h2h!.away_wins ?? 0) }} pertandingan)
+            <!-- ── Form strip ringkasan ── -->
+            <div v-if="h2hData.recent_form?.home?.length || h2hData.recent_form?.away?.length"
+              class="bg-card rounded-2xl border border-border p-4 space-y-3">
+              <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">Form 5 Match Terakhir</p>
+              <!-- home strip -->
+              <div v-if="h2hData.recent_form.home?.length" class="flex items-center gap-3">
+                <span class="text-xs text-muted-foreground w-28 shrink-0 truncate flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[#5478FF] shrink-0" />
+                  {{ match!.home_team }}
                 </span>
-              </p>
-
-              <!-- Score cards -->
-              <div class="grid grid-cols-3 gap-3 text-center">
-                <div>
-                  <p class="text-2xl font-bold text-[#5478FF]">{{ lineup!.h2h!.home_wins ?? 0 }}</p>
-                  <p class="text-xs text-muted-foreground truncate mt-0.5">{{ match!.home_team }}</p>
-                </div>
-                <div>
-                  <p class="text-2xl font-bold text-muted-foreground">{{ lineup!.h2h!.draws ?? 0 }}</p>
-                  <p class="text-xs text-muted-foreground mt-0.5">Seri</p>
-                </div>
-                <div>
-                  <p class="text-2xl font-bold text-[#0a5f80]">{{ lineup!.h2h!.away_wins ?? 0 }}</p>
-                  <p class="text-xs text-muted-foreground truncate mt-0.5">{{ match!.away_team }}</p>
+                <div class="flex gap-1">
+                  <span
+                    v-for="f in h2hData.recent_form.home"
+                    :key="f.order"
+                    :title="`vs ${f.opponent_name} ${f.team_score}-${f.opponent_score} (${f.date || ''})`"
+                    :class="[
+                      'w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white cursor-default',
+                      f.result === 'W' ? 'bg-emerald-500' : f.result === 'L' ? 'bg-rose-500' : 'bg-zinc-400',
+                    ]"
+                  >{{ f.result }}</span>
                 </div>
               </div>
-
-              <!-- Percentage bar -->
-              <div
-                v-if="(lineup!.h2h!.home_wins ?? 0) + (lineup!.h2h!.draws ?? 0) + (lineup!.h2h!.away_wins ?? 0) > 0"
-                class="space-y-1"
-              >
-                <div class="flex h-2 rounded-full overflow-hidden gap-0.5">
-                  <div
-                    class="bg-[#5478FF] transition-all"
-                    :style="{ width: barWidth(lineup!.h2h!.home_wins ?? 0, (lineup!.h2h!.draws ?? 0) + (lineup!.h2h!.away_wins ?? 0)) }"
-                  />
-                  <div
-                    class="bg-muted-foreground/30 transition-all"
-                    :style="{ width: barWidth(lineup!.h2h!.draws ?? 0, (lineup!.h2h!.home_wins ?? 0) + (lineup!.h2h!.away_wins ?? 0)) }"
-                  />
-                  <div
-                    class="bg-[#53CBF3] transition-all flex-1"
-                  />
-                </div>
-                <div class="flex justify-between text-[10px] text-muted-foreground">
-                  <span>{{ Math.round(((lineup!.h2h!.home_wins ?? 0) / ((lineup!.h2h!.home_wins ?? 0) + (lineup!.h2h!.draws ?? 0) + (lineup!.h2h!.away_wins ?? 0))) * 100) }}%</span>
-                  <span>{{ Math.round(((lineup!.h2h!.draws ?? 0) / ((lineup!.h2h!.home_wins ?? 0) + (lineup!.h2h!.draws ?? 0) + (lineup!.h2h!.away_wins ?? 0))) * 100) }}%</span>
-                  <span>{{ Math.round(((lineup!.h2h!.away_wins ?? 0) / ((lineup!.h2h!.home_wins ?? 0) + (lineup!.h2h!.draws ?? 0) + (lineup!.h2h!.away_wins ?? 0))) * 100) }}%</span>
+              <!-- away strip -->
+              <div v-if="h2hData.recent_form.away?.length" class="flex items-center gap-3">
+                <span class="text-xs text-muted-foreground w-28 shrink-0 truncate flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-[#53CBF3] shrink-0" />
+                  {{ match!.away_team }}
+                </span>
+                <div class="flex gap-1">
+                  <span
+                    v-for="f in h2hData.recent_form.away"
+                    :key="f.order"
+                    :title="`vs ${f.opponent_name} ${f.team_score}-${f.opponent_score} (${f.date || ''})`"
+                    :class="[
+                      'w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white cursor-default',
+                      f.result === 'W' ? 'bg-emerald-500' : f.result === 'L' ? 'bg-rose-500' : 'bg-zinc-400',
+                    ]"
+                  >{{ f.result }}</span>
                 </div>
               </div>
-
-              <!-- Form strips -->
-              <div v-if="lineup!.h2h!.home_form?.length || lineup!.h2h!.away_form?.length" class="space-y-2 pt-1 border-t border-border">
-                <div v-if="lineup!.h2h!.home_form?.length" class="flex items-center gap-2">
-                  <span class="text-xs text-muted-foreground w-20 shrink-0 truncate">{{ match!.home_team }}</span>
-                  <div class="flex gap-1">
-                    <span
-                      v-for="(ev, i) in lineup!.h2h!.home_form"
-                      :key="i"
-                      :title="`${ev.home_team} ${ev.home_score ?? '?'}-${ev.away_score ?? '?'} ${ev.away_team}`"
-                      :class="[
-                        'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white cursor-default',
-                        (() => {
-                          const isHome = ev.home_team === match!.home_team
-                          const gs = isHome ? ev.home_score : ev.away_score
-                          const gc = isHome ? ev.away_score : ev.home_score
-                          if (gs == null || gc == null) return 'bg-muted-foreground/40'
-                          return gs > gc ? 'bg-emerald-500' : gs < gc ? 'bg-rose-500' : 'bg-muted-foreground/40'
-                        })(),
-                      ]"
-                    >{{ (() => {
-                      const isHome = ev.home_team === match!.home_team
-                      const gs = isHome ? ev.home_score : ev.away_score
-                      const gc = isHome ? ev.away_score : ev.home_score
-                      if (gs == null || gc == null) return '?'
-                      return gs > gc ? 'W' : gs < gc ? 'L' : 'D'
-                    })() }}</span>
-                  </div>
-                </div>
-                <div v-if="lineup!.h2h!.away_form?.length" class="flex items-center gap-2">
-                  <span class="text-xs text-muted-foreground w-20 shrink-0 truncate">{{ match!.away_team }}</span>
-                  <div class="flex gap-1">
-                    <span
-                      v-for="(ev, i) in lineup!.h2h!.away_form"
-                      :key="i"
-                      :title="`${ev.home_team} ${ev.home_score ?? '?'}-${ev.away_score ?? '?'} ${ev.away_team}`"
-                      :class="[
-                        'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white cursor-default',
-                        (() => {
-                          const isHome = ev.home_team === match!.away_team
-                          const gs = isHome ? ev.home_score : ev.away_score
-                          const gc = isHome ? ev.away_score : ev.home_score
-                          if (gs == null || gc == null) return 'bg-muted-foreground/40'
-                          return gs > gc ? 'bg-emerald-500' : gs < gc ? 'bg-rose-500' : 'bg-muted-foreground/40'
-                        })(),
-                      ]"
-                    >{{ (() => {
-                      const isHome = ev.home_team === match!.away_team
-                      const gs = isHome ? ev.home_score : ev.away_score
-                      const gc = isHome ? ev.away_score : ev.home_score
-                      if (gs == null || gc == null) return '?'
-                      return gs > gc ? 'W' : gs < gc ? 'L' : 'D'
-                    })() }}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Form 5 match terakhir per tim -->
-            <template v-if="lineup!.h2h!.home_form?.length || lineup!.h2h!.away_form?.length">
-              <div class="grid grid-cols-2 gap-3">
-
-                <!-- Home team form -->
-                <div v-if="lineup!.h2h!.home_form?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
-                  <div class="px-4 py-2.5 border-b border-border bg-muted/30 flex items-center gap-2">
-                    <span class="w-2.5 h-2.5 rounded-full bg-[#5478FF] shrink-0" />
-                    <p class="text-xs font-bold text-muted-foreground truncate">{{ match!.home_team }}</p>
-                  </div>
-                  <div class="divide-y divide-border">
-                    <div
-                      v-for="(ev, i) in lineup!.h2h!.home_form"
-                      :key="i"
-                      class="flex items-center gap-2 px-4 py-2"
-                    >
-                      <!-- W/D/L dot -->
-                      <span
-                        :class="[
-                          'w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold text-white shrink-0',
-                          (() => {
-                            const isHome = ev.home_team === match!.home_team
-                            const gs = isHome ? ev.home_score : ev.away_score
-                            const gc = isHome ? ev.away_score : ev.home_score
-                            if (gs == null || gc == null) return 'bg-muted-foreground/40'
-                            return gs > gc ? 'bg-emerald-500' : gs < gc ? 'bg-rose-500' : 'bg-muted-foreground/40'
-                          })(),
-                        ]"
-                      >{{ (() => {
-                        const isHome = ev.home_team === match!.home_team
-                        const gs = isHome ? ev.home_score : ev.away_score
-                        const gc = isHome ? ev.away_score : ev.home_score
-                        if (gs == null || gc == null) return '?'
-                        return gs > gc ? 'W' : gs < gc ? 'L' : 'D'
-                      })() }}</span>
-                      <!-- match info -->
-                      <div class="flex-1 min-w-0">
-                        <p class="text-[10px] text-foreground truncate leading-tight">
-                          {{ ev.home_team }} <span class="font-bold">{{ ev.home_score ?? '?' }}-{{ ev.away_score ?? '?' }}</span> {{ ev.away_team }}
-                        </p>
-                        <p class="text-[9px] text-muted-foreground/60 truncate">{{ ev.competition || '—' }}</p>
-                      </div>
-                      <!-- tanggal -->
-                      <span class="text-[9px] text-muted-foreground/50 shrink-0 tabular-nums">
-                        {{ ev.match_date ? new Date(ev.match_date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' }) : '—' }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Away team form -->
-                <div v-if="lineup!.h2h!.away_form?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
-                  <div class="px-4 py-2.5 border-b border-border bg-muted/30 flex items-center gap-2">
-                    <span class="w-2.5 h-2.5 rounded-full bg-[#53CBF3] shrink-0" />
-                    <p class="text-xs font-bold text-muted-foreground truncate">{{ match!.away_team }}</p>
-                  </div>
-                  <div class="divide-y divide-border">
-                    <div
-                      v-for="(ev, i) in lineup!.h2h!.away_form"
-                      :key="i"
-                      class="flex items-center gap-2 px-4 py-2"
-                    >
-                      <!-- W/D/L dot -->
-                      <span
-                        :class="[
-                          'w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold text-white shrink-0',
-                          (() => {
-                            const isHome = ev.home_team === match!.away_team
-                            const gs = isHome ? ev.home_score : ev.away_score
-                            const gc = isHome ? ev.away_score : ev.home_score
-                            if (gs == null || gc == null) return 'bg-muted-foreground/40'
-                            return gs > gc ? 'bg-emerald-500' : gs < gc ? 'bg-rose-500' : 'bg-muted-foreground/40'
-                          })(),
-                        ]"
-                      >{{ (() => {
-                        const isHome = ev.home_team === match!.away_team
-                        const gs = isHome ? ev.home_score : ev.away_score
-                        const gc = isHome ? ev.away_score : ev.home_score
-                        if (gs == null || gc == null) return '?'
-                        return gs > gc ? 'W' : gs < gc ? 'L' : 'D'
-                      })() }}</span>
-                      <!-- match info -->
-                      <div class="flex-1 min-w-0">
-                        <p class="text-[10px] text-foreground truncate leading-tight">
-                          {{ ev.home_team }} <span class="font-bold">{{ ev.home_score ?? '?' }}-{{ ev.away_score ?? '?' }}</span> {{ ev.away_team }}
-                        </p>
-                        <p class="text-[9px] text-muted-foreground/60 truncate">{{ ev.competition || '—' }}</p>
-                      </div>
-                      <!-- tanggal -->
-                      <span class="text-[9px] text-muted-foreground/50 shrink-0 tabular-nums">
-                        {{ ev.match_date ? new Date(ev.match_date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' }) : '—' }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-            </template>
-
-            <div
-              v-if="!lineup!.h2h!.events?.length"
-              class="bg-card rounded-2xl border border-border p-8 text-center space-y-2"
-            >
-              <Clock class="w-8 h-8 text-muted-foreground mx-auto" />
-              <p class="font-semibold">Belum ada riwayat pertemuan</p>
-              <p class="text-sm text-muted-foreground">
-                Last Form tetap tersedia untuk kedua tim.
+              <p v-if="h2hData.form_source" class="text-[10px] text-muted-foreground/50 pt-0.5">
+                Sumber: {{ h2hData.form_source }}
               </p>
             </div>
 
-            <!-- Daftar pertemuan -->
-            <div v-if="lineup!.h2h!.events?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
-              <div class="px-5 py-3 border-b border-border bg-muted/30">
-                <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">Pertemuan Terakhir</p>
-              </div>
-              <div class="divide-y divide-border">
-                <template v-for="(ev, i) in lineup!.h2h!.events!.slice(0, 10)" :key="i">
-                  <!-- Competition header saat berganti -->
+            <!-- ── Form detail per tim (2 kolom) ── -->
+            <div v-if="h2hData.recent_form?.home?.length || h2hData.recent_form?.away?.length"
+              class="grid grid-cols-2 gap-3">
+              <!-- Home form detail -->
+              <div class="bg-card rounded-2xl border border-border overflow-hidden">
+                <div class="px-3 py-2 border-b border-border bg-muted/30 flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-[#5478FF] shrink-0" />
+                  <p class="text-xs font-bold text-muted-foreground truncate">{{ match!.home_team }}</p>
+                </div>
+                <div class="divide-y divide-border/50">
                   <div
-                    v-if="i === 0 || ev.competition !== lineup!.h2h!.events![i - 1]?.competition"
-                    class="px-5 py-1.5 bg-muted/20"
+                    v-for="f in (h2hData.recent_form.home || [])"
+                    :key="f.order"
+                    class="flex items-center gap-2 px-3 py-2"
                   >
-                    <span class="text-[11px] text-muted-foreground/60 font-medium">{{ ev.competition || '—' }}</span>
-                  </div>
-
-                  <!-- Match row: tanggal | teams+score stacked | W/D/L badge -->
-                  <div class="flex items-center gap-3 px-5 py-2.5">
-                    <!-- Tanggal -->
-                    <div class="w-12 shrink-0 text-center">
-                      <p class="text-[10px] text-muted-foreground tabular-nums">
-                        {{ ev.match_date ? new Date(ev.match_date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—' }}
+                    <!-- result dot -->
+                    <span :class="[
+                      'w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold text-white shrink-0',
+                      f.result === 'W' ? 'bg-emerald-500' : f.result === 'L' ? 'bg-rose-500' : 'bg-zinc-400',
+                    ]">{{ f.result }}</span>
+                    <!-- info -->
+                    <div class="flex-1 min-w-0">
+                      <p class="text-[10px] font-medium truncate leading-tight">
+                        <span v-if="f.venue_side" class="text-muted-foreground mr-0.5">{{ f.venue_side === 'home' ? 'vs' : '@' }}</span>
+                        {{ f.opponent_name }}
+                        <span class="font-bold ml-1">{{ f.team_score }}-{{ f.opponent_score }}</span>
                       </p>
-                      <p class="text-[10px] text-muted-foreground/50">{{ ev.home_score != null ? 'FT' : (ev.status || '–') }}</p>
+                      <p class="text-[9px] text-muted-foreground/60 truncate">{{ f.competition || '—' }}</p>
                     </div>
-
-                    <!-- Teams + score stacked -->
-                    <div class="flex-1 min-w-0 space-y-0.5">
-                      <div class="flex items-center justify-between gap-2">
-                        <span
-                          :class="['text-xs truncate', ev.home_score != null && ev.home_score > (ev.away_score ?? 0) ? 'text-foreground font-semibold' : 'text-muted-foreground']"
-                        >{{ ev.home_team }}</span>
-                        <span
-                          v-if="ev.home_score != null"
-                          :class="['text-xs font-bold shrink-0 w-4 text-right tabular-nums', ev.home_score > (ev.away_score ?? 0) ? 'text-foreground' : 'text-muted-foreground']"
-                        >{{ ev.home_score }}</span>
-                      </div>
-                      <div class="flex items-center justify-between gap-2">
-                        <span
-                          :class="['text-xs truncate', ev.away_score != null && ev.away_score > (ev.home_score ?? 0) ? 'text-foreground font-semibold' : 'text-muted-foreground']"
-                        >{{ ev.away_team }}</span>
-                        <span
-                          v-if="ev.away_score != null"
-                          :class="['text-xs font-bold shrink-0 w-4 text-right tabular-nums', ev.away_score > (ev.home_score ?? 0) ? 'text-foreground' : 'text-muted-foreground']"
-                        >{{ ev.away_score }}</span>
-                      </div>
-                    </div>
-
-                    <!-- W/D/L badge (dari perspektif home team pertandingan ini) -->
-                    <div class="shrink-0 w-6 flex justify-center">
-                      <span
-                        v-if="ev.home_score != null"
-                        :class="[
-                          'w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white',
-                          ev.home_score > ev.away_score! ? 'bg-emerald-500' :
-                          ev.home_score < ev.away_score! ? 'bg-rose-500' : 'bg-muted-foreground/40',
-                        ]"
-                      >
-                        {{ ev.home_score > ev.away_score! ? 'W' : ev.home_score < ev.away_score! ? 'L' : 'D' }}
-                      </span>
-                    </div>
+                    <!-- date -->
+                    <span class="text-[9px] text-muted-foreground/50 shrink-0 tabular-nums">
+                      {{ f.date ? new Date(f.date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' }) : '—' }}
+                    </span>
                   </div>
-                </template>
+                </div>
+              </div>
+
+              <!-- Away form detail -->
+              <div class="bg-card rounded-2xl border border-border overflow-hidden">
+                <div class="px-3 py-2 border-b border-border bg-muted/30 flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-[#53CBF3] shrink-0" />
+                  <p class="text-xs font-bold text-muted-foreground truncate">{{ match!.away_team }}</p>
+                </div>
+                <div class="divide-y divide-border/50">
+                  <div
+                    v-for="f in (h2hData.recent_form.away || [])"
+                    :key="f.order"
+                    class="flex items-center gap-2 px-3 py-2"
+                  >
+                    <span :class="[
+                      'w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold text-white shrink-0',
+                      f.result === 'W' ? 'bg-emerald-500' : f.result === 'L' ? 'bg-rose-500' : 'bg-zinc-400',
+                    ]">{{ f.result }}</span>
+                    <div class="flex-1 min-w-0">
+                      <p class="text-[10px] font-medium truncate leading-tight">
+                        <span v-if="f.venue_side" class="text-muted-foreground mr-0.5">{{ f.venue_side === 'home' ? 'vs' : '@' }}</span>
+                        {{ f.opponent_name }}
+                        <span class="font-bold ml-1">{{ f.team_score }}-{{ f.opponent_score }}</span>
+                      </p>
+                      <p class="text-[9px] text-muted-foreground/60 truncate">{{ f.competition || '—' }}</p>
+                    </div>
+                    <span class="text-[9px] text-muted-foreground/50 shrink-0 tabular-nums">
+                      {{ f.date ? new Date(f.date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' }) : '—' }}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
+
+            <!-- ── Previous Meetings ── -->
+            <div v-if="h2hData.previous_meetings?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
+              <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center justify-between">
+                <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Pertemuan Terakhir
+                </p>
+                <span class="text-xs text-muted-foreground">{{ h2hData.previous_meetings.length }} pertandingan</span>
+              </div>
+
+              <!-- Win/Draw/Loss tally from meetings -->
+              <div class="px-5 py-3 border-b border-border">
+                <div class="grid grid-cols-3 text-center gap-3">
+                  <div>
+                    <p class="text-xl font-bold text-[#5478FF]">
+                      {{
+                        h2hData.previous_meetings.filter((m: any) => {
+                          const isHome = m.home_team_name === match!.home_team
+                          const gs = isHome ? m.home_score : m.away_score
+                          const gc = isHome ? m.away_score : m.home_score
+                          return gs != null && gc != null && gs > gc
+                        }).length
+                      }}
+                    </p>
+                    <p class="text-[10px] text-muted-foreground truncate mt-0.5">{{ match!.home_team }}</p>
+                  </div>
+                  <div>
+                    <p class="text-xl font-bold text-muted-foreground">
+                      {{
+                        h2hData.previous_meetings.filter((m: any) =>
+                          m.home_score != null && m.home_score === m.away_score
+                        ).length
+                      }}
+                    </p>
+                    <p class="text-[10px] text-muted-foreground mt-0.5">Seri</p>
+                  </div>
+                  <div>
+                    <p class="text-xl font-bold text-[#53CBF3]">
+                      {{
+                        h2hData.previous_meetings.filter((m: any) => {
+                          const isHome = m.home_team_name === match!.home_team
+                          const gs = isHome ? m.home_score : m.away_score
+                          const gc = isHome ? m.away_score : m.home_score
+                          return gs != null && gc != null && gs < gc
+                        }).length
+                      }}
+                    </p>
+                    <p class="text-[10px] text-muted-foreground truncate mt-0.5">{{ match!.away_team }}</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Meeting rows -->
+              <div class="divide-y divide-border">
+                <div
+                  v-for="(ev, i) in h2hData.previous_meetings.slice(0, 10)"
+                  :key="i"
+                  class="flex items-center gap-3 px-5 py-3"
+                >
+                  <!-- Date -->
+                  <div class="w-14 shrink-0 text-center">
+                    <p class="text-[10px] text-muted-foreground/70 tabular-nums font-medium">
+                      {{ ev.date ? new Date(ev.date).getFullYear() : '—' }}
+                    </p>
+                    <p class="text-[10px] text-muted-foreground/50">
+                      {{ ev.date ? new Date(ev.date).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' }) : '' }}
+                    </p>
+                  </div>
+
+                  <!-- Teams + score stacked -->
+                  <div class="flex-1 min-w-0 space-y-0.5">
+                    <div class="flex items-center justify-between gap-1">
+                      <span
+                        :class="['text-xs truncate',
+                          ev.home_score != null && ev.home_score > (ev.away_score ?? 0)
+                            ? 'text-foreground font-semibold' : 'text-muted-foreground']"
+                      >{{ ev.home_team_name }}</span>
+                      <span v-if="ev.home_score != null"
+                        :class="['text-xs font-bold shrink-0 tabular-nums',
+                          ev.home_score > (ev.away_score ?? 0) ? 'text-foreground' : 'text-muted-foreground']"
+                      >{{ ev.home_score }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-1">
+                      <span
+                        :class="['text-xs truncate',
+                          ev.away_score != null && ev.away_score > (ev.home_score ?? 0)
+                            ? 'text-foreground font-semibold' : 'text-muted-foreground']"
+                      >{{ ev.away_team_name }}</span>
+                      <span v-if="ev.away_score != null"
+                        :class="['text-xs font-bold shrink-0 tabular-nums',
+                          ev.away_score > (ev.home_score ?? 0) ? 'text-foreground' : 'text-muted-foreground']"
+                      >{{ ev.away_score }}</span>
+                    </div>
+                    <p v-if="ev.competition" class="text-[9px] text-muted-foreground/50 truncate">{{ ev.competition }}</p>
+                  </div>
+
+                  <!-- neutral badge -->
+                  <span v-if="ev.is_neutral"
+                    class="text-[9px] bg-muted text-muted-foreground px-1.5 py-0.5 rounded shrink-0">N</span>
+                </div>
+              </div>
+              <p v-if="h2hData.meeting_source" class="px-5 py-2 text-[10px] text-muted-foreground/50 border-t border-border">
+                Sumber: {{ h2hData.meeting_source }}
+              </p>
+            </div>
+
+            <!-- Placeholder: previous meetings belum tersedia -->
+            <div v-else class="bg-card rounded-2xl border border-border p-8 text-center space-y-2">
+              <Clock class="w-8 h-8 text-muted-foreground mx-auto" />
+              <p class="font-semibold text-sm">Belum ada riwayat pertemuan</p>
+              <p class="text-xs text-muted-foreground">
+                Jalankan <b>Scrape All Match Data</b> — WhoScored LiveScores akan di-scan otomatis untuk menemukan H2H.
+              </p>
+            </div>
+
           </template>
         </div>
 

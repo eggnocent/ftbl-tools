@@ -438,3 +438,143 @@ def scrape_match_context(match_url: str) -> dict:
             "away_fixtures": [],
             "_meta": {"error": str(e)},
         }
+
+
+# ─── Auto-discovery: find WhoScored match URL by team names + date ─────────────
+
+async def _discover_match_url_async(home_team: str, away_team: str, match_date) -> str | None:
+    """
+    Cari URL match WhoScored via LiveScores page untuk tanggal tertentu.
+    Playwright navigasi ke /LiveScores → extract semua match link → fuzzy match nama tim.
+    Return: "https://www.whoscored.com/matches/{id}/show/..." atau None.
+    """
+    from difflib import SequenceMatcher
+    from datetime import date as _date, datetime as _dt
+
+    if isinstance(match_date, _dt):
+        d = match_date.date()
+    elif isinstance(match_date, _date):
+        d = match_date
+    else:
+        try:
+            d = _dt.fromisoformat(str(match_date)).date()
+        except Exception:
+            d = None
+
+    # WhoScored LiveScores page — navigasi ke tanggal via URL parameter
+    # Format yang diketahui berfungsi: /LiveScores#{ date }  (fragment) tapi
+    # Playwright navigasi langsung ke match page setelah find link
+    live_url = "https://www.whoscored.com/LiveScores"
+
+    def _sim(a: str, b: str) -> float:
+        return SequenceMatcher(None, a.lower(), b.lower()).ratio()
+
+    from playwright.async_api import async_playwright
+    async with async_playwright() as p:
+        browser = await p.firefox.launch(headless=True)
+        ctx = await browser.new_context(
+            user_agent=_UA,
+            viewport={"width": 1366, "height": 768},
+            locale="en-US",
+            extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
+        )
+        page = await ctx.new_page()
+
+        # Warm-up homepage
+        try:
+            logger.info("[WS-Discover] Homepage warm-up...")
+            await page.goto("https://www.whoscored.com/", wait_until="load", timeout=60_000)
+            await asyncio.sleep(2)
+            await page.evaluate(_JS_DISMISS)
+        except Exception as e:
+            logger.warning(f"[WS-Discover] Warm-up: {e}")
+
+        # Navigate LiveScores
+        try:
+            logger.info(f"[WS-Discover] Navigating to {live_url}")
+            await page.goto(live_url, wait_until="domcontentloaded", timeout=60_000)
+            await asyncio.sleep(4)
+            await page.evaluate(_JS_DISMISS)
+        except Exception as e:
+            logger.warning(f"[WS-Discover] LiveScores nav failed: {e}")
+            await browser.close()
+            return None
+
+        # Jika tanggal bukan hari ini, klik tombol navigasi tanggal di LiveScores
+        if d:
+            import datetime
+            today = datetime.date.today()
+            delta = (d - today).days
+            if delta != 0:
+                # WhoScored LiveScores punya tombol prev/next date
+                btn_sel = "a.next" if delta > 0 else "a.previous"
+                for _ in range(abs(delta)):
+                    try:
+                        await page.click(btn_sel, timeout=5_000)
+                        await asyncio.sleep(2)
+                    except Exception:
+                        # Coba selector alternatif
+                        try:
+                            if delta > 0:
+                                await page.click("#date-controller .next", timeout=3_000)
+                            else:
+                                await page.click("#date-controller .previous", timeout=3_000)
+                            await asyncio.sleep(2)
+                        except Exception:
+                            break
+
+        # Extract semua match links dari halaman
+        links: list[dict] = await page.evaluate("""
+        () => {
+            const anchors = Array.from(document.querySelectorAll('a[href*="/matches/"]'));
+            return anchors.map(a => ({
+                href: a.href,
+                text: a.closest('[class*="match"]') ?
+                    a.closest('[class*="match"]').innerText : (a.innerText || '')
+            }));
+        }
+        """)
+
+        await browser.close()
+
+    logger.info(f"[WS-Discover] Found {len(links)} match links")
+
+    # Fuzzy match: cari link yang mengandung kedua nama tim
+    best_url = None
+    best_score = 0.0
+    ht_lower = home_team.lower()
+    at_lower = away_team.lower()
+
+    for lnk in links:
+        href = lnk.get("href", "")
+        if "/matches/" not in href or "/show" not in href:
+            continue
+        # Cek nama tim di URL slug (biasanya ada)
+        slug = href.lower()
+        text = lnk.get("text", "").lower()
+        combined = slug + " " + text
+
+        # Score: apakah kedua nama tim muncul di URL/text
+        score_h = max(_sim(ht_lower, w) for w in combined.split("-") + combined.split()) if combined else 0
+        score_a = max(_sim(at_lower, w) for w in combined.split("-") + combined.split()) if combined else 0
+        score = score_h + score_a
+
+        if score > best_score:
+            best_score = score
+            best_url = href
+
+    if best_url and best_score >= 1.0:  # kedua nama harus match cukup kuat
+        logger.info(f"[WS-Discover] Found match URL (score={best_score:.2f}): {best_url}")
+        return best_url
+
+    logger.info(f"[WS-Discover] No confident match found (best_score={best_score:.2f} for {home_team} vs {away_team})")
+    return None
+
+
+def discover_match_url(home_team: str, away_team: str, match_date) -> str | None:
+    """Sync wrapper: cari WhoScored match URL dari LiveScores page. None bila tidak ketemu."""
+    try:
+        return asyncio.run(_discover_match_url_async(home_team, away_team, match_date))
+    except Exception as e:
+        logger.warning(f"[WS-Discover] discover_match_url failed: {e}")
+        return None

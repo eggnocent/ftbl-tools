@@ -6,13 +6,21 @@ Long-running provider calls happen in a worker thread and update scrape_jobs.
 
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from sqlalchemy import func
 
 from backend.models.database import (
     SessionLocal,
+    FotMobMatchLineupRaw,
+    HeadToHead,
+    Match,
+    MatchLineup,
+    MatchRecentForm,
     ScrapeJob,
     WhoScoredCompetition,
     WhoScoredStage,
@@ -277,6 +285,50 @@ def _execute_stubbed_match_job(job: ScrapeJob, job_type: str) -> dict[str, Any]:
         db.close()
 
 
+def _execute_whoscored_match_context_auto_discover(db, step: dict[str, Any], job: ScrapeJob) -> dict[str, Any]:
+    """
+    Ketika whoscored_match_id tidak tersimpan, coba auto-discover URL via WhoScored LiveScores
+    (Playwright), simpan URL ke DB, lalu langsung scrape match context.
+    """
+    from backend.scraper.whoscored_match_context import discover_match_url
+    from backend.services.whoscored_match_context_service import (
+        scrape_whoscored_match_context_for_match,
+        validate_and_persist_whoscored_url,
+    )
+
+    match_id = step.get("match_id") or job.scope_key
+    base = {"provider": "whoscored", "action": "scrape_match_context", "match_id": str(match_id)}
+
+    match = db.query(Match).filter(Match.id == int(match_id)).first()
+    if not match:
+        return {**base, "status": "FAILED", "error": "match_not_found"}
+
+    logger.info(f"[WS-Discover] Auto-discover WhoScored URL untuk match {match_id} "
+                f"({match.home_team} vs {match.away_team} @ {match.match_date})")
+
+    found_url = discover_match_url(match.home_team, match.away_team, match.match_date)
+    if not found_url:
+        return {
+            **base,
+            "status": "SKIPPED_NOT_AVAILABLE",
+            "reason": "whoscored_url_not_discovered",
+            "missing": ["whoscored_match_id"],
+        }
+
+    # Simpan URL ke DB (untuk run berikutnya tidak perlu discover lagi)
+    try:
+        validate_and_persist_whoscored_url(db, match_id, found_url, validate=False)
+    except Exception as exc:
+        logger.warning(f"[WS-Discover] Gagal simpan URL: {exc}")
+
+    logger.info(f"[WS-Discover] URL ditemukan: {found_url} → lanjut scrape context")
+
+    # Langsung scrape match context dengan URL yang ditemukan
+    return scrape_whoscored_match_context_for_match(
+        db, match_id, mode=job.mode, whoscored_url=found_url
+    )
+
+
 def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, Any]:
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup":
         return scrape_lineup_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
@@ -295,6 +347,9 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
             }
         return scrape_manager_context_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
     if step.get("provider") == "whoscored" and step.get("action") == "scrape_match_context":
+        if step.get("execution_status") == "SKIPPED_NOT_AVAILABLE" and "whoscored_match_id" in step.get("missing", []):
+            # Auto-discover WhoScored match URL via LiveScores page
+            return _execute_whoscored_match_context_auto_discover(db, step, job)
         if step.get("execution_status"):
             return {
                 "status": step.get("execution_status"),
@@ -321,6 +376,10 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
             "side": step.get("side"),
             "reason": "MATCH_TEAM_STATS_STAGE_NOT_RESOLVED",
         }
+    if step.get("provider") == "fotmob" and step.get("action") == "save_form_h2h":
+        return _execute_save_form_h2h(db, step, job)
+    if step.get("provider") == "1xbet" and step.get("action") == "fetch_odds":
+        return _execute_fetch_odds(db, step, job)
     return {
         "status": step.get("execution_status", "SKIPPED_NOT_IMPLEMENTED"),
         "job_type": job.job_type,
@@ -328,6 +387,168 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
         "action": step.get("action"),
         "reason": "execution_not_implemented_for_dashboard_mvp",
     }
+
+
+def _execute_save_form_h2h(db, step: dict[str, Any], job: ScrapeJob) -> dict[str, Any]:
+    """Baca h2h+form dari FotMobMatchLineupRaw.raw_json yg sudah ada → persist ke
+    MatchLineup.h2h_data, HeadToHead, MatchRecentForm. Tidak butuh Playwright tambahan."""
+    import json as _json
+    from datetime import date as _date, datetime as _dt
+
+    match_id = step.get("match_id") or job.scope_key
+    provider = "fotmob"
+    action = "save_form_h2h"
+    base = {"provider": provider, "action": action, "match_id": str(match_id)}
+
+    raw_row = (
+        db.query(FotMobMatchLineupRaw)
+        .filter(FotMobMatchLineupRaw.match_id == str(match_id))
+        .order_by(FotMobMatchLineupRaw.scraped_at.desc())
+        .first()
+    )
+    if not raw_row or not isinstance(raw_row.raw_json, dict):
+        return {**base, "status": "SKIPPED_NOT_AVAILABLE", "reason": "no_fotmob_lineup_raw"}
+
+    h2h = raw_row.raw_json.get("h2h") or {}
+    home_form = h2h.get("home_form") or []
+    away_form = h2h.get("away_form") or []
+    events = h2h.get("events") or []
+
+    if not home_form and not away_form and not events:
+        return {**base, "status": "SKIPPED_NOT_AVAILABLE", "reason": "empty_form_in_raw", "recent_form_rows_inserted": 0, "previous_meetings_rows_inserted": 0}
+
+    # ── 1. MatchLineup.h2h_data ──
+    lineup = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+    if lineup:
+        lineup.h2h_data = _json.dumps(h2h, ensure_ascii=False)
+
+    # ── 2. HeadToHead table ──
+    h2h_inserted = 0
+    for ev in events:
+        home_t = ev.get("home_team", "")
+        away_t = ev.get("away_team", "")
+        if not home_t or not away_t:
+            continue
+        date_str = ev.get("match_date")
+        match_date_val = None
+        if date_str:
+            try:
+                match_date_val = _dt.strptime(date_str[:10], "%Y-%m-%d")
+            except ValueError:
+                pass
+        exists = db.query(HeadToHead).filter(
+            HeadToHead.home_team == home_t,
+            HeadToHead.away_team == away_t,
+            HeadToHead.match_date == match_date_val,
+        ).first()
+        if not exists:
+            db.add(HeadToHead(
+                home_team=home_t, away_team=away_t,
+                match_date=match_date_val,
+                home_score=ev.get("home_score"),
+                away_score=ev.get("away_score"),
+                competition=ev.get("competition"),
+            ))
+            h2h_inserted += 1
+
+    # ── 3. MatchRecentForm per tim ──
+    home_canonical_id = step.get("home_canonical_team_id")
+    away_canonical_id = step.get("away_canonical_team_id")
+    form_inserted = 0
+
+    def _upsert_form(canonical_id, side, form_entries):
+        nonlocal form_inserted
+        if not canonical_id:
+            return
+        for i, entry in enumerate(form_entries[:5]):
+            date_str = entry.get("match_date")
+            form_date = None
+            if date_str:
+                try:
+                    form_date = _dt.strptime(date_str[:10], "%Y-%m-%d").date()
+                except ValueError:
+                    pass
+            home_t = entry.get("home_team", "")
+            away_t = entry.get("away_team", "")
+            home_sc = entry.get("home_score")
+            away_sc = entry.get("away_score")
+            # FotMob always puts the featured team as home_team in form entries
+            # regardless of actual venue — so we always read team_score from home_sc.
+            team_score = home_sc
+            opp_score = away_sc
+            opponent_name = away_t
+            if team_score is not None and opp_score is not None:
+                if team_score > opp_score:
+                    result = "W"
+                elif team_score < opp_score:
+                    result = "L"
+                else:
+                    result = "D"
+            else:
+                result = None
+            existing = (
+                db.query(MatchRecentForm)
+                .filter(
+                    MatchRecentForm.match_id == str(match_id),
+                    MatchRecentForm.canonical_team_id == canonical_id,
+                    MatchRecentForm.form_order == i,
+                )
+                .first()
+            )
+            if existing:
+                existing.form_match_date = form_date
+                existing.opponent_name = opponent_name
+                existing.team_score = team_score
+                existing.opponent_score = opp_score
+                existing.result = result
+                existing.source = "fotmob"
+            else:
+                db.add(MatchRecentForm(
+                    match_id=str(match_id),
+                    canonical_team_id=canonical_id,
+                    source="fotmob",
+                    context_side=side,
+                    form_order=i,
+                    form_match_date=form_date,
+                    opponent_name=opponent_name,
+                    team_score=team_score,
+                    opponent_score=opp_score,
+                    result=result,
+                    is_home=True,
+                    raw_json=entry,
+                ))
+                form_inserted += 1
+
+    _upsert_form(home_canonical_id, "home", home_form)
+    _upsert_form(away_canonical_id, "away", away_form)
+
+    db.commit()
+    return {
+        **base,
+        "status": "SUCCESS",
+        "home_form_count": len(home_form),
+        "away_form_count": len(away_form),
+        "h2h_events_count": len(events),
+        "recent_form_rows_inserted": form_inserted,
+        "previous_meetings_rows_inserted": h2h_inserted,
+        "home_recent_form_count": len(home_form),
+        "away_recent_form_count": len(away_form),
+    }
+
+
+def _execute_fetch_odds(db, step: dict[str, Any], job: ScrapeJob) -> dict[str, Any]:
+    """Fetch odds dari 1xBet via fetch_and_save_odds (resolves by team name+date)."""
+    from backend.services.odds_service import fetch_and_save_odds
+
+    match_id = step.get("match_id") or job.scope_key
+    base = {"provider": "1xbet", "action": "fetch_odds", "match_id": str(match_id)}
+    try:
+        saved = fetch_and_save_odds(int(match_id), db)
+        if saved == 0:
+            return {**base, "status": "SKIPPED_NOT_AVAILABLE", "reason": "no_markets_returned", "odds_saved": 0}
+        return {**base, "status": "SUCCESS", "odds_saved": saved}
+    except Exception as exc:
+        return {**base, "status": "FAILED", "error": str(exc), "odds_saved": 0}
 
 
 def _execute_team_stats_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, Any]:
@@ -549,6 +770,7 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
     previous_meetings_count = max([int(item.get("previous_meetings_count") or item.get("h2h_count") or 0) for item in results] or [0])
     managers_found = max([int(item.get("managers_found") or 0) for item in results] or [0])
     managers_with_profile_id = max([int(item.get("managers_with_profile_id") or 0) for item in results] or [0])
+    odds_saved = sum(int(item.get("odds_saved") or 0) for item in results)
     provider_fetch_attempted = any(bool(item.get("provider_fetch_attempted")) for item in results)
     provider_fetch_success = any(bool(item.get("provider_fetch_success")) for item in results)
     used_cache = any(bool(item.get("used_cache")) for item in results)
@@ -594,6 +816,7 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
         "previous_meetings_count": previous_meetings_count,
         "managers_found": managers_found,
         "managers_with_profile_id": managers_with_profile_id,
+        "odds_saved": odds_saved,
         "skipped_reasons": skipped_reasons,
         "warnings": sorted(set(warnings)),
     }

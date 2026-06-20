@@ -455,7 +455,11 @@ def _per_match(total, apps):
         return None
 
 
-def _ws_stats_payload(row: WhoScoredTeamStatsCanonical | None) -> dict:
+def _ws_stats_payload(
+    row: WhoScoredTeamStatsCanonical | None,
+    row_home: WhoScoredTeamStatsCanonical | None = None,
+    row_away: WhoScoredTeamStatsCanonical | None = None,
+) -> dict:
     if row is None:
         return {}
     raw = _json_dict(row.stats_json)
@@ -463,6 +467,11 @@ def _ws_stats_payload(row: WhoScoredTeamStatsCanonical | None) -> dict:
     goals_against = _first_metric(raw, "goals_against", "goals_conceded", "goals_against_pm", "goals_conceded_pm")
     if goals_for is None:
         goals_for = _per_match(row.goals_total, row.apps)
+    if goals_against is None:
+        goals_against = _per_match(
+            _first_metric(raw, "goals_conceded_total", "goals_against_total"),
+            row.apps,
+        )
     return {
         "xg_for": row.xg_for_pm,
         "xg_against": row.xga_pm,
@@ -472,28 +481,32 @@ def _ws_stats_payload(row: WhoScoredTeamStatsCanonical | None) -> dict:
         "shots_on_target": row.shots_on_target_for_pm,
         "shots_against": row.shots_against_pm,
         "possession": _first_metric(raw, "possession", "possession_pct"),
-        "passes": _first_metric(raw, "passes", "passes_pm", "accurate_passes"),
-        "pass_success": _first_metric(raw, "pass_success", "pass_accuracy", "pass_success_pct"),
-        "key_passes": row.key_passes_pm,
+        "passes": _first_metric(raw, "passes", "passes_pm", "accurate_passes", "pass_total_pm"),
+        "pass_success": _first_metric(raw, "pass_success", "pass_accuracy", "pass_success_pct", "pass_pct"),
+        "key_passes": row.key_passes_pm or _first_metric(raw, "key_passes_pm"),
         "chances_created": _first_metric(raw, "chances_created", "big_chances_created", "key_passes"),
-        "dribbles": _first_metric(raw, "dribbles", "successful_dribbles"),
+        "dribbles": _first_metric(raw, "dribbles", "successful_dribbles", "dribble_won_pm"),
         "dribble_success": row.dribble_success_rate,
         "long_balls": _first_metric(raw, "long_balls", "accurate_long_balls"),
         "long_ball_share": row.long_ball_share,
-        "crosses": _first_metric(raw, "crosses", "accurate_crosses"),
-        "aerial_won": row.aerial_win_rate,
-        "tackles": _first_metric(raw, "tackles", "tackles_pm"),
-        "interceptions": _first_metric(raw, "interceptions", "interceptions_pm"),
-        "clearances": _first_metric(raw, "clearances", "clearances_pm"),
-        "blocks": _first_metric(raw, "blocks", "blocked_scoring_attempts", "blocked_shots"),
+        "crosses": _first_metric(raw, "crosses", "accurate_crosses", "crosses_pm"),
+        "aerial_won": row.aerial_win_rate or _first_metric(raw, "aerial_won_pm", "aerial_won"),
+        "tackles": _first_metric(raw, "tackles", "tackles_pm", "tackle_pm"),
+        "interceptions": _first_metric(raw, "interceptions", "interceptions_pm", "interception_pm"),
+        "clearances": _first_metric(raw, "clearances", "clearances_pm", "clearance_pm"),
+        "blocks": _first_metric(raw, "blocks", "blocked_scoring_attempts", "blocked_shots", "blocks_pm"),
         "saves": _first_metric(raw, "saves", "saves_pm"),
         "fouls": _first_metric(raw, "fouls", "fouls_pm", "fouls_committed"),
-        "yellow_cards": _first_metric(raw, "yellow_cards", "yellow_cards_pm"),
-        "red_cards": _first_metric(raw, "red_cards", "red_cards_pm"),
-        "xg_home": _first_metric(raw, "xg_home", "home_xg", "xg_home_pm"),
-        "xga_home": _first_metric(raw, "xga_home", "home_xga", "xga_home_pm"),
-        "xg_away": _first_metric(raw, "xg_away", "away_xg", "xg_away_pm"),
-        "xga_away": _first_metric(raw, "xga_away", "away_xga", "xga_away_pm"),
+        "yellow_cards": _first_metric(raw, "yellow_cards", "yellow_cards_pm", "yellow_pm"),
+        "red_cards": _first_metric(raw, "red_cards", "red_cards_pm", "red_pm"),
+        "xg_home": _first_metric(raw, "xg_home", "home_xg", "xg_home_pm")
+            or (row_home.xg_for_pm if row_home else None),
+        "xga_home": _first_metric(raw, "xga_home", "home_xga", "xga_home_pm")
+            or (row_home.xga_pm if row_home else None),
+        "xg_away": _first_metric(raw, "xg_away", "away_xg", "xg_away_pm")
+            or (row_away.xg_for_pm if row_away else None),
+        "xga_away": _first_metric(raw, "xga_away", "away_xga", "xga_away_pm")
+            or (row_away.xga_pm if row_away else None),
     }
 
 
@@ -536,8 +549,187 @@ def _best_ws_team_stats_pair(db: Session, home_ws_id: str | None, away_ws_id: st
     return (home_rows[0] if home_rows else None, away_rows[0] if away_rows else None)
 
 
+def _build_all_fields_payload(
+    db: Session,
+    home_ws_id: str | None,
+    away_ws_id: str | None,
+    home_row: WhoScoredTeamStatsCanonical | None,
+    away_row: WhoScoredTeamStatsCanonical | None,
+) -> dict:
+    """Build the all_fields payload for include_all_fields=True mode.
+
+    Returns grouped fields (registry-mapped), unmapped raw fields, null fields,
+    and a coverage summary.
+
+    Key design: some raw_field_names appear in multiple category_keys (e.g. 'xG' in
+    both 'xg' and 'xga'). We use (category_key, raw_field_name) as the composite key
+    so both occurrences are shown in their respective group with the correct value.
+    """
+    from collections import defaultdict
+    from sqlalchemy import text as _text
+
+    _CURATED_KEYS = frozenset([
+        "xg_for", "xg_against", "goals_for", "goals_against",
+        "shots", "shots_on_target", "shots_against",
+        "possession", "passes", "pass_success", "key_passes", "chances_created",
+        "dribbles", "dribble_success", "long_balls", "long_ball_share", "crosses",
+        "aerial_won", "tackles", "interceptions", "clearances", "blocks", "saves",
+        "fouls", "yellow_cards", "red_cards",
+        "xg_home", "xga_home", "xg_away", "xga_away",
+    ])
+
+    def _canonical_flat(row: WhoScoredTeamStatsCanonical | None) -> dict:
+        if row is None:
+            return {}
+        result = {}
+        for col_name in [
+            "xg_for_pm", "xga_pm", "shots_for_pm", "shots_against_pm",
+            "shots_on_target_for_pm", "key_passes_pm", "long_ball_share",
+            "aerial_win_rate", "dribble_success_rate",
+        ]:
+            val = getattr(row, col_name, None)
+            if val is not None:
+                result[col_name] = val
+        raw_json = _json_dict(row.stats_json)
+        for k, v in raw_json.items():
+            if v is not None:
+                result[k] = v
+        return result
+
+    home_canonical = _canonical_flat(home_row)
+    away_canonical = _canonical_flat(away_row)
+
+    stage_id = (home_row or away_row).stage_id if (home_row or away_row) else None
+
+    def _raw_by_cat_field(ws_id: str | None) -> dict[tuple[str, str], float | None]:
+        if not ws_id or not stage_id:
+            return {}
+        try:
+            tid = int(ws_id)
+        except ValueError:
+            return {}
+        rows = db.execute(_text(
+            "SELECT category_key, raw_field_name, raw_value, scraped_at "
+            "FROM whoscored_team_stats_raw "
+            "WHERE team_id=:tid AND stage_id=:sid AND rate_mode='per_game' AND scope='overall' "
+            "ORDER BY scraped_at DESC"
+        ), {"tid": tid, "sid": stage_id}).fetchall()
+        seen: dict[tuple[str, str], float | None] = {}
+        for r in rows:
+            key = (r[0] or "", r[1])
+            if key not in seen:
+                seen[key] = r[2]
+        return seen
+
+    home_raw = _raw_by_cat_field(home_ws_id)
+    away_raw = _raw_by_cat_field(away_ws_id)
+
+    reg_rows: list = []
+    if stage_id:
+        reg_rows = db.execute(_text(
+            "SELECT DISTINCT category_key, raw_field_name, normalized_field_name "
+            "FROM whoscored_field_registry "
+            "WHERE stage_id=:sid AND rate_mode='per_game' "
+            "ORDER BY category_key, raw_field_name"
+        ), {"sid": stage_id}).fetchall()
+
+    registry_index: dict[tuple[str, str], str] = {
+        (r[0] or "", r[1]): r[2] for r in reg_rows
+    }
+
+    all_cat_fields: set[tuple[str, str]] = set(home_raw.keys()) | set(away_raw.keys())
+
+    grouped: dict[str, list] = defaultdict(list)
+    mapped_cat_fields: set[tuple[str, str]] = set()
+    null_fields: list[str] = []
+
+    for (cat, raw_field) in sorted(all_cat_fields):
+        h_val = home_raw.get((cat, raw_field))
+        a_val = away_raw.get((cat, raw_field))
+
+        if (cat, raw_field) in registry_index:
+            normalized = registry_index[(cat, raw_field)]
+            mapped_cat_fields.add((cat, raw_field))
+
+            if h_val is None and a_val is None:
+                null_fields.append(f"{cat}.{raw_field}")
+                continue
+
+            shown_in_curated = normalized in _CURATED_KEYS
+            source = "canonical" if (normalized in home_canonical or normalized in away_canonical) else "raw_only"
+
+            grouped[cat].append({
+                "raw_field_name": raw_field,
+                "canonical_field": normalized,
+                "display_name": normalized.replace("_", " ").title(),
+                "home_value": h_val,
+                "away_value": a_val,
+                "source": source,
+                "shown_in_curated_ui": shown_in_curated,
+            })
+
+    unmapped_raw_fields: list[dict] = []
+    for (cat, raw_field) in sorted(all_cat_fields - mapped_cat_fields):
+        h_val = home_raw.get((cat, raw_field))
+        a_val = away_raw.get((cat, raw_field))
+        unmapped_raw_fields.append({
+            "raw_field_name": raw_field,
+            "category": cat or None,
+            "home_value": h_val,
+            "away_value": a_val,
+        })
+
+    all_canonical_keys = set(home_canonical.keys()) | set(away_canonical.keys())
+    registry_normalized_keys = set(registry_index.values())
+    canonical_extra_fields: list[dict] = []
+    for key in sorted(all_canonical_keys - registry_normalized_keys):
+        h_val = home_canonical.get(key)
+        a_val = away_canonical.get(key)
+        if h_val is None and a_val is None:
+            continue
+        canonical_extra_fields.append({
+            "raw_field_name": key,
+            "canonical_field": key,
+            "display_name": key.replace("_", " ").title(),
+            "home_value": h_val,
+            "away_value": a_val,
+            "source": "stats_json",
+            "shown_in_curated_ui": key in _CURATED_KEYS,
+        })
+
+    if canonical_extra_fields:
+        grouped["canonical_stats_json"] = canonical_extra_fields
+
+    groups = [
+        {"category": cat, "fields": fields}
+        for cat, fields in sorted(grouped.items())
+    ]
+    total_displayed = sum(len(g["fields"]) for g in groups)
+
+    coverage = {
+        "field_registry_count": len(registry_index),
+        "raw_fields_count": len(all_cat_fields),
+        "canonical_fields_count": len(all_canonical_keys),
+        "displayed_fields": total_displayed,
+        "hidden_fields": len(null_fields),
+        "unmapped_raw": len(unmapped_raw_fields),
+        "null_fields": len(null_fields),
+    }
+
+    return {
+        "groups": groups,
+        "unmapped_raw_fields": unmapped_raw_fields,
+        "null_fields": null_fields,
+        "coverage": coverage,
+    }
+
+
 @router.get("/matches/{match_id}/team-statistics")
-def read_match_team_statistics(match_id: int, db: Session = Depends(get_db)):
+def read_match_team_statistics(
+    match_id: int,
+    include_all_fields: bool = False,
+    db: Session = Depends(get_db),
+):
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
@@ -565,13 +757,38 @@ def read_match_team_statistics(match_id: int, db: Session = Depends(get_db)):
             "away": {"team_name": match.away_team, "canonical_team_id": match.away_canonical_team_id, "whoscored_team_id": away_ws_id, "stats": {}},
         }
 
+    # Fetch venue-split scope rows for xG home/away
+    def _scope_row(ws_id, overall_row, scope):
+        if not ws_id or not overall_row:
+            return None
+        try:
+            tid = int(ws_id)
+        except ValueError:
+            return None
+        return db.query(WhoScoredTeamStatsCanonical).filter(
+            WhoScoredTeamStatsCanonical.team_id == tid,
+            WhoScoredTeamStatsCanonical.season_id == overall_row.season_id,
+            WhoScoredTeamStatsCanonical.stage_id == overall_row.stage_id,
+            WhoScoredTeamStatsCanonical.scope == scope,
+        ).first()
+
+    h_home_row = _scope_row(home_ws_id, home_row, "home")
+    h_away_row = _scope_row(home_ws_id, home_row, "away")
+    a_home_row = _scope_row(away_ws_id, away_row, "home")
+    a_away_row = _scope_row(away_ws_id, away_row, "away")
+
     metadata_row = home_row or away_row
     completeness_values = [
         float(row.field_completeness)
         for row in (home_row, away_row)
         if row is not None and row.field_completeness is not None
     ]
-    return {
+    confidence_values = [
+        float(row.provider_confidence)
+        for row in (home_row, away_row)
+        if row is not None and row.provider_confidence is not None
+    ]
+    response = {
         "match_id": str(match_id),
         "status": "AVAILABLE" if home_row and away_row else "PARTIAL",
         "source": "whoscored_team_stats_canonical",
@@ -579,16 +796,27 @@ def read_match_team_statistics(match_id: int, db: Session = Depends(get_db)):
             "team_name": match.home_team,
             "canonical_team_id": match.home_canonical_team_id,
             "whoscored_team_id": home_ws_id,
-            "stats": _ws_stats_payload(home_row),
+            "stage_name": home_row.stage_name if home_row else None,
+            "apps": int(home_row.apps) if home_row and home_row.apps is not None else None,
+            "provider_confidence": home_row.provider_confidence if home_row else None,
+            "field_completeness": home_row.field_completeness if home_row else None,
+            "updated_at": home_row.updated_at.isoformat() if home_row and home_row.updated_at else None,
+            "stats": _ws_stats_payload(home_row, row_home=h_home_row, row_away=h_away_row),
         },
         "away": {
             "team_name": match.away_team,
             "canonical_team_id": match.away_canonical_team_id,
             "whoscored_team_id": away_ws_id,
-            "stats": _ws_stats_payload(away_row),
+            "stage_name": away_row.stage_name if away_row else None,
+            "apps": int(away_row.apps) if away_row and away_row.apps is not None else None,
+            "provider_confidence": away_row.provider_confidence if away_row else None,
+            "field_completeness": away_row.field_completeness if away_row else None,
+            "updated_at": away_row.updated_at.isoformat() if away_row and away_row.updated_at else None,
+            "stats": _ws_stats_payload(away_row, row_home=a_home_row, row_away=a_away_row),
         },
         "metadata": {
             "stage_id": metadata_row.stage_id if metadata_row else None,
+            "stage_name": metadata_row.stage_name if metadata_row else None,
             "competition": metadata_row.stage_name if metadata_row else None,
             "league_key_internal": metadata_row.league_key_internal if metadata_row else None,
             "competition_key_internal": metadata_row.competition_key_internal if metadata_row else None,
@@ -596,8 +824,20 @@ def read_match_team_statistics(match_id: int, db: Session = Depends(get_db)):
             "scope": metadata_row.scope if metadata_row else None,
             "updated_at": max([row.updated_at for row in (home_row, away_row) if row and row.updated_at], default=None),
             "field_completeness": (sum(completeness_values) / len(completeness_values)) if completeness_values else None,
+            "provider_confidence": (sum(confidence_values) / len(confidence_values)) if confidence_values else None,
         },
     }
+
+    if include_all_fields:
+        response["all_fields"] = _build_all_fields_payload(
+            db, home_ws_id, away_ws_id, home_row, away_row
+        )
+        cov = response["all_fields"]["coverage"]
+        response["metadata"]["field_registry_count"] = cov["field_registry_count"]
+        response["metadata"]["raw_fields_count"] = cov["raw_fields_count"]
+        response["metadata"]["canonical_fields_count"] = cov["canonical_fields_count"]
+
+    return response
 
 
 # ─── Stats ────────────────────────────────────────────────────────────────────
@@ -1890,7 +2130,11 @@ def read_fifa_ranking_audit(db: Session = Depends(get_db)):
 
 
 @router.post("/scrape/team-stats")
-def scrape_team_stats_dashboard(body: TeamStatsScrapeRequest, db: Session = Depends(get_db)):
+def scrape_team_stats_dashboard(
+    body: TeamStatsScrapeRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     planner = ScrapePlannerService(db)
     try:
         plan = planner.build_team_stats_scope_plan(body.scope_type, body.scope_key, body.mode)
@@ -1915,16 +2159,27 @@ def scrape_team_stats_dashboard(body: TeamStatsScrapeRequest, db: Session = Depe
         mode=body.mode,
         plan={**plan, "competition_type": body.competition_type},
     )
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
     return {
         "status": "QUEUED",
-        "job_id": job.id,
+        "job_id": job_id,
         "scope_type": body.scope_type,
         "scope_key": body.scope_key,
     }
 
 
 @router.post("/scrape/match/{match_id}/lineup")
-def scrape_match_lineup_job(match_id: int, db: Session = Depends(get_db)):
+def scrape_match_lineup_job(
+    match_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     plan = ScrapePlannerService(db).build_match_lineup_plan(match_id)
     if plan.get("status") != "READY":
         return plan
@@ -1936,11 +2191,22 @@ def scrape_match_lineup_job(match_id: int, db: Session = Depends(get_db)):
         mode="missing_only",
         plan=plan,
     )
-    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
+    return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id)}
 
 
 @router.post("/scrape/match/{match_id}/player-stats")
-def scrape_match_player_stats_job(match_id: int, db: Session = Depends(get_db)):
+def scrape_match_player_stats_job(
+    match_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     plan = ScrapePlannerService(db).build_match_player_stats_plan(match_id)
     if plan.get("status") != "READY":
         return plan
@@ -1952,12 +2218,20 @@ def scrape_match_player_stats_job(match_id: int, db: Session = Depends(get_db)):
         mode="missing_only",
         plan=plan,
     )
-    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
+    return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id)}
 
 
 @router.post("/scrape/match/{match_id}/history-context")
 def scrape_match_history_context_job(
     match_id: int,
+    background_tasks: BackgroundTasks,
     body: MatchContextScrapeRequest | None = None,
     db: Session = Depends(get_db),
 ):
@@ -1977,12 +2251,20 @@ def scrape_match_history_context_job(
         mode=body.mode,
         plan=plan,
     )
-    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id), "job_type": "MATCH_HISTORY_CONTEXT"}
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
+    return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id), "job_type": "MATCH_HISTORY_CONTEXT"}
 
 
 @router.post("/scrape/match/{match_id}/manager-context")
 def scrape_match_manager_context_job(
     match_id: int,
+    background_tasks: BackgroundTasks,
     body: MatchContextScrapeRequest | None = None,
     db: Session = Depends(get_db),
 ):
@@ -2002,11 +2284,22 @@ def scrape_match_manager_context_job(
         mode=body.mode,
         plan=plan,
     )
-    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id), "job_type": "MATCH_MANAGER_CONTEXT"}
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
+    return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id), "job_type": "MATCH_MANAGER_CONTEXT"}
 
 
 @router.post("/scrape/match/{match_id}/all")
-def scrape_match_all_data_job(match_id: int, db: Session = Depends(get_db)):
+def scrape_match_all_data_job(
+    match_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     plan = ScrapePlannerService(db).build_match_all_data_plan(match_id)
     if plan.get("status") != "READY":
         return plan
@@ -2018,12 +2311,98 @@ def scrape_match_all_data_job(match_id: int, db: Session = Depends(get_db)):
         mode="missing_only",
         plan=plan,
     )
-    return {"status": "QUEUED", "job_id": job.id, "match_id": str(match_id)}
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
+    return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id)}
 
 
 @router.get("/matches/{match_id}/history-context")
 def read_match_history_context(match_id: int, db: Session = Depends(get_db)):
     return get_match_history_context(db, match_id)
+
+
+@router.get("/matches/{match_id}/h2h")
+def read_match_h2h(match_id: int, db: Session = Depends(get_db)):
+    """H2H tab: recent form + previous meetings, semua source (fotmob + whoscored)."""
+    from backend.models.database import MatchRecentForm, MatchPreviousMeeting, HeadToHead
+    from backend.services.whoscored_match_context_service import _form_payload, _meeting_payload
+
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+
+    # recent form: semua source, urut by form_order
+    forms = (
+        db.query(MatchRecentForm)
+        .filter(MatchRecentForm.match_id == str(match_id))
+        .order_by(MatchRecentForm.context_side, MatchRecentForm.form_order)
+        .all()
+    )
+    home_form = [_form_payload(r) for r in forms if r.context_side == "home"]
+    away_form = [_form_payload(r) for r in forms if r.context_side == "away"]
+    form_source = forms[0].source if forms else None
+
+    # previous meetings: dari MatchPreviousMeeting (WhoScored)
+    meetings = (
+        db.query(MatchPreviousMeeting)
+        .filter(MatchPreviousMeeting.match_id == str(match_id))
+        .order_by(MatchPreviousMeeting.meeting_order)
+        .all()
+    )
+    meeting_payloads = [_meeting_payload(r) for r in meetings]
+    meeting_source = meetings[0].source if meetings else None
+
+    # fallback: HeadToHead table (Sofascore H2H)
+    if not meeting_payloads:
+        h2h_rows = (
+            db.query(HeadToHead)
+            .filter(
+                ((HeadToHead.home_team == match.home_team) & (HeadToHead.away_team == match.away_team))
+                | ((HeadToHead.home_team == match.away_team) & (HeadToHead.away_team == match.home_team))
+            )
+            .order_by(HeadToHead.match_date.desc())
+            .limit(10)
+            .all()
+        )
+        if h2h_rows:
+            meeting_payloads = [
+                {
+                    "order": i,
+                    "date": r.match_date.isoformat() if r.match_date else None,
+                    "competition": r.competition,
+                    "home_team_name": r.home_team,
+                    "away_team_name": r.away_team,
+                    "home_score": r.home_score,
+                    "away_score": r.away_score,
+                    "is_neutral": None,
+                }
+                for i, r in enumerate(h2h_rows)
+            ]
+            meeting_source = "sofascore_h2h"
+
+    return {
+        "match_id": str(match_id),
+        "status": "AVAILABLE" if (home_form or away_form or meeting_payloads) else "NOT_SCRAPED",
+        "home_team": match.home_team,
+        "away_team": match.away_team,
+        "form_source": form_source,
+        "meeting_source": meeting_source,
+        "counts": {
+            "home_form": len(home_form),
+            "away_form": len(away_form),
+            "previous_meetings": len(meeting_payloads),
+        },
+        "recent_form": {
+            "home": home_form,
+            "away": away_form,
+        },
+        "previous_meetings": meeting_payloads,
+    }
 
 
 @router.get("/matches/{match_id}/manager-context")
@@ -3487,31 +3866,50 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
 
 
 @router.get("/players/detail")
-def get_player_detail(name: str, team: str | None = None, db: Session = Depends(get_db)):
-    """Detail satu pemain (FotMob) by NAMA (+ tim opsional tiebreaker) untuk halaman
-    detail ala FotMob. Return: info+traits, ringkasan musim, season stats
-    (value+per90+percentile), match log, shotmap. Name-global match (lineup tak simpan id)."""
+def get_player_detail(
+    name: str,
+    team: str | None = None,
+    player_id: str | None = None,
+    db: Session = Depends(get_db),
+):
+    """Detail satu pemain (FotMob) by player_id (primary) atau nama (fallback fuzzy).
+    Return: info+traits, ringkasan musim, season stats (value+per90+percentile), match log, shotmap."""
     import json as _json
     from difflib import SequenceMatcher
 
     def _norm(s):
         return (s or "").lower().strip()
 
-    nn = _norm(name)
-    rows = db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()  # FOTMOB-ONLY
-    best, br = None, 0.0
-    for r in rows:
-        sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
-        if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
-            sc = max(sc, 0.9)
-        if sc >= 0.8 and team:
-            t = _norm(r.team_name)
-            if t and (t == _norm(team) or _norm(team) in t or t in _norm(team)):
-                sc += 0.05
-        if sc > br:
-            best, br = r, sc
+    best = None
+    br = 0.0
+
+    # Primary: exact fotmob player_id lookup
+    if player_id:
+        best = db.query(PlayerStats).filter(
+            PlayerStats.player_id == player_id,
+            PlayerStats.source == "fotmob",
+        ).first()
+        if best:
+            br = 1.0
+
+    # Fallback: fuzzy name match
+    if not best:
+        nn = _norm(name)
+        rows = db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+        for r in rows:
+            sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
+            if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
+                sc = max(sc, 0.9)
+            if sc >= 0.8 and team:
+                t = _norm(r.team_name)
+                if t and (t == _norm(team) or _norm(team) in t or t in _norm(team)):
+                    sc += 0.05
+            if sc > br:
+                best, br = r, sc
+
     if not best or br < 0.86:
-        raise HTTPException(status_code=404, detail=f"Player '{name}' tidak ada di PlayerStats")
+        detail = f"Player '{name}' (ID: {player_id or '?'}) tidak ada di PlayerStats"
+        raise HTTPException(status_code=404, detail=detail)
 
     def _pj(s):
         try:
@@ -6121,4 +6519,103 @@ def run_whoscored_backtest(
     run = run_backtest(config, db)
     result = run_to_dict(run)
     result["report"] = format_report(run)
+
+
+# ─── WhoScored competition stats scrape ──────────────────────────────────────
+
+_WC2026_STAGES = [
+    (25505, "World Cup Grp. Stages", "completed"),
+    (23753, "World Cup Grp. A",      "completed"),
+    (23754, "World Cup Grp. B",      "completed"),
+    (23755, "World Cup Grp. C",      "completed"),
+    (23756, "World Cup Grp. D",      "completed"),
+    (23757, "World Cup Grp. E",      "completed"),
+    (23758, "World Cup Grp. F",      "completed"),
+    (23759, "World Cup Grp. G",      "completed"),
+    (23760, "World Cup Grp. H",      "completed"),
+    (23761, "World Cup Grp. I",      "completed"),
+    (23762, "World Cup Grp. J",      "completed"),
+    (23763, "World Cup Grp. K",      "completed"),
+    (23764, "World Cup Grp. L",      "completed"),
+    (23752, "World Cup Final Stage", "active"),
+]
+_WC2026_SLUG = "international-fifa-world-cup-2026"
+
+
+@router.post("/scrape/whoscored/wc2026")
+def scrape_whoscored_wc2026(
+    stage_id: int | None = None,
+    background_tasks: BackgroundTasks = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Scrape WhoScored team statistics untuk FIFA World Cup 2026.
+
+    - stage_id=None (default): scrape semua stage sekaligus (background task)
+    - stage_id=25505: hanya Grp. Stages aggregate
+    - stage_id lain: hanya stage tersebut
+
+    Data disimpan ke whoscored_team_stats_canonical + whoscored_teams.
+    Setelah selesai, backfill team_provider_ids otomatis dijalankan.
+    """
+    from backend.services.whoscored_mapping_service import collect_whoscored_mapping, WhoScoredCollectSpec
+    from backend.scraper.whoscored_http import init_session
+    from backend.tools.backfill_team_identity_from_whoscored import backfill as backfill_team_ids
+
+    targets = (
+        [(s, n, st) for s, n, st in _WC2026_STAGES if s == stage_id]
+        if stage_id else _WC2026_STAGES
+    )
+    if not targets:
+        raise HTTPException(400, detail=f"stage_id={stage_id} tidak ada di WC 2026 stage list")
+
+    def _run():
+        local_db = SessionLocal()
+        try:
+            init_session()
+            results = []
+            for sid, sname, status in targets:
+                spec = WhoScoredCollectSpec(
+                    league_key_internal="fifa.world_cup",
+                    region_id=247,
+                    tournament_id=36,
+                    season_id=10498,
+                    stage_id=sid,
+                    stage_name=sname,
+                    stage_slug=_WC2026_SLUG,
+                    tournament_name="FIFA World Cup",
+                    season_label="2026",
+                    season_key_canonical="2026",
+                    competition_type="world_cup",
+                    is_national_team=True,
+                    confederation=None,
+                    stage_status=status,
+                    stage_coverage_type="full" if status == "completed" else "partial",
+                    stats_url=(
+                        f"https://www.whoscored.com/regions/247/tournaments/36"
+                        f"/seasons/10498/stages/{sid}/teamstatistics/{_WC2026_SLUG}"
+                    ),
+                    scopes=("Overall", "Home", "Away"),
+                    include_detailed=(sid == 25505),  # only aggregate stage
+                )
+                try:
+                    r = collect_whoscored_mapping(local_db, spec)
+                    results.append({"stage_id": sid, "stage_name": sname, "ok": r.get("ok"), "teams": r.get("teams"), "canonical_rows": r.get("canonical_rows")})
+                    logger.info(f"[WC2026] stage={sid} {sname}: teams={r.get('teams')} canonical={r.get('canonical_rows')}")
+                except Exception as e:
+                    logger.error(f"[WC2026] stage={sid} {sname} FAILED: {e}")
+                    results.append({"stage_id": sid, "stage_name": sname, "ok": False, "error": str(e)})
+            backfill_team_ids(national_teams_first=True, include_clubs=False, db=local_db)
+            ok_count = sum(1 for r in results if r.get("ok"))
+            logger.info(f"[WC2026] Done. {ok_count}/{len(results)} stages OK")
+        except Exception as e:
+            logger.exception(f"[WC2026] scrape failed: {e}")
+        finally:
+            local_db.close()
+
+    background_tasks.add_task(_run)
+    return {
+        "message": f"WC 2026 WhoScored stats scraping dimulai ({len(targets)} stage{'s' if len(targets) > 1 else ''})",
+        "stages": [{"stage_id": s, "stage_name": n} for s, n, _ in targets],
+    }
     return result
