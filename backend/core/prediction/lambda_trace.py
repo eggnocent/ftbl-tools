@@ -313,6 +313,37 @@ def _shadow_probabilities(lam_h: float, lam_a: float) -> dict:
     }
 
 
+# ── Validity flag helpers ─────────────────────────────────────────────────────
+
+def _has_input(comp: dict) -> bool:
+    """Return True when the component had valid input data (even if disabled)."""
+    name = comp.get("name", "")
+    if name == "team_strength_signal":
+        dq = comp.get("data_quality") or {}
+        return any(dq.get(k) is not None for k in ("home_xg", "away_xg", "home_xga", "away_xga"))
+    if name == "venue_condition_signal":
+        # Always has input (condition is always present)
+        return comp.get("home_condition") is not None
+    if name == "fifa_ranking_signal":
+        return comp.get("home_rank") is not None and comp.get("away_rank") is not None
+    if name == "manager_context_signal":
+        return comp.get("home_manager") is not None or comp.get("away_manager") is not None
+    if name == "player_shadow_signal":
+        return comp.get("joined_season_stats", 0) > 0
+    return False
+
+
+def _cap_was_applied(comp: dict) -> bool:
+    """Return True if the component's adjustment was clamped by its cap."""
+    cap = comp.get("cap_pct")
+    if cap is None:
+        return False
+    h = abs(comp.get("home_adjustment_pct", 0.0))
+    a = abs(comp.get("away_adjustment_pct", 0.0))
+    eps = 1e-6
+    return h >= cap - eps or a >= cap - eps
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def build_lambda_trace(
@@ -323,6 +354,7 @@ def build_lambda_trace(
     graph_features: dict,
     mode: str = "shadow",
     include_shadow_probabilities: bool = True,
+    skip_components: frozenset[str] | set[str] = frozenset(),
 ) -> dict:
     """Build lambda trace + graph shadow adjustment.
 
@@ -332,6 +364,9 @@ def build_lambda_trace(
         graph_features: output of build_prediction_features() (graph_features_v1)
         mode: always "shadow" in Phase 2 — shadow lambda not applied to production
         include_shadow_probabilities: compute simple Poisson 1x2 from shadow λ
+        skip_components: set of component names to disable (for ablation)
+            valid names: "team_strength_signal", "venue_condition_signal",
+            "fifa_ranking_signal", "manager_context_signal", "player_shadow_signal"
 
     Returns:
         dict with keys: mode, legacy, graph_shadow, delta, components, warnings,
@@ -340,13 +375,29 @@ def build_lambda_trace(
     gf = graph_features or {}
 
     # ── Components ────────────────────────────────────────────────────────────
-    comps: list[dict] = [
+    _all_comps: list[dict] = [
         _team_strength_component(gf),
         _venue_condition_component(gf),
         _fifa_ranking_component(gf),
         _manager_context_component(gf),
         _player_shadow_component(gf),
     ]
+    # Ablation: mark skipped components as disabled with override reason
+    comps: list[dict] = []
+    for c in _all_comps:
+        if c["name"] in skip_components:
+            c = dict(c)
+            c["enabled"] = False
+            c["ablation_skipped"] = True
+            c["ablation_reason"] = f"ablation_disabled_{c['name']}"
+        else:
+            c = dict(c)
+            c["ablation_skipped"] = False
+        # Enrich with validity flags for Phase 3
+        c["input_available"] = c.get("enabled", False) or _has_input(c)
+        c["cap_applied"] = _cap_was_applied(c)
+        c["production_allowed"] = False  # always False in Phase 2/3
+        comps.append(c)
 
     # ── Legacy base ───────────────────────────────────────────────────────────
     lam_h = legacy_lambda_home if legacy_lambda_home is not None else 1.3

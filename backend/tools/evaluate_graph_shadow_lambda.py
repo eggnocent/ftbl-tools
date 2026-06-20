@@ -1,0 +1,396 @@
+"""
+Graph shadow lambda evaluation harness (Phase 3).
+
+Usage:
+    venv/bin/python -m backend.tools.evaluate_graph_shadow_lambda \\
+        --match-ids 15796,15789,15786,15787 \\
+        --include-ablation \\
+        --output-json /tmp/graph_shadow_eval.json
+
+Output JSON structure per match:
+    legacy_lambda, shadow_lambda, lambda_delta_pct,
+    legacy_market_probs, shadow_market_probs, market_delta,
+    lambda_trace_components, ablation (if requested), warnings,
+    used_for_final_prediction (always False)
+
+Shadow probability engine: simple_poisson_v1 — NOT equivalent to production
+ensemble (NB 65%/Poisson 35% + Dixon-Coles). For audit only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import datetime, timezone
+
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+logger = logging.getLogger(__name__)
+
+# Ablation variants: full trace + 5 "without-X" variants
+_ABLATION_VARIANTS: list[tuple[str, frozenset[str]]] = [
+    ("full_trace",                frozenset()),
+    ("without_team_strength",     frozenset({"team_strength_signal"})),
+    ("without_venue_condition",   frozenset({"venue_condition_signal"})),
+    ("without_fifa_ranking",      frozenset({"fifa_ranking_signal"})),
+    ("without_manager_context",   frozenset({"manager_context_signal"})),
+    ("without_player_shadow",     frozenset({"player_shadow_signal"})),
+]
+
+
+def _stored_lambdas(db, match_id: int) -> tuple[float | None, float | None]:
+    """Read legacy λ from last stored 1x2 Prediction row."""
+    from backend.models.database import Prediction
+    row = (
+        db.query(Prediction)
+        .filter(Prediction.match_id == match_id, Prediction.prediction_type == "1x2")
+        .order_by(Prediction.created_at.desc())
+        .first()
+    )
+    if row and row.poisson_data:
+        try:
+            pd = json.loads(row.poisson_data) if isinstance(row.poisson_data, str) else (row.poisson_data or {})
+            lh = pd.get("lambda_home")
+            la = pd.get("lambda_away")
+            return (float(lh) if lh is not None else None,
+                    float(la) if la is not None else None)
+        except Exception:
+            pass
+    return None, None
+
+
+def _top_contributor(components: list[dict]) -> dict | None:
+    """Return the enabled component with the largest absolute home_adjustment_pct."""
+    enabled = [c for c in components if c.get("enabled") and not c.get("ablation_skipped")]
+    if not enabled:
+        return None
+    return max(enabled, key=lambda c: abs(c.get("home_adjustment_pct", 0.0)))
+
+
+def _component_validity_row(comp: dict) -> dict:
+    """Format a component into a flattened validity report row."""
+    name = comp.get("name", "")
+    return {
+        "component": name,
+        "enabled": comp.get("enabled", False),
+        "ablation_skipped": comp.get("ablation_skipped", False),
+        "reason": comp.get("reason") or comp.get("ablation_reason"),
+        "input_available": comp.get("input_available", False),
+        "home_adjustment_pct": round(comp.get("home_adjustment_pct", 0.0) * 100, 3),
+        "away_adjustment_pct": round(comp.get("away_adjustment_pct", 0.0) * 100, 3),
+        "cap_pct": round((comp.get("cap_pct") or 0.0) * 100, 1),
+        "cap_applied": comp.get("cap_applied", False),
+        "production_allowed": comp.get("production_allowed", False),
+        # Component-specific extras
+        **({
+            "home_rank": comp.get("home_rank"),
+            "away_rank": comp.get("away_rank"),
+            "fifa_rank_gap": comp.get("fifa_rank_gap"),
+        } if "fifa_ranking" in name else {}),
+        **({
+            "home_manager": comp.get("home_manager"),
+            "away_manager": comp.get("away_manager"),
+        } if "manager" in name else {}),
+        **({
+            "shadow_allowed": comp.get("shadow_allowed"),
+            "joined_season_stats": comp.get("joined_season_stats"),
+            "provider_exact_coverage": comp.get("provider_exact_coverage"),
+        } if "player" in name else {}),
+        **({
+            "home_condition": comp.get("home_condition"),
+            "away_condition": comp.get("away_condition"),
+        } if "venue" in name else {}),
+    }
+
+
+def build_prediction_features(db, match_id: int, mode: str = "snapshot") -> dict:
+    """Thin wrapper — allows patching in tests."""
+    from backend.core.prediction.feature_builder import build_prediction_features as _bpf
+    return _bpf(db, match_id, mode=mode)
+
+
+def evaluate_match(db, match_id: int, include_ablation: bool = True) -> dict:
+    """Run full shadow lambda evaluation for one match."""
+    from backend.core.prediction.lambda_trace import build_lambda_trace
+    from backend.core.prediction.shadow_market_probs import compute_full_shadow_markets, market_delta
+
+    # 1. Build graph features
+    gf = build_prediction_features(db, match_id, mode="snapshot")
+    match_info = gf.get("match", {})
+
+    # 2. Read legacy λ (from stored prediction or placeholder)
+    lam_h, lam_a = _stored_lambdas(db, match_id)
+    has_stored_lambda = lam_h is not None and lam_a is not None
+
+    # 3. Full trace
+    trace = build_lambda_trace(
+        match_id=match_id,
+        legacy_lambda_home=lam_h,
+        legacy_lambda_away=lam_a,
+        graph_features=gf,
+        mode="shadow",
+        include_shadow_probabilities=False,   # we use shadow_market_probs instead
+    )
+
+    _lam_h_use = lam_h if lam_h is not None else 1.3
+    _lam_a_use = lam_a if lam_a is not None else 1.3
+    shadow_h = trace["graph_shadow"]["lambda_home"]
+    shadow_a = trace["graph_shadow"]["lambda_away"]
+
+    # 4. Full market probabilities (shadow engine, not production)
+    legacy_mkts = compute_full_shadow_markets(_lam_h_use, _lam_a_use)
+    shadow_mkts = compute_full_shadow_markets(shadow_h, shadow_a)
+    mkt_delta   = market_delta(legacy_mkts, shadow_mkts)
+
+    top_comp = _top_contributor(trace["components"])
+
+    # 5. Ablation
+    ablation: dict[str, dict] = {}
+    if include_ablation:
+        for variant_name, skip_set in _ABLATION_VARIANTS:
+            abl_trace = build_lambda_trace(
+                match_id=match_id,
+                legacy_lambda_home=lam_h,
+                legacy_lambda_away=lam_a,
+                graph_features=gf,
+                mode="shadow",
+                include_shadow_probabilities=False,
+                skip_components=skip_set,
+            )
+            abl_sh = abl_trace["graph_shadow"]["lambda_home"]
+            abl_sa = abl_trace["graph_shadow"]["lambda_away"]
+            ablation[variant_name] = {
+                "skip_components": sorted(skip_set),
+                "shadow_lambda_home": abl_sh,
+                "shadow_lambda_away": abl_sa,
+                "delta_home_pct": round((abl_sh - _lam_h_use) / _lam_h_use * 100, 3) if _lam_h_use else 0.0,
+                "delta_away_pct": round((abl_sa - _lam_a_use) / _lam_a_use * 100, 3) if _lam_a_use else 0.0,
+                "used_for_final_prediction": False,
+            }
+
+        # Ablation contribution: delta(full) - delta(without_X) = contribution of X
+        full_dh = ablation.get("full_trace", {}).get("delta_home_pct", 0.0)
+        full_da = ablation.get("full_trace", {}).get("delta_away_pct", 0.0)
+        ablation_contributions: list[dict] = []
+        for variant_name, skip_set in _ABLATION_VARIANTS[1:]:   # skip full_trace
+            comp_name = next(iter(skip_set))
+            wo = ablation.get(variant_name, {})
+            wo_dh = wo.get("delta_home_pct", 0.0)
+            wo_da = wo.get("delta_away_pct", 0.0)
+            ablation_contributions.append({
+                "component": comp_name,
+                "home_contribution_pp": round(full_dh - wo_dh, 4),
+                "away_contribution_pp": round(full_da - wo_da, 4),
+                "is_primary_contributor": False,  # filled below
+            })
+        if ablation_contributions:
+            max_contrib = max(ablation_contributions, key=lambda x: abs(x["home_contribution_pp"]))
+            max_contrib["is_primary_contributor"] = True
+        ablation["contributions"] = ablation_contributions  # type: ignore[assignment]
+
+    return {
+        "match_id": match_id,
+        "home_team": match_info.get("home_team"),
+        "away_team": match_info.get("away_team"),
+        "league": match_info.get("league"),
+        "is_national_team_match": match_info.get("is_national_team_match"),
+        "is_neutral_or_tournament_context": match_info.get("is_neutral_or_tournament_context"),
+        "legacy_lambda": {
+            "home": _lam_h_use,
+            "away": _lam_a_use,
+            "source": "stored_prediction" if has_stored_lambda else "placeholder_1_3",
+        },
+        "shadow_lambda": {
+            "home": shadow_h,
+            "away": shadow_a,
+            "used_for_final_prediction": False,
+        },
+        "lambda_delta_pct": {
+            "home": round(trace["delta"]["home_pct"] * 100, 3),
+            "away": round(trace["delta"]["away_pct"] * 100, 3),
+        },
+        "shadow_probability_engine": "simple_poisson_v1",
+        "not_used_for_market_selection": True,
+        "legacy_market_probs": legacy_mkts,
+        "shadow_market_probs": shadow_mkts,
+        "market_delta": mkt_delta,
+        "top_contributor": top_comp["name"] if top_comp else None,
+        "top_contributor_home_adj_pct": round(
+            top_comp["home_adjustment_pct"] * 100, 3) if top_comp else 0.0,
+        "lambda_trace_components": [_component_validity_row(c) for c in trace["components"]],
+        "warnings": trace.get("warnings", []),
+        "ablation": ablation if include_ablation else {},
+        "used_for_final_prediction": False,
+    }
+
+
+def run(match_ids: list[int], include_ablation: bool = True,
+        output_json: str | None = None) -> dict:
+    """Run evaluation for all match_ids, return full report dict."""
+    from backend.models.database import SessionLocal
+    db = SessionLocal()
+    results: list[dict] = []
+    errors: list[dict] = []
+
+    try:
+        for mid in match_ids:
+            try:
+                result = evaluate_match(db, mid, include_ablation=include_ablation)
+                results.append(result)
+                logger.warning("  ✓ match %s (%s vs %s)", mid,
+                               result.get("home_team"), result.get("away_team"))
+            except Exception as e:
+                logger.exception("  ✗ match %s failed", mid)
+                errors.append({"match_id": mid, "error": str(e)})
+    finally:
+        db.close()
+
+    # Ablation summary across all matches
+    ablation_summary = _aggregate_ablation_summary(results)
+
+    report = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "shadow_probability_engine": "simple_poisson_v1",
+        "not_used_for_market_selection": True,
+        "used_for_final_prediction": False,
+        "match_count": len(results),
+        "error_count": len(errors),
+        "results": results,
+        "errors": errors,
+        "ablation_summary": ablation_summary,
+    }
+
+    if output_json:
+        with open(output_json, "w") as f:
+            json.dump(report, f, indent=2, default=str)
+        print(f"[EvalHarness] Report written to {output_json}")
+
+    return report
+
+
+def _aggregate_ablation_summary(results: list[dict]) -> dict:
+    """Summarise ablation contributions across all matches."""
+    comp_home: dict[str, list[float]] = {}
+    comp_away: dict[str, list[float]] = {}
+
+    for r in results:
+        contribs = (r.get("ablation") or {}).get("contributions") or []
+        for c in contribs:
+            name = c.get("component", "")
+            comp_home.setdefault(name, []).append(c.get("home_contribution_pp", 0.0))
+            comp_away.setdefault(name, []).append(c.get("away_contribution_pp", 0.0))
+
+    summary = {}
+    for name in comp_home:
+        h_vals = comp_home[name]
+        a_vals = comp_away.get(name, [])
+        summary[name] = {
+            "mean_home_contribution_pp": round(sum(h_vals) / len(h_vals), 4) if h_vals else 0.0,
+            "mean_away_contribution_pp": round(sum(a_vals) / len(a_vals), 4) if a_vals else 0.0,
+            "max_abs_home_pp": round(max(abs(v) for v in h_vals), 4) if h_vals else 0.0,
+            "n_matches": len(h_vals),
+        }
+    return summary
+
+
+def _print_report(report: dict) -> None:
+    """Print human-readable summary to stdout."""
+    print(f"\n{'='*65}")
+    print(f"Graph Shadow Lambda Evaluation — {report['generated_at'][:10]}")
+    print(f"Engine: {report['shadow_probability_engine']} "
+          f"| used_for_final_prediction=False")
+    print(f"{'='*65}\n")
+
+    for r in report["results"]:
+        print(f"Match {r['match_id']}: {r['home_team']} vs {r['away_team']}")
+        print(f"  NT={r['is_national_team_match']}  neutral={r['is_neutral_or_tournament_context']}")
+        ll = r["legacy_lambda"]
+        sl = r["shadow_lambda"]
+        dp = r["lambda_delta_pct"]
+        print(f"  Legacy  λ: home={ll['home']:.3f}  away={ll['away']:.3f}  source={ll['source']}")
+        print(f"  Shadow  λ: home={sl['home']:.3f}  away={sl['away']:.3f}  used_final=False")
+        print(f"  Delta %:   home={dp['home']:+.3f}%  away={dp['away']:+.3f}%")
+        print(f"  Top contributor: {r.get('top_contributor')} "
+              f"({r.get('top_contributor_home_adj_pct', 0):+.3f}%)")
+
+        lm = r["legacy_market_probs"]
+        sm = r["shadow_market_probs"]
+        md = r["market_delta"]
+        print(f"  1X2 legacy:  H={lm['1x2']['home_win']:.3f} D={lm['1x2']['draw']:.3f} "
+              f"A={lm['1x2']['away_win']:.3f}")
+        print(f"  1X2 shadow:  H={sm['1x2']['home_win']:.3f} D={sm['1x2']['draw']:.3f} "
+              f"A={sm['1x2']['away_win']:.3f}")
+        print(f"  1X2 Δ:       H={md.get('1x2.home_win',0):+.4f} D={md.get('1x2.draw',0):+.4f} "
+              f"A={md.get('1x2.away_win',0):+.4f}")
+        print(f"  O/U 2.5  legacy={lm['totals']['over_2_5']:.3f}  "
+              f"shadow={sm['totals']['over_2_5']:.3f}  "
+              f"Δ={md.get('totals.over_2_5',0):+.4f}")
+        print(f"  BTTS yes legacy={lm['btts']['yes']:.3f}  "
+              f"shadow={sm['btts']['yes']:.3f}  "
+              f"Δ={md.get('btts.yes',0):+.4f}")
+        print(f"  Warnings: {r['warnings']}")
+
+        # Component table
+        print("  Components:")
+        for c in r["lambda_trace_components"]:
+            status = "ON " if c["enabled"] else "OFF"
+            ablated = "[ablated]" if c.get("ablation_skipped") else ""
+            print(f"    {status} {c['component']:<30} h={c['home_adjustment_pct']:+.3f}%"
+                  f"  a={c['away_adjustment_pct']:+.3f}%"
+                  f"  cap={c['cap_pct']}%  input={c['input_available']}"
+                  f"  {ablated}  {c.get('reason','')}")
+
+        # Ablation contributions
+        contribs = (r.get("ablation") or {}).get("contributions") or []
+        if contribs:
+            print("  Ablation contributions (home λ % shift from full trace):")
+            for c in sorted(contribs, key=lambda x: -abs(x["home_contribution_pp"])):
+                star = " ★" if c.get("is_primary_contributor") else "  "
+                print(f"  {star} {c['component']:<35} h_contrib={c['home_contribution_pp']:+.4f}pp")
+        print()
+
+    abl_sum = report.get("ablation_summary") or {}
+    if abl_sum:
+        print("Ablation summary (mean across matches):")
+        for comp, vals in sorted(abl_sum.items(), key=lambda x: -abs(x[1]["mean_home_contribution_pp"])):
+            print(f"  {comp:<35} mean_home={vals['mean_home_contribution_pp']:+.4f}pp"
+                  f"  max={vals['max_abs_home_pp']:.4f}pp"
+                  f"  n={vals['n_matches']}")
+    print()
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────────
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Graph shadow lambda evaluation harness (Phase 3 — shadow only)"
+    )
+    parser.add_argument(
+        "--match-ids", required=True,
+        help="Comma-separated match IDs, e.g. 15796,15789,15786,15787"
+    )
+    parser.add_argument(
+        "--include-ablation", action="store_true", default=False,
+        help="Run per-component ablation (adds ~5× runtime)"
+    )
+    parser.add_argument(
+        "--output-json", default=None,
+        help="Write JSON report to this path"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", default=False,
+        help="Suppress human-readable output"
+    )
+    args = parser.parse_args()
+
+    match_ids = [int(x.strip()) for x in args.match_ids.split(",") if x.strip()]
+    report = run(match_ids, include_ablation=args.include_ablation, output_json=args.output_json)
+
+    if not args.quiet:
+        _print_report(report)
+
+    if report["error_count"] > 0:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
