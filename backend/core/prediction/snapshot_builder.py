@@ -254,57 +254,195 @@ def _fotmob_lineup_section(db: "Session", match_id: int) -> dict:
         return base
 
 
-def _classify_match_player_stats_source(ms_rows: list) -> tuple[str, bool, str | None]:
-    """Determine if FotMobMatchPlayerStats is pre-match safe or post-match leakage risk.
+# Definitively event-only field: present ONLY in post-match scrapes.
+# FotMob profile pages never expose minutes_played (it requires a live/finished match page).
+_MATCH_EVENT_FIELDS: tuple[str, ...] = (
+    "minutes_played",   # None in profile scrape, 0-90+ in match event scrape
+)
 
-    Returns (data_type, prediction_allowed, reason).
+# Schema-ambiguous fields: present in BOTH profile (season totals) and event (match stats).
+# FotMobMatchPlayerStats.goals can be season_goals (profile) or match_goals (event).
+# These cannot be used alone to detect leakage — only combined with timestamp guard.
+# Future fix: rename to season_goals/season_xg etc. to remove ambiguity.
+_SCHEMA_AMBIGUOUS_FIELDS: tuple[str, ...] = (
+    "goals", "assists", "xg", "xa", "shots", "shots_on_target",
+    "yellow_cards", "red_cards", "rating",
+)
 
-    Safe (player profile / season averages):
-    - source in ('fotmob', 'fotmob_player_profile'): scraped from FotMob player profile pages,
-      pre-match safe, contains season averages (ratings, career stats).
-    - minutes_played is None: confirms pre-match profile scrape (no match-event data yet).
+# Sources that indicate pre-match player profile page scrape
+_PROFILE_SOURCES: frozenset[str] = frozenset({"fotmob", "fotmob_player_profile"})
 
-    Risky (match event data):
-    - Any row has minutes_played not None → post-match event scrape detected.
+
+def _detect_leakage_fields(ms_rows: list) -> list[str]:
+    """Return definitively event-only fields that are populated in any row.
+
+    Only checks _MATCH_EVENT_FIELDS (minutes_played) which is unambiguously
+    post-match. Schema-ambiguous fields (goals/xg/assists etc.) appear in both
+    profile scrapes (season totals) and event scrapes — they are NOT checked
+    here. Timestamp guard is the secondary control for ambiguous fields.
+    """
+    found: list[str] = []
+    for field in _MATCH_EVENT_FIELDS:
+        for row in ms_rows:
+            val = getattr(row, field, None)
+            if val is not None:
+                found.append(field)
+                break
+    return found
+
+
+def _detect_ambiguous_field_leakage(ms_rows: list, scraped_before_kickoff: bool | None) -> list[str]:
+    """Check schema-ambiguous fields only when scraped AFTER kickoff (timestamp confirmed).
+
+    Without timestamp evidence, goals/xg/assists could be season totals (safe).
+    With scraped_after_kickoff=False, these become leakage evidence.
+    """
+    # Only flag ambiguous fields when we have positive timestamp evidence of post-kickoff scrape
+    if scraped_before_kickoff is not False:
+        return []
+    found: list[str] = []
+    for field in _SCHEMA_AMBIGUOUS_FIELDS:
+        for row in ms_rows:
+            val = getattr(row, field, None)
+            if val is not None:
+                found.append(f"{field}(post_kickoff)")
+                break
+    return found
+
+
+def _check_scraped_before_kickoff(
+    ms_rows: list,
+    kickoff_at: datetime | None,
+) -> tuple[bool | None, str | None, str | None]:
+    """Compare earliest scraped_at across rows against match kickoff.
+
+    Returns (scraped_before_kickoff, scraped_at_str, reason_if_failed).
+    """
+    if not ms_rows or kickoff_at is None:
+        return None, None, "kickoff_time_unknown"
+    scraped_ats = [getattr(r, "scraped_at", None) for r in ms_rows]
+    scraped_ats = [s for s in scraped_ats if s is not None]
+    if not scraped_ats:
+        return None, None, "scraped_at_missing"
+    earliest = min(scraped_ats)
+    earliest_str = earliest.isoformat() if hasattr(earliest, "isoformat") else str(earliest)
+    # Normalize kickoff to naive for comparison
+    ko = kickoff_at.replace(tzinfo=None) if kickoff_at.tzinfo else kickoff_at
+    ea = earliest.replace(tzinfo=None) if hasattr(earliest, "tzinfo") and earliest.tzinfo else earliest
+    if ea >= ko:
+        return False, earliest_str, "scraped_after_kickoff"
+    return True, earliest_str, None
+
+
+def _classify_ui_safety(
+    ms_rows: list,
+    match_status: str | None,
+    kickoff_at: datetime | None,
+) -> dict:
+    """Full leakage guard for FotMobMatchPlayerStats (UI section).
+
+    Returns dict with: data_type, display_allowed, safe_as_prematch_candidate,
+    leakage_guard_reasons[], scraped_before_kickoff, player_stats_scraped_at.
+
+    Rule: safe_as_prematch_candidate = True only when ALL pass:
+    1. source is a profile source (fotmob / fotmob_player_profile)
+    2. data_type is player_profile_season_stats
+    3. No event-only fields populated with non-zero values
+    4. scraped_at < kickoff_at (when both available)
+    5. match_status in (None, "scheduled", "pre_match")
     """
     if not ms_rows:
-        return "no_data", False, "no_rows"
-    # Heuristic: if any row has minutes_played != None, assume post-match event scrape
-    has_match_event_fields = any(
-        getattr(r, "minutes_played", None) is not None for r in ms_rows
-    )
-    if has_match_event_fields:
-        return "match_event_stats", False, "post_match_event_data_detected"
+        return {
+            "data_type": "no_data",
+            "display_allowed": False,
+            "safe_as_prematch_candidate": False,
+            "leakage_guard_reasons": ["no_rows"],
+            "scraped_before_kickoff": None,
+            "player_stats_scraped_at": None,
+        }
+
+    leakage_reasons: list[str] = []
+
+    # Rule 1+2: source / profile detection
     sources = {getattr(r, "source", None) for r in ms_rows}
-    # Both 'fotmob' and 'fotmob_player_profile' indicate profile-page scrape (pre-match safe)
-    profile_sources = {"fotmob", "fotmob_player_profile"}
-    is_profile = bool(sources & profile_sources)
-    if is_profile:
-        return "player_profile_season_stats", True, None
-    # Unknown source — conservative: disallow
-    return "unknown_source", False, f"unknown_source_{sorted(s for s in sources if s)}"
+    is_profile_source = bool(sources & _PROFILE_SOURCES)
+    data_type = "player_profile_season_stats" if is_profile_source else "unknown_source"
+
+    if not is_profile_source:
+        leakage_reasons.append(f"unknown_source_{sorted(s for s in sources if s)}")
+
+    # Rule 3a: definitively event-only fields (minutes_played)
+    leakage_fields = _detect_leakage_fields(ms_rows)
+    if leakage_fields:
+        data_type = "match_event_stats"
+        leakage_reasons.append(f"event_fields_populated:{','.join(leakage_fields)}")
+
+    # Rule 4: timestamp guard
+    scraped_before_ko, scraped_at_str, ts_reason = _check_scraped_before_kickoff(ms_rows, kickoff_at)
+    if scraped_before_ko is False:
+        leakage_reasons.append("scraped_after_kickoff")
+    elif ts_reason and ts_reason not in ("kickoff_time_unknown", "scraped_at_missing"):
+        leakage_reasons.append(ts_reason)
+
+    # Rule 3b: schema-ambiguous fields (goals/xg/etc) only flagged when scraped post-kickoff
+    ambiguous_leakage = _detect_ambiguous_field_leakage(ms_rows, scraped_before_ko)
+    if ambiguous_leakage:
+        data_type = "match_event_stats"
+        leakage_reasons.append(f"ambiguous_fields_post_kickoff:{','.join(ambiguous_leakage)}")
+
+    # Rule 5: match status
+    _NOT_SCHEDULED = match_status not in (None, "scheduled", "pre_match")
+    if _NOT_SCHEDULED:
+        leakage_reasons.append(f"match_not_scheduled_status={match_status}")
+
+    safe = len(leakage_reasons) == 0
+    # Display is allowed even when not safe-for-prediction (UI can show post-match stats)
+    display_allowed = len(ms_rows) > 0
+
+    return {
+        "data_type": data_type,
+        "display_allowed": display_allowed,
+        "safe_as_prematch_candidate": safe,
+        "leakage_guard_reasons": leakage_reasons,
+        "scraped_before_kickoff": scraped_before_ko,
+        "player_stats_scraped_at": scraped_at_str,
+    }
 
 
-def _fotmob_player_join_section(db: "Session", match_id: int, match_status: str | None = None) -> dict:
+def _fotmob_player_join_section(
+    db: "Session",
+    match_id: int,
+    match_status: str | None = None,
+    kickoff_at: datetime | None = None,
+) -> dict:
     """Governance layer: separate FotMobMatchPlayerStats (UI) from PlayerStats (prediction).
 
-    Snapshot structure:
-    - player_stats_ui: FotMobMatchPlayerStats — display only, prediction_allowed gated by
-      data type (profile vs match-event) and match status.
-    - player_stats_prediction: PlayerStats by fotmob_player_id — safe for prediction features.
-      Currently not joinable until PlayerStats.fotmob_player_id is backfilled.
-    - legacy_player_join_mode: what the production prediction pipeline actually uses.
-    - player_prediction_features_available: False until season_stats join works.
-    - player_prediction_reason: explicit reason when features not available.
+    player_stats_ui:
+      - Source: FotMobMatchPlayerStats
+      - Fields: display_allowed, safe_as_prematch_candidate (NOT prediction_allowed)
+      - Leakage guard: source, event-only fields, scraped_at vs kickoff, match status
+
+    player_stats_prediction:
+      - Source: PlayerStats by fotmob_player_id (trusted ID join)
+      - Fields: prediction_allowed, reason
+      - Currently disabled: PlayerStats.fotmob_player_id not backfilled
+
+    join_mode fields:
+      - legacy_player_join_mode: production pipeline uses name-based join (observation)
+      - graph_player_join_mode: snapshot layer uses fotmob_player_id (id_first)
+      - prediction_player_join_mode: "disabled" until season stats ID join works
     """
-    _NOT_SCHEDULED = match_status not in (None, "scheduled")
     base: dict = {
         "player_stats_ui": {
             "source": "FotMobMatchPlayerStats",
             "data_type": "no_data",
             "joined_match_stats": 0,
-            "prediction_allowed": False,
-            "prediction_allowed_reason": "no_rows",
+            "display_allowed": False,
+            "safe_as_prematch_candidate": False,
+            "leakage_guard_reasons": ["no_rows"],
+            "scraped_before_kickoff": None,
+            "player_stats_scraped_at": None,
+            "match_kickoff_at": kickoff_at.isoformat() if kickoff_at else None,
         },
         "player_stats_prediction": {
             "source": "PlayerStats",
@@ -341,20 +479,13 @@ def _fotmob_player_join_section(db: "Session", match_id: int, match_status: str 
             FotMobMatchPlayerStats.match_id == str(match_id),
             FotMobMatchPlayerStats.fotmob_player_id.in_(player_ids),
         ).all()
-        data_type, ms_prediction_ok, ms_reason = _classify_match_player_stats_source(ms_rows)
         ms_by_id = {r.fotmob_player_id: r for r in ms_rows}
-
-        # Additional guard: if match is not scheduled, match-event leakage is possible
-        if _NOT_SCHEDULED and ms_prediction_ok:
-            ms_prediction_ok = False
-            ms_reason = f"match_not_scheduled_status={match_status}"
-
+        ui_safety = _classify_ui_safety(ms_rows, match_status, kickoff_at)
         base["player_stats_ui"] = {
             "source": "FotMobMatchPlayerStats",
-            "data_type": data_type,
             "joined_match_stats": len(ms_by_id),
-            "prediction_allowed": ms_prediction_ok,
-            "prediction_allowed_reason": ms_reason,
+            "match_kickoff_at": kickoff_at.isoformat() if kickoff_at else None,
+            **ui_safety,
         }
 
         # ── Tier 2: PlayerStats by fotmob_player_id (prediction features) ────
@@ -555,7 +686,11 @@ def build_feature_snapshot(
         "history": _history_section(history_ctx),
         # lineup and player_join read from FotMobMatchLineup/Player (same source as UI endpoint)
         "lineup": _fotmob_lineup_section(db, match_id),
-        "player_join": _fotmob_player_join_section(db, match_id, getattr(match, "status", None)),
+        "player_join": _fotmob_player_join_section(
+            db, match_id,
+            match_status=getattr(match, "status", None),
+            kickoff_at=getattr(match, "match_date", None),
+        ),
         "manager": _manager_section(db, match_id),
         "national_team": _national_team_section(db, match_id, league),
         "odds": _odds_section(market_odds),

@@ -135,7 +135,7 @@ def test_feature_snapshot_has_player_join_section():
 
 
 def test_fotmob_match_stats_not_used_for_prediction_in_snapshot():
-    """FotMobMatchPlayerStats must never appear as a prediction-allowed source."""
+    """FotMobMatchPlayerStats must not expose prediction_allowed — only display_allowed."""
     from backend.core.prediction.snapshot_builder import build_feature_snapshot
     db = _mock_db()
     match = _mock_match()
@@ -145,8 +145,12 @@ def test_fotmob_match_stats_not_used_for_prediction_in_snapshot():
     pj = snap["player_join"]
     ui_section = pj["player_stats_ui"]
     assert ui_section["source"] == "FotMobMatchPlayerStats"
-    # When no rows in db mock, prediction_allowed is False
-    assert ui_section["prediction_allowed"] is False
+    # UI section uses display_allowed / safe_as_prematch_candidate — NOT prediction_allowed
+    assert "prediction_allowed" not in ui_section
+    assert "display_allowed" in ui_section
+    assert "safe_as_prematch_candidate" in ui_section
+    # When no rows in db mock, safe_as_prematch_candidate is False
+    assert ui_section["safe_as_prematch_candidate"] is False
 
 
 def test_player_prediction_features_disabled_when_no_season_stats():
@@ -169,6 +173,9 @@ def test_player_prediction_features_disabled_when_no_season_stats():
     assert pj["player_prediction_features_available"] is False
     assert pj["player_prediction_reason"] == "season_stats_id_backfill_missing"
     assert pj["prediction_player_join_mode"] == "disabled"
+    # UI section must NOT expose prediction_allowed
+    ui = pj["player_stats_ui"]
+    assert "prediction_allowed" not in ui
 
 
 def test_audit_snapshot_unavailable_when_service_missing():
@@ -256,7 +263,12 @@ def test_fotmob_player_join_section_with_real_db():
         assert ui["source"] == "FotMobMatchPlayerStats"
         assert ui["joined_match_stats"] == 22
         assert ui["data_type"] == "player_profile_season_stats"
-        assert ui["prediction_allowed"] is True   # scheduled + profile source = safe for display
+        # UI uses display_allowed + safe_as_prematch_candidate, NOT prediction_allowed
+        assert "prediction_allowed" not in ui
+        assert ui["display_allowed"] is True       # has rows → UI can show
+        assert ui["safe_as_prematch_candidate"] is True   # profile source + scheduled
+        # scraped_before_kickoff: True when kickoff_at passed; None when omitted
+        assert ui["scraped_before_kickoff"] in (True, None)
         # But top-level prediction mode must still be checked via season stats
         pred = snap["player_stats_prediction"]
         assert pred["source"] == "PlayerStats"
@@ -273,19 +285,20 @@ def test_fotmob_player_join_section_with_real_db():
         db.close()
 
 
-def test_fotmob_match_stats_not_allowed_when_match_finished():
-    """When match is finished, FotMobMatchPlayerStats must not be prediction-allowed."""
+def test_fotmob_match_stats_not_safe_when_match_finished():
+    """When match is finished, safe_as_prematch_candidate=False even if profile source."""
     from backend.models.database import SessionLocal
     from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
     db = SessionLocal()
     try:
         snap = _fotmob_player_join_section(db, 15796, match_status="finished")
         ui = snap["player_stats_ui"]
-        # Even if data is profile source, finished match = leakage risk
-        assert ui["prediction_allowed"] is False
-        reason = ui.get("prediction_allowed_reason") or ""
-        # reason should mention status (e.g. "match_not_scheduled_status=finished")
-        assert "finished" in reason or "not_scheduled" in reason
+        assert "prediction_allowed" not in ui
+        assert ui["safe_as_prematch_candidate"] is False
+        reasons = ui["leakage_guard_reasons"]
+        assert any("finished" in r for r in reasons)
+        # Display is still allowed
+        assert ui["display_allowed"] is True
     finally:
         db.close()
 
