@@ -410,6 +410,32 @@ def get_match_data_summary(match_id: int, db: Session = Depends(get_db)):
     return payload
 
 
+@router.get("/matches/{match_id}/prediction-readiness")
+def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db)):
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    from backend.core.prediction.snapshot_builder import build_audit_snapshot
+    from backend.services.prediction_readiness_service import build_prediction_readiness
+
+    prediction_rows = db.query(Prediction).filter(Prediction.match_id == match_id).all()
+    model_result = {
+        row.prediction_type: {"prediction": row.prediction_value}
+        for row in prediction_rows
+        if row.prediction_type
+    } or None
+    return {
+        "match_id": match_id,
+        "prediction_readiness": build_prediction_readiness(
+            audit_snapshot=build_audit_snapshot(db, match_id),
+            market_odds=get_odds_summary(match_id, db),
+            model_result=model_result,
+            persist_requested=False,
+            backtest=False,
+        ),
+    }
+
+
 def _approved_whoscored_team_id(db: Session, canonical_team_id: int | None) -> str | None:
     if canonical_team_id is None:
         return None
@@ -1419,6 +1445,34 @@ def get_match_odds(match_id: int, db: Session = Depends(get_db)):
         "odds":     raw,
         "summary":  summary,
         "value_bets": value_bets,
+    }
+
+
+@router.post("/scrape/match/{match_id}/odds")
+def refresh_match_1xbet_odds(match_id: int, db: Session = Depends(get_db)):
+    """Refresh 1xBet odds for one match without generating or persisting predictions."""
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    rows_inserted = fetch_and_save_odds(match_id, db)
+    summary = build_1xbet_odds_summary(db, match_id)
+    if rows_inserted <= 0:
+        return {
+            "match_id": match_id,
+            "status": "FAILED",
+            "bookmaker": "1xBet",
+            "reason": "ODDS_NOT_FOUND",
+            "latest_snapshot_at": summary.get("latest_snapshot_at") if summary else None,
+            "markets": summary.get("markets_available", []) if summary else [],
+            "rows_inserted": 0,
+        }
+    return {
+        "match_id": match_id,
+        "status": "SUCCESS",
+        "bookmaker": "1xBet",
+        "latest_snapshot_at": summary.get("latest_snapshot_at"),
+        "markets": summary.get("markets_available", []),
+        "rows_inserted": rows_inserted,
     }
 
 
@@ -5793,6 +5847,18 @@ def _match_to_dict(m: Match) -> dict:
             best_bet = _json.loads(m.best_bet)
         except Exception:
             pass
+    prediction_readiness = None
+    try:
+        latest_prediction = max(
+            getattr(m, "predictions", []) or [],
+            key=lambda p: p.created_at or datetime.min,
+            default=None,
+        )
+        if latest_prediction and getattr(latest_prediction, "feature_snapshot", None):
+            feature_snapshot = _json.loads(latest_prediction.feature_snapshot)
+            prediction_readiness = feature_snapshot.get("prediction_readiness")
+    except Exception:
+        prediction_readiness = None
     return {
         "id": m.id,
         "home_team": m.home_team,
@@ -5805,6 +5871,7 @@ def _match_to_dict(m: Match) -> dict:
         "home_score": m.home_score,
         "away_score": m.away_score,
         "best_bet": best_bet,
+        "prediction_readiness": prediction_readiness,
     }
 
 

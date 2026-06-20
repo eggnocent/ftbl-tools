@@ -16,6 +16,37 @@ _MARKET_REASON_CODES = {
     "double_chance": "MARKET_DC_MISSING",
 }
 
+_ACTION_META = {
+    "REFRESH_1XBET_ODDS": {
+        "code": "REFRESH_1XBET_ODDS",
+        "label": "Refresh 1xBet Odds",
+        "blocking_level": "market_selection",
+        "endpoint": "POST /api/scrape/match/{match_id}/odds",
+        "after_success": "rerun_prediction_readiness",
+    },
+    "FIX_GRAPH_DATA": {
+        "code": "FIX_GRAPH_DATA",
+        "label": "Fix Graph Data",
+        "blocking_level": "probability_model",
+        "endpoint": None,
+        "after_success": "rerun_prediction_readiness",
+    },
+}
+
+_REASON_ACTIONS = {
+    "ODDS_1XBET_MISSING": "REFRESH_1XBET_ODDS",
+    "ODDS_1XBET_STALE": "REFRESH_1XBET_ODDS",
+    "MARKET_1X2_MISSING": "REFRESH_1XBET_ODDS",
+    "MARKET_AH_MISSING": "REFRESH_1XBET_ODDS",
+    "MARKET_OU_MISSING": "REFRESH_1XBET_ODDS",
+    "MARKET_BTTS_MISSING": "REFRESH_1XBET_ODDS",
+    "MARKET_DC_MISSING": "REFRESH_1XBET_ODDS",
+    "AUDIT_FAIL": "FIX_GRAPH_DATA",
+    "PLAYER_POST_KICKOFF_BLOCKED": "NO_ACTION_INFO",
+    "PLAYER_FEATURE_SHADOW_ONLY": "NO_ACTION_INFO",
+    "DRY_RUN": "NO_ACTION_INFO",
+}
+
 
 def build_prediction_readiness(
     *,
@@ -80,6 +111,8 @@ def build_prediction_readiness(
             reason_codes.append("PRODUCTION_DISABLED")
 
     reason_codes = _dedupe(reason_codes)
+    required_action_codes = _required_action_codes(reason_codes)
+    required_actions = [dict(_ACTION_META[code]) for code in required_action_codes]
     note = None
     if ready_for_probability_model and not ready_for_market_selection:
         note = "Model probability available, market selection unavailable because 1xBet odds missing/stale."
@@ -90,8 +123,18 @@ def build_prediction_readiness(
         "ready_for_value_bet": ready_for_value_bet,
         "ready_for_persist": ready_for_persist,
         "reason_codes": reason_codes,
+        "required_action_codes": required_action_codes,
+        "required_actions": required_actions,
         "note": note,
     }
+
+
+def apply_prediction_readiness_gate(model_result: dict[str, Any], readiness: dict[str, Any]) -> dict[str, Any]:
+    """Apply market/value readiness to model output without changing probabilities."""
+    if not readiness.get("ready_for_market_selection"):
+        model_result["best_bet"] = None
+        model_result["market_selection_note"] = readiness.get("note")
+    return model_result
 
 
 def _odds_status(audit_snapshot: dict[str, Any]) -> str | None:
@@ -166,3 +209,13 @@ def _dedupe(items: list[str]) -> list[str]:
         seen.add(item)
         out.append(item)
     return out
+
+
+def _required_action_codes(reason_codes: list[str]) -> list[str]:
+    actions: list[str] = []
+    for reason in reason_codes:
+        action = _REASON_ACTIONS.get(reason)
+        if not action or action == "NO_ACTION_INFO":
+            continue
+        actions.append(action)
+    return _dedupe(actions)

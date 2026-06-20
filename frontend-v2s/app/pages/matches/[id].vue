@@ -43,6 +43,25 @@ interface BestBet {
   odds?: number | null
 }
 
+interface PredictionRequiredAction {
+  code: string
+  label: string
+  blocking_level?: string
+  endpoint?: string | null
+  after_success?: string
+}
+
+interface PredictionReadiness {
+  ready_for_probability_model: boolean
+  ready_for_market_selection: boolean
+  ready_for_value_bet: boolean
+  ready_for_persist: boolean
+  reason_codes: string[]
+  required_action_codes?: string[]
+  required_actions?: PredictionRequiredAction[]
+  note?: string | null
+}
+
 interface BacktestMarket {
   predicted: string
   confidence?: number | null
@@ -71,6 +90,7 @@ interface MatchDetail {
   away_score?: number | null
   predictions: Prediction[]
   best_bet?: BestBet | null
+  prediction_readiness?: PredictionReadiness | null
   backtest?: BacktestResult | null
 }
 
@@ -268,6 +288,16 @@ interface OddsData {
   odds: unknown[]
   summary?: OddsSummary | null
   value_bets: ValueBet[]
+}
+
+interface OddsRefreshResponse {
+  match_id: number
+  status: 'SUCCESS' | 'FAILED'
+  bookmaker: string
+  latest_snapshot_at?: string | null
+  markets?: string[]
+  rows_inserted?: number
+  reason?: string
 }
 
 interface OuLadderEntry { line: number; over: number; under: number; implied_over: number; implied_under: number }
@@ -931,11 +961,60 @@ async function fetchTeamStats() {
 const oddsData = ref<OddsData | null>(null)
 const oddsPending = ref(false)
 const oddsScraping = ref(false)
+const oddsRefreshError = ref<string | null>(null)
+
+const runtimePredictionReadiness = ref<PredictionReadiness | null>(null)
+
+const predictionReadiness = computed<PredictionReadiness | null>(() =>
+  runtimePredictionReadiness.value ?? match.value?.prediction_readiness ?? null
+)
+
+const shouldShowMarketReadinessNotice = computed(() => {
+  const readiness = predictionReadiness.value
+  return Boolean(
+    readiness?.ready_for_probability_model
+    && readiness.ready_for_market_selection === false
+  )
+})
+
+const needsOddsRefresh = computed(() => {
+  const readiness = predictionReadiness.value
+  const codes = readiness?.required_action_codes ?? readiness?.required_actions?.map((action) => action.code) ?? []
+  return codes.includes('REFRESH_1XBET_ODDS')
+})
+
+function readinessReasonText(code: string): string {
+  const labels: Record<string, string> = {
+    ODDS_1XBET_MISSING: 'odds 1xBet belum tersedia',
+    ODDS_1XBET_STALE: 'odds 1xBet stale',
+    MARKET_1X2_MISSING: 'market 1X2 belum tersedia',
+    MARKET_AH_MISSING: 'market Asian Handicap belum tersedia',
+    MARKET_OU_MISSING: 'market Over/Under belum tersedia',
+    MARKET_BTTS_MISSING: 'market BTTS belum tersedia',
+    MARKET_DC_MISSING: 'market Double Chance belum tersedia',
+    PLAYER_POST_KICKOFF_BLOCKED: 'player feature diblokir guard post-kickoff',
+    DRY_RUN: 'dry-run',
+  }
+  return labels[code] ?? code
+}
+
+async function fetchPredictionReadiness() {
+  try {
+    const data = await $fetch<{ prediction_readiness: PredictionReadiness }>(
+      `/matches/${matchId.value}/prediction-readiness`,
+      { baseURL: config.public.apiBase }
+    )
+    runtimePredictionReadiness.value = data.prediction_readiness
+  } catch {
+    runtimePredictionReadiness.value = match.value?.prediction_readiness ?? null
+  }
+}
 
 async function fetchOdds() {
   oddsPending.value = true
   try {
     await fetchDataSummary()
+    await fetchPredictionReadiness()
   } catch {
     dataSummary.value = null
   } finally {
@@ -946,10 +1025,22 @@ async function fetchOdds() {
 async function scrapeOdds() {
   if (oddsScraping.value) return
   oddsScraping.value = true
+  oddsRefreshError.value = null
   try {
-    await scrapeAllMatchData()
-  } catch {
-    // scrapeAllMatchData mengatur error state sendiri
+    const res = await $fetch<OddsRefreshResponse>(
+      `/scrape/match/${matchId.value}/odds`,
+      { baseURL: config.public.apiBase, method: 'POST' }
+    )
+    if (res.status !== 'SUCCESS') {
+      oddsRefreshError.value = res.reason ?? 'Odds 1xBet tidak ditemukan'
+    }
+    await Promise.allSettled([
+      refreshMatch(),
+      fetchDataSummary(),
+      fetchPredictionReadiness(),
+    ])
+  } catch (error: any) {
+    oddsRefreshError.value = error?.data?.detail ?? 'Refresh odds 1xBet gagal'
   } finally {
     oddsScraping.value = false
   }
@@ -1034,6 +1125,7 @@ const sortedPredictions = computed(() => {
 async function runPredict() {
   await predict(matchId.value, async () => {
     await refreshMatch()
+    await fetchPredictionReadiness()
   }, selectedSeason.value)
 }
 
@@ -1578,6 +1670,7 @@ watch(requestedTab, (tab) => {
 
 onMounted(() => {
   refreshGraphData()
+  fetchPredictionReadiness()
 })
 
 onUnmounted(() => {
@@ -1785,6 +1878,40 @@ onUnmounted(() => {
              │  TAB 1: PREDIKSI                    │
              └─────────────────────────────────────┘ -->
         <div v-if="activeTab === 'prediksi'" data-tour="prediksi-section" class="space-y-6">
+          <div
+            v-if="shouldShowMarketReadinessNotice"
+            class="rounded-xl border border-amber-200 bg-amber-50 p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div class="flex items-start gap-3">
+              <AlertCircle class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div class="space-y-1">
+                <p class="font-semibold text-amber-900">
+                  Model probability tersedia, tapi market/value bet belum tersedia karena odds 1xBet missing/stale.
+                </p>
+                <div class="flex flex-wrap gap-1.5">
+                  <span
+                    v-for="reason in predictionReadiness?.reason_codes ?? []"
+                    :key="reason"
+                    class="px-2 py-0.5 rounded-md bg-white/70 text-[11px] font-semibold text-amber-800"
+                  >
+                    {{ readinessReasonText(reason) }}
+                  </span>
+                </div>
+                <p v-if="oddsRefreshError" class="text-xs text-rose-600">{{ oddsRefreshError }}</p>
+              </div>
+            </div>
+            <button
+              v-if="needsOddsRefresh"
+              class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+              :class="oddsScraping ? 'bg-muted text-muted-foreground' : 'bg-amber-600 text-white hover:bg-amber-700'"
+              :disabled="oddsScraping"
+              @click="scrapeOdds"
+            >
+              <Loader2 v-if="oddsScraping" class="w-4 h-4 animate-spin" />
+              <RefreshCw v-else class="w-4 h-4" />
+              {{ oddsScraping ? 'Refreshing…' : 'Refresh 1xBet Odds' }}
+            </button>
+          </div>
 
           <!-- State: loading prediksi -->
           <div
@@ -2748,8 +2875,9 @@ onUnmounted(() => {
               >
                 <Loader2 v-if="oddsScraping" class="w-4 h-4 animate-spin" />
                 <DollarSign v-else class="w-4 h-4" />
-                {{ oddsScraping ? 'Mengambil data…' : 'Scrape All Match Data' }}
+                {{ oddsScraping ? 'Refreshing…' : 'Refresh 1xBet Odds' }}
               </button>
+              <p v-if="oddsRefreshError" class="text-xs text-rose-600">{{ oddsRefreshError }}</p>
             </div>
           </template>
 

@@ -911,7 +911,10 @@ class PredictionService:
         logger.info(f"       LLM → done (mode={mode})")
 
         try:
-            from backend.services.prediction_readiness_service import build_prediction_readiness
+            from backend.services.prediction_readiness_service import (
+                apply_prediction_readiness_gate,
+                build_prediction_readiness,
+            )
             _prediction_readiness = build_prediction_readiness(
                 audit_snapshot=_audit_snapshot,
                 market_odds=market_odds,
@@ -927,8 +930,7 @@ class PredictionService:
                         "       [Readiness] best_bet cleared: "
                         f"{_prediction_readiness.get('reason_codes', [])}"
                     )
-                result["best_bet"] = None
-                result["market_selection_note"] = _prediction_readiness.get("note")
+                apply_prediction_readiness_gate(result, _prediction_readiness)
         except Exception as _readiness_err:
             logger.warning(f"       [Readiness] gate failed (non-critical): {_readiness_err}")
             _prediction_readiness = {
