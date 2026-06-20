@@ -158,6 +158,30 @@ def build_prediction_features(db, match_id: int, mode: str = "snapshot") -> dict
     return _bpf(db, match_id, mode=mode)
 
 
+def _enrich_stats_for_match_v2(db, match) -> dict:
+    """Get real TeamStats from DB for v2 feature_snapshot. Falls back to empty on error."""
+    try:
+        from backend.tools.materialize_shadow_prediction_snapshot import _enrich_stats_for_match
+        result = _enrich_stats_for_match(db, match)
+        if isinstance(result, tuple) and len(result) == 2:
+            hs, as_ = result
+            if isinstance(hs, dict) and isinstance(as_, dict):
+                return {"home_stats": hs, "away_stats": as_}
+    except Exception as e:
+        logger.debug(f"_enrich_stats_for_match_v2 fallback: {e}")
+    return {"home_stats": {}, "away_stats": {}}
+
+
+def get_odds_summary_v2(match_id: int, db) -> dict | None:
+    """Get odds summary for v2 odds sanity check. Separate wrapper for testability."""
+    try:
+        from backend.services.odds_service import get_odds_summary
+        return get_odds_summary(match_id, db)
+    except Exception as e:
+        logger.debug(f"get_odds_summary_v2 failed: {e}")
+    return None
+
+
 def _evaluate_match_v2(db, match_id: int, match_info: dict,
                        lam_h: float, lam_a: float, lam_source: str,
                        gf: dict, include_ablation: bool) -> dict:
@@ -169,21 +193,27 @@ def _evaluate_match_v2(db, match_id: int, match_info: dict,
     # Fetch match ORM object for v2 (needs league etc.)
     match_orm = db.query(Match).filter(Match.id == match_id).first()
 
-    # feature_snapshot from graph features (team_strength section contains xG data)
-    ts = gf.get("team_strength", {})
-    home_ts = ts.get("home") or {}
-    away_ts = ts.get("away") or {}
-    feature_snapshot = {
-        "home_stats": home_ts,
-        "away_stats": away_ts,
-    }
+    # Use real TeamStats from DB (gf["team_strength"] is all-null for NT/WC matches)
+    feature_snapshot = _enrich_stats_for_match_v2(db, match_orm or _FallbackMatch(match_info))
+
+    # Fetch 1xBet odds for v2 sanity check
+    odds_summary = get_odds_summary_v2(match_id, db)
+    h2h = (odds_summary or {}).get("h2h") or {}
+    odds_data_v2 = None
+    if h2h.get("implied_home") is not None:
+        odds_data_v2 = {
+            "implied_home": h2h.get("implied_home"),
+            "implied_draw": h2h.get("implied_draw"),
+            "implied_away": h2h.get("implied_away"),
+            "bookmaker": "1xBet",
+        }
 
     trace_v2 = build_lambda_trace_v2(
         match=match_orm or _FallbackMatch(match_info),
         legacy_lambda={"home": lam_h, "away": lam_a},
         feature_snapshot=feature_snapshot,
         graph_data=gf,
-        odds_data=None,
+        odds_data=odds_data_v2,
         include_trace=True,
     )
 
@@ -204,7 +234,7 @@ def _evaluate_match_v2(db, match_id: int, match_info: dict,
                 legacy_lambda={"home": lam_h, "away": lam_a},
                 feature_snapshot=feature_snapshot,
                 graph_data=gf,
-                odds_data=None,
+                odds_data=odds_data_v2,
                 skip_components=skip_set,
                 include_trace=False,
             )

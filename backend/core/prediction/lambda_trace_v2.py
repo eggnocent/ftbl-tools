@@ -409,7 +409,8 @@ def _player_starter_v2(graph_data: dict) -> dict:
     home_ratings = pc.get("home_avg_rating")
     away_ratings = pc.get("away_avg_rating")
 
-    if home_ratings is not None and away_ratings is not None:
+    has_ratings = home_ratings is not None and away_ratings is not None
+    if has_ratings:
         # Rating range roughly 5.0-8.5; normalize around 6.5 mean
         h_norm = (float(home_ratings) - 6.5) / 1.5
         a_norm = (float(away_ratings) - 6.5) / 1.5
@@ -420,18 +421,22 @@ def _player_starter_v2(graph_data: dict) -> dict:
     else:
         h_adj = a_adj = 0.0
         reason = "PLAYER_RATING_NOT_AVAILABLE_TRACE_ONLY"
-        cap    = 0.0  # no data → no adjustment
+        cap    = 0.0  # no data → adj=0, but component still active for trace
 
     joined = int(pred.get("joined_season_stats") or 0)
 
     return {
         "component":        comp,
-        "enabled":          bool(h_adj != 0.0 or a_adj != 0.0),
+        # enabled=True when coverage >= 0.50 (component is trace-active regardless of ratings)
+        # Use adjustment_active to check whether λ is actually modified
+        "enabled":          True,
+        "adjustment_active": bool(h_adj != 0.0 or a_adj != 0.0),
         "production_allowed": False,
         "coverage_home":    round(cov, 3),
         "coverage_away":    round(cov, 3),
         "provider_exact_coverage": round(exact_cov, 3),
         "joined_season_stats": joined,
+        "has_ratings":      has_ratings,
         "home_avg_rating":  home_ratings,
         "away_avg_rating":  away_ratings,
         "home_adj_pct":     h_adj,

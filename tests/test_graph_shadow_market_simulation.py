@@ -278,6 +278,7 @@ def test_real_db_simulate_four_matches():
         assert "1x2_home" in mkts
         assert "over_2_5" in mkts
         assert "btts_yes" in mkts
-        # Lambda cap
-        dh = abs(r["lambda_delta_pct"]["home"])
+        # Lambda cap (structure: graph_shadow_v1.delta_home_pct since Phase 7.5)
+        gv1 = r.get("graph_shadow_v1") or {}
+        dh = abs(gv1.get("delta_home_pct") or 0.0)
         assert dh <= 15.0 + 1e-3

@@ -52,13 +52,18 @@ def build_lambda_trace_v2_fn(match, legacy_lambda, feature_snapshot, graph_data,
                  odds_data=odds_data, include_trace=include_trace)
 
 
-def _feature_snapshot_from_gf(gf: dict) -> dict:
-    """Extract home_stats/away_stats from graph features for v2 (uses team_strength section)."""
-    ts = gf.get("team_strength", {})
-    return {
-        "home_stats": ts.get("home") or {},
-        "away_stats": ts.get("away") or {},
-    }
+def _enrich_stats_for_match_v2(db, match) -> dict:
+    """Get real TeamStats from DB for v2 feature_snapshot. Falls back to empty on error."""
+    try:
+        from backend.tools.materialize_shadow_prediction_snapshot import _enrich_stats_for_match
+        result = _enrich_stats_for_match(db, match)
+        if isinstance(result, tuple) and len(result) == 2:
+            hs, as_ = result
+            if isinstance(hs, dict) and isinstance(as_, dict):
+                return {"home_stats": hs, "away_stats": as_}
+    except Exception as e:
+        logger.debug(f"_enrich_stats_for_match_v2 fallback: {e}")
+    return {"home_stats": {}, "away_stats": {}}
 
 
 _VALID_TRACE_VERSIONS = frozenset({"v1", "v2"})
@@ -196,6 +201,12 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
         # Graph features (common for all versions)
         gf = build_prediction_features(db, match_id, mode="snapshot")
 
+        # Odds (read-only, 1xBet) — fetched early so v2 odds sanity can use them
+        odds = get_odds_summary(match_id, db)
+        impl_1x2  = _implied_1x2(odds)
+        impl_ou   = _implied_ou(odds, line=2.5)
+        impl_btts = _implied_btts(odds)
+
         # ── v1 trace ──────────────────────────────────────────────────────────
         trace_v1 = shadow_h_v1 = shadow_a_v1 = None
         if "v1" in versions:
@@ -213,13 +224,23 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
         # ── v2 trace ──────────────────────────────────────────────────────────
         trace_v2 = shadow_h_v2 = shadow_a_v2 = None
         if "v2" in versions:
-            fs = _feature_snapshot_from_gf(gf)
+            # Use real TeamStats from DB (gf["team_strength"] is all-null for NT/WC)
+            fs = _enrich_stats_for_match_v2(db, match)
+            # Pass 1xBet implied to v2 odds sanity
+            odds_data_v2 = None
+            if impl_1x2.get("available"):
+                odds_data_v2 = {
+                    "implied_home": impl_1x2.get("home"),
+                    "implied_draw": impl_1x2.get("draw"),
+                    "implied_away": impl_1x2.get("away"),
+                    "bookmaker": _BOOKMAKER,
+                }
             trace_v2 = build_lambda_trace_v2_fn(
                 match=match,
                 legacy_lambda={"home": lam_h, "away": lam_a},
                 feature_snapshot=fs,
                 graph_data=gf,
-                odds_data=None,
+                odds_data=odds_data_v2,
                 include_trace=True,
             )
             shadow_h_v2 = trace_v2["shadow_lambda"]["home"]
@@ -243,12 +264,6 @@ def simulate_match(db, match_id: int, materialized: dict | None = None,
         # v1 and v2 market probs (when both requested)
         mkts_v1 = compute_full_shadow_markets(shadow_h_v1, shadow_a_v1) if shadow_h_v1 else None
         mkts_v2 = compute_full_shadow_markets(shadow_h_v2, shadow_a_v2) if shadow_h_v2 else None
-
-        # Odds (read-only, 1xBet)
-        odds = get_odds_summary(match_id, db)
-        impl_1x2 = _implied_1x2(odds)
-        impl_ou = _implied_ou(odds, line=2.5)
-        impl_btts = _implied_btts(odds)
 
         # Implied values
         impl_home = impl_1x2.get("home")
