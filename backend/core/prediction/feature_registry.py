@@ -77,14 +77,26 @@ HISTORY_FEATURES: list[str] = [
 
 # ── Lineup ────────────────────────────────────────────────────────────────────
 LINEUP_FEATURES: list[str] = [
-    "starters_count",
-    "player_stats_joined",
-    "joined_by_id",
-    "joined_by_name_fallback",
-    "missing_player_stats_count",
+    "home_starters_count",
+    "away_starters_count",
+    "total_lineup_players",
     "home_formation",
     "away_formation",
-    "player_join_mode",        # "id_first" | "name_only"
+    "player_join_mode",             # "id_first" | "name_only" | "disabled"
+    "player_prediction_features_available",
+    "player_prediction_reason",
+    "joined_season_stats",          # PlayerStats rows joined by fotmob_player_id
+    "prediction_player_join_mode",  # "id_first_season_stats" | "disabled"
+]
+
+# ── Player stats governance ───────────────────────────────────────────────────
+# Fields that classify player data sources — not model inputs, governance only.
+PLAYER_GOVERNANCE_FIELDS: list[str] = [
+    "legacy_player_join_mode",      # "name_based" (production) — observation only
+    "graph_player_join_mode",       # "id_first" — snapshot layer
+    "joined_match_stats",           # FotMobMatchPlayerStats count — UI display only
+    "player_stats_ui_prediction_allowed",  # False = post-match leakage risk
+    "player_stats_ui_data_type",    # "player_profile_season_stats" | "match_event_stats"
 ]
 
 # ── Manager ───────────────────────────────────────────────────────────────────
@@ -131,10 +143,21 @@ UI_ONLY_FIELDS: list[str] = [
     "yellow_cards_total",
     "red_cards_total",
     "tackles_total",
-    # Player-level match event stats (post-match, not prematch profile)
+    # FotMobMatchPlayerStats — per-match player data (display only, not prediction input)
+    # Source label: "FotMobMatchPlayerStats" via /player-stats UI endpoint.
+    # Use: UI display of ratings, minutes, match goals/assists.
+    # Do NOT use for pre-match prediction features (could be match-event post-scrape).
     "match_rating",
     "goals_scored_match",
     "assists_match",
+    "minutes_played_match",
+    "xg_match",
+    "xa_match",
+    "shots_match",
+    "shots_on_target_match",
+    "passes_match",
+    "tackles_match",
+    "interceptions_match",
     # LLM narrative
     "react_reasoning",
     "summary",
@@ -169,6 +192,9 @@ ALL_PREDICTION_FEATURES: set[str] = (
     | set(NATIONAL_TEAM_FEATURES)
     | set(ODDS_FEATURES)
 )
+
+# Governance fields: not prediction inputs, not UI display — auditing only
+ALL_GOVERNANCE_FIELDS: set[str] = set(PLAYER_GOVERNANCE_FIELDS)
 
 
 def is_prediction_eligible(field_name: str) -> bool:

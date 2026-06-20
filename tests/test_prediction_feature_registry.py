@@ -2,12 +2,14 @@
 import pytest
 from backend.core.prediction.feature_registry import (
     ALL_PREDICTION_FEATURES,
+    ALL_GOVERNANCE_FIELDS,
     FEATURE_VERSION,
     MODEL_VERSION,
     TEAM_FEATURES,
     TEAM_METADATA_FEATURES,
     HISTORY_FEATURES,
     LINEUP_FEATURES,
+    PLAYER_GOVERNANCE_FIELDS,
     MANAGER_FEATURES,
     NATIONAL_TEAM_FEATURES,
     ODDS_FEATURES,
@@ -107,3 +109,47 @@ def test_1xbet_bookmaker_in_odds():
 
 def test_player_join_mode_in_lineup():
     assert "player_join_mode" in LINEUP_FEATURES
+
+
+def test_player_prediction_features_available_in_lineup():
+    assert "player_prediction_features_available" in LINEUP_FEATURES
+
+
+def test_fotmob_match_stats_not_prediction_eligible():
+    """FotMobMatchPlayerStats event fields must NOT be prediction-eligible."""
+    match_event_fields = [
+        "match_rating", "goals_scored_match", "assists_match",
+        "minutes_played_match", "xg_match", "xa_match", "shots_match",
+    ]
+    for f in match_event_fields:
+        assert not is_prediction_eligible(f), f"'{f}' must NOT be prediction-eligible (match event)"
+
+
+def test_fotmob_match_stats_are_ui_only():
+    """FotMobMatchPlayerStats event fields must be in UI_ONLY_FIELDS."""
+    match_event_fields = [
+        "match_rating", "goals_scored_match", "assists_match", "minutes_played_match",
+    ]
+    for f in match_event_fields:
+        assert f in UI_ONLY_FIELDS, f"'{f}' must be in UI_ONLY_FIELDS"
+
+
+def test_joined_season_stats_is_prediction_eligible():
+    """joined_season_stats (PlayerStats by fotmob_player_id) is a prediction feature."""
+    assert "joined_season_stats" in LINEUP_FEATURES
+    assert is_prediction_eligible("joined_season_stats")
+
+
+def test_legacy_player_join_in_governance():
+    assert "legacy_player_join_mode" in PLAYER_GOVERNANCE_FIELDS
+
+
+def test_governance_fields_not_in_prediction():
+    overlap = ALL_PREDICTION_FEATURES & ALL_GOVERNANCE_FIELDS
+    assert not overlap, f"Governance fields leaked into prediction: {overlap}"
+
+
+def test_joined_match_stats_is_governance_only():
+    """joined_match_stats (FotMobMatchPlayerStats count) is governance, not prediction."""
+    assert "joined_match_stats" in PLAYER_GOVERNANCE_FIELDS
+    assert not is_prediction_eligible("joined_match_stats")

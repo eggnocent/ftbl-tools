@@ -110,11 +110,12 @@ def test_feature_snapshot_lineup_empty_when_no_fotmob_rows():
     assert snap["lineup"]["lineup_available"] is False
     assert snap["lineup"]["home_starters_count"] == 0
     assert snap["lineup"]["total_lineup_players"] == 0
-    assert snap["player_join"]["mode"] is None
+    # No lineup rows → graph_player_join_mode is None
+    assert snap["player_join"]["graph_player_join_mode"] is None
 
 
 def test_feature_snapshot_has_player_join_section():
-    """feature_snapshot must include player_join section (separate from lineup)."""
+    """feature_snapshot must include player_join section with governance structure."""
     from backend.core.prediction.snapshot_builder import build_feature_snapshot
     db = _mock_db()
     match = _mock_match()
@@ -123,13 +124,51 @@ def test_feature_snapshot_has_player_join_section():
         snap = build_feature_snapshot(db, 15796, match, {}, {}, None, None, None, None, None)
     assert "player_join" in snap
     pj = snap["player_join"]
-    assert "mode" in pj
-    assert "lineup_players" in pj
-    assert "joined_match_stats" in pj
-    assert "joined_season_stats" in pj
-    assert "joined_by_name_fallback" in pj
-    assert "missing_player_stats_count" in pj
-    assert "missing" in pj
+    # Governance structure
+    assert "player_stats_ui" in pj
+    assert "player_stats_prediction" in pj
+    assert "player_prediction_features_available" in pj
+    assert "player_prediction_reason" in pj
+    assert "legacy_player_join_mode" in pj
+    assert "graph_player_join_mode" in pj
+    assert "prediction_player_join_mode" in pj
+
+
+def test_fotmob_match_stats_not_used_for_prediction_in_snapshot():
+    """FotMobMatchPlayerStats must never appear as a prediction-allowed source."""
+    from backend.core.prediction.snapshot_builder import build_feature_snapshot
+    db = _mock_db()
+    match = _mock_match()
+    with patch("backend.core.prediction.snapshot_builder._manager_section", return_value={}), \
+         patch("backend.core.prediction.snapshot_builder._national_team_section", return_value={}):
+        snap = build_feature_snapshot(db, 15796, match, {}, {}, None, None, None, None, None)
+    pj = snap["player_join"]
+    ui_section = pj["player_stats_ui"]
+    assert ui_section["source"] == "FotMobMatchPlayerStats"
+    # When no rows in db mock, prediction_allowed is False
+    assert ui_section["prediction_allowed"] is False
+
+
+def test_player_prediction_features_disabled_when_no_season_stats():
+    """When joined_season_stats=0, player_prediction_features_available must be False."""
+    from backend.core.prediction.snapshot_builder import build_feature_snapshot
+    db = _mock_db()
+    match = _mock_match()
+    with patch("backend.core.prediction.snapshot_builder._manager_section", return_value={}), \
+         patch("backend.core.prediction.snapshot_builder._national_team_section", return_value={}):
+        snap = build_feature_snapshot(db, 15796, match, {}, {}, None, None, None, None, None)
+    pj = snap["player_join"]
+    pred_section = pj["player_stats_prediction"]
+    assert pred_section["source"] == "PlayerStats"
+    assert pred_section["join_key"] == "fotmob_player_id"
+    # joined_season_stats=0 when no DB rows
+    assert pred_section["joined_season_stats"] == 0
+    assert pred_section["prediction_allowed"] is False
+    assert pred_section["reason"] == "season_stats_id_backfill_missing"
+    # Top-level flags
+    assert pj["player_prediction_features_available"] is False
+    assert pj["player_prediction_reason"] == "season_stats_id_backfill_missing"
+    assert pj["prediction_player_join_mode"] == "disabled"
 
 
 def test_audit_snapshot_unavailable_when_service_missing():
@@ -207,15 +246,46 @@ def test_fotmob_player_join_section_with_real_db():
     from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
     db = SessionLocal()
     try:
-        snap = _fotmob_player_join_section(db, 15796)
+        snap = _fotmob_player_join_section(db, 15796, match_status="scheduled")
         assert snap["lineup_players"] == 22
-        assert snap["mode"] == "id_first"
-        assert snap["joined_by_name_fallback"] == 0
-        # match stats should be populated (FotMobMatchPlayerStats has data)
-        assert snap["joined_match_stats"] > 0
-        # joined_match + season + missing = total (some may appear in both or neither)
-        assert isinstance(snap["missing"], list)
-        assert isinstance(snap["joined_season_stats"], int)
+        assert snap["graph_player_join_mode"] == "id_first"
+        assert snap["legacy_player_join_mode"] == "name_based"
+
+        # UI section: FotMobMatchPlayerStats — data available, source=player_profile
+        ui = snap["player_stats_ui"]
+        assert ui["source"] == "FotMobMatchPlayerStats"
+        assert ui["joined_match_stats"] == 22
+        assert ui["data_type"] == "player_profile_season_stats"
+        assert ui["prediction_allowed"] is True   # scheduled + profile source = safe for display
+        # But top-level prediction mode must still be checked via season stats
+        pred = snap["player_stats_prediction"]
+        assert pred["source"] == "PlayerStats"
+        assert pred["join_key"] == "fotmob_player_id"
+        assert pred["joined_season_stats"] == 0   # not backfilled yet
+        assert pred["prediction_allowed"] is False
+        assert pred["reason"] == "season_stats_id_backfill_missing"
+
+        # Overall
+        assert snap["player_prediction_features_available"] is False
+        assert snap["player_prediction_reason"] == "season_stats_id_backfill_missing"
+        assert snap["prediction_player_join_mode"] == "disabled"
+    finally:
+        db.close()
+
+
+def test_fotmob_match_stats_not_allowed_when_match_finished():
+    """When match is finished, FotMobMatchPlayerStats must not be prediction-allowed."""
+    from backend.models.database import SessionLocal
+    from backend.core.prediction.snapshot_builder import _fotmob_player_join_section
+    db = SessionLocal()
+    try:
+        snap = _fotmob_player_join_section(db, 15796, match_status="finished")
+        ui = snap["player_stats_ui"]
+        # Even if data is profile source, finished match = leakage risk
+        assert ui["prediction_allowed"] is False
+        reason = ui.get("prediction_allowed_reason") or ""
+        # reason should mention status (e.g. "match_not_scheduled_status=finished")
+        assert "finished" in reason or "not_scheduled" in reason
     finally:
         db.close()
 

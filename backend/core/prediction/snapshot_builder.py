@@ -254,27 +254,75 @@ def _fotmob_lineup_section(db: "Session", match_id: int) -> dict:
         return base
 
 
-def _fotmob_player_join_section(db: "Session", match_id: int) -> dict:
-    """Join FotMobMatchLineupPlayer → FotMobMatchPlayerStats by fotmob_player_id.
+def _classify_match_player_stats_source(ms_rows: list) -> tuple[str, bool, str | None]:
+    """Determine if FotMobMatchPlayerStats is pre-match safe or post-match leakage risk.
 
-    Two tiers:
-    - match_stats: FotMobMatchPlayerStats (per-match ratings/minutes) — same as /player-stats UI
-    - season_stats: PlayerStats (season xG/defensive/etc) — joined by fotmob_player_id; 0 until
-      PlayerStats.fotmob_player_id gets backfilled.
+    Returns (data_type, prediction_allowed, reason).
+
+    Safe (player profile / season averages):
+    - source in ('fotmob', 'fotmob_player_profile'): scraped from FotMob player profile pages,
+      pre-match safe, contains season averages (ratings, career stats).
+    - minutes_played is None: confirms pre-match profile scrape (no match-event data yet).
+
+    Risky (match event data):
+    - Any row has minutes_played not None → post-match event scrape detected.
     """
-    base = {
-        "mode": None,
+    if not ms_rows:
+        return "no_data", False, "no_rows"
+    # Heuristic: if any row has minutes_played != None, assume post-match event scrape
+    has_match_event_fields = any(
+        getattr(r, "minutes_played", None) is not None for r in ms_rows
+    )
+    if has_match_event_fields:
+        return "match_event_stats", False, "post_match_event_data_detected"
+    sources = {getattr(r, "source", None) for r in ms_rows}
+    # Both 'fotmob' and 'fotmob_player_profile' indicate profile-page scrape (pre-match safe)
+    profile_sources = {"fotmob", "fotmob_player_profile"}
+    is_profile = bool(sources & profile_sources)
+    if is_profile:
+        return "player_profile_season_stats", True, None
+    # Unknown source — conservative: disallow
+    return "unknown_source", False, f"unknown_source_{sorted(s for s in sources if s)}"
+
+
+def _fotmob_player_join_section(db: "Session", match_id: int, match_status: str | None = None) -> dict:
+    """Governance layer: separate FotMobMatchPlayerStats (UI) from PlayerStats (prediction).
+
+    Snapshot structure:
+    - player_stats_ui: FotMobMatchPlayerStats — display only, prediction_allowed gated by
+      data type (profile vs match-event) and match status.
+    - player_stats_prediction: PlayerStats by fotmob_player_id — safe for prediction features.
+      Currently not joinable until PlayerStats.fotmob_player_id is backfilled.
+    - legacy_player_join_mode: what the production prediction pipeline actually uses.
+    - player_prediction_features_available: False until season_stats join works.
+    - player_prediction_reason: explicit reason when features not available.
+    """
+    _NOT_SCHEDULED = match_status not in (None, "scheduled")
+    base: dict = {
+        "player_stats_ui": {
+            "source": "FotMobMatchPlayerStats",
+            "data_type": "no_data",
+            "joined_match_stats": 0,
+            "prediction_allowed": False,
+            "prediction_allowed_reason": "no_rows",
+        },
+        "player_stats_prediction": {
+            "source": "PlayerStats",
+            "join_key": "fotmob_player_id",
+            "joined_season_stats": 0,
+            "prediction_allowed": False,
+            "reason": "season_stats_id_backfill_missing",
+        },
         "lineup_players": 0,
-        "match_stats_rows": 0,
-        "joined_match_stats": 0,
-        "season_stats_rows": 0,
-        "joined_season_stats": 0,
-        "joined_by_name_fallback": 0,
-        "missing_player_stats_count": 0,
-        "missing": [],
+        "legacy_player_join_mode": "name_based",
+        "graph_player_join_mode": None,
+        "prediction_player_join_mode": "disabled",
+        "player_prediction_features_available": False,
+        "player_prediction_reason": "season_stats_id_backfill_missing",
     }
     try:
         from backend.models.database import FotMobMatchLineupPlayer, FotMobMatchPlayerStats, PlayerStats
+
         lp_rows = db.query(FotMobMatchLineupPlayer).filter(
             FotMobMatchLineupPlayer.match_id == str(match_id)
         ).all()
@@ -282,44 +330,64 @@ def _fotmob_player_join_section(db: "Session", match_id: int) -> dict:
             return base
 
         player_ids = [r.fotmob_player_id for r in lp_rows if r.fotmob_player_id]
-        if not player_ids:
-            return {**base, "lineup_players": len(lp_rows), "mode": "no_ids"}
+        base["lineup_players"] = len(lp_rows)
+        base["graph_player_join_mode"] = "id_first" if player_ids else "no_ids"
 
-        # Tier 1: per-match stats (FotMobMatchPlayerStats) — same source as UI /player-stats
+        if not player_ids:
+            return base
+
+        # ── Tier 1: FotMobMatchPlayerStats (UI display) ──────────────────────
         ms_rows = db.query(FotMobMatchPlayerStats).filter(
             FotMobMatchPlayerStats.match_id == str(match_id),
             FotMobMatchPlayerStats.fotmob_player_id.in_(player_ids),
         ).all()
+        data_type, ms_prediction_ok, ms_reason = _classify_match_player_stats_source(ms_rows)
         ms_by_id = {r.fotmob_player_id: r for r in ms_rows}
 
-        # Tier 2: season stats (PlayerStats) — join by fotmob_player_id (backfill pending)
+        # Additional guard: if match is not scheduled, match-event leakage is possible
+        if _NOT_SCHEDULED and ms_prediction_ok:
+            ms_prediction_ok = False
+            ms_reason = f"match_not_scheduled_status={match_status}"
+
+        base["player_stats_ui"] = {
+            "source": "FotMobMatchPlayerStats",
+            "data_type": data_type,
+            "joined_match_stats": len(ms_by_id),
+            "prediction_allowed": ms_prediction_ok,
+            "prediction_allowed_reason": ms_reason,
+        }
+
+        # ── Tier 2: PlayerStats by fotmob_player_id (prediction features) ────
         ps_rows = db.query(PlayerStats).filter(
             PlayerStats.fotmob_player_id.in_(player_ids)  # type: ignore[union-attr]
         ).all()
         ps_by_id = {r.fotmob_player_id: r for r in ps_rows}
+        ps_joined = len(ps_by_id)
+        ps_available = ps_joined > 0
 
-        missing = []
-        for lp in lp_rows:
-            fid = lp.fotmob_player_id
-            if fid not in ms_by_id and fid not in ps_by_id:
-                missing.append({
-                    "name": lp.player_name,
-                    "fotmob_player_id": fid,
-                    "side": lp.side,
-                    "lineup_role": lp.lineup_role,
-                })
-
-        return {
-            "mode": "id_first",
-            "lineup_players": len(lp_rows),
-            "match_stats_rows": len(ms_rows),
-            "joined_match_stats": len(ms_by_id),
-            "season_stats_rows": len(ps_rows),
-            "joined_season_stats": len(ps_by_id),
-            "joined_by_name_fallback": 0,
-            "missing_player_stats_count": len(missing),
-            "missing": missing,
+        ps_reason = None if ps_available else "season_stats_id_backfill_missing"
+        base["player_stats_prediction"] = {
+            "source": "PlayerStats",
+            "join_key": "fotmob_player_id",
+            "joined_season_stats": ps_joined,
+            "prediction_allowed": ps_available,
+            "reason": ps_reason,
         }
+
+        # ── Overall prediction features availability ──────────────────────────
+        if ps_available:
+            pred_mode = "id_first_season_stats"
+            pred_reason = None
+        else:
+            pred_mode = "disabled"
+            pred_reason = "season_stats_id_backfill_missing"
+
+        base["prediction_player_join_mode"] = pred_mode
+        base["player_prediction_features_available"] = ps_available
+        base["player_prediction_reason"] = pred_reason
+
+        return base
+
     except Exception as e:
         logger.debug(f"[Snapshot] fotmob_player_join_section failed: {e}")
         return base
@@ -487,7 +555,7 @@ def build_feature_snapshot(
         "history": _history_section(history_ctx),
         # lineup and player_join read from FotMobMatchLineup/Player (same source as UI endpoint)
         "lineup": _fotmob_lineup_section(db, match_id),
-        "player_join": _fotmob_player_join_section(db, match_id),
+        "player_join": _fotmob_player_join_section(db, match_id, getattr(match, "status", None)),
         "manager": _manager_section(db, match_id),
         "national_team": _national_team_section(db, match_id, league),
         "odds": _odds_section(market_odds),
