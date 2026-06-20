@@ -239,18 +239,17 @@ def _audit_match(sim_result: dict) -> dict:
         raw_odds = bb.get("raw_odds")
         raw_impl = bb.get("raw_implied_prob") or (round(1.0 / raw_odds, 4) if raw_odds else None)
         odds_snap = bb.get("odds_snapshot_at") or meta.get("odds_snapshot_at")
-        # Overround: for totals pair, 1/over + 1/under; for h2h, from vig_pct
+        # Overround: sum of raw implied across the market pair (1/over + 1/under).
+        # Computed from the sibling candidate already in `markets` (both carry raw_odds),
+        # so it needs no access to the full odds ladder.
         overround: float | None = None
         if mtype == "TOTALS" and raw_odds:
-            line = _infer_line(mkt_id)
-            if line is not None:
-                other_dir = "over" if mkt_id.startswith("UNDER") else "under"
-                from backend.core.prediction.shadow_market_selector_v2 import _totals_raw_odds
-                other_raw = _totals_raw_odds(
-                    sim_result.get("implied_odds_summary") or {}, line, other_dir
-                )
-                if other_raw:
-                    overround = round(1.0 / raw_odds + 1.0 / other_raw, 4)
+            sib_id = (mkt_id.replace("UNDER", "OVER") if mkt_id.startswith("UNDER")
+                      else mkt_id.replace("OVER", "UNDER"))
+            sib = next((m for m in markets if m.get("market") == sib_id), {})
+            sib_raw = sib.get("raw_odds")
+            if sib_raw:
+                overround = round(1.0 / raw_odds + 1.0 / sib_raw, 4)
         best_bet_detail = {
             "market":                   mkt_id,
             "market_type":              mtype,
