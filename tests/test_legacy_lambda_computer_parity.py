@@ -168,9 +168,14 @@ def test_parity_lambda_computer_vs_materialize_per_step(match_id: int):
     )
     from backend.core.prediction.lambda_computer import compute_legacy_lambda
 
+    from backend.models.database import Match as _Match
+
     db = SessionLocal()
     try:
-        enriched = _enrich_stats_for_match(db, match_id)
+        match = db.query(_Match).filter(_Match.id == match_id).first()
+        if match is None:
+            pytest.skip(f"Match {match_id}: not found in DB")
+        enriched = _enrich_stats_for_match(db, match)
         reference = materialize_match(db, match_id)
     finally:
         db.close()
@@ -178,9 +183,9 @@ def test_parity_lambda_computer_vs_materialize_per_step(match_id: int):
     if enriched is None:
         pytest.skip(f"Match {match_id}: enrichment returned None")
 
-    home_stats = enriched["home_stats"]
-    away_stats = enriched["away_stats"]
-    league = enriched["league"]
+    # _enrich_stats_for_match returns (home_stats, away_stats) tuple
+    home_stats, away_stats = enriched
+    league = match.league
 
     lam_h, lam_a, meta = compute_legacy_lambda(
         home_stats, away_stats, league, include_trace=True,
