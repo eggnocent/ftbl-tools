@@ -270,6 +270,10 @@ interface OddsData {
   value_bets: ValueBet[]
 }
 
+interface OuLadderEntry { line: number; over: number; under: number; implied_over: number; implied_under: number }
+interface AhLadderEntry { line: number; home: number; away: number; implied_home: number; implied_away: number }
+interface EuLineEntry { line: number; home?: number; draw?: number; away?: number; label: string; source: string }
+
 interface GraphOddsSummary {
   status: string
   bookmaker: string
@@ -277,9 +281,17 @@ interface GraphOddsSummary {
   markets_available?: string[]
   markets?: {
     '1x2'?: { home?: number; draw?: number; away?: number; overround?: number }
-    over_under?: { over_2_5?: number; under_2_5?: number }
+    over_under?: {
+      over_2_5?: number; under_2_5?: number; main_line?: number
+      ladder?: OuLadderEntry[]
+    }
     btts?: { yes?: number; no?: number }
-    asian_handicap?: { lines?: number[] }
+    asian_handicap?: {
+      main_line?: number; home?: number; away?: number
+      implied_home?: number; implied_away?: number
+      lines?: number[]; ladder?: AhLadderEntry[]
+    }
+    eu_handicap?: { lines?: EuLineEntry[] }
     double_chance?: { '1x'?: number; '12'?: number; x2?: number }
   }
 }
@@ -1198,7 +1210,14 @@ const oddsSummary = computed<OddsSummary | null>(() => {
       count: 1,
     }
   }
-  if (overUnder?.over_2_5 && overUnder.under_2_5) {
+  // Over/Under: use full ladder if available, else single line
+  const ouLadder = overUnder?.ladder
+  if (ouLadder?.length) {
+    summary.totals_lines = ouLadder.map(t => ({
+      line: t.line, over: t.over, under: t.under,
+      implied_over: t.implied_over, implied_under: t.implied_under,
+    }))
+  } else if (overUnder?.over_2_5 && overUnder.under_2_5) {
     summary.totals_lines = [{
       line: 2.5,
       over: overUnder.over_2_5,
@@ -1207,6 +1226,23 @@ const oddsSummary = computed<OddsSummary | null>(() => {
       implied_under: impliedFromOdds(overUnder.under_2_5),
     }]
   }
+
+  // Asian Handicap: full ladder
+  const ahData = markets.asian_handicap
+  if (ahData?.ladder?.length) {
+    summary.spreads_lines = ahData.ladder.map(t => ({
+      line: t.line, home: t.home, away: t.away,
+      implied_home: t.implied_home, implied_away: t.implied_away,
+    }))
+    const mainAh = ahData.ladder.find(t => t.line === ahData.main_line) ?? ahData.ladder[0]
+    if (mainAh) {
+      summary.spreads = {
+        line: mainAh.line, home: mainAh.home, away: mainAh.away,
+        implied_home: mainAh.implied_home, implied_away: mainAh.implied_away,
+      }
+    }
+  }
+
   if (btts?.yes && btts.no) {
     summary.btts = {
       home_odds: btts.yes,
@@ -1222,7 +1258,7 @@ const oddsSummary = computed<OddsSummary | null>(() => {
       X2: doubleChance.X2 ?? doubleChance.x2,
     }
   }
-  return summary.h2h || summary.totals_lines || summary.btts || summary.double_chance ? summary : null
+  return summary.h2h || summary.totals_lines || summary.spreads_lines || summary.btts || summary.double_chance ? summary : null
 })
 
 // ─── Prediction display helpers ───────────────────────────────────────────────
@@ -2851,6 +2887,39 @@ onUnmounted(() => {
                     <p class="text-xs text-muted-foreground mb-0.5">Tandang</p>
                     <p class="font-bold tabular-nums text-[#0a5f80]">{{ s.away.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground">{{ Math.round(s.implied_away * 100) }}%</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- EU Handicap (derived: EU-2=AH-2.5, EU-1=AH-1.5, EU0=1X2, EU+1=DC) -->
+            <div v-if="graphOdds?.markets?.eu_handicap?.lines?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
+              <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center gap-2">
+                <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">EU Handicap</p>
+                <span class="text-[9px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground/60 font-mono">derived</span>
+              </div>
+              <div class="divide-y divide-border">
+                <div
+                  v-for="eu in graphOdds.markets.eu_handicap.lines"
+                  :key="eu.line"
+                  class="px-5 py-3 grid items-center gap-3"
+                  :style="eu.draw != null ? 'grid-template-columns:80px 1fr 1fr 1fr' : 'grid-template-columns:80px 1fr 1fr'"
+                >
+                  <div>
+                    <p class="text-sm font-bold tabular-nums text-center">{{ eu.line > 0 ? '+' : '' }}{{ eu.line }}</p>
+                    <p class="text-[9px] text-muted-foreground/60 text-center font-mono leading-tight">{{ eu.source }}</p>
+                  </div>
+                  <div class="text-center">
+                    <p class="text-[10px] text-muted-foreground mb-0.5">Kandang</p>
+                    <p class="font-bold tabular-nums text-[#5478FF]">{{ eu.home?.toFixed(2) ?? '—' }}</p>
+                  </div>
+                  <div v-if="eu.draw != null" class="text-center">
+                    <p class="text-[10px] text-muted-foreground mb-0.5">Seri</p>
+                    <p class="font-bold tabular-nums">{{ eu.draw.toFixed(2) }}</p>
+                  </div>
+                  <div class="text-center">
+                    <p class="text-[10px] text-muted-foreground mb-0.5">Tandang</p>
+                    <p class="font-bold tabular-nums text-[#0a5f80]">{{ eu.away?.toFixed(2) ?? '—' }}</p>
                   </div>
                 </div>
               </div>

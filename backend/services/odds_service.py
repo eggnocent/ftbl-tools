@@ -711,16 +711,34 @@ def _latest_1xbet_markets(rows: list[MatchOdds]) -> dict:
             },
         }
 
-    total_25 = _line_market_row(rows, "totals", line_attr="over_under_line", line_value=2.5)
-    if total_25:
-        markets["over_under"] = {
-            "over_2_5": total_25.home_odds,
-            "under_2_5": total_25.away_odds,
-            "implied_probability": {
-                "over_2_5": _implied(total_25.home_odds),
-                "under_2_5": _implied(total_25.away_odds),
-            },
-        }
+    # --- Over/Under: full ladder + main line 2.5 ---
+    ou_rows = [row for row in rows if row.market == "totals" and row.over_under_line is not None]
+    if ou_rows:
+        by_line: dict[float, MatchOdds] = {}
+        for row in sorted(ou_rows, key=lambda r: r.fetched_at or datetime.min):
+            by_line[row.over_under_line] = row  # latest wins per line
+        ou_ladder = []
+        for lv, row in sorted(by_line.items()):
+            if row.home_odds and row.away_odds:
+                ou_ladder.append({
+                    "line": lv,
+                    "over": row.home_odds,
+                    "under": row.away_odds,
+                    "implied_over": round(_implied(row.home_odds), 4),
+                    "implied_under": round(_implied(row.away_odds), 4),
+                })
+        if ou_ladder:
+            main = next((t for t in ou_ladder if t["line"] == 2.5), ou_ladder[0])
+            markets["over_under"] = {
+                "over_2_5": main["over"],
+                "under_2_5": main["under"],
+                "implied_probability": {
+                    "over_2_5": main["implied_over"],
+                    "under_2_5": main["implied_under"],
+                },
+                "main_line": main["line"],
+                "ladder": ou_ladder,
+            }
 
     btts = _latest_market_row(rows, "btts", require=("home_odds", "away_odds"))
     if btts:
@@ -733,11 +751,69 @@ def _latest_1xbet_markets(rows: list[MatchOdds]) -> dict:
             },
         }
 
+    # --- Asian Handicap: full ladder with odds ---
     ah_rows = [row for row in rows if row.market == "spreads" and row.handicap_line is not None]
     if ah_rows:
-        markets["asian_handicap"] = {
-            "lines": sorted({row.handicap_line for row in ah_rows if row.handicap_line is not None}),
-        }
+        by_line_ah: dict[float, MatchOdds] = {}
+        for row in sorted(ah_rows, key=lambda r: r.fetched_at or datetime.min):
+            by_line_ah[row.handicap_line] = row
+        ah_ladder = []
+        for lv, row in sorted(by_line_ah.items()):
+            if row.home_odds and row.away_odds:
+                ah_ladder.append({
+                    "line": lv,
+                    "home": row.home_odds,
+                    "away": row.away_odds,
+                    "implied_home": round(_implied(row.home_odds), 4),
+                    "implied_away": round(_implied(row.away_odds), 4),
+                })
+        if ah_ladder:
+            # main line = closest to 0 (or least extreme)
+            main_ah = min(ah_ladder, key=lambda t: abs(t["line"]))
+            markets["asian_handicap"] = {
+                "main_line": main_ah["line"],
+                "home": main_ah["home"],
+                "away": main_ah["away"],
+                "implied_home": main_ah["implied_home"],
+                "implied_away": main_ah["implied_away"],
+                "lines": [t["line"] for t in ah_ladder],
+                "ladder": ah_ladder,
+            }
+
+    # --- EU Handicap: derived from AH ladder + 1x2 + double_chance ---
+    eu_lines: list[dict] = []
+    h2h_row = _latest_market_row(rows, "h2h", require=("home_odds", "draw_odds", "away_odds"))
+    dc_row = _latest_market_row(rows, "double_chance")
+    if h2h_row:
+        # EU 0 = 1x2 outright
+        eu_lines.append({
+            "line": 0,
+            "home": h2h_row.home_odds,
+            "draw": h2h_row.draw_odds,
+            "away": h2h_row.away_odds,
+            "label": "EU 0 (1X2)",
+            "source": "1x2",
+        })
+    if dc_row:
+        # EU +1 ≈ double_chance (1X=home, X2=away, 12=no-draw)
+        if dc_row.home_odds:
+            eu_lines.append({"line": 1, "home": dc_row.home_odds, "away": dc_row.away_odds,
+                              "label": "EU +1 (1X / X2)", "source": "double_chance"})
+    # EU -1/-2 from AH -1.5/-2.5
+    if ah_rows and by_line_ah:
+        for eu_line, ah_line in [(-1, -1.5), (-2, -2.5)]:
+            row = by_line_ah.get(ah_line)
+            if row and row.home_odds and row.away_odds:
+                eu_lines.append({
+                    "line": eu_line,
+                    "home": row.home_odds,
+                    "away": row.away_odds,
+                    "label": f"EU {eu_line} (AH {ah_line})",
+                    "source": f"ah_{ah_line}",
+                })
+    if eu_lines:
+        eu_lines.sort(key=lambda t: t["line"])
+        markets["eu_handicap"] = {"lines": eu_lines}
 
     dc = _latest_market_row(rows, "double_chance")
     if dc:
