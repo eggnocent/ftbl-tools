@@ -216,6 +216,13 @@ def materialize_match(db, match_id: int) -> dict:
         }
 
 
+def _resolve_ready_match_ids(db) -> list[int]:
+    """Scheduled matches with no hard graph audit failure (best-effort: uses status only)."""
+    from backend.models.database import Match
+    rows = db.query(Match.id).filter(Match.status == "scheduled").order_by(Match.match_date).all()
+    return [r[0] for r in rows]
+
+
 def run(
     match_ids: list[int],
     mode: str = "shadow_only",
@@ -270,7 +277,10 @@ def run(
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(message)s")
     ap = argparse.ArgumentParser(description="Materialize shadow prediction snapshots.")
-    ap.add_argument("--match-ids", required=True, help="Comma-separated match IDs")
+    grp = ap.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--match-ids", help="Comma-separated match IDs")
+    grp.add_argument("--scope", choices=["ready-matches"],
+                     help="Scope: 'ready-matches' = all scheduled matches")
     ap.add_argument("--mode", default="shadow_only", choices=["shadow_only"])
     ap.add_argument("--no-production-write", action="store_true", default=True)
     ap.add_argument("--output-json", help="Write full report to JSON path")
@@ -278,7 +288,18 @@ def main():
     args = ap.parse_args()
     if args.quiet:
         logging.getLogger().setLevel(logging.WARNING)
-    ids = [int(x.strip()) for x in args.match_ids.split(",")]
+
+    if args.scope == "ready-matches":
+        from backend.models.database import SessionLocal
+        db = SessionLocal()
+        try:
+            ids = _resolve_ready_match_ids(db)
+        finally:
+            db.close()
+        logger.info(f"[scope=ready-matches] Found {len(ids)} scheduled matches")
+    else:
+        ids = [int(x.strip()) for x in args.match_ids.split(",")]
+
     report = run(ids, mode=args.mode, no_production_write=True, output_json=args.output_json)
     if not args.quiet:
         print(f"\n[Materialize] {report['success_count']}/{report['match_count']} matches OK | "

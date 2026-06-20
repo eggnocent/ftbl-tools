@@ -1,8 +1,17 @@
 """
-Phase 4.5 — Feature dataset completeness audit.
+Phase 4.5/5 — Feature dataset completeness + reliability audit.
 
-Checks field completeness per feature group for build_graph_prediction_dataset.py records.
+Checks field completeness AND reliability per feature group.
 Determines training eligibility (conservative: no hard audit failure + minimum groups complete).
+
+Completeness vs Reliability:
+  completeness = field is present (not missing)
+  reliability  = field is strong enough to be predictive
+  Example: team_stats complete with apps=1 → LOW reliability (too few apps)
+           manager present → TRACE_ONLY (not a predictive signal yet)
+           player_stats coverage 0.9 → HIGH
+
+Reliability levels: HIGH | MEDIUM | LOW | TRACE_ONLY | NOT_AVAILABLE
 
 Rules:
   - No DB writes
@@ -71,8 +80,107 @@ def _is_null_or_missing(val) -> bool:
     return isinstance(val, _Missing) or val is None
 
 
+def _reliability_assessment(record: dict) -> dict:
+    """Assess predictive reliability per feature group."""
+    mp_h = record.get("home_matches_played") or 0
+    mp_a = record.get("away_matches_played") or 0
+    mp_min = min(int(mp_h), int(mp_a))
+    has_xg_h = record.get("home_xg_per_match") is not None
+    has_xg_a = record.get("away_xg_per_match") is not None
+    has_xg = has_xg_h and has_xg_a
+
+    # Team stats
+    if mp_min >= 10 and has_xg:
+        ts_rel, ts_reason = "HIGH", None
+    elif mp_min >= 5:
+        ts_rel = "MEDIUM"
+        ts_reason = "APPS_5_TO_9" if has_xg else "NO_XG"
+    elif mp_min >= 3:
+        ts_rel, ts_reason = "LOW", "APPS_3_TO_4"
+    elif mp_min > 0:
+        ts_rel, ts_reason = "LOW", "APPS_LT_3"
+    else:
+        ts_rel, ts_reason = "NOT_AVAILABLE", "NO_STATS"
+
+    # Venue stats
+    has_venue_h = record.get("home_xg_home_pm") is not None
+    has_venue_a = record.get("away_xg_away_pm") is not None
+    venue_rel = ("HIGH" if (has_venue_h and has_venue_a) else
+                 "LOW"  if (has_venue_h or  has_venue_a) else "NOT_AVAILABLE")
+
+    # Player stats (coverage from lineup section)
+    lineup = record.get("lineup") or {}
+    cov_h = lineup.get("home_player_stats_coverage") or 0.0
+    cov_a = lineup.get("away_player_stats_coverage") or 0.0
+    avg_cov = (cov_h + cov_a) / 2
+    player_rel = ("HIGH"    if avg_cov >= 0.85 else
+                  "MEDIUM"  if avg_cov >= 0.5  else
+                  "LOW"     if avg_cov >  0    else "NOT_AVAILABLE")
+
+    # Odds
+    odds = record.get("odds") or {}
+    odds_bookmaker = odds.get("bookmaker")
+    odds_rel = ("HIGH" if odds.get("implied_home") is not None else "NOT_AVAILABLE")
+
+    # Manager
+    manager = record.get("manager") or {}
+    mgr_rel = ("TRACE_ONLY" if manager.get("home_manager_name") is not None
+               else "NOT_AVAILABLE")
+
+    # FIFA
+    fifa = record.get("fifa") or {}
+    is_nt = record.get("is_national_team", False)
+    if not is_nt:
+        fifa_rel = "NOT_APPLICABLE"
+        fifa_reason = "club_match"
+    elif fifa.get("home_fifa_rank") is not None:
+        fifa_rel = "HIGH"
+        fifa_reason = None
+    else:
+        fifa_rel = "NOT_AVAILABLE"
+        fifa_reason = "NO_FIFA_RANK"
+
+    return {
+        "team_stats": {
+            "complete": ts_rel != "NOT_AVAILABLE",
+            "reliability": ts_rel,
+            "reason": ts_reason,
+            "apps_home": mp_h,
+            "apps_away": mp_a,
+            "has_xg": has_xg,
+        },
+        "venue_stats": {
+            "complete": venue_rel != "NOT_AVAILABLE",
+            "reliability": venue_rel,
+            "has_home_venue": has_venue_h,
+            "has_away_venue": has_venue_a,
+        },
+        "player_stats": {
+            "complete": avg_cov > 0,
+            "reliability": player_rel,
+            "coverage": round(avg_cov, 3),
+        },
+        "odds": {
+            "complete": odds_rel == "HIGH",
+            "reliability": odds_rel,
+            "bookmaker": odds_bookmaker,
+        },
+        "manager": {
+            "complete": mgr_rel != "NOT_AVAILABLE",
+            "reliability": mgr_rel,
+            "note": "manager is trace-only (not a predictive signal in math)",
+        },
+        "fifa_ranking": {
+            "complete": fifa_rel not in ("NOT_AVAILABLE",),
+            "reliability": fifa_rel,
+            "reason": fifa_reason,
+            "applicable": is_nt,
+        },
+    }
+
+
 def audit_record(record: dict) -> dict:
-    """Audit one feature dataset record for field completeness."""
+    """Audit one feature dataset record for completeness + reliability."""
     match_id = record.get("match_id")
     groups_complete: dict[str, bool] = {}
     groups_null_count: dict[str, int] = {}
@@ -107,6 +215,8 @@ def audit_record(record: dict) -> dict:
     n_complete = sum(1 for v in groups_complete.values() if v)
     completeness_pct = round(100 * n_complete / max(len(_FEATURE_GROUPS), 1), 1)
 
+    reliability = _reliability_assessment(record)
+
     return {
         "match_id": match_id,
         "fixture": f"{record.get('home_team')} vs {record.get('away_team')}",
@@ -127,6 +237,7 @@ def audit_record(record: dict) -> dict:
              if hard_failure_count > 0 else
              f"missing required groups: {[g for g in _REQUIRED_FOR_TRAINING if not groups_complete.get(g)]}")
         ),
+        "reliability": reliability,
     }
 
 
@@ -184,6 +295,17 @@ def run(match_ids: list[int], output_json: str | None = None) -> dict:
             "pct": round(100 * complete_n / max(len(ok_audits), 1), 1),
         }
 
+    # Reliability summary across all matches
+    reliability_levels = ["HIGH", "MEDIUM", "LOW", "TRACE_ONLY", "NOT_AVAILABLE", "NOT_APPLICABLE"]
+    rel_summary: dict[str, dict] = {}
+    for grp_name in ["team_stats", "venue_stats", "player_stats", "odds", "manager", "fifa_ranking"]:
+        counts = {lv: 0 for lv in reliability_levels}
+        for a in ok_audits:
+            lv = (a.get("reliability") or {}).get(grp_name, {}).get("reliability")
+            if lv in counts:
+                counts[lv] += 1
+        rel_summary[grp_name] = counts
+
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "production_write": False,
@@ -196,6 +318,7 @@ def run(match_ids: list[int], output_json: str | None = None) -> dict:
             "avg_completeness_pct": avg_completeness,
         },
         "group_coverage": group_coverage,
+        "reliability_summary": rel_summary,
         "results": audits,
     }
 
