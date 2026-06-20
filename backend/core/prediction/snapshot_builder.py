@@ -734,7 +734,7 @@ def build_feature_snapshot(
     player_join_report: dict | None,   # kept for API compat — snapshot recomputes from graph
 ) -> dict:
     league = getattr(match, "league", None)
-    return {
+    snap = {
         "feature_version": FEATURE_VERSION,
         "team_stats": {
             "home": _team_stats_section(home_stats, "home"),
@@ -755,6 +755,16 @@ def build_feature_snapshot(
         "odds": _odds_section(market_odds),
         "data_quality": {},   # filled by caller from prediction_service._assess_data_quality()
     }
+
+    # ── graph_features_v1: structured feature dict from feature_builder ───────
+    try:
+        from backend.core.prediction.feature_builder import build_prediction_features
+        snap["graph_features_v1"] = build_prediction_features(db, match_id, mode="snapshot")
+    except Exception as e:
+        logger.debug(f"[Snapshot] graph_features_v1 failed: {e}")
+        snap["graph_features_v1"] = {"error": str(e)[:240], "available": False}
+
+    return snap
 
 
 # ── Audit snapshot ────────────────────────────────────────────────────────────

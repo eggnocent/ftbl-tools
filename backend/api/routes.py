@@ -1615,6 +1615,20 @@ def fetch_closing_odds_batch(
     }
 
 
+@router.get("/matches/{match_id}/prediction-features")
+def get_prediction_features(match_id: int, db: Session = Depends(get_db)):
+    """
+    Return structured prediction feature snapshot for a match.
+    Read-only — no DB write, no prediction generation, no LLM call.
+    """
+    from backend.core.prediction.feature_builder import build_prediction_features
+    features = build_prediction_features(db, match_id, mode="snapshot")
+    if features.get("match", {}).get("match_id") is None and not features.get("match"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
+    return features
+
+
 # NOTE: /clv/summary HARUS dideklarasi SEBELUM /clv/{match_id} — FastAPI match
 # route berurutan; kalau dibalik, "summary" ke-parse sebagai match_id → 422.
 @router.get("/clv/summary")
