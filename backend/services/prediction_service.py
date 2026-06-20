@@ -1073,6 +1073,29 @@ class PredictionService:
         if _feature_snapshot:
             _feature_snapshot["llm_signal"] = _llm_snap
 
+        # Lambda trace (shadow only — tidak mengubah final pick)
+        _lambda_trace: dict = {}
+        try:
+            from backend.core.prediction.lambda_trace import build_lambda_trace
+            _pp = result.get("poisson_probs") or {}
+            _lt_lam_h = _pp.get("lambda_home")
+            _lt_lam_a = _pp.get("lambda_away")
+            _gf_v1 = (_feature_snapshot or {}).get("graph_features_v1", {})
+            _lambda_trace = build_lambda_trace(
+                match_id=match_id,
+                legacy_lambda_home=float(_lt_lam_h) if _lt_lam_h else None,
+                legacy_lambda_away=float(_lt_lam_a) if _lt_lam_a else None,
+                graph_features=_gf_v1,
+                mode="shadow",
+                include_shadow_probabilities=True,
+            )
+            if _feature_snapshot:
+                _feature_snapshot["lambda_trace_v1"] = _lambda_trace
+        except Exception as _lt_err:
+            logger.debug(f"       [LambdaTrace] failed (non-critical): {_lt_err}")
+            if _feature_snapshot:
+                _feature_snapshot["lambda_trace_v1"] = {"error": str(_lt_err)[:200], "available": False}
+
         # Shadow output
         _shadow: dict = {}
         try:
@@ -1124,6 +1147,7 @@ class PredictionService:
                 "warnings": _audit_snapshot.get("warnings", []),
             },
             "shadow_notes": _shadow,
+            "lambda_trace": _lambda_trace,
         }
         _dq = out["data_quality"]
         logger.info(

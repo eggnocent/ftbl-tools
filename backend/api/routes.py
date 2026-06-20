@@ -1616,16 +1616,51 @@ def fetch_closing_odds_batch(
 
 
 @router.get("/matches/{match_id}/prediction-features")
-def get_prediction_features(match_id: int, db: Session = Depends(get_db)):
+def get_prediction_features(
+    match_id: int,
+    include_lambda_trace: bool = False,
+    db: Session = Depends(get_db),
+):
     """
     Return structured prediction feature snapshot for a match.
     Read-only — no DB write, no prediction generation, no LLM call.
+
+    ?include_lambda_trace=true  also computes graph shadow lambda trace
+    (uses default legacy λ=1.3 as placeholder when no stored prediction λ).
     """
     from backend.core.prediction.feature_builder import build_prediction_features
     features = build_prediction_features(db, match_id, mode="snapshot")
     if features.get("match", {}).get("match_id") is None and not features.get("match"):
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail=f"Match {match_id} not found")
+
+    if include_lambda_trace:
+        from backend.core.prediction.lambda_trace import build_lambda_trace
+        from backend.models.database import Prediction
+        # Try to read stored lambda from last prediction row
+        prows = (
+            db.query(Prediction)
+            .filter(Prediction.match_id == match_id, Prediction.market_type == "1x2")
+            .order_by(Prediction.created_at.desc())
+            .first()
+        )
+        stored_lam_h = stored_lam_a = None
+        if prows and prows.poisson_data:
+            import json as _json
+            try:
+                _pd = _json.loads(prows.poisson_data) if isinstance(prows.poisson_data, str) else (prows.poisson_data or {})
+                stored_lam_h = _pd.get("lambda_home")
+                stored_lam_a = _pd.get("lambda_away")
+            except Exception:
+                pass
+        features["lambda_trace_v1"] = build_lambda_trace(
+            match_id=match_id,
+            legacy_lambda_home=float(stored_lam_h) if stored_lam_h else None,
+            legacy_lambda_away=float(stored_lam_a) if stored_lam_a else None,
+            graph_features=features,
+            mode="shadow",
+            include_shadow_probabilities=True,
+        )
     return features
 
 
