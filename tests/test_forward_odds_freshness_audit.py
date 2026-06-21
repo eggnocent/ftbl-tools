@@ -68,6 +68,16 @@ def test_odds_after_kickoff_status_not_pre_kickoff(mem_db):
     assert out["matches"][0]["status"] == "ODDS_NOT_PRE_KICKOFF"
 
 
+def test_post_kickoff_status_blocked(mem_db):
+    TestSession, dbmod = mem_db
+    now = datetime(2026, 6, 21, 12, 0, 0, tzinfo=timezone.utc)
+    _seed_match(TestSession, kickoff=now - timedelta(hours=1))
+    _seed_odds(TestSession, fetched_at=(now - timedelta(hours=2)).replace(tzinfo=None))
+    out = _run(now)
+    assert out["matches"][0]["status"] == "POST_KICKOFF_BLOCKED"
+    assert out["summary"]["POST_KICKOFF_BLOCKED"] == 1
+
+
 def test_missing_odds_status_no_1xbet(mem_db):
     TestSession, dbmod = mem_db
     now = _seed_match(TestSession)

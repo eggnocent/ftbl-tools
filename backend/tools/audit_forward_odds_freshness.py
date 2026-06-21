@@ -22,6 +22,7 @@ NO_1XBET_ODDS = "NO_1XBET_ODDS"
 ODDS_NOT_PRE_KICKOFF = "ODDS_NOT_PRE_KICKOFF"
 ODDS_STALE = "ODDS_STALE"
 ODDS_SNAPSHOT_AT_MISSING = "ODDS_SNAPSHOT_AT_MISSING"
+POST_KICKOFF_BLOCKED = "POST_KICKOFF_BLOCKED"
 
 
 def _as_aware_utc(v) -> datetime | None:
@@ -45,6 +46,22 @@ def _match_row(match, odds_rows: list, now: datetime, bookmaker: str) -> dict:
     kickoff = _as_aware_utc(getattr(match, "match_date", None))
     fixture = f"{match.home_team} vs {match.away_team}"
     rows = [r for r in odds_rows if r.bookmaker == bookmaker]
+    if kickoff is not None and kickoff <= now:
+        latest = max((r.fetched_at for r in rows if r.fetched_at is not None), default=None)
+        latest_dt = _as_aware_utc(latest)
+        age_hours = round((now - latest_dt).total_seconds() / 3600.0, 4) if latest_dt else None
+        return {
+            "match_id": match.id,
+            "fixture": fixture,
+            "kickoff_at": kickoff.isoformat(),
+            "odds_available": bool(rows),
+            "bookmaker": bookmaker,
+            "odds_snapshot_at": latest_dt.isoformat() if latest_dt else None,
+            "is_pre_kickoff": bool(latest_dt and latest_dt < kickoff),
+            "age_hours": age_hours,
+            "market_count": len(rows),
+            "status": POST_KICKOFF_BLOCKED,
+        }
     if not rows:
         return {
             "match_id": match.id,
@@ -132,7 +149,14 @@ def run(match_ids: list[int] | None = None, from_now: bool = False,
     status_counts: dict[str, int] = {}
     for row in audits:
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
-    for status in ("OK", NO_1XBET_ODDS, ODDS_NOT_PRE_KICKOFF, ODDS_STALE, ODDS_SNAPSHOT_AT_MISSING):
+    for status in (
+        "OK",
+        NO_1XBET_ODDS,
+        ODDS_NOT_PRE_KICKOFF,
+        ODDS_STALE,
+        ODDS_SNAPSHOT_AT_MISSING,
+        POST_KICKOFF_BLOCKED,
+    ):
         status_counts.setdefault(status, 0)
 
     out = {
@@ -163,7 +187,8 @@ def _print_report(out: dict) -> None:
     print(f"  OK={s['OK']}  NO_1XBET_ODDS={s[NO_1XBET_ODDS]}  "
           f"ODDS_NOT_PRE_KICKOFF={s[ODDS_NOT_PRE_KICKOFF]}  "
           f"ODDS_STALE={s[ODDS_STALE]}  "
-          f"ODDS_SNAPSHOT_AT_MISSING={s[ODDS_SNAPSHOT_AT_MISSING]}")
+          f"ODDS_SNAPSHOT_AT_MISSING={s[ODDS_SNAPSHOT_AT_MISSING]}  "
+          f"POST_KICKOFF_BLOCKED={s[POST_KICKOFF_BLOCKED]}")
     print(f"  recommended_action={out['recommended_action']}")
     print(f"  command_hint={out['command_hint']}")
     print(f"{'='*70}\n")
