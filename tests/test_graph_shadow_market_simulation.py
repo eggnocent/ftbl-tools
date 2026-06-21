@@ -510,12 +510,34 @@ def test_selector_shadow_v2_bookmaker_1xbet():
 # ── 13. Real DB integration ────────────────────────────────────────────────────
 
 @pytest.mark.integration
-def test_real_db_simulate_four_matches():
-    """Run simulation with materialized snapshots for 4 WC matches."""
+def test_real_db_simulate_four_matches(tmp_path):
+    """Run simulation with materialized snapshots for 4 WC matches.
+
+    Materializes the snapshot into tmp_path (test-local, not /tmp global) so
+    the test is fully self-contained and deterministic across suite runs.
+    """
+    from backend.tools.materialize_shadow_prediction_snapshot import run as materialize
     from backend.tools.simulate_graph_shadow_markets import run
+
+    _MATCH_IDS = [15796, 15789, 15786, 15787]
+    snapshot_path = tmp_path / "shadow_prediction_snapshots.json"
+
+    # Materialize snapshot using DB — writes to test-local tmp_path
+    mat = materialize(_MATCH_IDS, output_json=str(snapshot_path))
+    assert snapshot_path.exists(), "MISSING_SNAPSHOT_FIXTURE: materialize did not write file"
+    assert mat["error_count"] == 0, (
+        f"SNAPSHOT_MATERIALIZE_ERROR: {mat['error_count']} errors during materialize")
+
+    # Stale guard: verify snapshot contains expected match IDs
+    import json
+    snap_data = json.loads(snapshot_path.read_text())
+    snap_ids = {r.get("match_id") for r in snap_data.get("results", [])}
+    missing = set(_MATCH_IDS) - snap_ids
+    assert not missing, f"SNAPSHOT_MATCH_ID_MISMATCH: missing {missing}"
+
     report = run(
-        [15796, 15789, 15786, 15787],
-        snapshot_json="/tmp/shadow_prediction_snapshots.json",
+        _MATCH_IDS,
+        snapshot_json=str(snapshot_path),
         output_json=None,
     )
     assert report["match_count"] == 4
