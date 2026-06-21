@@ -92,11 +92,40 @@ def _robustness_for(match_id: int, market: str, snapshot_json: str | None,
         return None
 
 
+def _parity_for(match_id: int, market: str) -> dict | None:
+    """Run the production-parity audit for one market → model-core status labels.
+
+    Returns {model_core_status, source_sensitivity, production_candidate_allowed}.
+    model_core_status maps PRODUCTION_COMPATIBLE_ROBUST → ROBUST_WITHIN_PRODUCTION_COMPATIBLE_LAMBDA.
+    """
+    from backend.tools.audit_shadow_lambda_production_parity import run as _parity_run
+    try:
+        out = _parity_run(match_ids=[match_id], target_market=market,
+                          prob_engine="shadow_v2", selector="shadow_v2")
+        a = (out.get("audits") or [{}])[0]
+        tm = a.get("target_market") or {}
+        cls = tm.get("classification")
+        status = ("ROBUST_WITHIN_PRODUCTION_COMPATIBLE_LAMBDA"
+                  if cls == "PRODUCTION_COMPATIBLE_ROBUST" else cls)
+        return {
+            "model_core_status": status,
+            "source_sensitivity": tm.get("source_sensitivity"),
+            "production_candidate_allowed": tm.get("production_candidate_allowed", False),
+        }
+    except Exception as e:
+        logger.warning(f"  parity audit failed for {match_id}/{market}: {e}")
+        return None
+
+
 # ── Per-match watchlist ────────────────────────────────────────────────────────
 
 def _candidate_row(match_id: int, fixture: str, league: str, cand: dict,
-                   robustness: dict, tier: str) -> dict:
+                   robustness: dict, tier: str, parity: dict | None = None) -> dict:
     side, line = _parse_side_line(cand.get("market", ""), cand.get("market_type", ""))
+    # Model-core status from optional parity audit (Phase 12.5): never plain "robust".
+    p = parity or {}
+    model_core_status = p.get("model_core_status") or "PENDING_PARITY_AUDIT"
+    source_sensitivity = p.get("source_sensitivity") or "UNKNOWN_UNTIL_PARITY_AUDIT"
     return {
         "match_id":           match_id,
         "fixture":            fixture,
@@ -124,6 +153,9 @@ def _candidate_row(match_id: int, fixture: str, league: str, cand: dict,
         "warnings":           robustness.get("warnings", []) if robustness.get("available") else [],
         "confidence_label":   f"shadow_uncalibrated_{(cand.get('reliability_tier') or 'medium').lower()}",
         "warning_banner":     list(_BANNER),
+        "model_core_status":  model_core_status,
+        "source_sensitivity": source_sensitivity,
+        "production_candidate_allowed": False,
         "production_allowed":  False,
         "used_for_final_prediction": False,
     }
@@ -131,7 +163,7 @@ def _candidate_row(match_id: int, fixture: str, league: str, cand: dict,
 
 def _process_match(db, match_id: int, materialized: dict | None,
                    trace_versions: list[str], snapshot_json: str | None,
-                   include_robustness: bool) -> dict:
+                   include_robustness: bool, include_parity: bool = False) -> dict:
     """Run simulate_match for one match and build its watchlist candidates."""
     from backend.tools.simulate_graph_shadow_markets import simulate_match
     from backend.core.prediction.shadow_market_selector_v2 import _shadow_tier
@@ -173,7 +205,11 @@ def _process_match(db, match_id: int, materialized: dict | None,
 
         # Report only candidates that passed the selector (watchlist-relevant)
         if eligible:
-            candidates.append(_candidate_row(match_id, fixture, league, cand, robustness, tier))
+            parity = None
+            if include_parity:
+                parity = _parity_for(match_id, cand["market"])
+            candidates.append(_candidate_row(match_id, fixture, league, cand, robustness,
+                                             tier, parity))
 
     # Headline tier = best tier across all candidates in this match
     headline = "NOT_EXECUTABLE"
@@ -200,7 +236,8 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
         trace_versions: list[str] | None = None,
         prob_engine: str = "shadow_v2", selector: str = "shadow_v2",
         include_robustness: bool = True,
-        group_correlated_markets: bool = False) -> dict:
+        group_correlated_markets: bool = False,
+        include_parity: bool = False) -> dict:
     """Build shadow watchlist across matches. Shadow-only, no production writes."""
     if prob_engine != "shadow_v2":
         raise ValueError(f"build_shadow_watchlist requires prob_engine=shadow_v2, got {prob_engine!r}")
@@ -234,7 +271,8 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                                       "reason": "real_lambda_not_available",
                                       "headline_tier": "NOT_EXECUTABLE", "candidates": []})
                     continue
-            pm = _process_match(db, mid, mat, versions, snapshot_json, include_robustness)
+            pm = _process_match(db, mid, mat, versions, snapshot_json, include_robustness,
+                                include_parity=include_parity)
             per_match.append(pm)
             all_candidates.extend(pm.get("candidates", []))
     finally:
@@ -371,6 +409,8 @@ def main() -> None:
                     help="Run robustness audit for each eligible candidate")
     ap.add_argument("--group-correlated-markets", action="store_true",
                     help="Cluster correlated candidates by thesis (avoid double-counting exposure)")
+    ap.add_argument("--include-parity", action="store_true",
+                    help="Annotate candidates with production-compatible lambda parity + source-sensitivity")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
@@ -390,6 +430,7 @@ def main() -> None:
         trace_versions=trace_versions, prob_engine=args.prob_engine,
         selector=args.selector, include_robustness=args.include_robustness,
         group_correlated_markets=args.group_correlated_markets,
+        include_parity=args.include_parity,
     )
     if not args.quiet:
         _print_report(out)

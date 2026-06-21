@@ -138,12 +138,19 @@ def test_no_fake_lambda_when_absent():
 
 # ── 5. 15789 Under 2.5 classified deterministically ───────────────────────────
 
-def test_15789_classified_robust_but_lambda_source_sensitive():
+def test_15789_classified_production_compatible_not_plain_robust():
     out = _run_audit()
     tm = out["audits"][0]["target_market"]
-    assert tm["classification"] == "PRODUCTION_PARITY_ROBUST"
-    # The key researcher finding: edge depends on opponent-adjusted lambda
+    # NOT plain "PRODUCTION_PARITY_ROBUST" — must carry production-compatible qualifier
+    assert tm["classification"] == "PRODUCTION_COMPATIBLE_ROBUST"
+    assert tm["classification"] != "PRODUCTION_PARITY_ROBUST"
+    # Source-sensitivity flags
+    assert tm["source_sensitivity"] == "LAMBDA_SOURCE_SENSITIVE"
     assert tm["lambda_source_sensitivity"] == "EDGE_DEPENDS_ON_OPPONENT_ADJUSTED_LAMBDA"
+    assert "LAMBDA_SOURCE_SENSITIVE" in tm["flags"]
+    assert "SYNTHETIC_XG_MODE_FAILS" in tm["flags"]
+    assert "GOALS_ONLY_MODE_FAILS" in tm["flags"]
+    assert tm["production_candidate_allowed"] is False
     # production-compatible edge positive; raw modes flip negative
     rows = {r["mode"]: r for r in tm["lambda_mode_results"]}
     assert rows["production_compatible_lambda"]["edge"] > 0
@@ -164,8 +171,11 @@ def test_production_candidate_gate_present_and_blocked():
     out = _run_audit()
     g = out["audits"][0]["production_candidate_gate"]
     assert g["eligible"] is False
-    assert g["reason"] == "NO_FORWARD_SAMPLE_YET"
-    assert g["model_core_parity"] == "PRODUCTION_PARITY_ROBUST"
+    # 15789 is source-sensitive → gate reason reflects that, not just no-forward-sample
+    assert g["reason"] == "LAMBDA_SOURCE_SENSITIVE"
+    assert g["model_core_parity"] == "PRODUCTION_COMPATIBLE_ROBUST"
+    assert g["production_candidate_allowed"] is False
+    assert "EDGE_DEPENDS_ON_OPPONENT_ADJUSTED_LAMBDA" in g["blocking_flags"]
     for req in ("FORWARD_SAMPLE_MIN_100", "CALIBRATION_VALIDATED",
                 "LLM_REMOVED_FROM_DECISION_PATH", "PIT_SAFE_FEATURES"):
         assert req in g["requires"]

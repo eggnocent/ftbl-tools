@@ -116,6 +116,20 @@ def _classify_parity(mode_results: dict, target_market: str) -> dict:
              ("legacy_lambda", "shadow_v2_lambda", "production_compatible_lambda")}
     all_positive = all(e is not None and e > 0 for e in edges.values())
 
+    # Lambda-source sensitivity: does the edge flip sign on raw xG / goals-only?
+    raw_edges = {m: _row(m).get("edge") for m in ("goals_only_lambda", "synthetic_xg_lambda")}
+    syn_fails  = (raw_edges.get("synthetic_xg_lambda") is not None
+                  and raw_edges["synthetic_xg_lambda"] <= 0)
+    goals_fails = (raw_edges.get("goals_only_lambda") is not None
+                   and raw_edges["goals_only_lambda"] <= 0)
+    raw_flips = [m for m, e in raw_edges.items() if e is not None and e <= 0]
+
+    flags: list[str] = []
+    if syn_fails:
+        flags.append("SYNTHETIC_XG_MODE_FAILS")
+    if goals_fails:
+        flags.append("GOALS_ONLY_MODE_FAILS")
+
     if prod_edge is None or not prod.get("available"):
         classification = "PRODUCTION_PARITY_FAIL"
         reason = "production_compatible_lambda_unavailable_or_no_edge"
@@ -123,37 +137,48 @@ def _classify_parity(mode_results: dict, target_market: str) -> dict:
         classification = "PRODUCTION_PARITY_FAIL"
         reason = f"production_compatible_edge={prod_edge}_not_positive"
     elif legacy_pass and shadow_pass and prod_pass:
-        classification = "PRODUCTION_PARITY_ROBUST"
+        # Robust ONLY within the production-compatible lambda family — never plain "robust".
+        classification = "PRODUCTION_COMPATIBLE_ROBUST"
         reason = "passes threshold under legacy, shadow_v2, and production_compatible lambda"
     elif all_positive:
-        classification = "PRODUCTION_PARITY_SENSITIVE"
+        classification = "PRODUCTION_COMPATIBLE_SENSITIVE"
         reason = ("edge positive under all production-relevant lambdas but fails "
                   "selector threshold in at least one mode")
     else:
         classification = "PRODUCTION_PARITY_FAIL"
         reason = "edge non-positive in at least one production-relevant lambda mode"
 
-    # Lambda-source sensitivity: does the edge flip sign on raw xG / goals-only?
-    raw_edges = {m: _row(m).get("edge") for m in ("goals_only_lambda", "synthetic_xg_lambda")}
-    raw_flips = [m for m, e in raw_edges.items() if e is not None and e <= 0]
     if prod_edge is not None and prod_edge > 0 and raw_flips:
+        source_sensitivity = "LAMBDA_SOURCE_SENSITIVE"
         lambda_source_sensitivity = "EDGE_DEPENDS_ON_OPPONENT_ADJUSTED_LAMBDA"
+        flags.insert(0, "LAMBDA_SOURCE_SENSITIVE")
+        flags.append("EDGE_DEPENDS_ON_OPPONENT_ADJUSTED_LAMBDA")
         sensitivity_note = (
             f"production edge +{prod_edge} holds only under opponent-adjusted "
             f"(DC/adj) lambda; edge non-positive under {raw_flips} (raw xG/goals). "
             f"Edge is a bet ON the DC/opponent-adjustment, not just the market price."
         )
     else:
+        source_sensitivity = "LAMBDA_SOURCE_STABLE"
         lambda_source_sensitivity = "EDGE_STABLE_ACROSS_LAMBDA_SOURCES"
         sensitivity_note = "edge sign consistent across raw and adjusted lambda sources"
+
+    # A source-sensitive candidate is never a production candidate (audit-only here).
+    production_candidate_allowed = (
+        classification == "PRODUCTION_COMPATIBLE_ROBUST"
+        and source_sensitivity == "LAMBDA_SOURCE_STABLE"
+    )
 
     return {
         "classification": classification,
         "reason": reason,
         "edges": edges,
         "raw_lambda_edges": raw_edges,
+        "source_sensitivity": source_sensitivity,
         "lambda_source_sensitivity": lambda_source_sensitivity,
         "sensitivity_note": sensitivity_note,
+        "flags": flags,
+        "production_candidate_allowed": production_candidate_allowed,
         "legacy_passes": legacy_pass,
         "shadow_v2_passes": shadow_pass,
         "production_compatible_passes": prod_pass,
@@ -322,10 +347,19 @@ def _audit_match(db, match_id: int, target_market: str) -> dict:
         "lambda_mode_results": lambda_mode_results,
         "classification": parity["classification"],
         "parity_reason":  parity["reason"],
+        "source_sensitivity": parity.get("source_sensitivity"),
         "lambda_source_sensitivity": parity.get("lambda_source_sensitivity"),
         "sensitivity_note": parity.get("sensitivity_note"),
+        "flags": parity.get("flags", []),
+        "production_candidate_allowed": parity.get("production_candidate_allowed", False),
         "raw_lambda_edges": parity.get("raw_lambda_edges"),
     }
+
+    # Blocking flags for the model-core promotion gate
+    blocking = ["NO_FORWARD_SAMPLE_YET", "CALIBRATION_NOT_VALIDATED",
+                "LLM_STILL_IN_PRODUCTION_DECISION_PATH"]
+    if parity.get("source_sensitivity") == "LAMBDA_SOURCE_SENSITIVE":
+        blocking.append("EDGE_DEPENDS_ON_OPPONENT_ADJUSTED_LAMBDA")
 
     return {
         "match_id":       match_id,
@@ -337,8 +371,13 @@ def _audit_match(db, match_id: int, target_market: str) -> dict:
         "target_market":  target_market_block,
         "production_candidate_gate": {
             "eligible": False,
-            "reason":   "NO_FORWARD_SAMPLE_YET",
+            "reason":   ("LAMBDA_SOURCE_SENSITIVE"
+                         if parity.get("source_sensitivity") == "LAMBDA_SOURCE_SENSITIVE"
+                         else "NO_FORWARD_SAMPLE_YET"),
             "model_core_parity": parity["classification"],
+            "source_sensitivity": parity.get("source_sensitivity"),
+            "production_candidate_allowed": parity.get("production_candidate_allowed", False),
+            "blocking_flags": blocking,
             "requires": list(_PROMOTION_REQUIREMENTS),
         },
         "warnings": sorted(set(warnings)),
