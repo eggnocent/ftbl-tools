@@ -698,6 +698,16 @@ def run(
             "HISTORICAL_REPLAY_NOT_PRODUCTION_PERMISSION",
             "NO_FORWARD_SAMPLE_AND_NO_CALIBRATION",
         ],
+        # Phase 30/31 — source provenance summary
+        "data_sources": {
+            "team_stats_source":               "EXISTING_PIT_TEAM_STATS",
+            "xg_source":                       "sofascore_match_level_xg_or_SAFE_UNAVAILABLE_GOALS_PROXY",
+            "sofascore_season_aggregate_used": False,
+            "sofascore_match_level_xg_used":   False,  # SAFE_UNAVAILABLE dominates for NT
+            "whoscored_used":                  False,
+            "existing_pit_fallback_used":      True,
+            "source_policy":                   "phase_30_v1",
+        },
     }
     if output_json:
         Path(output_json).write_text(json.dumps(out, indent=2, default=str))

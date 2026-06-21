@@ -123,6 +123,16 @@ def run(output_json: str | None = None) -> dict:
             "eligible_for_calibration": False,
             "production_forward_evidence_allowed": False,
         },
+        # Phase 30/31 — data source migration status
+        "data_source_effect": {
+            "source_policy":               "v1_whoscored_existing_pit_only",
+            "whoscored_safe_coverage":     0.0,
+            "existing_pit_fallback_rate":  1.0,
+            "sofascore_season_aggregate_used": False,
+            "sofascore_match_level_xg_used":   False,
+            "source_effect_status":        "POLICY_CLEANUP_ONLY",
+            "note": "Run audit_v1_data_source_effect for live measurement.",
+        },
         "used_for_final_prediction": False,
         "production_write": False,
     }

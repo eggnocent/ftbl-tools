@@ -200,6 +200,16 @@ def run(candidate_contract: str = "shadow_v2_pit_candidate_v1",
             "production_forward_evidence_allowed": False,
             "note": "Run report_shadow_candidate_forward_evidence for live stats.",
         },
+        # Phase 30/31 — data source policy status
+        "data_source_effect": {
+            "source_policy":               contract.get("data_source_policy", "v1_whoscored_existing_pit_only"),
+            "whoscored_safe_coverage":     0.0,   # measured in Phase 31 audit
+            "existing_pit_fallback_rate":  1.0,   # 100% for NT (WhoScored SAFE_UNAVAILABLE)
+            "sofascore_season_aggregate_used": False,
+            "sofascore_match_level_xg_used": False,
+            "source_effect_status":        "POLICY_CLEANUP_ONLY",
+            "note": "Run audit_v1_data_source_effect for live coverage stats.",
+        },
         "used_for_final_prediction": False,
         "production_write": False,
         "llm_guardrail": {
