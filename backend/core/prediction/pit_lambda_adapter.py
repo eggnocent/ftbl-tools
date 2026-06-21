@@ -124,6 +124,10 @@ def compute_production_compatible_lambda_pit(
                         {"home_asof": asof_h.get("reason"),
                          "away_asof": asof_a.get("reason")})
 
+    # Leak-free DC opponent-adjustment applied iff either side carries a dc_lambda.
+    dc_applied = bool(enriched_h.get("dc_lambda") is not None
+                      or enriched_a.get("dc_lambda") is not None)
+
     # Synthetic-xG status: SAFE if both sides used leak-free xG; SAFE_UNAVAILABLE
     # if any side fell back to as-of goals.
     both_xg = all(s == "pit_match_level_xg" for s in xg_sources)
@@ -150,6 +154,9 @@ def compute_production_compatible_lambda_pit(
         "lambda_home": round(lam_h, 4),
         "lambda_away": round(lam_a, 4),
         "total_lambda": round(lam_h + lam_a, 4),
+        "lambda_source": "compute_production_compatible_lambda_pit",
+        "dc_applied": dc_applied,
+        "opponent_adjustment_applied": dc_applied,
         "trace": meta.get("steps", []) if include_trace else [],
         "synthetic_xg_status": synthetic_xg_status,
         "synthetic_xg_home": {"available": xg_h.get("xg_available"),

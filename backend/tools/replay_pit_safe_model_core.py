@@ -110,65 +110,52 @@ def _production_pit_lambda(db, match_id: int, cutoff_at: datetime,
                            asof_a: dict | None = None,
                            xg_h: dict | None = None,
                            xg_a: dict | None = None) -> dict:
-    from backend.models.database import Match
-    from backend.core.prediction.lambda_computer import compute_legacy_lambda
+    """Canonical PIT lambda (Phase 21 fix).
 
-    match = match or db.query(Match).filter(Match.id == int(match_id)).first()
-    if match is None:
-        return {"available": False, "blocked": True, "reason": "MATCH_NOT_FOUND"}
-    asof_h = asof_h or _team_stats_asof(db, match.home_team, cutoff_at, int(match_id))
-    asof_a = asof_a or _team_stats_asof(db, match.away_team, cutoff_at, int(match_id))
-    xg_h = xg_h or _synthetic_xg_asof(db, match.home_team, cutoff_at, int(match_id))
-    xg_a = xg_a or _synthetic_xg_asof(db, match.away_team, cutoff_at, int(match_id))
-    if not (asof_h.get("available") and asof_a.get("available")):
-        return {"available": False, "blocked": True, "reason": "PIT_TEAM_STATS_BLOCKED"}
+    Delegates to compute_production_compatible_lambda_pit so the replay's
+    production_compatible_pit lambda is IDENTICAL to the Phase 16 canonical
+    adapter — including the leak-free DC opponent-adjustment. No more goals-only
+    re-implementation. (asof_*/xg_* args are accepted for back-compat but the
+    canonical adapter recomputes them leak-free internally.)
+    """
+    from backend.core.prediction.pit_lambda_adapter import (
+        compute_production_compatible_lambda_pit)
 
-    def _side(asof: dict, xg: dict) -> dict:
-        if use_pit_synthetic_xg and xg.get("xg_available"):
-            xgf = xg.get("xg_for_mean")
-            xga = xg.get("xg_against_mean")
-        else:
-            xgf = asof.get("goals_for_mean")
-            xga = asof.get("goals_against_mean")
+    res = compute_production_compatible_lambda_pit(
+        db, int(match_id), cutoff_at=cutoff_at, include_trace=True,
+        use_pit_synthetic_xg=use_pit_synthetic_xg)
+    if res.get("blocked") or not res.get("available"):
         return {
-            "stats_source": "pit_replay_asof",
-            "league": match.league,
-            "xg_per_match": xgf,
-            "xg_home_pm": xgf,
-            "xg_away_pm": xgf,
-            "xga_per_match": xga,
-            "xga_home_pm": xga,
-            "xga_away_pm": xga,
-            "avg_goals_for": asof.get("goals_for_mean"),
-            "avg_goals_against": asof.get("goals_against_mean"),
+            "available": False, "blocked": True,
+            "reason": res.get("reason", "PIT_LAMBDA_BLOCKED"),
+            "lambda_source": "compute_production_compatible_lambda_pit",
+            "warnings": res.get("warnings", []),
         }
 
-    lh, la, meta = compute_legacy_lambda(
-        _side(asof_h, xg_h),
-        _side(asof_a, xg_a),
-        match.league,
-        market_odds=None,
-        include_trace=True,
-    )
-    both_xg = bool(xg_h.get("xg_available") and xg_a.get("xg_available"))
-    warnings = list(meta.get("warnings", []))
-    if not both_xg:
-        warnings.append("PIT_SYNTHETIC_XG_UNAVAILABLE_FALLBACK_GOALS")
+    dc_applied = bool(res.get("dc_applied"))
+    fallback_used = not dc_applied
+    warnings = list(res.get("warnings", []))
+    if fallback_used and "PIT_DC_INPUT_UNAVAILABLE" not in warnings:
+        warnings.append("PIT_DC_INPUT_UNAVAILABLE")
     return {
         "available": True,
         "blocked": False,
-        "lambda_home": round(lh, 4),
-        "lambda_away": round(la, 4),
-        "total_lambda": round(lh + la, 4),
-        "synthetic_xg_status": "SAFE" if both_xg else "SAFE_UNAVAILABLE",
-        "feature_cutoffs": {
-            "team_stats": cutoff_at.isoformat(),
-            "team_stats_variance": cutoff_at.isoformat(),
-            "synthetic_xg": cutoff_at.isoformat() if both_xg else "GOALS_FALLBACK_SAFE_UNAVAILABLE",
-        },
-        "trace": meta.get("steps", []),
+        "lambda_home": res["lambda_home"],
+        "lambda_away": res["lambda_away"],
+        "total_lambda": res["total_lambda"],
+        "synthetic_xg_status": res.get("synthetic_xg_status"),
+        "feature_cutoffs": res.get("feature_cutoffs", {}),
+        "trace": res.get("trace", []),
         "warnings": sorted(set(warnings)),
         "pit_safe": True,
+        # Phase 21 provenance
+        "lambda_source": "compute_production_compatible_lambda_pit",
+        "dc_applied": dc_applied,
+        "opponent_adjustment_applied": dc_applied,
+        "fallback_used": fallback_used,
+        "fallback_reason": "PIT_DC_INPUT_UNAVAILABLE" if fallback_used else None,
+        "effective_mode": ("production_compatible_pit_fallback_goals_only"
+                           if fallback_used else "production_compatible_pit"),
     }
 
 
@@ -479,6 +466,12 @@ def _replay_match(db, match) -> dict:
         "mode_sources": {
             "synthetic_xg_status": synthetic_mode_status,
             "production_compatible_pit": {
+                "lambda_source": prod.get("lambda_source"),
+                "dc_applied": prod.get("dc_applied"),
+                "opponent_adjustment_applied": prod.get("opponent_adjustment_applied"),
+                "fallback_used": prod.get("fallback_used"),
+                "fallback_reason": prod.get("fallback_reason"),
+                "effective_mode": prod.get("effective_mode"),
                 "synthetic_xg_status": prod.get("synthetic_xg_status"),
                 "feature_cutoffs": prod.get("feature_cutoffs"),
                 "warnings": prod.get("warnings", []),
@@ -565,11 +558,19 @@ def _case_study(db, match_id: int) -> dict:
         "fixture": f"{match.home_team} vs {match.away_team}",
         "legacy_non_pit_edge": legacy_edge,
         "pit_edge": pit_edge,
+        "canonical_pit_edge": pit_edge,  # replay PIT now == canonical adapter (Phase 21)
         "decision_flip": bool(decision_flip),
         "diagnosis": diagnosis,
         "implied_under_2_5": implied,
         "legacy_under_2_5_prob": round(legacy_prob, 4) if legacy_prob is not None else None,
         "pit_under_2_5_prob": round(pit_prob, 4) if pit_prob is not None else None,
+        "legacy_total_lambda": (round(legacy.get("lambda_home") + legacy.get("lambda_away"), 4)
+                                if legacy.get("lambda_home") is not None else None),
+        "pit_total_lambda": pit.get("total_lambda"),
+        "lambda_source": pit.get("lambda_source"),
+        "dc_applied": pit.get("dc_applied"),
+        "opponent_adjustment_applied": pit.get("opponent_adjustment_applied"),
+        "fallback_used": pit.get("fallback_used"),
     }
 
 

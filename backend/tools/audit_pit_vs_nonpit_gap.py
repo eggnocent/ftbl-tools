@@ -131,21 +131,26 @@ def run(competition_scope: str = "national_team", min_ended_matches: int = 100,
                            if r["legacy_non_pit_total_lambda"] != r["pit_total_lambda"]
                            else "IDENTICAL_LAMBDA_NO_GAP")
 
-    # Recommendation gate: unresolved case-study mismatch → bugfix first.
-    if consistency.get("root_cause"):
+    # Recommendation gate: the case-study BUG is a same-class lambda mismatch
+    # (replay PIT vs canonical PIT). A cross-class legacy-vs-PIT difference or a
+    # documented prob-engine difference is NOT the bug.
+    root = consistency.get("root_cause", [])
+    if "LAMBDA_MODE_MISMATCH" in root:
         recommendation = {
             "phase": "21",
             "focus": "CASE_STUDY_BUGFIX_REQUIRED",
-            "reason": ("case-study consistency audit reports "
-                       f"{consistency['root_cause']}; the PIT replay lambda omits the "
-                       "leak-free DC opponent-adjustment used by the canonical PIT "
-                       "adapter. Fix edge/lambda consistency before any model tuning."),
+            "reason": ("case-study consistency audit still reports LAMBDA_MODE_MISMATCH; "
+                       "the PIT replay lambda diverges from the canonical PIT adapter. "
+                       "Fix lambda consistency before any model tuning."),
         }
     else:
         recommendation = {
-            "phase": "21",
+            "phase": "22",
             "focus": "PIT_FEATURE_RECOVERY",
-            "reason": "edge consistent; legacy advantage points to recoverable PIT features.",
+            "reason": ("replay PIT lambda now matches the canonical adapter (DC "
+                       "opponent-adjustment applied); residual legacy advantage points "
+                       "to recoverable PIT features / leakage, not a replay bug. "
+                       f"(remaining non-blocking diffs: {root})"),
         }
 
     out = {

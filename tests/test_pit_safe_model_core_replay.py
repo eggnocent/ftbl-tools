@@ -211,3 +211,69 @@ def test_1xbet_only_when_odds_are_used(mem_db):
     _seed_replay_sample(TestSession, dbmod)
     with pytest.raises(ValueError, match="1xBet"):
         _run(odds_bookmaker="Bet365")
+
+
+# ── Phase 21: canonical PIT lambda adapter alignment ──────────────────────────
+
+def test_production_pit_lambda_calls_canonical_adapter():
+    from backend.tools import replay_pit_safe_model_core as mod
+    from datetime import datetime
+    sentinel = {"available": True, "blocked": False, "lambda_home": 0.835,
+                "lambda_away": 1.703, "total_lambda": 2.538, "dc_applied": True,
+                "synthetic_xg_status": "SAFE_UNAVAILABLE", "feature_cutoffs": {},
+                "trace": [], "warnings": []}
+    with patch("backend.core.prediction.pit_lambda_adapter."
+               "compute_production_compatible_lambda_pit", return_value=sentinel) as m:
+        out = mod._production_pit_lambda(object(), 15789, datetime(2026, 6, 18),
+                                         use_pit_synthetic_xg=True)
+    assert m.called
+    assert out["lambda_source"] == "compute_production_compatible_lambda_pit"
+    assert out["lambda_home"] == 0.835 and out["lambda_away"] == 1.703
+
+
+def test_production_pit_provenance_fields():
+    from backend.tools import replay_pit_safe_model_core as mod
+    from datetime import datetime
+    res = {"available": True, "blocked": False, "lambda_home": 0.84, "lambda_away": 1.7,
+           "total_lambda": 2.54, "dc_applied": True, "synthetic_xg_status": "SAFE",
+           "feature_cutoffs": {}, "trace": [], "warnings": []}
+    with patch("backend.core.prediction.pit_lambda_adapter."
+               "compute_production_compatible_lambda_pit", return_value=res):
+        out = mod._production_pit_lambda(object(), 1, datetime(2026, 1, 1))
+    assert out["dc_applied"] is True
+    assert out["opponent_adjustment_applied"] is True
+    assert out["fallback_used"] is False
+    assert out["effective_mode"] == "production_compatible_pit"
+
+
+def test_dc_unavailable_explicit_fallback_label():
+    from backend.tools import replay_pit_safe_model_core as mod
+    from datetime import datetime
+    res = {"available": True, "blocked": False, "lambda_home": 1.5, "lambda_away": 1.6,
+           "total_lambda": 3.1, "dc_applied": False, "synthetic_xg_status": "SAFE_UNAVAILABLE",
+           "feature_cutoffs": {}, "trace": [], "warnings": []}
+    with patch("backend.core.prediction.pit_lambda_adapter."
+               "compute_production_compatible_lambda_pit", return_value=res):
+        out = mod._production_pit_lambda(object(), 1, datetime(2026, 1, 1))
+    # No silent fallback: explicit flags + reason + warning
+    assert out["fallback_used"] is True
+    assert out["fallback_reason"] == "PIT_DC_INPUT_UNAVAILABLE"
+    assert out["effective_mode"] == "production_compatible_pit_fallback_goals_only"
+    assert "PIT_DC_INPUT_UNAVAILABLE" in out["warnings"]
+
+
+def test_case_study_exposes_lambda_provenance(mem_db):
+    TestSession, dbmod = mem_db
+    _seed_replay_sample(TestSession, dbmod)
+    res = {"available": True, "blocked": False, "lambda_home": 0.835, "lambda_away": 1.703,
+           "total_lambda": 2.538, "dc_applied": True, "synthetic_xg_status": "SAFE",
+           "feature_cutoffs": {}, "trace": [], "warnings": []}
+    with patch("backend.tools.replay_pit_safe_model_core._under25_implied", return_value=0.4879), \
+         patch("backend.core.prediction.pit_lambda_adapter."
+               "compute_production_compatible_lambda_pit", return_value=res):
+        out = _run(include_case_study=15789)
+    cs = out["case_study"]
+    assert cs["lambda_source"] == "compute_production_compatible_lambda_pit"
+    assert cs["dc_applied"] is True
+    assert cs["opponent_adjustment_applied"] is True
+    assert "canonical_pit_edge" in cs

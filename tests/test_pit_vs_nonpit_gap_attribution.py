@@ -82,6 +82,14 @@ def test_recommendation_feature_recovery_when_consistent():
     assert out["recommended_next_model_work"]["focus"] == "PIT_FEATURE_RECOVERY"
 
 
+def test_recommendation_not_bugfix_when_only_prob_engine_mismatch():
+    # Phase 21: after the canonical alignment, only PROB_ENGINE_MISMATCH remains
+    # (pure-poisson reference vs NB engine) — that is NOT the replay bug.
+    out = _run(root_cause=("PROB_ENGINE_MISMATCH",))
+    assert out["recommended_next_model_work"]["focus"] != "CASE_STUDY_BUGFIX_REQUIRED"
+    assert out["recommended_next_model_work"]["focus"] == "PIT_FEATURE_RECOVERY"
+
+
 # ── 10. Legacy non-PIT marked non-production ───────────────────────────────────
 
 def test_legacy_marked_non_production():

@@ -44,7 +44,7 @@ def _raw_implied_under25(odds: dict | None):
 
 
 def _edge_row(model_prob, implied, prob_engine, devig_method,
-              lam_h, lam_a, odds_snapshot, raw_odds):
+              lam_h, lam_a, odds_snapshot, raw_odds, lambda_class="PIT"):
     from backend.core.prediction.edge_calculation import calculate_market_edge
     e = calculate_market_edge(model_prob, implied, _REQUIRED_EDGE)
     return {
@@ -62,6 +62,9 @@ def _edge_row(model_prob, implied, prob_engine, devig_method,
         "passes_threshold": e["passes_threshold"],
         "decision": "PASS" if e["passes_threshold"] else "FAIL",
         "prob_engine": prob_engine,
+        # PIT vs NON_PIT: tools of the same class MUST agree on lambda; a
+        # cross-class difference (legacy vs PIT) is expected, not a bug.
+        "lambda_class": lambda_class,
     }
 
 
@@ -76,7 +79,8 @@ def _tool_pit_lambda_comparison(db, match, odds, market):
     raw = next((r.get("under") for r in (odds or {}).get("totals_lines", [])
                 if r.get("line") == 2.5), None)
     return _edge_row(_poisson_u25(lh, la), implied, "pure_poisson_shin_implied",
-                     "shin_raw_implied_under", lh, la, (odds or {}).get("fetched_at"), raw)
+                     "shin_raw_implied_under", lh, la, (odds or {}).get("fetched_at"), raw,
+                     lambda_class="PIT")
 
 
 def _tool_pit_safe_replay(db, match, odds, market):
@@ -89,7 +93,8 @@ def _tool_pit_safe_replay(db, match, odds, market):
     raw = next((r.get("under") for r in (odds or {}).get("totals_lines", [])
                 if r.get("line") == 2.5), None)
     return _edge_row(_poisson_u25(lh, la), implied, "pure_poisson_shin_implied",
-                     "shin_raw_implied_under", lh, la, (odds or {}).get("fetched_at"), raw)
+                     "shin_raw_implied_under", lh, la, (odds or {}).get("fetched_at"), raw,
+                     lambda_class="PIT")
 
 
 def _tool_dc_nt_attribution(db, match, odds, market):
@@ -102,7 +107,8 @@ def _tool_dc_nt_attribution(db, match, odds, market):
     raw = next((r.get("under") for r in (odds or {}).get("totals_lines", [])
                 if r.get("line") == 2.5), None)
     return _edge_row(_poisson_u25(lh, la), implied, "pure_poisson_shin_implied",
-                     "shin_raw_implied_under", lh, la, (odds or {}).get("fetched_at"), raw)
+                     "shin_raw_implied_under", lh, la, (odds or {}).get("fetched_at"), raw,
+                     lambda_class="NON_PIT")
 
 
 def _tool_shadow_selector(db, match, odds, market):
@@ -124,7 +130,7 @@ def _tool_shadow_selector(db, match, odds, market):
                                         if r.get("line") == 2.5), None)
     return _edge_row(model_prob, implied, "shadow_v2_nb_engine",
                      "selector_devig_shin", sha.get("home", lh), sha.get("away", la),
-                     (odds or {}).get("fetched_at"), raw)
+                     (odds or {}).get("fetched_at"), raw, lambda_class="NON_PIT")
 
 
 _EXTRACTORS = {
@@ -146,6 +152,19 @@ def _consistency(rows: dict) -> dict:
             return max(seen) - min(seen) <= tol
         return all(s == seen[0] for s in seen)
 
+    def _within_class_same(key, tol):
+        """True if tools sharing a lambda_class agree on key (within tol)."""
+        by_class: dict[str, list] = {}
+        for v in vals:
+            cls = v.get("lambda_class", "UNKNOWN")
+            val = v.get(key)
+            if val is not None:
+                by_class.setdefault(cls, []).append(val)
+        for vs in by_class.values():
+            if len(vs) >= 2 and (max(vs) - min(vs) > tol):
+                return False
+        return True
+
     same_odds_snapshot = _all_same("odds_snapshot_at")
     same_raw_odds = _all_same("raw_odds", tol=1e-6)
     same_devig = _all_same("devig_implied_prob", tol=1e-4)
@@ -153,19 +172,24 @@ def _consistency(rows: dict) -> dict:
     same_engine = _all_same("prob_engine")
     same_thresh = _all_same("required_edge", tol=1e-9)
     edge_consistent = _all_same("edge", tol=1e-3)
+    # Same-class tools MUST agree on lambda (a cross-class legacy-vs-PIT
+    # difference is expected, not a bug).
+    within_class_lambda_consistent = _within_class_same("total_lambda", tol=1e-3)
 
     root_cause = []
     if not same_odds_snapshot or not same_raw_odds:
         root_cause.append("ODDS_SNAPSHOT_MISMATCH")
     if not same_devig:
         root_cause.append("DEVIG_METHOD_MISMATCH")
-    if not same_lambda:
+    # LAMBDA_MODE_MISMATCH only fires when same-class tools disagree (the real bug).
+    if not within_class_lambda_consistent:
         root_cause.append("LAMBDA_MODE_MISMATCH")
     if not same_engine:
         root_cause.append("PROB_ENGINE_MISMATCH")
     if not same_thresh:
         root_cause.append("THRESHOLD_MISMATCH")
-    # Formula bug: identical model_prob + implied across tools but edge differs.
+    # Formula bug: ALL tools share lambda + engine + devig yet edge differs.
+    # (Cross-class lambda/engine differences legitimately move edge — not a bug.)
     if same_lambda and same_engine and same_devig and not edge_consistent:
         root_cause.append("BUG_IN_CASE_STUDY_EDGE_CALC")
 
@@ -175,11 +199,16 @@ def _consistency(rows: dict) -> dict:
             "same_raw_odds": same_raw_odds,
             "same_devig_implied": same_devig,
             "same_lambda": same_lambda,
+            "within_class_lambda_consistent": within_class_lambda_consistent,
             "same_prob_engine": same_engine,
             "same_selector_threshold": same_thresh,
             "edge_consistent": edge_consistent,
         },
         "root_cause": root_cause,
+        "notes": ([] if within_class_lambda_consistent
+                  else ["SAME_CLASS_LAMBDA_DISAGREES"])
+                 + ([] if same_lambda
+                    else ["EXPECTED_CROSS_CLASS_LEGACY_VS_PIT_LAMBDA_DIFFERENCE"]),
     }
 
 
