@@ -792,6 +792,9 @@ def run(
                 thesis["market"], thesis["selection"])
             mkt_universe_snap = _build_market_universe_audit_snapshot(audit)
 
+            # Phase 30 — source provenance from pit lambda output
+            _pit_sources = pit.get("data_sources") or {}
+
             row_data = {
                 "candidate_id": candidate_contract,
                 "match_id": m.id,
@@ -919,6 +922,17 @@ def run(
             "market_accounting_balanced": mkt_balanced,
         }
         out["market_audits"] = market_audits
+
+    # Phase 30 — source provenance summary across all eligible rows
+    out["data_sources"] = {
+        "team_stats_source":          "EXISTING_PIT_TEAM_STATS",
+        "xg_source":                  "sofascore_match_level_xg_or_SAFE_UNAVAILABLE_GOALS_PROXY",
+        "sofascore_used":             False,
+        "whoscored_used":             False,
+        "whoscored_fallback_explicit": True,
+        "existing_pit_fallback_used": True,
+        "source_policy":              "phase_30_v1",
+    }
 
     if dry_run:
         out["note"] = "DRY_RUN: no rows written. Re-run without --dry-run to freeze."

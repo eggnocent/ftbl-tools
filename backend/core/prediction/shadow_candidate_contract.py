@@ -1,5 +1,5 @@
 """
-Shadow Candidate Contract — Phase 24.
+Shadow Candidate Contract — Phase 24.  Updated Phase 30 (data source policy).
 
 Single source of truth for the shadow_v2_pit_candidate_v1 model configuration.
 All replay/audit/readiness tools MUST import from here — no hardcoded config elsewhere.
@@ -12,6 +12,13 @@ Rules:
   - lambda_source must be canonical PIT adapter.
   - probability_engine default: poisson_independent (Phase 23: best 1x2 logloss on 100 NT).
   - NB engine available for diagnostic but NOT in v1 (trade-off: NB hurts 1x2, lacks calibration).
+
+Phase 30 additions:
+  - data_source_policy: "v1_whoscored_existing_pit_only"
+  - blocked_sources: ["sofascore_season_aggregate"] — season-level Sofascore (sc_* columns)
+  - allow_sofascore: False — sc_* columns must not enter V1 decision path
+  - Note: per-match MatchStatistics.home_xg (Sofascore-populated) is PIT-safe and labelled
+    separately as "sofascore_match_level_xg"; it is allowed but must appear in provenance.
 """
 from __future__ import annotations
 
@@ -54,6 +61,18 @@ _REQUIRED_KEYS = frozenset({
     "calibration",
     "production_allowed",
     "reason",
+    # Phase 30 — data source policy
+    "data_source_policy",
+    "blocked_sources",
+    "allow_sofascore",
+})
+
+# Phase 30 — error codes emitted by validator for data-source policy violations
+V1_DATA_SOURCE_ERROR_CODES = frozenset({
+    "V1_DATA_SOURCE_POLICY_MISSING",
+    "SOFASCORE_NOT_ALLOWED_IN_V1",
+    "WHOSCORED_FALLBACK_NOT_EXPLICIT",
+    "PIT_SOURCE_STATUS_UNKNOWN",
 })
 
 # ── Canonical contract v1 ─────────────────────────────────────────────────────
@@ -74,11 +93,16 @@ SHADOW_V2_PIT_CANDIDATE_V1: dict = {
     "calibration":                   "none",
     "production_allowed":            False,
     "reason":                        "NO_FORWARD_SAMPLE_NO_CALIBRATION_NO_CANARY",
+    # Data source policy — Phase 30
+    "data_source_policy":            "v1_whoscored_existing_pit_only",
+    "blocked_sources":               ["sofascore_season_aggregate"],
+    "allow_sofascore":               False,
     # Audit metadata
     "phase_frozen":                  24,
     "phase_validated_replay":        21,
     "phase_validated_feature":       22,
     "phase_validated_engine":        23,
+    "phase_data_source_migration":   30,
     "nb_engine_diagnostic_only":     True,
     "nb_engine_excluded_reason":     "NB_HURTS_1X2_LOGLOSS_NO_CALIBRATION_EVIDENCE",
 }
@@ -181,6 +205,24 @@ def validate_shadow_candidate_contract(contract: dict) -> dict:
     reason = contract.get("reason", "")
     if not reason or not str(reason).strip():
         warnings.append("REASON_FIELD_EMPTY")
+
+    # 15. Phase 30 — data source policy
+    dsp = contract.get("data_source_policy")
+    if not dsp:
+        errors.append("V1_DATA_SOURCE_POLICY_MISSING")
+
+    blocked = contract.get("blocked_sources")
+    if blocked is None:
+        errors.append("MISSING_REQUIRED_KEY:blocked_sources")
+    elif not isinstance(blocked, (list, tuple, set, frozenset)):
+        errors.append("BLOCKED_SOURCES_MUST_BE_LIST")
+
+    # 16. Phase 30 — allow_sofascore must be False
+    allow_sofa = contract.get("allow_sofascore")
+    if allow_sofa is None:
+        errors.append("MISSING_REQUIRED_KEY:allow_sofascore")
+    elif allow_sofa is True:
+        errors.append("SOFASCORE_NOT_ALLOWED_IN_V1")
 
     return {
         "valid": len(errors) == 0,

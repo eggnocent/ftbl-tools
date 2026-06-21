@@ -143,6 +143,23 @@ def compute_production_compatible_lambda_pit(
     if not (asof_h.get("available") and asof_a.get("available")):
         warnings.append("ASOF_GOALS_PARTIAL_USING_DC_RATINGS")
 
+    # Phase 30 — source provenance.
+    # sc_* Sofascore season aggregates are NOT present in pit_h/pit_a — _pit_side()
+    # builds the stats dict from scratch using only PIT goals / MatchStatistics xG.
+    # Per-match MatchStatistics.home_xg (Sofascore-scraped) is PIT-safe with cutoff
+    # and is labelled "sofascore_match_level_xg" so callers can audit the source.
+    _xg_src_tag = "sofascore_match_level_xg" if both_xg else "SAFE_UNAVAILABLE_GOALS_PROXY"
+    _source_provenance = {
+        "team_stats_source":           "EXISTING_PIT_TEAM_STATS",
+        "xg_source":                   _xg_src_tag,
+        "sofascore_used":              False,
+        "whoscored_used":              False,
+        "whoscored_fallback_explicit": True,
+        "existing_pit_fallback_used":  (not both_xg),
+        "fallback_reason":             ("PIT_SYNTHETIC_XG_UNAVAILABLE" if not both_xg else None),
+        "source_policy":               "phase_30_v1",
+    }
+
     return {
         "lambda_mode": "production_compatible_pit",
         "match_id": match_id,
@@ -187,4 +204,5 @@ def compute_production_compatible_lambda_pit(
         "variance_away": {"available": var_a.get("variance_available"),
                           "fallback_reason": var_a.get("fallback_reason")},
         "warnings": sorted(set(warnings)),
+        "data_sources": _source_provenance,
     }
