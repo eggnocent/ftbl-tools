@@ -32,6 +32,20 @@ def _seed_match(dbmod, TestSession, match_id=15789, kickoff_offset_hours=6):
     s.close()
 
 
+def _seed_1xbet_odds(TestSession, match_id=15789, fetched_at=None):
+    from backend.models.database import MatchOdds
+
+    fetched_at = fetched_at or (
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1)
+    )
+    s = TestSession()
+    s.add(MatchOdds(match_id=match_id, source="test", bookmaker="1xBet",
+                    market="totals", home_odds=1.976, draw_odds=None,
+                    away_odds=None, over_under_line=2.5, fetched_at=fetched_at))
+    s.commit()
+    s.close()
+
+
 def _candidate(**overrides):
     base = {
         "match_id": 15789,
@@ -127,6 +141,7 @@ def _run(dry_run=False):
 def test_dry_run_accounting_balances(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()):
@@ -139,6 +154,7 @@ def test_dry_run_accounting_balances(mem_db):
 def test_actual_freeze_accounting_balances(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()):
@@ -172,6 +188,7 @@ def test_unaccounted_match_triggers_warning():
 def test_stage_trace_contains_required_stages(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()):

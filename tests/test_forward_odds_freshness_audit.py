@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import json
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
@@ -122,6 +123,24 @@ def test_output_json_serializable(mem_db):
     _seed_odds(TestSession, fetched_at=(now - timedelta(hours=2)).replace(tzinfo=None))
     out = _run(now)
     json.loads(json.dumps(out, default=str))
+
+
+def test_consistency_tool_reports_no_mismatch_for_same_fixture(mem_db):
+    TestSession, dbmod = mem_db
+    _seed_match(TestSession)
+    from backend.tools.audit_forward_odds_status_consistency import run
+
+    watchlist = {
+        "candidates": [],
+        "per_match": [{"match_id": 1, "fixture": "Home 1 vs Away 1",
+                       "headline_tier": "NO_EDGE", "eligible_count": 0}],
+        "summary": {},
+    }
+    with patch("backend.tools.build_shadow_watchlist.run", return_value=watchlist):
+        out = run([1])
+    assert out["summary"] == {"matches_checked": 1, "consistent": True, "mismatches": 0}
+    assert out["matches"][0]["freshness_status"] == "NO_1XBET_ODDS"
+    assert out["matches"][0]["freeze_status"] == "NO_1XBET_ODDS"
 
 
 def test_no_db_writes_no_llm_no_production_market_selection():

@@ -16,13 +16,6 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _BOOKMAKER = "1xBet"
-_STALE_HOURS = 24.0
-
-NO_1XBET_ODDS = "NO_1XBET_ODDS"
-ODDS_NOT_PRE_KICKOFF = "ODDS_NOT_PRE_KICKOFF"
-ODDS_STALE = "ODDS_STALE"
-ODDS_SNAPSHOT_AT_MISSING = "ODDS_SNAPSHOT_AT_MISSING"
-POST_KICKOFF_BLOCKED = "POST_KICKOFF_BLOCKED"
 
 
 def _as_aware_utc(v) -> datetime | None:
@@ -43,69 +36,22 @@ def _as_aware_utc(v) -> datetime | None:
 
 
 def _match_row(match, odds_rows: list, now: datetime, bookmaker: str) -> dict:
+    from backend.core.prediction.forward_odds_status import resolve_forward_odds_status_from_rows
+
     kickoff = _as_aware_utc(getattr(match, "match_date", None))
     fixture = f"{match.home_team} vs {match.away_team}"
-    rows = [r for r in odds_rows if r.bookmaker == bookmaker]
-    if kickoff is not None and kickoff <= now:
-        latest = max((r.fetched_at for r in rows if r.fetched_at is not None), default=None)
-        latest_dt = _as_aware_utc(latest)
-        age_hours = round((now - latest_dt).total_seconds() / 3600.0, 4) if latest_dt else None
-        return {
-            "match_id": match.id,
-            "fixture": fixture,
-            "kickoff_at": kickoff.isoformat(),
-            "odds_available": bool(rows),
-            "bookmaker": bookmaker,
-            "odds_snapshot_at": latest_dt.isoformat() if latest_dt else None,
-            "is_pre_kickoff": bool(latest_dt and latest_dt < kickoff),
-            "age_hours": age_hours,
-            "market_count": len(rows),
-            "status": POST_KICKOFF_BLOCKED,
-        }
-    if not rows:
-        return {
-            "match_id": match.id,
-            "fixture": fixture,
-            "kickoff_at": kickoff.isoformat() if kickoff else None,
-            "odds_available": False,
-            "bookmaker": bookmaker,
-            "odds_snapshot_at": None,
-            "is_pre_kickoff": False,
-            "age_hours": None,
-            "market_count": 0,
-            "status": NO_1XBET_ODDS,
-        }
-
-    latest = max((r.fetched_at for r in rows if r.fetched_at is not None), default=None)
-    if latest is None:
-        status = ODDS_SNAPSHOT_AT_MISSING
-        latest_dt = None
-        age_hours = None
-        is_pre_kickoff = False
-    else:
-        latest_dt = _as_aware_utc(latest)
-        age_hours = round((now - latest_dt).total_seconds() / 3600.0, 4) if latest_dt else None
-        is_pre_kickoff = bool(latest_dt and (kickoff is None or latest_dt < kickoff))
-        if latest_dt is None:
-            status = ODDS_SNAPSHOT_AT_MISSING
-        elif kickoff is not None and latest_dt >= kickoff:
-            status = ODDS_NOT_PRE_KICKOFF
-        elif age_hours is not None and age_hours > _STALE_HOURS:
-            status = ODDS_STALE
-        else:
-            status = "OK"
-
+    status = resolve_forward_odds_status_from_rows(
+        match_id=int(match.id),
+        rows=odds_rows,
+        bookmaker=bookmaker,
+        now=now,
+        kickoff_at=kickoff,
+        max_age_hours=24,
+    )
     return {
-        "match_id": match.id,
+        **status,
         "fixture": fixture,
         "kickoff_at": kickoff.isoformat() if kickoff else None,
-        "odds_available": True,
-        "bookmaker": bookmaker,
-        "odds_snapshot_at": latest_dt.isoformat() if latest_dt else None,
-        "is_pre_kickoff": is_pre_kickoff,
-        "age_hours": age_hours,
-        "market_count": len(rows),
-        "status": status,
     }
 
 
@@ -149,14 +95,8 @@ def run(match_ids: list[int] | None = None, from_now: bool = False,
     status_counts: dict[str, int] = {}
     for row in audits:
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
-    for status in (
-        "OK",
-        NO_1XBET_ODDS,
-        ODDS_NOT_PRE_KICKOFF,
-        ODDS_STALE,
-        ODDS_SNAPSHOT_AT_MISSING,
-        POST_KICKOFF_BLOCKED,
-    ):
+    from backend.core.prediction.forward_odds_status import STATUSES
+    for status in STATUSES:
         status_counts.setdefault(status, 0)
 
     out = {
@@ -184,11 +124,11 @@ def _print_report(out: dict) -> None:
     print("Forward Odds Freshness Audit — Phase 18.5")
     print(f"{'='*70}")
     print(f"  scanned={out['scanned']} bookmaker={out['bookmaker']}")
-    print(f"  OK={s['OK']}  NO_1XBET_ODDS={s[NO_1XBET_ODDS]}  "
-          f"ODDS_NOT_PRE_KICKOFF={s[ODDS_NOT_PRE_KICKOFF]}  "
-          f"ODDS_STALE={s[ODDS_STALE]}  "
-          f"ODDS_SNAPSHOT_AT_MISSING={s[ODDS_SNAPSHOT_AT_MISSING]}  "
-          f"POST_KICKOFF_BLOCKED={s[POST_KICKOFF_BLOCKED]}")
+    print(f"  OK={s['OK']}  NO_1XBET_ODDS={s['NO_1XBET_ODDS']}  "
+          f"ODDS_NOT_PRE_KICKOFF={s['ODDS_NOT_PRE_KICKOFF']}  "
+          f"ODDS_STALE={s['ODDS_STALE']}  "
+          f"ODDS_SNAPSHOT_AT_MISSING={s['ODDS_SNAPSHOT_AT_MISSING']}  "
+          f"POST_KICKOFF_BLOCKED={s['POST_KICKOFF_BLOCKED']}")
     print(f"  recommended_action={out['recommended_action']}")
     print(f"  command_hint={out['command_hint']}")
     print(f"{'='*70}\n")

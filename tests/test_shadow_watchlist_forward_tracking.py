@@ -38,13 +38,26 @@ def mem_db(monkeypatch):
 def _seed_match(dbmod, TestSession, match_id=15789, fixture="Uzbekistan vs Colombia",
                 kickoff_offset_hours=6, status="scheduled",
                 home_score=None, away_score=None):
-    from backend.models.database import Match
+    from backend.models.database import Match, MatchOdds
     s = TestSession()
-    ko = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=kickoff_offset_hours)
-    m = Match(id=match_id, home_team=fixture.split(" vs ")[0],
-              away_team=fixture.split(" vs ")[1], league="FIFA World Cup",
-              match_date=ko, status=status, home_score=home_score, away_score=away_score)
-    s.add(m); s.commit(); s.close()
+    base_now = datetime.now(timezone.utc).replace(tzinfo=None)
+    fixtures = [(match_id, fixture, kickoff_offset_hours, status, home_score, away_score)]
+    if match_id == 15789:
+        fixtures.extend([
+            (15796, "Brazil vs Haiti", 6, "scheduled", None, None),
+            (15786, "Portugal vs Congo DR", 6, "scheduled", None, None),
+        ])
+    for mid, fx, offset, st, hs, aw in fixtures:
+        ko = base_now + timedelta(hours=offset)
+        home, away = fx.split(" vs ")
+        m = Match(id=mid, home_team=home, away_team=away, league="FIFA World Cup",
+                  match_date=ko, status=st, home_score=hs, away_score=aw)
+        s.add(m)
+        s.add(MatchOdds(match_id=mid, source="test", bookmaker="1xBet",
+                        market="totals", home_odds=1.976, draw_odds=None,
+                        away_odds=None, over_under_line=2.5,
+                        fetched_at=base_now - timedelta(hours=1)))
+    s.commit(); s.close()
 
 
 # ── Mock watchlist output (what build_shadow_watchlist.run returns) ────────────

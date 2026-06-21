@@ -32,6 +32,20 @@ def _seed_match(dbmod, TestSession, match_id=15789, kickoff_offset_hours=6):
     s.close()
 
 
+def _seed_1xbet_odds(TestSession, match_id=15789, fetched_at=None):
+    from backend.models.database import MatchOdds
+
+    fetched_at = fetched_at or (
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1)
+    )
+    s = TestSession()
+    s.add(MatchOdds(match_id=match_id, source="test", bookmaker="1xBet",
+                    market="totals", home_odds=1.976, draw_odds=None,
+                    away_odds=None, over_under_line=2.5, fetched_at=fetched_at))
+    s.commit()
+    s.close()
+
+
 def _candidate(**overrides):
     odds_snapshot_at = (
         datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
@@ -139,6 +153,7 @@ def _run_freeze():
 def test_dry_run_writes_no_snapshot(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     from backend.models.database import GraphShadowWatchlistSnapshot
     from backend.tools import freeze_shadow_watchlist_snapshots as fz
 
@@ -160,6 +175,7 @@ def test_dry_run_writes_no_snapshot(mem_db):
 def test_normal_forward_freeze_writes_only_forward(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()):
@@ -182,6 +198,7 @@ def test_post_kickoff_blocked(mem_db):
 def test_candidate_using_non_pit_lambda_is_skipped(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     c = _contract(best_shadow_bet={**_contract()["best_shadow_bet"], "market": "BTTS_NO"})
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
@@ -194,6 +211,7 @@ def test_candidate_using_non_pit_lambda_is_skipped(mem_db):
 def test_pit_lambda_blocked_candidate_is_skipped(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     blocked = _contract(
         best_shadow_bet={"status": "NOT_EXECUTABLE", "reason": "PIT_LAMBDA_BLOCKED"},
         promotion_gate={"eligible": False, "reason": "PIT_LAMBDA_BLOCKED"},
@@ -209,6 +227,7 @@ def test_pit_lambda_blocked_candidate_is_skipped(mem_db):
 def test_candidate_failing_under_pit_lambda_is_skipped(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     fail = _contract(best_shadow_bet={"status": "NO_EDGE", "reason": "NO_ELIGIBLE_SHADOW_CANDIDATE"})
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
@@ -221,6 +240,7 @@ def test_candidate_failing_under_pit_lambda_is_skipped(mem_db):
 def test_only_primary_thesis_candidate_frozen(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     secondary = _candidate(market="UNDER_3_5", line=3.5, raw_odds=1.32,
                            thesis_role="correlated_secondary")
     with patch("backend.tools.build_shadow_watchlist.run",
@@ -235,6 +255,7 @@ def test_only_primary_thesis_candidate_frozen(mem_db):
 def test_frozen_snapshot_phase18_fields_and_raw_quote(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()):
@@ -251,6 +272,7 @@ def test_frozen_snapshot_phase18_fields_and_raw_quote(mem_db):
 def test_no_prediction_best_bet_market_selection_or_llm_call(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession)
+    _seed_1xbet_odds(TestSession)
     with patch("backend.tools.build_shadow_watchlist.run", return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()) as contract_call:
@@ -285,14 +307,30 @@ def test_skipped_reason_count_sums_to_matches_scanned(mem_db):
 def test_odds_not_pre_kickoff_when_odds_after_kickoff(mem_db):
     TestSession, dbmod = mem_db
     _seed_match(dbmod, TestSession, kickoff_offset_hours=6)
-    future_odds = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat()
+    future_odds = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=8)
+    _seed_1xbet_odds(TestSession, fetched_at=future_odds)
     with patch("backend.tools.build_shadow_watchlist.run",
-               return_value=_watchlist([_candidate(odds_snapshot_at=future_odds)])), \
+               return_value=_watchlist()), \
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=_contract()):
         out = _run_freeze()
     assert out["summary"]["skipped_reasons"]["ODDS_NOT_PRE_KICKOFF"] == 1
     assert out["eligibility_traces"][0]["final_reason"] == "ODDS_NOT_PRE_KICKOFF"
+
+
+def test_freshness_and_freeze_use_same_odds_status(mem_db):
+    TestSession, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    from backend.tools.audit_forward_odds_freshness import run as freshness_run
+    from backend.tools import freeze_shadow_watchlist_snapshots as fz
+
+    with patch("backend.tools.build_shadow_watchlist.run",
+               return_value=_watchlist(candidates=[], headline="NO_EDGE")):
+        freeze = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2",
+                        use_pit_lambda=True, decision_contract="llm_free_shadow_v1",
+                        freeze_window_min_hours=1, freeze_window_max_hours=24)
+    freshness = freshness_run(match_ids=[15789])
+    assert freshness["matches"][0]["status"] == freeze["eligibility_traces"][0]["final_reason"]
 
 
 def test_no_silent_skip(mem_db):

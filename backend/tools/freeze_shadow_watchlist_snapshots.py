@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 _BOOKMAKER = "1xBet"
 _FREEZE_TIERS = ("ROBUST_WATCHLIST", "SENSITIVE_WATCHLIST")
 _DECISION_CONTRACT = "llm_free_shadow_v1"
-_ODDS_STALE_HOURS = 24.0
 _STAGES = (
     "kickoff_window",
     "graph_readiness",
@@ -174,29 +173,36 @@ def _freeze_window_reason(kickoff: datetime | None, now: datetime,
 
 def _odds_audit_from_timestamp(odds_snapshot_at, kickoff: datetime | None,
                                now: datetime, market_count: int | None = None) -> dict:
-    odds_dt = _as_aware_utc(odds_snapshot_at)
-    ko = _as_aware_utc(kickoff)
-    age_hours = None if odds_dt is None else round((now - odds_dt).total_seconds() / 3600.0, 4)
-    if odds_dt is None:
-        status = ODDS_SNAPSHOT_AT_MISSING
-    elif ko is not None and odds_dt >= ko:
-        status = ODDS_NOT_PRE_KICKOFF
-    elif age_hours is not None and age_hours > _ODDS_STALE_HOURS:
-        status = ODDS_STALE
-    else:
-        status = "OK"
+    from backend.core.prediction.forward_odds_status import resolve_forward_odds_status_from_rows
+
+    class _SyntheticOdds:
+        bookmaker = _BOOKMAKER
+
+        def __init__(self, fetched_at):
+            self.fetched_at = fetched_at
+
+    rows = [] if odds_snapshot_at is None else [_SyntheticOdds(odds_snapshot_at)]
+    status = resolve_forward_odds_status_from_rows(
+        match_id=0,
+        rows=rows,
+        bookmaker=_BOOKMAKER,
+        now=now,
+        kickoff_at=kickoff,
+        max_age_hours=24,
+    )
+    if odds_snapshot_at is None and market_count:
+        status["status"] = ODDS_SNAPSHOT_AT_MISSING
+        status["reason"] = ODDS_SNAPSHOT_AT_MISSING
+        status["odds_available"] = True
+        status["market_count"] = market_count
     return {
-        "odds_available": odds_snapshot_at is not None,
-        "bookmaker": _BOOKMAKER,
-        "odds_snapshot_at": odds_dt.isoformat() if odds_dt else None,
-        "is_pre_kickoff": bool(odds_dt and (ko is None or odds_dt < ko)),
-        "age_hours": age_hours,
-        "market_count": market_count,
-        "status": status,
+        **status,
+        "market_count": market_count if market_count is not None else status.get("market_count"),
     }
 
 
 def _odds_audit_for_match(db, match, now: datetime) -> dict:
+    from backend.core.prediction.forward_odds_status import resolve_forward_odds_status_from_rows
     from backend.models.database import MatchOdds
 
     rows = (
@@ -204,22 +210,14 @@ def _odds_audit_for_match(db, match, now: datetime) -> dict:
         .filter(MatchOdds.match_id == match.id, MatchOdds.bookmaker == _BOOKMAKER)
         .all()
     )
-    if not rows:
-        return {
-            "odds_available": False,
-            "bookmaker": _BOOKMAKER,
-            "odds_snapshot_at": None,
-            "is_pre_kickoff": False,
-            "age_hours": None,
-            "market_count": 0,
-            "status": NO_1XBET_ODDS,
-        }
-    latest = max((r.fetched_at for r in rows if r.fetched_at is not None), default=None)
-    if latest is None:
-        audit = _odds_audit_from_timestamp(None, _parse_kickoff(match), now, len(rows))
-        audit["odds_available"] = True
-        return audit
-    return _odds_audit_from_timestamp(latest, _parse_kickoff(match), now, len(rows))
+    return resolve_forward_odds_status_from_rows(
+        match_id=int(match.id),
+        rows=rows,
+        bookmaker=_BOOKMAKER,
+        now=now,
+        kickoff_at=_parse_kickoff(match),
+        max_age_hours=24,
+    )
 
 
 def _candidate_odds_audit(candidates: list[dict], match, now: datetime) -> dict | None:
@@ -744,9 +742,7 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
                 }
                 _set_stage(trace, "odds_1xbet", True, "RETROSPECTIVE_DEBUG")
             else:
-                odds_audit = _candidate_odds_audit(candidates_by_match.get(mid, []), match, now)
-                if odds_audit is None:
-                    odds_audit = _odds_audit_for_match(db, match, now)
+                odds_audit = _odds_audit_for_match(db, match, now)
                 trace["odds_audit"] = odds_audit
                 if odds_audit["status"] != "OK":
                     _set_stage(trace, "odds_1xbet", False, odds_audit["status"])
