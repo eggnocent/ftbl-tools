@@ -539,13 +539,18 @@ def _case_study(db, match_id: int) -> dict:
     if kickoff is None:
         return {"match_id": int(match_id), "available": False, "reason": "CUTOFF_AT_MISSING"}
 
+    from backend.core.prediction.edge_calculation import calculate_market_edge
+
     implied = _under25_implied(int(match_id), db)
     legacy = _legacy_non_pit_lambda(db, match)
     pit = _production_pit_lambda(db, int(match_id), kickoff, use_pit_synthetic_xg=True, match=match)
     legacy_prob = _under25_prob(legacy.get("lambda_home"), legacy.get("lambda_away"))
     pit_prob = _under25_prob(pit.get("lambda_home"), pit.get("lambda_away"))
-    legacy_edge = None if implied is None or legacy_prob is None else round(legacy_prob - implied, 4)
-    pit_edge = None if implied is None or pit_prob is None else round(pit_prob - implied, 4)
+    # Canonical edge (shared helper) — single formula across all tools.
+    legacy_e = calculate_market_edge(legacy_prob, implied)
+    pit_e = calculate_market_edge(pit_prob, implied)
+    legacy_edge = legacy_e["edge"]
+    pit_edge = pit_e["edge"]
     decision_flip = (
         legacy_edge is not None and pit_edge is not None
         and (legacy_edge > 0) != (pit_edge > 0)
