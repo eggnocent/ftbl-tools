@@ -26,6 +26,7 @@ _PASSED = [
     "PIT_LAMBDA_PATH_AVAILABLE",
     "SHADOW_CANDIDATE_CONTRACT_FROZEN",
     "PROBABILITY_ENGINE_ABLATION_VALIDATED",
+    "CALIBRATION_EXPERIMENT_DIAGNOSTIC_AVAILABLE",
 ]
 
 _BLOCKED = [
@@ -106,6 +107,13 @@ def run(output_json: str | None = None) -> dict:
             "ece_btts_yes": None,
             "production_calibration_allowed": False,
             "note": "Run report_candidate_calibration_diagnostic for full diagnostics.",
+        },
+        "calibration_experiment": {
+            "available": True,
+            "status": "INSUFFICIENT_VALIDATION_SAMPLE",
+            "production_calibration_allowed": False,
+            "artifact_written": False,
+            "recommended_next_phase": "FORWARD_SAMPLE_COLLECTION_OR_CLV_TRACKING",
         },
         "used_for_final_prediction": False,
         "production_write": False,
