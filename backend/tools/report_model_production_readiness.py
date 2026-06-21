@@ -115,6 +115,14 @@ def run(output_json: str | None = None) -> dict:
             "artifact_written": False,
             "recommended_next_phase": "FORWARD_SAMPLE_COLLECTION_OR_CLV_TRACKING",
         },
+        "forward_evidence": {
+            "sample_count": 0,
+            "clv_sample_count": 0,
+            "settled_sample_count": 0,
+            "eligible_for_monitoring": False,
+            "eligible_for_calibration": False,
+            "production_forward_evidence_allowed": False,
+        },
         "used_for_final_prediction": False,
         "production_write": False,
     }

@@ -1473,6 +1473,79 @@ class GraphForwardEvalResult(Base):
     updated_at      = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class GraphShadowCandidateEvidence(Base):
+    """Forward evidence ledger for shadow_v2_pit_candidate_v1 (Phase 27).
+
+    Shadow-only forward-tracking table.
+    NEVER touches Prediction or Match.best_bet.
+    uses_llm / production_allowed / used_for_final_prediction are always False.
+    Frozen pre-kickoff (snapshot_mode=FORWARD); CLV + result filled later.
+    Duplicate guard: application-level check on (candidate_id, match_id, market, selection, line).
+    """
+    __tablename__ = "shadow_candidate_evidence"
+
+    id                       = Column(Integer, primary_key=True, autoincrement=True)
+    candidate_id             = Column(String, nullable=False, index=True)
+    match_id                 = Column(Integer, nullable=False, index=True)
+    fixture                  = Column(String, nullable=True)
+    competition_scope        = Column(String, nullable=True)
+    kickoff_at               = Column(DateTime, nullable=True)
+
+    snapshot_at              = Column(DateTime, nullable=True)
+    snapshot_mode            = Column(String, nullable=False, default="FORWARD")
+    bookmaker                = Column(String, nullable=False, default="1xBet")
+    market                   = Column(String, nullable=False)
+    selection                = Column(String, nullable=False)
+    line                     = Column(Float, nullable=True)
+
+    raw_odds                 = Column(Float, nullable=True)
+    devig_implied_prob       = Column(Float, nullable=True)
+    model_prob               = Column(Float, nullable=True)
+    edge                     = Column(Float, nullable=True)
+    required_edge            = Column(Float, nullable=True)
+    passes_threshold         = Column(Boolean, nullable=True)
+
+    lambda_home              = Column(Float, nullable=True)
+    lambda_away              = Column(Float, nullable=True)
+    lambda_total             = Column(Float, nullable=True)
+    lambda_source            = Column(String, nullable=True)
+    dc_applied               = Column(Boolean, nullable=True)
+    opponent_adjustment_applied = Column(Boolean, nullable=True)
+
+    probability_engine       = Column(String, nullable=True)
+    market_selector          = Column(String, nullable=True)
+    decision_contract        = Column(String, nullable=True)
+    uses_llm                 = Column(Boolean, nullable=False, default=False)
+    use_pit_lambda           = Column(Boolean, nullable=False, default=True)
+    calibration              = Column(String, nullable=True)
+
+    thesis_id                = Column(String, nullable=True)
+    is_primary_thesis        = Column(Boolean, nullable=False, default=True)
+    quote_bound              = Column(Boolean, nullable=False, default=True)
+
+    closing_odds             = Column(Float, nullable=True)
+    closing_snapshot_at      = Column(DateTime, nullable=True)
+    closing_devig_implied_prob = Column(Float, nullable=True)
+    clv                      = Column(Float, nullable=True)
+    clv_status               = Column(String, nullable=True)
+
+    actual_result            = Column(String, nullable=True)   # H / D / A
+    market_result            = Column(String, nullable=True)   # WIN/LOSS/PUSH/VOID/UNKNOWN
+    settlement_status        = Column(String, nullable=True)   # pending/settled/void
+
+    excluded_from_metrics    = Column(Boolean, nullable=False, default=False)
+    exclusion_reason         = Column(String, nullable=True)
+
+    created_at               = Column(DateTime, default=datetime.utcnow)
+    updated_at               = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_shadow_cand_ev_candidate", "candidate_id"),
+        Index("ix_shadow_cand_ev_match", "match_id"),
+        Index("ix_shadow_cand_ev_settlement", "settlement_status"),
+    )
+
+
 class GraphShadowWatchlistSnapshot(Base):
     """Point-in-time freeze of a shadow watchlist candidate (Phase 11).
 
