@@ -601,7 +601,29 @@ def run(
     odds_bookmaker: str = BOOKMAKER,
     output_json: str | None = None,
     include_case_study: int | None = None,
+    candidate_contract: str | None = None,
 ) -> dict:
+    # If candidate_contract provided, load settings from frozen contract
+    _contract_meta: dict | None = None
+    if candidate_contract is not None:
+        from backend.core.prediction.shadow_candidate_contract import (
+            get_candidate_contract, validate_shadow_candidate_contract)
+        _c = get_candidate_contract(candidate_contract)
+        _v = validate_shadow_candidate_contract(_c)
+        if not _v["valid"]:
+            raise ValueError(f"Invalid candidate_contract {candidate_contract}: {_v['errors']}")
+        # Override settings from contract
+        competition_scope = _c.get("scope", competition_scope)
+        odds_bookmaker = _c.get("bookmaker", odds_bookmaker)
+        _contract_meta = {
+            "candidate_id": _c["candidate_id"],
+            "lambda_source": _c["lambda_source"],
+            "probability_engine": _c["probability_engine"],
+            "market_selector": _c["market_selector"],
+            "uses_llm": _c["uses_llm"],
+            "production_allowed": _c["production_allowed"],
+        }
+
     if prob_engine != "shadow_v2":
         raise ValueError(f"replay requires prob_engine=shadow_v2, got {prob_engine!r}")
     if selector != "shadow_v2":
@@ -670,6 +692,7 @@ def run(
         "model_core_verdict": verdict,
         "matches": rows,
         "case_study": case_study,
+        "candidate_contract": _contract_meta,
         "notes": [
             "DIAGNOSTICS_ONLY",
             "HISTORICAL_REPLAY_NOT_PRODUCTION_PERMISSION",
@@ -703,6 +726,8 @@ def main() -> None:
     ap.add_argument("--selector", default="shadow_v2")
     ap.add_argument("--odds-bookmaker", default=BOOKMAKER)
     ap.add_argument("--include-case-study", type=int, default=None)
+    ap.add_argument("--candidate-contract", default=None,
+                    help="Load settings from frozen candidate contract (e.g. shadow_v2_pit_candidate_v1)")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -716,6 +741,7 @@ def main() -> None:
         odds_bookmaker=args.odds_bookmaker,
         output_json=args.output_json,
         include_case_study=args.include_case_study,
+        candidate_contract=args.candidate_contract,
     )
     if not args.quiet:
         _print_report(out)

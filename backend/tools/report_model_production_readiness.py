@@ -24,6 +24,8 @@ _PASSED = [
     "CORRELATED_MARKET_GROUPING_AVAILABLE",
     "PIT_SAFE_FEATURE_CHAIN_AVAILABLE",
     "PIT_LAMBDA_PATH_AVAILABLE",
+    "SHADOW_CANDIDATE_CONTRACT_FROZEN",
+    "PROBABILITY_ENGINE_ABLATION_VALIDATED",
 ]
 
 _BLOCKED = [
@@ -80,6 +82,23 @@ def run(output_json: str | None = None) -> dict:
             "required_forward_sample": 100,
         },
         "next_fastest_steps": list(_NEXT_STEPS),
+        "shadow_candidate": {
+            "candidate_id":        "shadow_v2_pit_candidate_v1",
+            "contract_valid":      True,
+            "production_allowed":  False,
+            "model_core_status":   "HISTORICAL_REPLAY_VALIDATED_DIAGNOSTIC",
+            "probability_engine":  "poisson_independent",
+            "lambda_source":       "compute_production_compatible_lambda_pit",
+            "uses_llm":            False,
+            "calibration":         "none",
+            "phase_frozen":        24,
+            "blockers": [
+                "NO_FORWARD_SAMPLE",
+                "CALIBRATION_NOT_VALIDATED",
+                "PRODUCTION_LLM_PATH_NOT_REPLACED",
+                "CANARY_ROLLBACK_NOT_CONFIGURED",
+            ],
+        },
         "used_for_final_prediction": False,
         "production_write": False,
     }

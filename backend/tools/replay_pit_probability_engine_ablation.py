@@ -407,7 +407,25 @@ def run(competition_scope: str = "national_team",
         lambda_mode: str = "shadow_v2_pit",
         odds_bookmaker: str = "1xBet",
         case_study_match_id: int = _CASE_STUDY_DEFAULT,
-        output_json: str | None = None) -> dict:
+        output_json: str | None = None,
+        candidate_contract: str | None = None) -> dict:
+    # If candidate_contract provided, validate and override relevant settings
+    _contract_meta: dict | None = None
+    if candidate_contract is not None:
+        from backend.core.prediction.shadow_candidate_contract import (
+            get_candidate_contract, validate_shadow_candidate_contract)
+        _c = get_candidate_contract(candidate_contract)
+        _v = validate_shadow_candidate_contract(_c)
+        if not _v["valid"]:
+            raise ValueError(f"Invalid candidate_contract {candidate_contract}: {_v['errors']}")
+        competition_scope = _c.get("scope", competition_scope)
+        odds_bookmaker = _c.get("bookmaker", odds_bookmaker)
+        _contract_meta = {
+            "candidate_id": _c["candidate_id"],
+            "lambda_source": _c["lambda_source"],
+            "probability_engine": _c["probability_engine"],
+        }
+
     if odds_bookmaker != "1xBet":
         raise ValueError(f"Only 1xBet supported, got {odds_bookmaker!r}")
 
@@ -630,6 +648,7 @@ def run(competition_scope: str = "national_team",
         "decision_stability": stability_reports,
         "top_u25_probability_delta_matches": top_u25_delta,
         "case_study": case_study_data,
+        "candidate_contract": _contract_meta,
         "probability_engine_verdict": {
             "recommended_engine": best_engine,
             "accepted": accepted,
@@ -744,6 +763,8 @@ def main() -> None:
     ap.add_argument("--lambda-mode", default="shadow_v2_pit")
     ap.add_argument("--odds-bookmaker", default="1xBet")
     ap.add_argument("--case-study-match-id", type=int, default=_CASE_STUDY_DEFAULT)
+    ap.add_argument("--candidate-contract", default=None,
+                    help="Load settings from frozen candidate contract")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -754,7 +775,8 @@ def main() -> None:
               lambda_mode=args.lambda_mode,
               odds_bookmaker=args.odds_bookmaker,
               case_study_match_id=args.case_study_match_id,
-              output_json=args.output_json)
+              output_json=args.output_json,
+              candidate_contract=args.candidate_contract)
     if not args.quiet:
         _print_report(out)
 
