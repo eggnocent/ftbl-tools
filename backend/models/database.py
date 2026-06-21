@@ -1532,6 +1532,16 @@ class GraphShadowWatchlistSnapshot(Base):
     excluded_from_metrics = Column(Boolean, nullable=False, default=False)
     exclusion_reason      = Column(String, nullable=True)
 
+    # Phase 18 — PIT-safe LLM-free forward sample provenance.
+    decision_contract     = Column(String, nullable=True)
+    uses_llm              = Column(Boolean, nullable=False, default=False)
+    use_pit_lambda        = Column(Boolean, nullable=False, default=False)
+    pit_lambda_status     = Column(String, nullable=True)
+    pit_feature_contract_status = Column(String, nullable=True)
+    model_core_status     = Column(String, nullable=True)
+    production_candidate_allowed = Column(Boolean, nullable=False, default=False)
+    forward_sample_eligible = Column(Boolean, nullable=False, default=False)
+
     result_status   = Column(String, nullable=False, default="pending")  # pending|evaluated|void|postponed
     outcome_json    = Column(Text, nullable=True)
     closing_odds_json = Column(Text, nullable=True)
@@ -1809,6 +1819,15 @@ def init_db():
             ("graph_shadow_watchlist_snapshots", "is_retrospective_debug", "BOOLEAN"),
             ("graph_shadow_watchlist_snapshots", "excluded_from_metrics",  "BOOLEAN"),
             ("graph_shadow_watchlist_snapshots", "exclusion_reason",       "TEXT"),
+            # Phase 18 — PIT-safe LLM-free forward sample provenance
+            ("graph_shadow_watchlist_snapshots", "decision_contract",       "TEXT"),
+            ("graph_shadow_watchlist_snapshots", "uses_llm",                "BOOLEAN"),
+            ("graph_shadow_watchlist_snapshots", "use_pit_lambda",          "BOOLEAN"),
+            ("graph_shadow_watchlist_snapshots", "pit_lambda_status",       "TEXT"),
+            ("graph_shadow_watchlist_snapshots", "pit_feature_contract_status", "TEXT"),
+            ("graph_shadow_watchlist_snapshots", "model_core_status",       "TEXT"),
+            ("graph_shadow_watchlist_snapshots", "production_candidate_allowed", "BOOLEAN"),
+            ("graph_shadow_watchlist_snapshots", "forward_sample_eligible", "BOOLEAN"),
         ]:
             try:
                 conn.execute(

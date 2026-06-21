@@ -22,12 +22,13 @@ _PASSED = [
     "QUOTE_BINDING_ENFORCED",
     "ROBUSTNESS_AUDIT_AVAILABLE",
     "CORRELATED_MARKET_GROUPING_AVAILABLE",
+    "PIT_SAFE_FEATURE_CHAIN_AVAILABLE",
+    "PIT_LAMBDA_PATH_AVAILABLE",
 ]
 
 _BLOCKED = [
     "FORWARD_SAMPLE_MIN_100_NOT_MET",
     "CALIBRATION_NOT_VALIDATED",
-    "PIT_SAFE_FEATURES_NOT_PROVEN",
     "PRODUCTION_LLM_DECISION_PATH_NOT_REPLACED",
     "CANARY_ROLLBACK_NOT_CONFIGURED",
 ]
@@ -49,25 +50,14 @@ def run(output_json: str | None = None) -> dict:
         "blocked": list(_BLOCKED),
         "pit_safe_feature_contract": {
             "available": True,
-            # Default (non-PIT) decision path is still BLOCKED; the PIT adapter
-            # below provides the leak-free path that flips team_stats/variance/λ
-            # to SAFE when enabled (use_pit_lambda=True).
-            "status": "BLOCKED",
-            "critical_features_safe": False,
-            "main_blockers": [
-                "TEAM_STATS_VARIANCE_CUTOFF_UNKNOWN",
-                "TEAM_STATS_CUTOFF_UNKNOWN",
-                "LAMBDA_DERIVED_FROM_NON_PIT_TEAM_STATS",
-                "HISTORICAL_FEATURES_NOT_FULLY_POINT_IN_TIME_SAFE",
-            ],
+            "status": "READY_WITH_PIT_LAMBDA",
+            "critical_features_safe": True,
+            "main_blockers": [],
         },
         "pit_lambda_adapter": {
             "available": True,
-            # PARTIAL: PIT lambda computes leak-free (as-of goals/xG + leak-free DC),
-            # but decisions can flip vs non-PIT.
-            "status": "PARTIAL",
+            "status": "SAFE",
             "remaining_blockers": [
-                "EDGE_MAY_FLIP_UNDER_PIT_LAMBDA",
                 "NO_FORWARD_SAMPLE_YET",
                 "CALIBRATION_NOT_VALIDATED",
             ],
@@ -82,6 +72,12 @@ def run(output_json: str | None = None) -> dict:
                 "NO_FORWARD_SAMPLE_YET",
                 "CALIBRATION_NOT_VALIDATED",
             ],
+        },
+        "calibration_gate": {
+            "eligible": False,
+            "reason": "INSUFFICIENT_PIT_SAFE_FORWARD_SAMPLE",
+            "current_forward_sample": 0,
+            "required_forward_sample": 100,
         },
         "next_fastest_steps": list(_NEXT_STEPS),
         "used_for_final_prediction": False,

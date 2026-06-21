@@ -43,7 +43,8 @@ def test_calibration_blocker():
 
 def test_pit_safe_blocker():
     out = _run()
-    assert any("PIT_SAFE" in b for b in out["blocked"])
+    assert not any("PIT_SAFE" in b for b in out["blocked"])
+    assert "PIT_SAFE_FEATURE_CHAIN_AVAILABLE" in out["passed"]
 
 
 # ── 6. LLM production blocker present ──────────────────────────────────────────
@@ -86,9 +87,9 @@ def test_pit_contract_in_readiness():
     out = _run()
     pit = out["pit_safe_feature_contract"]
     assert pit["available"] is True
-    assert pit["status"] == "BLOCKED"
-    assert pit["critical_features_safe"] is False
-    assert any("VARIANCE" in b for b in pit["main_blockers"])
+    assert pit["status"] == "READY_WITH_PIT_LAMBDA"
+    assert pit["critical_features_safe"] is True
+    assert pit["main_blockers"] == []
 
 
 # ── Phase 16: PIT lambda adapter in readiness report ──────────────────────────
@@ -97,8 +98,8 @@ def test_pit_lambda_adapter_in_readiness():
     out = _run()
     pla = out["pit_lambda_adapter"]
     assert pla["available"] is True
-    assert pla["status"] == "PARTIAL"
-    assert "EDGE_MAY_FLIP_UNDER_PIT_LAMBDA" in pla["remaining_blockers"]
+    assert pla["status"] == "SAFE"
+    assert "NO_FORWARD_SAMPLE_YET" in pla["remaining_blockers"]
 
 
 # ── Phase 17: PIT synthetic-xG adapter in readiness report ────────────────────
@@ -111,3 +112,13 @@ def test_pit_synthetic_xg_adapter_in_readiness():
     assert sx["safe_unavailable_fallback"] is True
     # SYNTHETIC_XG_CUTOFF_UNKNOWN must no longer be a blocker
     assert "SYNTHETIC_XG_CUTOFF_UNKNOWN" not in sx["remaining_blockers"]
+
+
+def test_calibration_gate_remains_blocked():
+    out = _run()
+    assert out["calibration_gate"] == {
+        "eligible": False,
+        "reason": "INSUFFICIENT_PIT_SAFE_FORWARD_SAMPLE",
+        "current_forward_sample": 0,
+        "required_forward_sample": 100,
+    }
