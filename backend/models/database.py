@@ -1536,6 +1536,10 @@ class GraphShadowCandidateEvidence(Base):
     excluded_from_metrics    = Column(Boolean, nullable=False, default=False)
     exclusion_reason         = Column(String, nullable=True)
 
+    # Phase 29 — bias/anomaly tags + market universe audit snapshot
+    anomaly_tags             = Column(Text, nullable=True)       # JSON list of tag strings
+    market_universe_audit    = Column(Text, nullable=True)       # JSON dict (funnel snapshot at freeze)
+
     created_at               = Column(DateTime, default=datetime.utcnow)
     updated_at               = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -1901,6 +1905,9 @@ def init_db():
             ("graph_shadow_watchlist_snapshots", "model_core_status",       "TEXT"),
             ("graph_shadow_watchlist_snapshots", "production_candidate_allowed", "BOOLEAN"),
             ("graph_shadow_watchlist_snapshots", "forward_sample_eligible", "BOOLEAN"),
+            # Phase 29 — bias tags + market universe audit
+            ("shadow_candidate_evidence", "anomaly_tags",          "TEXT"),
+            ("shadow_candidate_evidence", "market_universe_audit", "TEXT"),
         ]:
             try:
                 conn.execute(

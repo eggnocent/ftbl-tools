@@ -339,3 +339,121 @@ def test_production_write_false():
     out = _patched_run([], _ODDS_OK, _PIT_OK)
     assert out["production_write"] is False
     assert out["used_for_final_prediction"] is False
+
+
+# ══ Phase 29 tests ════════════════════════════════════════════════════════════
+
+# ── 21. Eligible result includes anomaly_tags ─────────────────────────────────
+
+def test_eligible_result_has_anomaly_tags():
+    m = _mk_match(21, kickoff=_KICKOFF_IN_5H)
+    out = _patched_run([m], _ODDS_OK, _PIT_OK)
+    eligible = [r for r in out["results"] if r["reason"] == "ELIGIBLE"]
+    for r in eligible:
+        assert "anomaly_tags" in r, "eligible result must have anomaly_tags"
+        assert isinstance(r["anomaly_tags"], list)
+
+
+# ── 22. Base tags always present ─────────────────────────────────────────────
+
+def test_base_anomaly_tags_present():
+    m = _mk_match(22, kickoff=_KICKOFF_IN_5H)
+    out = _patched_run([m], _ODDS_OK, _PIT_OK)
+    eligible = [r for r in out["results"] if r["reason"] == "ELIGIBLE"]
+    for r in eligible:
+        tags = r["anomaly_tags"]
+        assert "HIGH_EDGE_ANOMALY" in tags
+        assert "FORWARD_EVIDENCE_ONLY" in tags
+        assert "NOT_BETTING_SIGNAL" in tags
+
+
+# ── 23. x-confed bias tag applied for Iran fixture ───────────────────────────
+
+def test_xconfed_tag_for_iran():
+    from backend.tools.freeze_shadow_candidate_evidence import _assign_anomaly_tags
+    tags = _assign_anomaly_tags("Belgium", "IR Iran", "1x2", "Away")
+    assert "X_CONFED_STRENGTH_OF_SCHEDULE_BIAS_SUSPECT" in tags
+    assert "DOG_UNDERDOG_ML_EDGE_ANOMALY" in tags
+
+
+# ── 24. x-confed bias tag applied for Cape Verde ─────────────────────────────
+
+def test_xconfed_tag_for_cape_verde():
+    from backend.tools.freeze_shadow_candidate_evidence import _assign_anomaly_tags
+    tags = _assign_anomaly_tags("Uruguay", "Cape Verde", "1x2", "Away")
+    assert "X_CONFED_STRENGTH_OF_SCHEDULE_BIAS_SUSPECT" in tags
+
+
+# ── 25. Spain attack underestimation tag for Saudi Arabia ────────────────────
+
+def test_spain_tag_for_saudi_arabia():
+    from backend.tools.freeze_shadow_candidate_evidence import _assign_anomaly_tags
+    tags = _assign_anomaly_tags("Spain", "Saudi Arabia", "over_under", "Under 2.5")
+    assert "SPAIN_ATTACK_UNDERESTIMATION_SUSPECT" in tags
+    assert "TOTALS_UNDERDOG_MARKET_DISAGREEMENT" in tags
+
+
+# ── 26. Low totals tag for New Zealand ───────────────────────────────────────
+
+def test_low_totals_tag_for_nz():
+    from backend.tools.freeze_shadow_candidate_evidence import _assign_anomaly_tags
+    tags = _assign_anomaly_tags("New Zealand", "Egypt", "over_under", "Under 2.5")
+    assert "LOW_TOTALS_THESIS" in tags
+    assert "MOST_DEFENSIBLE_OF_BATCH" in tags
+
+
+# ── 27. Eligible result includes market_universe_audit ───────────────────────
+
+def test_eligible_result_has_market_universe_audit():
+    m = _mk_match(27, kickoff=_KICKOFF_IN_5H)
+    out = _patched_run([m], _ODDS_OK, _PIT_OK)
+    eligible = [r for r in out["results"] if r["reason"] == "ELIGIBLE"]
+    for r in eligible:
+        assert "market_universe_audit" in r
+        mua = r["market_universe_audit"]
+        assert "candidate_v1_supported_markets" in mua
+        assert "HOME_ML" in mua["candidate_v1_supported_markets"]
+        assert "BTTS_NO" in mua["candidate_v1_supported_markets"]
+
+
+# ── 28. match_ids filter restricts scan ──────────────────────────────────────
+
+def test_match_ids_filter():
+    matches = [_mk_match(100, kickoff=_KICKOFF_IN_5H),
+               _mk_match(101, kickoff=_KICKOFF_IN_5H)]
+    out = _patched_run(matches, _ODDS_OK, _PIT_OK, match_ids=[100])
+    scanned = out["matches_scanned"]
+    # Only match 100 should be scanned
+    assert scanned == 1
+
+
+# ── 29. Dry-run still writes nothing with Phase 29 changes ───────────────────
+
+def test_dry_run_no_write_phase29():
+    m = _mk_match(29, kickoff=_KICKOFF_IN_5H)
+    db = MagicMock()
+    db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [m]
+    db.query.return_value.filter.return_value.first.return_value = None
+    from backend.tools import freeze_shadow_candidate_evidence as mod
+    with patch("backend.tools.freeze_shadow_candidate_evidence._get_nt_leagues",
+               return_value={"FIFA World Cup"}), \
+         patch("backend.models.database.SessionLocal", return_value=db), \
+         patch("backend.tools.freeze_shadow_candidate_evidence.get_odds_summary",
+               return_value=_ODDS_OK), \
+         patch("backend.tools.freeze_shadow_candidate_evidence._production_pit_lambda",
+               return_value=_PIT_OK), \
+         patch("backend.tools.freeze_shadow_candidate_evidence._aware_v",
+               side_effect=lambda v: v.replace(tzinfo=timezone.utc) if v else None), \
+         patch("backend.tools.freeze_shadow_candidate_evidence._utc_now",
+               return_value=_NOW):
+        out = mod.run(dry_run=True)
+    db.add.assert_not_called()
+
+
+# ── 30. No production market selection call ───────────────────────────────────
+
+def test_no_production_market_selection_call():
+    import backend.tools.freeze_shadow_candidate_evidence as mod
+    src = inspect.getsource(mod)
+    for banned in ("_python_select_markets(", "market_service.py", "select_markets_production"):
+        assert banned not in src, f"banned production market call: {banned}"

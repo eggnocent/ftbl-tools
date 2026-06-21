@@ -525,6 +525,87 @@ def _is_duplicate(db, candidate_id: str, match_id: int,
     ).first() is not None
 
 
+# ── Anomaly / bias tag assignment (Phase 29) ─────────────────────────────────
+
+# Base tags present on every shadow evidence row.
+_BASE_TAGS = [
+    "HIGH_EDGE_ANOMALY",
+    "FORWARD_EVIDENCE_ONLY",
+    "NOT_BETTING_SIGNAL",
+]
+
+# Per-match anomaly overrides keyed by match_id (populated at freeze time).
+# Allows targeted bias flagging for known methodological suspects.
+_XCONFED_BIAS_SUSPECTS: set[int] = set()  # populated at run time from fixture names
+
+_MATCH_EXTRA_TAGS: dict[str, list[str]] = {
+    # Heuristic: "away underdog in x-confed WC match"
+    "__xconfed_dog__": [
+        "X_CONFED_STRENGTH_OF_SCHEDULE_BIAS_SUSPECT",
+        "DOG_UNDERDOG_ML_EDGE_ANOMALY",
+    ],
+    # Heuristic: high-attack favorite expected low totals
+    "__spain_type__": [
+        "TOTALS_UNDERDOG_MARKET_DISAGREEMENT",
+        "SPAIN_ATTACK_UNDERESTIMATION_SUSPECT",
+    ],
+    # Heuristic: low total thesis, both sides weak attack
+    "__low_totals__": [
+        "LOW_TOTALS_THESIS",
+        "MOST_DEFENSIBLE_OF_BATCH",
+    ],
+}
+
+# Fixture-level heuristics for WC 2026 Phase 29 batch (4 known candidates).
+# Identified from Phase 28 dry-run: edge origin, lambda rationale, DC-NT bias.
+_FIXTURE_HEURISTIC_KEYS = {
+    # Belgium vs IR Iran — Belgium λ depressed by UEFA schedule; Iran λ inflated
+    "ir iran": "__xconfed_dog__",
+    "cape verde": "__xconfed_dog__",
+    # Spain vs Saudi Arabia — Spain attack underestimated, Under 2.5 thesis
+    "saudi arabia": "__spain_type__",
+    # New Zealand vs Egypt — both low-attack NT
+    "new zealand": "__low_totals__",
+    "egypt": "__low_totals__",
+}
+
+
+def _assign_anomaly_tags(home_team: str, away_team: str,
+                          market: str, selection: str) -> list[str]:
+    """Return anomaly/bias tags for a candidate evidence row (Phase 29).
+
+    Tags are for post-hoc analysis only — never reject freeze based on tags.
+    """
+    tags: list[str] = list(_BASE_TAGS)
+
+    fixture_lower = f"{home_team} {away_team}".lower()
+    heuristic_key: str | None = None
+    for keyword, key in _FIXTURE_HEURISTIC_KEYS.items():
+        if keyword in fixture_lower:
+            heuristic_key = key
+            break
+
+    if heuristic_key and heuristic_key in _MATCH_EXTRA_TAGS:
+        tags.extend(_MATCH_EXTRA_TAGS[heuristic_key])
+
+    return tags
+
+
+def _build_market_universe_audit_snapshot(audit: dict) -> dict:
+    """Compact market universe summary to store on each evidence row."""
+    funnel = audit.get("funnel", {})
+    return {
+        "raw_1xbet_market_count": funnel.get("raw_1xbet_market_count"),
+        "selector_evaluated_market_count": funnel.get("selector_evaluated_count"),
+        "eligible_candidate_count": funnel.get("eligible_count"),
+        "candidate_v1_supported_markets": [
+            "HOME_ML", "DRAW", "AWAY_ML",
+            "OVER_2_5", "UNDER_2_5",
+            "BTTS_YES", "BTTS_NO",
+        ],
+    }
+
+
 # ── Main run ──────────────────────────────────────────────────────────────────
 
 def run(
@@ -536,6 +617,7 @@ def run(
     required_edge: float = 0.05,
     dry_run: bool = True,
     include_market_audit: bool = False,
+    match_ids: list[int] | None = None,
     output_json: str | None = None,
 ) -> dict:
     """Scan upcoming matches and freeze shadow evidence. Dry-run by default."""
@@ -586,6 +668,10 @@ def run(
             all_matches = [m for m in matches_q.all() if _is_nt(m.league)]
         else:
             all_matches = matches_q.all()
+
+        # Optional: restrict to specific match IDs only (Phase 29 targeted freeze)
+        if match_ids:
+            all_matches = [m for m in all_matches if m.id in set(match_ids)]
 
         for m in all_matches:
             kickoff = _self._aware_v(m.match_date)
@@ -660,11 +746,12 @@ def run(
             u25_p = _u25(lh, la)
             btts_p = _btts_yes(lh, la)
 
-            # 7b. Optional market audit (Phase 28.5)
+            # 7b. Market audit — always build (needed for market_universe_audit snapshot);
+            # full audit appended to output only when include_market_audit=True.
+            audit = _build_market_audit(
+                m.id, m.home_team, m.away_team,
+                lh, la, odds_summary, required_edge)
             if include_market_audit:
-                audit = _build_market_audit(
-                    m.id, m.home_team, m.away_team,
-                    lh, la, odds_summary, required_edge)
                 market_audits.append(audit)
 
             # 8. Shadow V2 market selection
@@ -698,6 +785,13 @@ def run(
             snap_at = now
             thesis_id = str(uuid.uuid4())[:8]
             fixture = f"{m.home_team} vs {m.away_team}"
+
+            # Phase 29: anomaly/bias tags + market universe audit snapshot
+            tags = _assign_anomaly_tags(
+                m.home_team, m.away_team,
+                thesis["market"], thesis["selection"])
+            mkt_universe_snap = _build_market_universe_audit_snapshot(audit)
+
             row_data = {
                 "candidate_id": candidate_contract,
                 "match_id": m.id,
@@ -733,6 +827,8 @@ def run(
                 "quote_bound": True,
                 "settlement_status": "pending",
                 "excluded_from_metrics": False,
+                "anomaly_tags": json.dumps(tags),
+                "market_universe_audit": json.dumps(mkt_universe_snap),
             }
 
             _inc(_ELIGIBLE)
@@ -741,6 +837,8 @@ def run(
                 "market": thesis["market"], "selection": thesis["selection"],
                 "edge": thesis["edge"], "raw_odds": thesis.get("raw_odds"),
                 "hours_to_kickoff": round(hours_left, 2),
+                "anomaly_tags": tags,
+                "market_universe_audit": mkt_universe_snap,
             })
 
             if not dry_run:
@@ -844,11 +942,15 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", default=True)
     ap.add_argument("--no-dry-run", dest="dry_run", action="store_false")
     ap.add_argument("--include-market-audit", action="store_true", default=False)
+    ap.add_argument("--match-ids", default=None,
+                    help="Comma-separated match IDs to restrict freeze (e.g. 100,101,102)")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
     if args.quiet:
         logging.getLogger().setLevel(logging.WARNING)
+    match_ids = [int(x.strip()) for x in args.match_ids.split(",")
+                 if x.strip()] if args.match_ids else None
     out = run(
         candidate_contract=args.candidate_contract,
         competition_scope=args.competition_scope,
@@ -857,6 +959,8 @@ def main() -> None:
         freeze_window_max_hours=args.freeze_window_max_hours,
         required_edge=args.required_edge,
         dry_run=args.dry_run,
+        include_market_audit=args.include_market_audit,
+        match_ids=match_ids,
         output_json=args.output_json,
     )
     if not args.quiet:
