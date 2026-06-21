@@ -208,6 +208,269 @@ def _shadow_v2_primary_thesis(
     return max(eligible, key=lambda c: c["edge"])
 
 
+# ── Supported market universe (shadow_v2_pit_candidate_v1) ────────────────────
+# Markets the selector actually evaluates (candidate scope).
+# The Poisson model CAN price any O/U line, but the selector only queries 2.5.
+_SELECTOR_SCOPE = [
+    ("1x2",        "Home",       None),
+    ("1x2",        "Draw",       None),
+    ("1x2",        "Away",       None),
+    ("over_under", "Over 2.5",   2.5),
+    ("over_under", "Under 2.5",  2.5),
+    ("btts",       "Yes",        None),
+    ("btts",       "No",         None),
+]
+
+# Markets the Poisson model can price if odds are available.
+_MODEL_PRICEABLE = {"1x2", "over_under", "btts"}
+# Markets in 1xBet not in model scope (outside candidate).
+_UNSUPPORTED_MARKETS = {"asian_handicap", "double_chance", "eu_handicap"}
+
+
+def _poisson_ou_line(lh: float, la: float, line: float) -> float:
+    """P(total goals <= line) via Poisson."""
+    t = lh + la
+    floor_line = int(line)  # under N.5 → cumulative up to floor(N)
+    if line == float(floor_line):
+        # integer line: P(total < line)
+        return sum(
+            _poisson_pmf(h, lh) * _poisson_pmf(a, la)
+            for h in range(floor_line + 1) for a in range(floor_line + 1)
+            if h + a < line
+        )
+    return sum(
+        _poisson_pmf(h, lh) * _poisson_pmf(a, la)
+        for h in range(floor_line + 2) for a in range(floor_line + 2)
+        if h + a <= floor_line
+    )
+
+
+def _build_market_audit(
+    match_id: int,
+    home_team: str,
+    away_team: str,
+    lh: float,
+    la: float,
+    odds_summary: dict,
+    required_edge: float,
+) -> dict:
+    """Build full market universe audit for one match (Phase 28.5)."""
+    fixture = f"{home_team} vs {away_team}"
+    probs = _probs_1x2(lh, la)
+    btts_p = _btts_yes(lh, la)
+
+    raw_inventory: list[dict] = []
+    evaluated_markets: list[dict] = []
+    not_evaluated: list[dict] = []
+
+    # ── 1. Raw inventory: 1x2 ────────────────────────────────────────────────
+    h2h = odds_summary.get("h2h", {})
+    for sel, pk in [("Home", "home"), ("Draw", "draw"), ("Away", "away")]:
+        raw_inv_entry = {
+            "raw_market_name": "Full Time Result",
+            "raw_selection": sel, "line": None,
+            "odds": h2h.get(pk), "implied": h2h.get(f"implied_{pk}"),
+            "normalized_market": "1x2",
+            "model_can_price": True,
+            "in_candidate_selector": True,
+        }
+        raw_inventory.append(raw_inv_entry)
+        # → evaluated
+        impl = h2h.get(f"implied_{pk}")
+        raw = h2h.get(pk)
+        model_p = probs.get(pk, 0.0)
+        edge = round(model_p - impl, 4) if impl else None
+        passes = bool(edge is not None and edge >= required_edge)
+        evaluated_markets.append({
+            "market": "1x2", "selection": sel, "line": None,
+            "raw_odds": raw, "devig_implied_prob": impl,
+            "model_prob": round(model_p, 4), "edge": edge,
+            "required_edge": required_edge, "passes_threshold": passes,
+            "final_status": "ELIGIBLE" if passes else "REJECTED",
+            "final_reason": None if passes else (
+                "EDGE_BELOW_THRESHOLD" if edge is not None else "NO_IMPLIED_ODDS"),
+        })
+
+    # ── 2. Raw inventory: totals_lines (all O/U lines) ───────────────────────
+    totals_lines = odds_summary.get("totals_lines", [])
+    # Fallback: if no ladder, use main totals as single entry
+    if not totals_lines:
+        t = odds_summary.get("totals", {})
+        if t:
+            totals_lines = [{"line": t.get("line", 2.5),
+                              "over": t.get("over"), "under": t.get("under"),
+                              "implied_over": t.get("implied_over"),
+                              "implied_under": t.get("implied_under")}]
+
+    for t in totals_lines:
+        line = t.get("line")
+        if line is None:
+            continue
+        for direction, dk, ik in [("Over", "over", "implied_over"),
+                                    ("Under", "under", "implied_under")]:
+            sel_label = f"{direction} {line}"
+            in_selector = (line == 2.5)
+            raw_inventory.append({
+                "raw_market_name": f"Total Goals Over/Under {line}",
+                "raw_selection": sel_label, "line": line,
+                "odds": t.get(dk), "implied": t.get(ik),
+                "normalized_market": "over_under",
+                "model_can_price": True,
+                "in_candidate_selector": in_selector,
+            })
+            model_p_ou = (
+                _poisson_ou_line(lh, la, line) if direction == "Under"
+                else 1.0 - _poisson_ou_line(lh, la, line)
+            )
+            impl = t.get(ik)
+            raw_odds = t.get(dk)
+            edge = round(model_p_ou - impl, 4) if impl else None
+            passes = bool(edge is not None and edge >= required_edge)
+            entry = {
+                "market": "over_under", "selection": sel_label, "line": line,
+                "raw_odds": raw_odds, "devig_implied_prob": impl,
+                "model_prob": round(model_p_ou, 4), "edge": edge,
+                "required_edge": required_edge, "passes_threshold": passes,
+                "final_status": "ELIGIBLE" if (passes and in_selector) else "REJECTED" if in_selector else "NOT_SELECTOR_EVALUATED",
+                "final_reason": (
+                    None if (passes and in_selector) else
+                    "SELECTOR_ONLY_EVALUATES_2_5_LINE" if not in_selector else
+                    "EDGE_BELOW_THRESHOLD" if edge is not None else "NO_IMPLIED_ODDS"
+                ),
+            }
+            if in_selector:
+                evaluated_markets.append(entry)
+            else:
+                not_evaluated.append(entry)
+
+    # ── 3. Raw inventory: BTTS ───────────────────────────────────────────────
+    btts = odds_summary.get("btts", {})
+    for sel, mk, ik in [("Yes", "home_odds", "implied_yes"),
+                          ("No",  "away_odds",  "implied_no")]:
+        model_p = round(btts_p if sel == "Yes" else 1.0 - btts_p, 4)
+        impl = btts.get(ik)
+        raw = btts.get(mk)
+        raw_inventory.append({
+            "raw_market_name": "Both Teams To Score", "raw_selection": sel,
+            "line": None, "odds": raw, "implied": impl,
+            "normalized_market": "btts",
+            "model_can_price": True,
+            "in_candidate_selector": True,
+        })
+        edge = round(model_p - impl, 4) if impl else None
+        passes = bool(edge is not None and edge >= required_edge)
+        evaluated_markets.append({
+            "market": "btts", "selection": sel, "line": None,
+            "raw_odds": raw, "devig_implied_prob": impl,
+            "model_prob": model_p, "edge": edge,
+            "required_edge": required_edge, "passes_threshold": passes,
+            "final_status": "ELIGIBLE" if passes else "REJECTED",
+            "final_reason": None if passes else (
+                "EDGE_BELOW_THRESHOLD" if edge is not None else "NO_IMPLIED_ODDS"),
+        })
+
+    # ── 4. Raw inventory: AH spreads (not in candidate scope) ────────────────
+    spreads_lines = odds_summary.get("spreads_lines", [])
+    if not spreads_lines:
+        s = odds_summary.get("spreads", {})
+        if s:
+            spreads_lines = [s]
+    for s in spreads_lines:
+        line = s.get("line")
+        if line is None:
+            continue
+        for side, sk, ik in [("Home", "home", "implied_home"),
+                               ("Away", "away", "implied_away")]:
+            raw_inventory.append({
+                "raw_market_name": f"Asian Handicap {line}",
+                "raw_selection": f"{side} {line}",
+                "line": line, "odds": s.get(sk), "implied": s.get(ik),
+                "normalized_market": "asian_handicap",
+                "model_can_price": False,
+                "in_candidate_selector": False,
+                "unsupported_reason": "AH_NOT_IN_CANDIDATE_V1_SCOPE",
+            })
+            not_evaluated.append({
+                "market": "asian_handicap",
+                "selection": f"{side} {line}", "line": line,
+                "raw_odds": s.get(sk), "devig_implied_prob": s.get(ik),
+                "model_prob": None, "edge": None,
+                "final_status": "NOT_SELECTOR_EVALUATED",
+                "final_reason": "AH_NOT_IN_CANDIDATE_V1_SCOPE",
+            })
+
+    # ── 5. Raw inventory: Double Chance (not in candidate scope) ─────────────
+    dc = odds_summary.get("double_chance", {})
+    for sel in ["1X", "X2", "12"]:
+        raw = dc.get(sel)
+        if raw is None:
+            continue
+        raw_inventory.append({
+            "raw_market_name": "Double Chance", "raw_selection": sel,
+            "line": None, "odds": raw, "implied": None,
+            "normalized_market": "double_chance",
+            "model_can_price": False,
+            "in_candidate_selector": False,
+            "unsupported_reason": "DC_NOT_IN_CANDIDATE_V1_SCOPE",
+        })
+        not_evaluated.append({
+            "market": "double_chance", "selection": sel, "line": None,
+            "raw_odds": raw, "devig_implied_prob": None,
+            "model_prob": None, "edge": None,
+            "final_status": "NOT_SELECTOR_EVALUATED",
+            "final_reason": "DC_NOT_IN_CANDIDATE_V1_SCOPE",
+        })
+
+    # ── 6. Funnel counts ─────────────────────────────────────────────────────
+    n_raw = len(raw_inventory)
+    n_model_priceable = sum(1 for r in raw_inventory if r.get("model_can_price"))
+    n_unsupported_raw = sum(1 for r in raw_inventory if not r.get("model_can_price"))
+    n_evaluated = len(evaluated_markets)
+    n_not_eval = len(not_evaluated)
+    n_eligible = sum(1 for e in evaluated_markets if e["final_status"] == "ELIGIBLE")
+    n_rejected = sum(1 for e in evaluated_markets if e["final_status"] == "REJECTED")
+
+    # Rejection summary
+    rejection_summary: dict[str, int] = {}
+    for e in evaluated_markets:
+        if e["final_status"] == "REJECTED" and e.get("final_reason"):
+            k = e["final_reason"]
+            rejection_summary[k] = rejection_summary.get(k, 0) + 1
+
+    not_eval_summary: dict[str, int] = {}
+    for ne in not_evaluated:
+        k = ne.get("final_reason", "UNKNOWN")
+        not_eval_summary[k] = not_eval_summary.get(k, 0) + 1
+
+    # Accounting checks
+    raw_balanced = (n_model_priceable + n_unsupported_raw == n_raw)
+    sel_balanced = (n_eligible + n_rejected == n_evaluated)
+
+    return {
+        "match_id": match_id,
+        "fixture": fixture,
+        "funnel": {
+            "raw_1xbet_market_count": n_raw,
+            "model_priceable_count": n_model_priceable,
+            "not_in_model_scope_count": n_unsupported_raw,
+            "selector_evaluated_count": n_evaluated,
+            "not_selector_evaluated_count": n_not_eval,
+            "eligible_count": n_eligible,
+            "rejected_count": n_rejected,
+        },
+        "accounting": {
+            "raw_balanced": raw_balanced,
+            "selector_balanced": sel_balanced,
+            "status": "OK" if (raw_balanced and sel_balanced) else "MARKET_ACCOUNTING_MISMATCH",
+        },
+        "rejection_summary": rejection_summary,
+        "not_evaluated_summary": not_eval_summary,
+        "evaluated_markets": evaluated_markets,
+        "not_evaluated_markets": not_evaluated,
+        "raw_market_inventory": raw_inventory,
+    }
+
+
 # ── NT league set ─────────────────────────────────────────────────────────────
 
 def _get_nt_leagues() -> set[str]:
@@ -272,6 +535,7 @@ def run(
     freeze_window_max_hours: float = 24.0,
     required_edge: float = 0.05,
     dry_run: bool = True,
+    include_market_audit: bool = False,
     output_json: str | None = None,
 ) -> dict:
     """Scan upcoming matches and freeze shadow evidence. Dry-run by default."""
@@ -304,6 +568,7 @@ def run(
     db = SessionLocal()
     results: list[dict] = []
     reason_counts: dict[str, int] = {}
+    market_audits: list[dict] = []
 
     def _inc(reason: str) -> None:
         reason_counts[reason] = reason_counts.get(reason, 0) + 1
@@ -394,6 +659,13 @@ def run(
             probs = _probs_1x2(lh, la)
             u25_p = _u25(lh, la)
             btts_p = _btts_yes(lh, la)
+
+            # 7b. Optional market audit (Phase 28.5)
+            if include_market_audit:
+                audit = _build_market_audit(
+                    m.id, m.home_team, m.away_team,
+                    lh, la, odds_summary, required_edge)
+                market_audits.append(audit)
 
             # 8. Shadow V2 market selection
             thesis = _shadow_v2_primary_thesis(probs, u25_p, btts_p, odds_summary, required_edge)
@@ -512,6 +784,44 @@ def run(
         "production_write": False,
         "llm_guardrail": {"uses_llm": False, "llm_call_count": 0, "status": "OK_NO_LLM"},
     }
+
+    # ── Market audit summary (Phase 28.5) ─────────────────────────────────────
+    if include_market_audit and market_audits:
+        total_raw     = sum(a["funnel"]["raw_1xbet_market_count"] for a in market_audits)
+        total_priceable = sum(a["funnel"]["model_priceable_count"] for a in market_audits)
+        total_unscoped = sum(a["funnel"]["not_in_model_scope_count"] for a in market_audits)
+        total_sel_eval = sum(a["funnel"]["selector_evaluated_count"] for a in market_audits)
+        total_not_sel  = sum(a["funnel"]["not_selector_evaluated_count"] for a in market_audits)
+        total_elig     = sum(a["funnel"]["eligible_count"] for a in market_audits)
+        total_rej      = sum(a["funnel"]["rejected_count"] for a in market_audits)
+        mkt_balanced   = all(a["accounting"]["status"] == "OK" for a in market_audits)
+
+        # Aggregate rejection reasons across all matches
+        agg_rejection: dict[str, int] = {}
+        agg_not_eval: dict[str, int] = {}
+        for a in market_audits:
+            for k, v in a["rejection_summary"].items():
+                agg_rejection[k] = agg_rejection.get(k, 0) + v
+            for k, v in a["not_evaluated_summary"].items():
+                agg_not_eval[k] = agg_not_eval.get(k, 0) + v
+
+        out["market_audit_summary"] = {
+            "matches_with_audit": len(market_audits),
+            "supported_market_universe": [
+                f"{m}/{s}" + (f"@{l}" if l else "") for m, s, l in _SELECTOR_SCOPE],
+            "raw_1xbet_markets_total": total_raw,
+            "model_priceable_total": total_priceable,
+            "not_in_model_scope_total": total_unscoped,
+            "selector_evaluated_total": total_sel_eval,
+            "not_selector_evaluated_total": total_not_sel,
+            "eligible_primary_candidates": total_elig,
+            "rejected_markets_total": total_rej,
+            "aggregate_rejection_reasons": agg_rejection,
+            "aggregate_not_evaluated_reasons": agg_not_eval,
+            "market_accounting_balanced": mkt_balanced,
+        }
+        out["market_audits"] = market_audits
+
     if dry_run:
         out["note"] = "DRY_RUN: no rows written. Re-run without --dry-run to freeze."
 
@@ -533,6 +843,7 @@ def main() -> None:
     ap.add_argument("--required-edge", type=float, default=0.05)
     ap.add_argument("--dry-run", action="store_true", default=True)
     ap.add_argument("--no-dry-run", dest="dry_run", action="store_false")
+    ap.add_argument("--include-market-audit", action="store_true", default=False)
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
