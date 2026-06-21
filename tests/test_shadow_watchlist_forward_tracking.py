@@ -50,6 +50,9 @@ def _seed_match(dbmod, TestSession, match_id=15789, fixture="Uzbekistan vs Colom
 # ── Mock watchlist output (what build_shadow_watchlist.run returns) ────────────
 
 def _watchlist_out(grouped=True):
+    odds_snapshot_at = (
+        datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    ).isoformat()
     primary = {
         "match_id": 15789, "fixture": "Uzbekistan vs Colombia", "league": "FIFA World Cup",
         "market": "UNDER_2_5", "market_type": "TOTALS", "side": "under", "line": 2.5,
@@ -59,7 +62,7 @@ def _watchlist_out(grouped=True):
         "tier": "ROBUST_WATCHLIST", "trace_version": "v2",
         "prob_engine": "shadow_probability_engine_v2",
         "selector_version": "shadow_market_selector_v2",
-        "odds_snapshot_at": "2026-06-18T01:01:32",
+        "odds_snapshot_at": odds_snapshot_at,
         "confidence_label": "shadow_uncalibrated_high",
         "warning_banner": ["SHADOW_ONLY", "UNCALIBRATED", "NOT_PRODUCTION",
                            "DO_NOT_PLACE_BET_AUTOMATICALLY"],
@@ -219,7 +222,7 @@ def test_frozen_snapshot_fields_and_guardrails(mem_db):
         out = fz.run(match_ids=[15789], prob_engine="shadow_v2", selector="shadow_v2")
     r = out["frozen_snapshots"][0]
     assert r["raw_odds"] == 1.976                       # 7
-    assert r["odds_snapshot_at"] == "2026-06-18T01:01:32"  # 8
+    assert r["odds_snapshot_at"] is not None               # 8
     assert r["thesis_id"] == "LOW_TOTALS_THESIS"        # 9
     assert "SHADOW_ONLY" in r["warning_banner"]         # 10
     assert "NOT_PRODUCTION" in r["warning_banner"]      # 10

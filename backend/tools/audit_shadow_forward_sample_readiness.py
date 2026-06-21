@@ -16,9 +16,32 @@ logger = logging.getLogger(__name__)
 
 ROUGH_MONITORING_MIN = 20
 CALIBRATION_MIN = 100
+_CAPTURE_BLOCKERS = (
+    "NO_1XBET_ODDS",
+    "ODDS_NOT_PRE_KICKOFF",
+    "ODDS_STALE",
+    "NO_EDGE_UNDER_PIT_LAMBDA",
+)
 
 
-def run(output_json: str | None = None) -> dict:
+def _capture_blockers_from_freeze_json(freeze_json: str | None) -> dict[str, int]:
+    blockers = {k: 0 for k in _CAPTURE_BLOCKERS}
+    if not freeze_json:
+        return blockers
+    path = Path(freeze_json)
+    if not path.exists():
+        return blockers
+    try:
+        data = json.loads(path.read_text())
+    except Exception:
+        return blockers
+    skipped = (data.get("summary") or {}).get("skipped_reasons") or {}
+    for key in blockers:
+        blockers[key] = int(skipped.get(key, 0) or 0)
+    return blockers
+
+
+def run(output_json: str | None = None, freeze_json: str | None = None) -> dict:
     from backend.models.database import GraphShadowWatchlistSnapshot, SessionLocal, init_db
 
     init_db()
@@ -49,6 +72,7 @@ def run(output_json: str | None = None) -> dict:
     eligible_for_monitoring = current >= ROUGH_MONITORING_MIN
     eligible_for_calibration = current >= CALIBRATION_MIN
     reason = None if eligible_for_calibration else "INSUFFICIENT_PIT_SAFE_FORWARD_SAMPLE"
+    capture_blockers = _capture_blockers_from_freeze_json(freeze_json)
 
     out = {
         "tool": "audit_shadow_forward_sample_readiness",
@@ -67,6 +91,8 @@ def run(output_json: str | None = None) -> dict:
             "current_forward_sample": current,
             "required_forward_sample": CALIBRATION_MIN,
         },
+        "capture_blockers": capture_blockers,
+        "next_action": "REFRESH_ODDS_OR_WAIT_FOR_MATCHES_IN_FREEZE_WINDOW",
         "used_for_final_prediction": False,
         "production_write": False,
     }
@@ -86,6 +112,8 @@ def _print_report(out: dict) -> None:
     print(f"  eligible_for_monitoring={out['eligible_for_monitoring']}")
     print(f"  eligible_for_calibration={out['eligible_for_calibration']}")
     print(f"  calibration_reason={out['calibration_gate']['reason']}")
+    print(f"  capture_blockers={out['capture_blockers']}")
+    print(f"  next_action={out['next_action']}")
     print(f"{'='*70}\n")
 
 
@@ -93,11 +121,13 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     ap = argparse.ArgumentParser(description="Audit shadow forward sample readiness")
     ap.add_argument("--output-json", default=None)
+    ap.add_argument("--freeze-json", default=None,
+                    help="Optional freeze/dry-run JSON whose skipped_reasons feed capture_blockers")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
     if args.quiet:
         logging.getLogger().setLevel(logging.WARNING)
-    out = run(output_json=args.output_json)
+    out = run(output_json=args.output_json, freeze_json=args.freeze_json)
     if not args.quiet:
         _print_report(out)
 

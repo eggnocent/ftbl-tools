@@ -33,6 +33,9 @@ def _seed_match(dbmod, TestSession, match_id=15789, kickoff_offset_hours=6):
 
 
 def _candidate(**overrides):
+    odds_snapshot_at = (
+        datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    ).isoformat()
     base = {
         "match_id": 15789,
         "fixture": "Uzbekistan vs Colombia",
@@ -53,7 +56,7 @@ def _candidate(**overrides):
         "trace_version": "v2",
         "prob_engine": "shadow_probability_engine_v2",
         "selector_version": "shadow_market_selector_v2",
-        "odds_snapshot_at": "2026-06-18T01:01:32+00:00",
+        "odds_snapshot_at": odds_snapshot_at,
         "warning_banner": ["SHADOW_ONLY", "UNCALIBRATED", "NOT_PRODUCTION"],
         "robustness": {"available": True, "classification": "ROBUST", "pass_rate": 1.0,
                        "min_edge": 0.0941, "median_edge": 0.1161, "warnings": []},
@@ -184,8 +187,8 @@ def test_candidate_using_non_pit_lambda_is_skipped(mem_db):
          patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
                return_value=c):
         out = _run_freeze()
-    assert out["summary"]["skipped_non_pit_edge_rejected"] == 1
-    assert out["summary"]["skipped_reasons"]["NON_PIT_EDGE_REJECTED"] == 1
+    assert out["summary"]["skipped_edge_fails_under_pit_lambda"] == 1
+    assert out["summary"]["skipped_reasons"]["NO_EDGE_UNDER_PIT_LAMBDA"] == 1
 
 
 def test_pit_lambda_blocked_candidate_is_skipped(mem_db):
@@ -212,7 +215,7 @@ def test_candidate_failing_under_pit_lambda_is_skipped(mem_db):
                return_value=fail):
         out = _run_freeze()
     assert out["summary"]["skipped_edge_fails_under_pit_lambda"] == 1
-    assert out["summary"]["skipped_reasons"]["EDGE_FAILS_UNDER_PIT_LAMBDA"] == 1
+    assert out["summary"]["skipped_reasons"]["NO_EDGE_UNDER_PIT_LAMBDA"] == 1
 
 
 def test_only_primary_thesis_candidate_frozen(mem_db):
@@ -267,3 +270,36 @@ def test_no_prediction_best_bet_market_selection_or_llm_call(mem_db):
     for banned in ("openai", "ollama", "llm_service", "chat_completion",
                    "_python_select_markets", "market_service", ".best_bet ="):
         assert banned not in src
+
+
+def test_skipped_reason_count_sums_to_matches_scanned(mem_db):
+    TestSession, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    with patch("backend.tools.build_shadow_watchlist.run",
+               return_value=_watchlist(candidates=[], headline="NO_EDGE")):
+        out = _run_freeze()
+    assert sum(out["summary"]["skipped_reasons"].values()) == out["summary"]["matches_scanned"]
+    assert out["summary"]["accounting"]["balanced"] is True
+
+
+def test_odds_not_pre_kickoff_when_odds_after_kickoff(mem_db):
+    TestSession, dbmod = mem_db
+    _seed_match(dbmod, TestSession, kickoff_offset_hours=6)
+    future_odds = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat()
+    with patch("backend.tools.build_shadow_watchlist.run",
+               return_value=_watchlist([_candidate(odds_snapshot_at=future_odds)])), \
+         patch("backend.core.prediction.shadow_decision_contract.build_llm_free_shadow_decision",
+               return_value=_contract()):
+        out = _run_freeze()
+    assert out["summary"]["skipped_reasons"]["ODDS_NOT_PRE_KICKOFF"] == 1
+    assert out["eligibility_traces"][0]["final_reason"] == "ODDS_NOT_PRE_KICKOFF"
+
+
+def test_no_silent_skip(mem_db):
+    TestSession, dbmod = mem_db
+    _seed_match(dbmod, TestSession)
+    with patch("backend.tools.build_shadow_watchlist.run",
+               return_value=_watchlist(candidates=[], headline="NOT_EXECUTABLE")):
+        out = _run_freeze()
+    assert out["eligibility_traces"]
+    assert all(t["final_reason"] for t in out["eligibility_traces"])

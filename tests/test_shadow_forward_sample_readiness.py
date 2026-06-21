@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 
@@ -73,6 +75,13 @@ def test_only_pit_safe_llm_free_forward_snapshots_count(mem_db):
         "current_forward_sample": 1,
         "required_forward_sample": 100,
     }
+    assert out["capture_blockers"] == {
+        "NO_1XBET_ODDS": 0,
+        "ODDS_NOT_PRE_KICKOFF": 0,
+        "ODDS_STALE": 0,
+        "NO_EDGE_UNDER_PIT_LAMBDA": 0,
+    }
+    assert out["next_action"] == "REFRESH_ODDS_OR_WAIT_FOR_MATCHES_IN_FREEZE_WINDOW"
 
 
 def test_debug_snapshots_excluded(mem_db):
@@ -98,3 +107,28 @@ def test_non_pit_and_llm_used_snapshots_excluded(mem_db):
     out = run()
     assert out["forward_snapshots"] == 2
     assert out["pit_safe_llm_free_forward_snapshots"] == 0
+
+
+def test_capture_blockers_from_freeze_json(mem_db, tmp_path):
+    TestSession, dbmod = mem_db
+    freeze_json = tmp_path / "freeze.json"
+    freeze_json.write_text(json.dumps({
+        "summary": {
+            "skipped_reasons": {
+                "NO_1XBET_ODDS": 2,
+                "ODDS_NOT_PRE_KICKOFF": 3,
+                "ODDS_STALE": 1,
+                "NO_EDGE_UNDER_PIT_LAMBDA": 4,
+            }
+        }
+    }))
+
+    from backend.tools.audit_shadow_forward_sample_readiness import run
+
+    out = run(freeze_json=str(freeze_json))
+    assert out["capture_blockers"] == {
+        "NO_1XBET_ODDS": 2,
+        "ODDS_NOT_PRE_KICKOFF": 3,
+        "ODDS_STALE": 1,
+        "NO_EDGE_UNDER_PIT_LAMBDA": 4,
+    }
