@@ -78,3 +78,14 @@ def test_next_steps_and_stage():
     out = _run()
     assert out["current_stage"] == "SHADOW_PRODUCTION_CANDIDATE_PREP"
     assert len(out["next_fastest_steps"]) >= 1
+
+
+# ── Phase 15: PIT contract blocker appears in readiness report ────────────────
+
+def test_pit_contract_in_readiness():
+    out = _run()
+    pit = out["pit_safe_feature_contract"]
+    assert pit["available"] is True
+    assert pit["status"] == "BLOCKED"
+    assert pit["critical_features_safe"] is False
+    assert any("VARIANCE" in b for b in pit["main_blockers"])

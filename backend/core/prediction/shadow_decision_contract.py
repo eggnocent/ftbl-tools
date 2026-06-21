@@ -175,9 +175,23 @@ def build_llm_free_shadow_decision(
         # Model-core parity / source-sensitivity for the elected best bet.
         parity = _parity_for(match_id, best.get("market")) or {}
 
+        # PIT feature contract (Phase 15): are the decision's features point-in-time safe?
+        from backend.core.prediction.pit_feature_contract import build_pit_feature_contract
+        feature_snapshot = {
+            "odds_snapshot_at": odds.get("fetched_at"),
+            "team_stats_cutoff": None,       # season aggregate, no per-match cutoff
+            "variance_cutoff": None,         # variance is a season aggregate
+            "dc_rho_config_version": "dc_rho.json",  # versioned, leak-free fit
+        }
+        pit = build_pit_feature_contract(
+            match_id, kickoff_at=getattr(match, "match_date", None),
+            feature_snapshot=feature_snapshot)
+        pit_blocked = pit["overall_status"] == "BLOCKED"
+
+        gate_reason = "PIT_SAFE_FEATURES_NOT_PROVEN" if pit_blocked else "NO_FORWARD_SAMPLE_YET"
         promotion_gate = {
             "eligible": False,
-            "reason": "NO_FORWARD_SAMPLE_YET",
+            "reason": gate_reason,
             "blocking_flags": list(_PROMOTION_BLOCKERS),
         }
         if parity.get("source_sensitivity") == "LAMBDA_SOURCE_SENSITIVE":
@@ -208,7 +222,7 @@ def build_llm_free_shadow_decision(
                 "decision_contract": _CONTRACT_VERSION,
                 "uses_llm": False,
                 "production_allowed": False,
-                "production_blocker": "NO_FORWARD_SAMPLE_YET",
+                "production_blocker": gate_reason,
             },
             "thesis_group": {
                 "thesis_id": best_group.get("thesis_id"),
@@ -221,6 +235,11 @@ def build_llm_free_shadow_decision(
                 "model_core_status": parity.get("model_core_status"),
                 "source_sensitivity": parity.get("source_sensitivity"),
                 "production_candidate_allowed": parity.get("production_candidate_allowed", False),
+            },
+            "pit_feature_contract": {
+                "overall_status": pit["overall_status"],
+                "critical_features_pit_safe": pit["critical_features_pit_safe"],
+                "blocking_reasons": pit["blocking_reasons"],
             },
             "warning_banner": list(_BANNER),
             "promotion_gate": promotion_gate,

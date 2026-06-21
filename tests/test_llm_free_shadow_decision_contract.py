@@ -179,6 +179,27 @@ def test_promotion_gate_blocked():
     assert "blocking_flags" in pg
 
 
+# ── Phase 15: PIT feature contract integration ────────────────────────────────
+
+def test_contract_includes_pit_feature_contract():
+    out = _build()
+    pit = out["pit_feature_contract"]
+    assert pit["overall_status"] in ("BLOCKED", "READY")
+    assert "critical_features_pit_safe" in pit
+    assert "blocking_reasons" in pit
+
+
+def test_production_blocked_when_pit_blocked():
+    out = _build()
+    # team_stats/variance have no cutoff in the contract → PIT BLOCKED
+    assert out["pit_feature_contract"]["overall_status"] == "BLOCKED"
+    assert out["production_allowed"] is False
+    pg = out["promotion_gate"]
+    assert pg["reason"] == "PIT_SAFE_FEATURES_NOT_PROVEN"
+    assert "PIT_SAFE_FEATURES_NOT_PROVEN" in pg["blocking_flags"]
+    assert out["best_shadow_bet"]["production_blocker"] == "PIT_SAFE_FEATURES_NOT_PROVEN"
+
+
 # ── Input validation ───────────────────────────────────────────────────────────
 
 def test_invalid_prob_engine_raises():

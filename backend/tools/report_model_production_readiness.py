@@ -47,6 +47,17 @@ def run(output_json: str | None = None) -> dict:
         "current_stage": "SHADOW_PRODUCTION_CANDIDATE_PREP",
         "passed": list(_PASSED),
         "blocked": list(_BLOCKED),
+        "pit_safe_feature_contract": {
+            "available": True,
+            "status": "BLOCKED",
+            "critical_features_safe": False,
+            "main_blockers": [
+                "TEAM_STATS_VARIANCE_CUTOFF_UNKNOWN",
+                "TEAM_STATS_CUTOFF_UNKNOWN",
+                "LAMBDA_DERIVED_FROM_NON_PIT_TEAM_STATS",
+                "HISTORICAL_FEATURES_NOT_FULLY_POINT_IN_TIME_SAFE",
+            ],
+        },
         "next_fastest_steps": list(_NEXT_STEPS),
         "used_for_final_prediction": False,
         "production_write": False,
