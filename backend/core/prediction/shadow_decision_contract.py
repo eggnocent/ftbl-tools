@@ -62,12 +62,14 @@ def build_llm_free_shadow_decision(
     prob_engine: str = "shadow_v2",
     selector: str = "shadow_v2",
     bookmaker: str = "1xBet",
+    use_pit_lambda: bool = False,
     db=None,
 ) -> dict:
     """Build the LLM-free shadow decision contract for one match.
 
     Returns a JSON-serializable dict. Never raises on missing odds — emits a
-    NOT_EXECUTABLE best_shadow_bet instead.
+    NOT_EXECUTABLE best_shadow_bet instead. With use_pit_lambda=True the lambda
+    comes from the PIT-safe adapter; a blocked PIT lambda yields no candidate.
     """
     if prob_engine != "shadow_v2":
         raise ValueError(f"contract requires prob_engine=shadow_v2, got {prob_engine!r}")
@@ -122,12 +124,29 @@ def build_llm_free_shadow_decision(
         enriched_h, enriched_a = _enrich_stats_for_match(db, match)
         odds = get_odds_summary(match_id, db)
 
-        lam_h, lam_a, lam_src = _lambda_for_mode(enriched_h, enriched_a, league, odds, lambda_mode)
-        if lam_h is None or lam_a is None:
-            return _shell("LAMBDA_NOT_AVAILABLE",
-                          {"lambda_source": lam_src,
-                           "best_shadow_bet": {"status": "NOT_EXECUTABLE",
-                                               "reason": "LAMBDA_NOT_AVAILABLE"}})
+        # PIT-safe variance availability (informs the feature contract fallback).
+        pit_meta = None
+        if use_pit_lambda:
+            from backend.core.prediction.pit_lambda_adapter import (
+                compute_production_compatible_lambda_pit)
+            pit_meta = compute_production_compatible_lambda_pit(
+                db, match_id, cutoff_at=getattr(match, "match_date", None),
+                include_trace=False)
+            if pit_meta.get("blocked"):
+                return _shell("PIT_LAMBDA_BLOCKED",
+                              {"lambda_mode": "production_compatible_pit",
+                               "best_shadow_bet": {"status": "NOT_EXECUTABLE",
+                                                   "reason": pit_meta.get("reason")}})
+            lam_h, lam_a = pit_meta["lambda_home"], pit_meta["lambda_away"]
+            lam_src = "production_compatible_pit"
+        else:
+            lam_h, lam_a, lam_src = _lambda_for_mode(
+                enriched_h, enriched_a, league, odds, lambda_mode)
+            if lam_h is None or lam_a is None:
+                return _shell("LAMBDA_NOT_AVAILABLE",
+                              {"lambda_source": lam_src,
+                               "best_shadow_bet": {"status": "NOT_EXECUTABLE",
+                                                   "reason": "LAMBDA_NOT_AVAILABLE"}})
 
         materialized = {"legacy_lambda": {"home": lam_h, "away": lam_a},
                         "legacy_lambda_source": lam_src, "lambda_warnings": []}
@@ -175,14 +194,27 @@ def build_llm_free_shadow_decision(
         # Model-core parity / source-sensitivity for the elected best bet.
         parity = _parity_for(match_id, best.get("market")) or {}
 
-        # PIT feature contract (Phase 15): are the decision's features point-in-time safe?
+        # PIT feature contract (Phase 15/16): are the decision's features point-in-time safe?
         from backend.core.prediction.pit_feature_contract import build_pit_feature_contract
-        feature_snapshot = {
-            "odds_snapshot_at": odds.get("fetched_at"),
-            "team_stats_cutoff": None,       # season aggregate, no per-match cutoff
-            "variance_cutoff": None,         # variance is a season aggregate
-            "dc_rho_config_version": "dc_rho.json",  # versioned, leak-free fit
-        }
+        if use_pit_lambda and pit_meta and not pit_meta.get("blocked"):
+            cutoff_iso = (pit_meta.get("feature_cutoffs") or {}).get("team_stats")
+            var_avail = (pit_meta.get("variance_home", {}).get("available")
+                         and pit_meta.get("variance_away", {}).get("available"))
+            feature_snapshot = {
+                "odds_snapshot_at": odds.get("fetched_at"),
+                "team_stats_cutoff": cutoff_iso,
+                "variance_cutoff": cutoff_iso,
+                "variance_available": bool(var_avail),
+                "lambda_pit_safe": True,
+                "dc_rho_config_version": "dc_rho.json",
+            }
+        else:
+            feature_snapshot = {
+                "odds_snapshot_at": odds.get("fetched_at"),
+                "team_stats_cutoff": None,       # season aggregate, no per-match cutoff
+                "variance_cutoff": None,         # variance is a season aggregate
+                "dc_rho_config_version": "dc_rho.json",  # versioned, leak-free fit
+            }
         pit = build_pit_feature_contract(
             match_id, kickoff_at=getattr(match, "match_date", None),
             feature_snapshot=feature_snapshot)

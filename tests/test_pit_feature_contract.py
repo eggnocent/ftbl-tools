@@ -9,7 +9,8 @@ import json
 from datetime import datetime
 
 from backend.core.prediction.pit_feature_contract import (
-    build_pit_feature_contract, _eval_feature, SAFE, UNSAFE, UNKNOWN, TRACE_ONLY,
+    build_pit_feature_contract, _eval_feature,
+    SAFE, UNSAFE, UNKNOWN, TRACE_ONLY, SAFE_UNAVAILABLE,
 )
 
 _KICKOFF = datetime(2026, 6, 18, 18, 0, 0)
@@ -179,3 +180,51 @@ def test_thesis_grouping_safe():
     out = build_pit_feature_contract(15789, kickoff_at=_KICKOFF, feature_snapshot={})
     tg = next(f for f in out["features"] if f["feature"] == "thesis_grouping")
     assert tg["pit_status"] == SAFE
+
+
+# ── Phase 16: PIT cutoffs flip team_stats / variance / lambda to SAFE ──────────
+
+def _pit_snapshot(variance_available=True):
+    return {
+        "odds_snapshot_at": _BEFORE,
+        "team_stats_cutoff": "2026-06-18T09:00:00",
+        "variance_cutoff": "2026-06-18T09:00:00",
+        "variance_available": variance_available,
+        "lambda_pit_safe": True,
+        "dc_rho_config_version": "dc_rho.json",
+    }
+
+
+def test_pit_team_stats_no_longer_block():
+    out = build_pit_feature_contract(15789, kickoff_at=_KICKOFF,
+                                     feature_snapshot=_pit_snapshot())
+    ts = next(f for f in out["features"] if f["feature"] == "team_stats")
+    assert ts["pit_status"] == SAFE
+    assert ts["blocking"] is False
+    assert out["overall_status"] == "READY"
+
+
+def test_safe_unavailable_variance_allows_fallback():
+    out = build_pit_feature_contract(
+        15789, kickoff_at=_KICKOFF, feature_snapshot=_pit_snapshot(variance_available=False))
+    var = next(f for f in out["features"] if f["feature"] == "team_stats_variance")
+    assert var["pit_status"] == SAFE_UNAVAILABLE
+    assert var["blocking"] is False
+    # SAFE_UNAVAILABLE must not block the overall contract
+    assert out["overall_status"] == "READY"
+
+
+def test_lambda_blocked_when_team_stats_cutoff_missing():
+    # No lambda_pit_safe, no team_stats_cutoff → lambda UNKNOWN (blocking).
+    out = build_pit_feature_contract(15789, kickoff_at=_KICKOFF, feature_snapshot={})
+    lam = next(f for f in out["features"]
+               if f["feature"] == "lambda_legacy_production_compatible")
+    assert lam["pit_status"] == UNKNOWN
+    assert lam["blocking"] is True
+
+
+def test_all_critical_safe_removes_block():
+    out = build_pit_feature_contract(15789, kickoff_at=_KICKOFF,
+                                     feature_snapshot=_pit_snapshot())
+    assert out["critical_features_pit_safe"] is True
+    assert out["blocking_reasons"] == []

@@ -89,3 +89,14 @@ def test_pit_contract_in_readiness():
     assert pit["status"] == "BLOCKED"
     assert pit["critical_features_safe"] is False
     assert any("VARIANCE" in b for b in pit["main_blockers"])
+
+
+# ── Phase 16: PIT lambda adapter in readiness report ──────────────────────────
+
+def test_pit_lambda_adapter_in_readiness():
+    out = _run()
+    pla = out["pit_lambda_adapter"]
+    assert pla["available"] is True
+    assert pla["status"] == "PARTIAL"
+    assert any("SYNTHETIC_XG" in b for b in pla["remaining_blockers"])
+    assert "EDGE_MAY_FLIP_UNDER_PIT_LAMBDA" in pla["remaining_blockers"]

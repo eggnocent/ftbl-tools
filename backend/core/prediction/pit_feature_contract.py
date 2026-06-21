@@ -24,6 +24,10 @@ SAFE = "SAFE"
 UNSAFE = "UNSAFE"
 UNKNOWN = "UNKNOWN"
 TRACE_ONLY = "TRACE_ONLY"
+# SAFE_UNAVAILABLE: provably no leak, but the feature is unavailable (e.g. too few
+# prior matches for variance). Allowed when the model has an explicit fallback
+# (NB → Poisson). Does NOT block production.
+SAFE_UNAVAILABLE = "SAFE_UNAVAILABLE"
 
 # Feature catalogue: (feature, required_for_decision, kind)
 _FEATURE_CATALOG = [
@@ -112,15 +116,22 @@ def _eval_feature(feature: str, required: bool, kind: str,
     elif kind == "variance_no_cutoff":
         cutoff = snap.get("variance_cutoff")
         source_cutoff = cutoff
-        if cutoff is not None:
-            status = SAFE
-        else:
+        if cutoff is None:
             status, reason = UNKNOWN, "TEAM_STATS_VARIANCE_CUTOFF_UNKNOWN"
+        elif snap.get("variance_available") is False:
+            # Safe (no leak) but unavailable → NB falls back to Poisson.
+            status, reason = SAFE_UNAVAILABLE, "INSUFFICIENT_PRIOR_MATCHES_FOR_VARIANCE"
+        else:
+            status = SAFE
 
     elif kind == "lambda":
-        # Derived from team stats (no cutoff) + DC ratings (leak-free). Mixed →
-        # cannot be proven safe while its team-stats input is uncertain.
-        if snap.get("team_stats_cutoff") and snap.get("variance_cutoff"):
+        # Derived from team stats + DC ratings (leak-free). Safe only once the
+        # PIT lambda adapter confirms leak-free inputs (or both cutoffs present).
+        if snap.get("lambda_pit_safe") is True:
+            status = SAFE
+        elif snap.get("lambda_pit_safe") is False:
+            status, reason = UNKNOWN, "PIT_LAMBDA_BLOCKED"
+        elif snap.get("team_stats_cutoff"):
             status = SAFE
         else:
             status, reason = UNKNOWN, "LAMBDA_DERIVED_FROM_NON_PIT_TEAM_STATS"
@@ -200,7 +211,7 @@ def build_pit_feature_contract(
     blocking_reasons = sorted({f["reason"] for f in blocking if f["reason"]})
     warnings = sorted({f["reason"] for f in features
                        if f["reason"] and not f["blocking"]
-                       and f["pit_status"] in (UNSAFE, UNKNOWN)})
+                       and f["pit_status"] in (UNSAFE, UNKNOWN, SAFE_UNAVAILABLE)})
 
     unknown_count = sum(1 for f in features if f["pit_status"] == UNKNOWN)
     unsafe_count = sum(1 for f in features if f["pit_status"] == UNSAFE)

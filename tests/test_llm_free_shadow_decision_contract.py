@@ -200,6 +200,61 @@ def test_production_blocked_when_pit_blocked():
     assert out["best_shadow_bet"]["production_blocker"] == "PIT_SAFE_FEATURES_NOT_PROVEN"
 
 
+# ── Phase 16: use_pit_lambda path ─────────────────────────────────────────────
+
+def _pit_meta(blocked=False):
+    if blocked:
+        return {"blocked": True, "reason": "CUTOFF_AT_MISSING",
+                "lambda_home": None, "lambda_away": None}
+    return {
+        "blocked": False, "lambda_home": 0.835, "lambda_away": 1.703,
+        "total_lambda": 2.538,
+        "feature_cutoffs": {"team_stats": "2026-06-18T09:00:00"},
+        "variance_home": {"available": True}, "variance_away": {"available": True},
+        "warnings": ["SYNTHETIC_XG_CUTOFF_UNKNOWN"],
+    }
+
+
+def _build_pit(pit_blocked=False):
+    from backend.core.prediction.shadow_decision_contract import build_llm_free_shadow_decision
+    from datetime import datetime
+    h, a = _enriched()
+    mock_match = MagicMock()
+    mock_match.home_team = "Uzbekistan"; mock_match.away_team = "Colombia"
+    mock_match.league = "FIFA World Cup"
+    mock_match.match_date = datetime(2026, 6, 18, 18, 0, 0)  # after odds fetched_at
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.first.return_value = mock_match
+
+    with patch("backend.models.database.SessionLocal", return_value=mock_db), \
+         patch("backend.tools.materialize_shadow_prediction_snapshot._enrich_stats_for_match",
+               return_value=(h, a)), \
+         patch("backend.core.prediction.lambda_computer.compute_legacy_lambda",
+               return_value=(0.72, 1.59, {"lambda_source": "x", "warnings": []})), \
+         patch("backend.core.prediction.pit_lambda_adapter.compute_production_compatible_lambda_pit",
+               return_value=_pit_meta(blocked=pit_blocked)), \
+         patch("backend.tools.simulate_graph_shadow_markets.simulate_match",
+               return_value=_sim_result()), \
+         patch("backend.tools.build_shadow_watchlist._parity_for", return_value=_parity()), \
+         patch("backend.services.odds_service.get_odds_summary", return_value=_odds()):
+        return build_llm_free_shadow_decision(15789, use_pit_lambda=True, db=mock_db)
+
+
+def test_use_pit_lambda_path_works():
+    out = _build_pit(pit_blocked=False)
+    assert out["best_shadow_bet"]["market"] == "UNDER_2_5"
+    # PIT cutoffs present → feature contract READY, gate no longer PIT-blocked
+    assert out["pit_feature_contract"]["overall_status"] == "READY"
+    assert out["promotion_gate"]["reason"] != "PIT_SAFE_FEATURES_NOT_PROVEN"
+
+
+def test_blocked_pit_lambda_blocks_candidate():
+    out = _build_pit(pit_blocked=True)
+    assert out["best_shadow_bet"].get("status") == "NOT_EXECUTABLE"
+    assert out["promotion_gate"]["reason"] == "PIT_LAMBDA_BLOCKED"
+    assert out["production_allowed"] is False
+
+
 # ── Input validation ───────────────────────────────────────────────────────────
 
 def test_invalid_prob_engine_raises():

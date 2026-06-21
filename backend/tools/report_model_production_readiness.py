@@ -49,6 +49,9 @@ def run(output_json: str | None = None) -> dict:
         "blocked": list(_BLOCKED),
         "pit_safe_feature_contract": {
             "available": True,
+            # Default (non-PIT) decision path is still BLOCKED; the PIT adapter
+            # below provides the leak-free path that flips team_stats/variance/λ
+            # to SAFE when enabled (use_pit_lambda=True).
             "status": "BLOCKED",
             "critical_features_safe": False,
             "main_blockers": [
@@ -56,6 +59,18 @@ def run(output_json: str | None = None) -> dict:
                 "TEAM_STATS_CUTOFF_UNKNOWN",
                 "LAMBDA_DERIVED_FROM_NON_PIT_TEAM_STATS",
                 "HISTORICAL_FEATURES_NOT_FULLY_POINT_IN_TIME_SAFE",
+            ],
+        },
+        "pit_lambda_adapter": {
+            "available": True,
+            # PARTIAL: PIT lambda computes leak-free (as-of goals + leak-free DC),
+            # but synthetic-xG has no cutoff and decisions can flip vs non-PIT.
+            "status": "PARTIAL",
+            "remaining_blockers": [
+                "SYNTHETIC_XG_CUTOFF_UNKNOWN",
+                "EDGE_MAY_FLIP_UNDER_PIT_LAMBDA",
+                "NO_FORWARD_SAMPLE_YET",
+                "CALIBRATION_NOT_VALIDATED",
             ],
         },
         "next_fastest_steps": list(_NEXT_STEPS),
