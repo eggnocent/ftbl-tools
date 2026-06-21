@@ -23,6 +23,7 @@ def _safe_snapshot():
         "odds_snapshot_at": _BEFORE,
         "team_stats_cutoff": "2026-06-17",
         "variance_cutoff": "2026-06-17",
+        "synthetic_xg_status": "SAFE",
         "dc_rho_config_version": "dc_rho.json",
         "fifa_ranking_snapshot_at": _BEFORE,
         "lineup_source": "pre_match_confirmed",
@@ -184,12 +185,13 @@ def test_thesis_grouping_safe():
 
 # ── Phase 16: PIT cutoffs flip team_stats / variance / lambda to SAFE ──────────
 
-def _pit_snapshot(variance_available=True):
+def _pit_snapshot(variance_available=True, synthetic_xg_status="SAFE"):
     return {
         "odds_snapshot_at": _BEFORE,
         "team_stats_cutoff": "2026-06-18T09:00:00",
         "variance_cutoff": "2026-06-18T09:00:00",
         "variance_available": variance_available,
+        "synthetic_xg_status": synthetic_xg_status,
         "lambda_pit_safe": True,
         "dc_rho_config_version": "dc_rho.json",
     }
@@ -228,3 +230,35 @@ def test_all_critical_safe_removes_block():
                                      feature_snapshot=_pit_snapshot())
     assert out["critical_features_pit_safe"] is True
     assert out["blocking_reasons"] == []
+
+
+# ── Phase 17: synthetic_xg_pit feature ────────────────────────────────────────
+
+def test_synthetic_xg_pit_safe_removes_cutoff_unknown():
+    out = build_pit_feature_contract(15789, kickoff_at=_KICKOFF,
+                                     feature_snapshot=_pit_snapshot(synthetic_xg_status="SAFE"))
+    sx = next(f for f in out["features"] if f["feature"] == "synthetic_xg_pit")
+    assert sx["pit_status"] == SAFE
+    assert sx["blocking"] is False
+    assert "SYNTHETIC_XG_CUTOFF_UNKNOWN" not in out["blocking_reasons"]
+
+
+def test_synthetic_xg_pit_safe_unavailable_allows_fallback():
+    out = build_pit_feature_contract(
+        15789, kickoff_at=_KICKOFF,
+        feature_snapshot=_pit_snapshot(synthetic_xg_status="SAFE_UNAVAILABLE"))
+    sx = next(f for f in out["features"] if f["feature"] == "synthetic_xg_pit")
+    assert sx["pit_status"] == SAFE_UNAVAILABLE
+    assert sx["blocking"] is False
+    assert out["overall_status"] == "READY"
+    assert "SYNTHETIC_XG_CUTOFF_UNKNOWN" not in out["blocking_reasons"]
+
+
+def test_unsafe_season_xg_still_blocks():
+    out = build_pit_feature_contract(
+        15789, kickoff_at=_KICKOFF,
+        feature_snapshot=_pit_snapshot(synthetic_xg_status="UNSAFE"))
+    sx = next(f for f in out["features"] if f["feature"] == "synthetic_xg_pit")
+    assert sx["pit_status"] == UNSAFE
+    assert sx["blocking"] is True
+    assert out["overall_status"] == "BLOCKED"

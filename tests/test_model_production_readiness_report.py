@@ -98,5 +98,16 @@ def test_pit_lambda_adapter_in_readiness():
     pla = out["pit_lambda_adapter"]
     assert pla["available"] is True
     assert pla["status"] == "PARTIAL"
-    assert any("SYNTHETIC_XG" in b for b in pla["remaining_blockers"])
     assert "EDGE_MAY_FLIP_UNDER_PIT_LAMBDA" in pla["remaining_blockers"]
+
+
+# ── Phase 17: PIT synthetic-xG adapter in readiness report ────────────────────
+
+def test_pit_synthetic_xg_adapter_in_readiness():
+    out = _run()
+    sx = out["pit_synthetic_xg_adapter"]
+    assert sx["available"] is True
+    assert sx["status"] == "PARTIAL"
+    assert sx["safe_unavailable_fallback"] is True
+    # SYNTHETIC_XG_CUTOFF_UNKNOWN must no longer be a blocker
+    assert "SYNTHETIC_XG_CUTOFF_UNKNOWN" not in sx["remaining_blockers"]

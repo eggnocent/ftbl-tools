@@ -24,13 +24,20 @@ def compute_production_compatible_lambda_pit(
     cutoff_at: datetime | None = None,
     include_trace: bool = True,
     min_matches: int = 5,
+    use_pit_synthetic_xg: bool = True,
 ) -> dict:
-    """PIT-safe production-compatible lambda. No fake values; blocked → explicit."""
+    """PIT-safe production-compatible lambda. No fake values; blocked → explicit.
+
+    With use_pit_synthetic_xg=True the lambda prefers leak-free match-level xG
+    (prior matches before cutoff); when that xG is unavailable it falls back to
+    as-of goals (still PIT-safe) and reports synthetic_xg_status=SAFE_UNAVAILABLE.
+    """
     from backend.models.database import Match
     from backend.tools.materialize_shadow_prediction_snapshot import _enrich_stats_for_match
     from backend.core.prediction.lambda_computer import compute_legacy_lambda
     from backend.core.prediction.pit_team_stats import (
         build_team_stats_asof, build_team_variance_asof)
+    from backend.core.prediction.pit_xg_adapter import build_synthetic_xg_asof
     from backend.services.odds_service import get_odds_summary
 
     def _blocked(reason: str, extra: dict | None = None) -> dict:
@@ -66,14 +73,21 @@ def compute_production_compatible_lambda_pit(
                                    min_matches=min_matches)
     var_h = build_team_variance_asof(db, match.home_team, cutoff, match_id)
     var_a = build_team_variance_asof(db, match.away_team, cutoff, match_id)
+    xg_h = (build_synthetic_xg_asof(db, match.home_team, cutoff, match_id,
+                                    min_matches=min_matches)
+            if use_pit_synthetic_xg else {"xg_available": False})
+    xg_a = (build_synthetic_xg_asof(db, match.away_team, cutoff, match_id,
+                                    min_matches=min_matches)
+            if use_pit_synthetic_xg else {"xg_available": False})
 
-    warnings: list[str] = ["SYNTHETIC_XG_CUTOFF_UNKNOWN"]  # season avg_shots dropped
+    warnings: list[str] = []
+    xg_sources: list[str] = []
 
-    def _pit_side(asof: dict, enriched: dict) -> dict | None:
-        """Build a PIT stats dict from as-of goals + leak-free DC ratings."""
+    def _pit_side(asof: dict, xg_asof: dict, enriched: dict) -> dict | None:
+        """Build a PIT stats dict from leak-free xG (preferred) or as-of goals."""
         dc_lambda = enriched.get("dc_lambda")
-        if not asof.get("available") and dc_lambda is None:
-            return None  # no PIT goal basis and no leak-free DC → cannot build
+        if not asof.get("available") and not xg_asof.get("xg_available") and dc_lambda is None:
+            return None  # no PIT goal/xG basis and no leak-free DC → cannot build
         side = {
             "stats_source": enriched.get("stats_source"),
             "league": league,
@@ -81,22 +95,41 @@ def compute_production_compatible_lambda_pit(
             "dc_blend_w": enriched.get("dc_blend_w"),
             "dc_source": enriched.get("dc_source"),
         }
-        if asof.get("available"):
-            gf = asof["goals_for_mean"]
-            ga = asof["goals_against_mean"]
+        if use_pit_synthetic_xg and xg_asof.get("xg_available"):
+            xgf = xg_asof["xg_for_mean"]; xga = xg_asof["xg_against_mean"]
+            side.update({
+                "xg_per_match": xgf, "xg_home_pm": xgf, "xg_away_pm": xgf,
+                "xga_per_match": xga, "xga_home_pm": xga, "xga_away_pm": xga,
+            })
+            # Real as-of goals feed the OffEff correction (goals/xG), if available.
+            if asof.get("available"):
+                side["avg_goals_for"] = asof["goals_for_mean"]
+            xg_sources.append("pit_match_level_xg")
+        elif asof.get("available"):
+            gf = asof["goals_for_mean"]; ga = asof["goals_against_mean"]
             side.update({
                 "xg_per_match": gf, "xg_home_pm": gf, "xg_away_pm": gf,
                 "avg_goals_for": gf,
                 "xga_per_match": ga, "xga_home_pm": ga, "xga_away_pm": ga,
             })
+            xg_sources.append("goals_fallback")
+        else:
+            xg_sources.append("dc_only")
         return side
 
-    pit_h = _pit_side(asof_h, enriched_h)
-    pit_a = _pit_side(asof_a, enriched_a)
+    pit_h = _pit_side(asof_h, xg_h, enriched_h)
+    pit_a = _pit_side(asof_a, xg_a, enriched_a)
     if pit_h is None or pit_a is None:
         return _blocked("INSUFFICIENT_PRIOR_MATCHES",
                         {"home_asof": asof_h.get("reason"),
                          "away_asof": asof_a.get("reason")})
+
+    # Synthetic-xG status: SAFE if both sides used leak-free xG; SAFE_UNAVAILABLE
+    # if any side fell back to as-of goals.
+    both_xg = all(s == "pit_match_level_xg" for s in xg_sources)
+    synthetic_xg_status = "SAFE" if both_xg else "SAFE_UNAVAILABLE"
+    if not both_xg:
+        warnings.append("PIT_SYNTHETIC_XG_UNAVAILABLE_FALLBACK_GOALS")
 
     odds = get_odds_summary(match_id, db)
     lam_h, lam_a, meta = compute_legacy_lambda(
@@ -118,11 +151,21 @@ def compute_production_compatible_lambda_pit(
         "lambda_away": round(lam_a, 4),
         "total_lambda": round(lam_h + lam_a, 4),
         "trace": meta.get("steps", []) if include_trace else [],
+        "synthetic_xg_status": synthetic_xg_status,
+        "synthetic_xg_home": {"available": xg_h.get("xg_available"),
+                              "n_matches": xg_h.get("n_matches"),
+                              "xg_for_mean": xg_h.get("xg_for_mean"),
+                              "source": xg_h.get("source")},
+        "synthetic_xg_away": {"available": xg_a.get("xg_available"),
+                              "n_matches": xg_a.get("n_matches"),
+                              "xg_for_mean": xg_a.get("xg_for_mean"),
+                              "source": xg_a.get("source")},
         "feature_cutoffs": {
             "team_stats": cutoff.isoformat(),
             "team_stats_variance": cutoff.isoformat(),
             "dc_ratings": "match_date_leak_free",
-            "synthetic_xg": "UNKNOWN",
+            "synthetic_xg": (cutoff.isoformat() if both_xg
+                             else "GOALS_FALLBACK_SAFE_UNAVAILABLE"),
         },
         "asof_home": {"available": asof_h.get("available"),
                       "n_matches": asof_h.get("n_matches"),

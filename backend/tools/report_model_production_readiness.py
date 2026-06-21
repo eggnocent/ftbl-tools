@@ -63,12 +63,22 @@ def run(output_json: str | None = None) -> dict:
         },
         "pit_lambda_adapter": {
             "available": True,
-            # PARTIAL: PIT lambda computes leak-free (as-of goals + leak-free DC),
-            # but synthetic-xG has no cutoff and decisions can flip vs non-PIT.
+            # PARTIAL: PIT lambda computes leak-free (as-of goals/xG + leak-free DC),
+            # but decisions can flip vs non-PIT.
             "status": "PARTIAL",
             "remaining_blockers": [
-                "SYNTHETIC_XG_CUTOFF_UNKNOWN",
                 "EDGE_MAY_FLIP_UNDER_PIT_LAMBDA",
+                "NO_FORWARD_SAMPLE_YET",
+                "CALIBRATION_NOT_VALIDATED",
+            ],
+        },
+        "pit_synthetic_xg_adapter": {
+            "available": True,
+            # PARTIAL: leak-free match-level xG used when present, else PIT-safe
+            # goals fallback (SAFE_UNAVAILABLE). SYNTHETIC_XG_CUTOFF_UNKNOWN removed.
+            "status": "PARTIAL",
+            "safe_unavailable_fallback": True,
+            "remaining_blockers": [
                 "NO_FORWARD_SAMPLE_YET",
                 "CALIBRATION_NOT_VALIDATED",
             ],

@@ -36,6 +36,7 @@ _FEATURE_CATALOG = [
     ("lambda_shadow_v2",                    True,  "lambda"),
     ("team_stats",                          True,  "aggregate_no_cutoff"),
     ("team_stats_variance",                 True,  "variance_no_cutoff"),
+    ("synthetic_xg_pit",                    True,  "synthetic_xg_pit"),
     ("dc_rho",                              True,  "config"),
     ("thesis_grouping",                     True,  "pure_logic"),
     ("quote_binding",                       True,  "quote"),
@@ -123,6 +124,18 @@ def _eval_feature(feature: str, required: bool, kind: str,
             status, reason = SAFE_UNAVAILABLE, "INSUFFICIENT_PRIOR_MATCHES_FOR_VARIANCE"
         else:
             status = SAFE
+
+    elif kind == "synthetic_xg_pit":
+        st = snap.get("synthetic_xg_status")
+        if st == "SAFE":
+            status = SAFE
+        elif st == "SAFE_UNAVAILABLE":
+            # Leak-free, but no prior match-level xG → goals fallback (PIT-safe).
+            status, reason = SAFE_UNAVAILABLE, "PIT_SYNTHETIC_XG_UNAVAILABLE_FALLBACK_GOALS"
+        elif st == "UNSAFE":
+            status, reason = UNSAFE, "SYNTHETIC_XG_SEASON_AGGREGATE_NO_CUTOFF"
+        else:
+            status, reason = UNKNOWN, "SYNTHETIC_XG_CUTOFF_UNKNOWN"
 
     elif kind == "lambda":
         # Derived from team stats + DC ratings (leak-free). Safe only once the

@@ -205,6 +205,7 @@ def build_llm_free_shadow_decision(
                 "team_stats_cutoff": cutoff_iso,
                 "variance_cutoff": cutoff_iso,
                 "variance_available": bool(var_avail),
+                "synthetic_xg_status": pit_meta.get("synthetic_xg_status", "SAFE_UNAVAILABLE"),
                 "lambda_pit_safe": True,
                 "dc_rho_config_version": "dc_rho.json",
             }
