@@ -99,6 +99,14 @@ def run(output_json: str | None = None) -> dict:
                 "CANARY_ROLLBACK_NOT_CONFIGURED",
             ],
         },
+        "calibration_diagnostic": {
+            "status": "NEEDS_CALIBRATION",
+            "ece_1x2_top_pick": None,
+            "ece_under_2_5": None,
+            "ece_btts_yes": None,
+            "production_calibration_allowed": False,
+            "note": "Run report_candidate_calibration_diagnostic for full diagnostics.",
+        },
         "used_for_final_prediction": False,
         "production_write": False,
     }
