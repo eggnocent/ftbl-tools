@@ -18,8 +18,28 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+def _build_forward_sample_blocker() -> str:
+    """Phase 32 reconciliation: blocker name reflects actual evidence count."""
+    try:
+        from backend.models.database import SessionLocal, GraphShadowCandidateEvidence
+        db = SessionLocal()
+        try:
+            n = db.query(GraphShadowCandidateEvidence).filter(
+                GraphShadowCandidateEvidence.candidate_id == "shadow_v2_pit_candidate_v1"
+            ).count()
+        finally:
+            db.close()
+    except Exception:
+        n = 0
+    if n == 0:
+        return "NO_FORWARD_SAMPLE"
+    if n < 20:
+        return "FORWARD_SAMPLE_MIN_20_NOT_MET"
+    return "FORWARD_SAMPLE_MIN_100_NOT_MET"
+
+
 _READINESS_BLOCKERS = [
-    "NO_FORWARD_SAMPLE",
+    _build_forward_sample_blocker(),
     "CALIBRATION_NOT_VALIDATED",
     "PRODUCTION_LLM_PATH_NOT_REPLACED",
     "CANARY_ROLLBACK_NOT_CONFIGURED",

@@ -88,7 +88,9 @@ def test_readiness_production_candidate_false():
 def test_readiness_blockers_present():
     out = _run()
     blockers = out["readiness"]["blockers"]
-    assert "NO_FORWARD_SAMPLE" in blockers
+    # Phase 32: blocker name now reflects actual evidence count
+    # With 4 evidence rows in DB → FORWARD_SAMPLE_MIN_20_NOT_MET; with 0 → NO_FORWARD_SAMPLE
+    assert any(b.startswith("FORWARD_SAMPLE") or b == "NO_FORWARD_SAMPLE" for b in blockers)
     assert "CALIBRATION_NOT_VALIDATED" in blockers
     assert "PRODUCTION_LLM_PATH_NOT_REPLACED" in blockers
     assert "CANARY_ROLLBACK_NOT_CONFIGURED" in blockers
