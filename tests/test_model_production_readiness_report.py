@@ -1,0 +1,80 @@
+"""
+Tests for report_model_production_readiness.py (Phase 14).
+"""
+from __future__ import annotations
+
+import json
+
+
+def _run():
+    from backend.tools.report_model_production_readiness import run
+    return run()
+
+
+# ── 1. ready_for_production false ──────────────────────────────────────────────
+
+def test_not_ready_for_production():
+    out = _run()
+    assert out["ready_for_production"] is False
+
+
+# ── 2. DC-NT diagnostic validation in passed ──────────────────────────────────
+
+def test_dc_nt_validation_passed():
+    out = _run()
+    assert "DC_NT_DIAGNOSTIC_VALIDATION" in out["passed"]
+
+
+# ── 3. Forward sample blocker present ──────────────────────────────────────────
+
+def test_forward_sample_blocker():
+    out = _run()
+    assert any("FORWARD_SAMPLE" in b for b in out["blocked"])
+
+
+# ── 4. Calibration blocker present ─────────────────────────────────────────────
+
+def test_calibration_blocker():
+    out = _run()
+    assert any("CALIBRATION" in b for b in out["blocked"])
+
+
+# ── 5. PIT-safe blocker present ────────────────────────────────────────────────
+
+def test_pit_safe_blocker():
+    out = _run()
+    assert any("PIT_SAFE" in b for b in out["blocked"])
+
+
+# ── 6. LLM production blocker present ──────────────────────────────────────────
+
+def test_llm_production_blocker():
+    out = _run()
+    assert any("LLM" in b for b in out["blocked"])
+
+
+# ── 7. Report JSON serializable ───────────────────────────────────────────────
+
+def test_json_serializable():
+    out = _run()
+    parsed = json.loads(json.dumps(out, default=str))
+    assert parsed["tool"] == "report_model_production_readiness"
+
+
+# ── 8. No DB writes (source inspection) ───────────────────────────────────────
+
+def test_no_db_writes():
+    import inspect
+    import backend.tools.report_model_production_readiness as mod
+    src = inspect.getsource(mod)
+    assert "db.add(" not in src
+    assert "db.commit(" not in src
+    assert "SessionLocal" not in src  # readiness report needs no DB at all
+
+
+# ── Extra: next steps + stage ─────────────────────────────────────────────────
+
+def test_next_steps_and_stage():
+    out = _run()
+    assert out["current_stage"] == "SHADOW_PRODUCTION_CANDIDATE_PREP"
+    assert len(out["next_fastest_steps"]) >= 1

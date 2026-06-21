@@ -28,7 +28,8 @@ _SELECTOR_VERSION = "shadow_market_selector_v2"
 _PROB_ENGINE = "shadow_probability_engine_v2"
 
 # Warning banner — guards against accidental production use.
-_BANNER = ["SHADOW_ONLY", "UNCALIBRATED", "NOT_PRODUCTION", "DO_NOT_PLACE_BET_AUTOMATICALLY"]
+_BANNER = ["SHADOW_ONLY", "UNCALIBRATED", "NOT_PRODUCTION", "DO_NOT_PLACE_BET_AUTOMATICALLY",
+           "LLM_FREE_SHADOW_CANDIDATE", "NOT_PRODUCTION_READY", "WAITING_FORWARD_VALIDATION"]
 
 # Headline tier priority (best → worst) for per-match classification.
 _TIER_PRIORITY = [
@@ -155,6 +156,10 @@ def _candidate_row(match_id: int, fixture: str, league: str, cand: dict,
         "warning_banner":     list(_BANNER),
         "model_core_status":  model_core_status,
         "source_sensitivity": source_sensitivity,
+        # Phase 14: LLM-free shadow decision contract wording
+        "decision_contract":  "llm_free_shadow_v1",
+        "uses_llm":           False,
+        "production_blocker":  "NO_FORWARD_SAMPLE_YET",
         "production_candidate_allowed": False,
         "production_allowed":  False,
         "used_for_final_prediction": False,
