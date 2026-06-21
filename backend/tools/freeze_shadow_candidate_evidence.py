@@ -214,8 +214,8 @@ def _get_nt_leagues() -> set[str]:
     global _NT_LEAGUES
     if not _NT_LEAGUES:
         try:
-            from backend.scraper.espn import _NT_COMPETITIONS
-            _NT_LEAGUES = set(_NT_COMPETITIONS)
+            from backend.scraper.espn import NT_COMPETITIONS
+            _NT_LEAGUES = set(NT_COMPETITIONS)
         except Exception:
             pass
     return _NT_LEAGUES
