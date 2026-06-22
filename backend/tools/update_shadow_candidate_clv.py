@@ -75,8 +75,22 @@ def run(
         ).all()
 
         for ev in rows:
+            # Primary guard: only update CLV after match has begun. Use match
+            # status rather than kickoff_at because scores can be scraped before
+            # the scheduled kickoff time passes in wall-clock (early finish, TZ
+            # differences between DB and system clock).
+            _match_for_clv = None
+            try:
+                from backend.models.database import Match as _Match
+                _match_for_clv = db.query(_Match).filter(_Match.id == ev.match_id).first()
+            except Exception:
+                pass
+            _match_started = (
+                _match_for_clv is not None
+                and _match_for_clv.status in ("finished", "in_progress", "halftime")
+            )
             kickoff = _aware(ev.kickoff_at)
-            if kickoff is None or kickoff > now:
+            if not _match_started and (kickoff is None or kickoff > now):
                 continue  # not yet kicked off
 
             # Get closing odds (current DB odds; for a pre-kickoff freeze, these

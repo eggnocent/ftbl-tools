@@ -69,8 +69,12 @@ def run(
         eligible_calibration = n_forward >= _MIN_CALIBRATION
 
         blockers = []
-        if n_forward < _MIN_MONITORING:
+        if n_forward == 0:
             blockers.append("NO_FORWARD_SAMPLE")
+        elif n_forward < _MIN_MONITORING:
+            blockers.append("FORWARD_SAMPLE_MIN_20_NOT_MET")
+        elif n_forward < _MIN_CALIBRATION:
+            blockers.append("FORWARD_SAMPLE_MIN_100_NOT_MET")
         blockers.append("CALIBRATION_NOT_VALIDATED")
 
         out = {

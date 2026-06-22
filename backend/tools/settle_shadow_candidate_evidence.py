@@ -125,10 +125,6 @@ def run(
         ).all()
 
         for ev in rows:
-            kickoff = _aware(ev.kickoff_at)
-            if kickoff is None or kickoff > now:
-                continue
-
             match = db.query(Match).filter(Match.id == ev.match_id).first()
             if match is None:
                 errors += 1
@@ -136,6 +132,10 @@ def run(
                                  "status": "MATCH_NOT_FOUND"})
                 continue
 
+            # Primary guard: settle only once match is confirmed finished.
+            # Do NOT gate on kickoff_at > now — matches can finish early (score
+            # scraped before scheduled kickoff passes in DB) or be re-scraped
+            # after kickoff while wall-clock hasn't advanced yet.
             if match.status != "finished":
                 continue  # not yet ended
 

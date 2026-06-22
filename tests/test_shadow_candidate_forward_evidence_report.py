@@ -99,11 +99,41 @@ def test_report_llm_guardrail():
     assert out["used_for_final_prediction"] is False
 
 
-# ── Test: blockers present when empty ─────────────────────────────────────────
+# ── Test: blocker tier naming (Phase 33 fix) ─────────────────────────────────
 
 def test_report_blockers_empty_sample():
+    """n=0 → NO_FORWARD_SAMPLE"""
     out = _patched_run([])
     assert "NO_FORWARD_SAMPLE" in out["blockers"]
+    assert "CALIBRATION_NOT_VALIDATED" in out["blockers"]
+
+
+def test_report_blocker_forward_sample_min_20():
+    """0 < n < 20 → FORWARD_SAMPLE_MIN_20_NOT_MET (not NO_FORWARD_SAMPLE)"""
+    rows = [_mk_evidence(eid=i) for i in range(4)]  # n=4, below 20
+    out = _patched_run(rows)
+    assert "FORWARD_SAMPLE_MIN_20_NOT_MET" in out["blockers"]
+    assert "NO_FORWARD_SAMPLE" not in out["blockers"]
+    assert "FORWARD_SAMPLE_MIN_100_NOT_MET" not in out["blockers"]
+    assert "CALIBRATION_NOT_VALIDATED" in out["blockers"]
+
+
+def test_report_blocker_forward_sample_min_100():
+    """20 ≤ n < 100 → FORWARD_SAMPLE_MIN_100_NOT_MET"""
+    rows = [_mk_evidence(eid=i) for i in range(25)]  # n=25, ≥20 but <100
+    out = _patched_run(rows)
+    assert "FORWARD_SAMPLE_MIN_100_NOT_MET" in out["blockers"]
+    assert "NO_FORWARD_SAMPLE" not in out["blockers"]
+    assert "FORWARD_SAMPLE_MIN_20_NOT_MET" not in out["blockers"]
+
+
+def test_report_blocker_no_forward_sample_blocker_when_sufficient():
+    """n ≥ 100 → no forward-sample blocker (calibration blocker remains)"""
+    rows = [_mk_evidence(eid=i) for i in range(100)]
+    out = _patched_run(rows)
+    assert "NO_FORWARD_SAMPLE" not in out["blockers"]
+    assert "FORWARD_SAMPLE_MIN_20_NOT_MET" not in out["blockers"]
+    assert "FORWARD_SAMPLE_MIN_100_NOT_MET" not in out["blockers"]
     assert "CALIBRATION_NOT_VALIDATED" in out["blockers"]
 
 
