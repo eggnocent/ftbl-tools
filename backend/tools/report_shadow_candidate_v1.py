@@ -220,6 +220,14 @@ def run(candidate_contract: str = "shadow_v2_pit_candidate_v1",
             "production_forward_evidence_allowed": False,
             "note": "Run report_shadow_candidate_forward_evidence for live stats.",
         },
+        # Phase 34 — model scope provenance
+        "scope_provenance": {
+            "model_scope":         "national_team",
+            "model_family":        "national_team_v1",
+            "scope_router_reason": "NT_COMPETITION_SCOPE_TOOL",
+            "nt_guards_applicable":     True,
+            "league_guards_applicable": False,
+        },
         # Phase 30/31 — data source policy status
         "data_source_effect": {
             "source_policy":               contract.get("data_source_policy", "v1_whoscored_existing_pit_only"),

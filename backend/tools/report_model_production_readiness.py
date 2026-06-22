@@ -133,6 +133,14 @@ def run(output_json: str | None = None) -> dict:
             "source_effect_status":        "POLICY_CLEANUP_ONLY",
             "note": "Run audit_v1_data_source_effect for live measurement.",
         },
+        # Phase 34 — model scope provenance
+        "scope_provenance": {
+            "model_scope":         "national_team",
+            "model_family":        "national_team_v1",
+            "scope_router_reason": "NT_COMPETITION_SCOPE_TOOL",
+            "nt_guards_applicable":     True,
+            "league_guards_applicable": False,
+        },
         "used_for_final_prediction": False,
         "production_write": False,
     }

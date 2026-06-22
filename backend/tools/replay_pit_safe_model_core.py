@@ -698,6 +698,15 @@ def run(
             "HISTORICAL_REPLAY_NOT_PRODUCTION_PERMISSION",
             "NO_FORWARD_SAMPLE_AND_NO_CALIBRATION",
         ],
+        # Phase 34 — model scope provenance (NT-only tool)
+        "scope_provenance": {
+            "model_scope":         "national_team",
+            "model_family":        "national_team_v1",
+            "scope_router_reason": "NT_COMPETITION_SCOPE_TOOL",
+            "nt_guards_applicable":     True,
+            "league_guards_applicable": False,
+            "note": "replay_pit_safe_model_core is NT-only; domestic matches are routed to domestic_league_legacy",
+        },
         # Phase 30/31 — source provenance summary
         "data_sources": {
             "team_stats_source":               "EXISTING_PIT_TEAM_STATS",

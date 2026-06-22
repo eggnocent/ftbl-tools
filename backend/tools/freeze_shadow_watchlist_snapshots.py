@@ -629,6 +629,14 @@ def run(match_ids: list[int], snapshot_json: str | None = None,
             "summary": summary,
             "eligibility_traces": eligibility_traces,
             "frozen_snapshots": frozen_snapshots,
+            # Phase 34 — model scope provenance (freeze tool is NT-only)
+            "scope_provenance": {
+                "model_scope":         "national_team",
+                "model_family":        "national_team_v1",
+                "scope_router_reason": "NT_COMPETITION_SCOPE_TOOL",
+                "nt_guards_applicable":     True,
+                "league_guards_applicable": False,
+            },
         }
 
     db = SessionLocal()
