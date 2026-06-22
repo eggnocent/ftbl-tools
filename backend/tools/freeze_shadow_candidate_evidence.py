@@ -918,10 +918,51 @@ def run(
     finally:
         db.close()
 
+    # Phase 36.1 — get current forward sample count for collection status
+    _current_sample = 0
+    try:
+        from backend.models.database import SessionLocal as _SL, GraphShadowCandidateEvidence as _GSC
+        _db2 = _SL()
+        try:
+            _current_sample = _db2.query(_GSC).filter(
+                _GSC.candidate_id == candidate_contract,
+                _GSC.snapshot_mode == "FORWARD",
+                _GSC.excluded_from_metrics.is_(False),
+            ).count()
+        finally:
+            _db2.close()
+    except Exception:
+        pass
+
     n_eligible = reason_counts.get(_ELIGIBLE, 0)
     n_skip = sum(v for k, v in reason_counts.items() if k != _ELIGIBLE and k != _DUPLICATE)
     n_dup = reason_counts.get(_DUPLICATE, 0)
     n_scan = len(results)
+
+    # Phase 36.1 — next eligible window diagnostics
+    # Compute from FREEZE_WINDOW_TOO_EARLY rows: earliest kickoff → hours until window opens
+    _too_early_rows = [r for r in results if r.get("reason") == _FREEZE_TOO_EARLY and "hours_to_kickoff" in r]
+    _too_early_rows.sort(key=lambda r: r["hours_to_kickoff"])
+    _earliest_hours = _too_early_rows[0]["hours_to_kickoff"] if _too_early_rows else None
+    _earliest_fixture = _too_early_rows[0].get("fixture") if _too_early_rows else None
+    _hours_until_window = (
+        round(_earliest_hours - freeze_window_max_hours, 2)
+        if _earliest_hours is not None else None
+    )
+    _earliest_ko_abs: str | None = None
+    if _earliest_hours is not None:
+        _earliest_ko_abs = (now + timedelta(hours=_earliest_hours)).isoformat()
+    _next_window_opens: str | None = None
+    if _hours_until_window is not None:
+        _next_window_opens = (now + timedelta(hours=max(_hours_until_window, 0))).isoformat()
+
+    _odds_available_count = (
+        n_scan
+        - reason_counts.get(_NO_1XBET_ODDS, 0)
+        - reason_counts.get(_ODDS_STALE, 0)
+        - reason_counts.get(_SCOPE_NOT_NATIONAL_TEAM, 0)
+        - reason_counts.get(_UNKNOWN_SCOPE_BLOCKED, 0)
+    )
 
     out = {
         "tool": "freeze_shadow_candidate_evidence",
@@ -941,6 +982,19 @@ def run(
         "skipped_reasons": {k: v for k, v in reason_counts.items()},
         "accounting_balanced": (n_scan == n_eligible + n_skip + n_dup),
         "watch_only": watch_only,          # Phase 36
+        # Phase 36.1 — next eligible window diagnostics
+        "next_eligible_window": _next_window_opens,
+        "earliest_match_kickoff": _earliest_ko_abs,
+        "hours_until_next_freeze_window": _hours_until_window,
+        "odds_available_count": max(_odds_available_count, 0),
+        "no_1xbet_odds_count": reason_counts.get(_NO_1XBET_ODDS, 0),
+        "collection_status": (
+            "WAITING_FOR_FREEZE_WINDOW" if n_eligible == 0 and reason_counts.get(_FREEZE_TOO_EARLY, 0) > 0
+            else "COLLECTION_WINDOW_OPEN" if n_eligible > 0
+            else "NO_ELIGIBLE_MATCHES"
+        ),
+        "current_forward_sample": _current_sample,
+        "target_forward_sample": 20,
         "results": results,
         "used_for_final_prediction": False,
         "production_write": False,
