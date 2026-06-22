@@ -126,8 +126,23 @@ def test_output_json_serializable(mem_db):
 
 
 def test_consistency_tool_reports_no_mismatch_for_same_fixture(mem_db):
+    # Root cause: original test hardcoded kickoff = 2026-06-22 00:00 UTC. Both the
+    # freshness resolver and the freeze dry-run use wall-clock datetime.now(UTC)
+    # internally, so once the real clock passes that timestamp the match becomes
+    # POST_KICKOFF_BLOCKED → freshness_status != freeze_status → mismatch.
+    # Fix: seed kickoff = now + 12h (wall-clock) so the match is always within
+    # the 1-24h freeze window AND always in the future regardless of run date.
     TestSession, dbmod = mem_db
-    _seed_match(TestSession)
+    from backend.models.database import Match
+
+    future_kickoff = datetime.now(timezone.utc) + timedelta(hours=12)
+    s = TestSession()
+    s.add(Match(id=1, home_team="Home 1", away_team="Away 1",
+                league="Test", match_date=future_kickoff.replace(tzinfo=None),
+                status="scheduled"))
+    s.commit()
+    s.close()
+
     from backend.tools.audit_forward_odds_status_consistency import run
 
     watchlist = {

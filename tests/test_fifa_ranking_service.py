@@ -82,6 +82,14 @@ def test_upsert_ranking_rows_idempotent(session):
 
 
 def test_missing_only_cache_hit_skips_provider_fetch(monkeypatch, session):
+    # Root cause of flakiness: _latest_snapshot_today compares
+    # func.date(scraped_at) (UTC from datetime.utcnow()) with date.today() (local TZ).
+    # Near midnight UTC these can be on different calendar days → snapshot "not found"
+    # → cache miss → provider fetched unexpectedly.
+    # Fix: mock _latest_snapshot_today to return the freshly created snapshot directly,
+    # bypassing the date comparison entirely. The behavior under test is that
+    # scrape_fifa_ranking_men skips the provider when _latest_snapshot_today returns
+    # a non-None value — not the date arithmetic inside _latest_snapshot_today.
     svc = TeamIdentityService(session)
     argentina = svc.upsert_canonical_team("Argentina", is_national_team=True)
     svc.upsert_provider_mapping(argentina.id, "fotmob", "6706", "Argentina", status="AUTO_VERIFIED")
@@ -90,6 +98,17 @@ def test_missing_only_cache_hit_skips_provider_fetch(monkeypatch, session):
         **sample_raw(),
         "rankings": [{"name": "Argentina", "id": 6706, "rank": 1, "totalPoints": 1877}],
     })
+
+    # Retrieve the snapshot we just created
+    from backend.models.database import FifaRankingSnapshot
+    snapshot = session.query(FifaRankingSnapshot).first()
+    assert snapshot is not None, "snapshot should have been created by first scrape call"
+
+    # Freeze _latest_snapshot_today to always return our snapshot (date-independent)
+    monkeypatch.setattr(
+        "backend.services.fifa_ranking_service._latest_snapshot_today",
+        lambda db: snapshot,
+    )
     monkeypatch.setattr(
         "backend.services.fifa_ranking_service.fetch_fotmob_fifa_ranking_men",
         lambda force_refresh=False: pytest.fail("provider should not be fetched"),

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,8 @@ _BOOKMAKER = "1xBet"
 
 
 def run(match_ids: list[int], odds_bookmaker: str = _BOOKMAKER,
-        output_json: str | None = None) -> dict:
+        output_json: str | None = None,
+        now: "datetime | None" = None) -> dict:
     if odds_bookmaker != _BOOKMAKER:
         raise ValueError("forward odds status consistency supports 1xBet only")
 
@@ -25,7 +27,7 @@ def run(match_ids: list[int], odds_bookmaker: str = _BOOKMAKER,
     from backend.tools.freeze_shadow_watchlist_snapshots import run as freeze_run
 
     freshness_by_match = {
-        int(mid): resolve_forward_odds_status(int(mid), bookmaker=odds_bookmaker)
+        int(mid): resolve_forward_odds_status(int(mid), bookmaker=odds_bookmaker, now=now)
         for mid in match_ids
     }
     freeze = freeze_run(
