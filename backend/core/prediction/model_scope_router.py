@@ -1,16 +1,24 @@
 """
-Model Scope Router — Phase 34.
+Model Scope Router — Phase 34 / Phase 34.5.
 
 Resolves which model family and scope applies to a given match based on
 the competition name. This is the single source of truth for routing
 decisions: league logic stays on league matches, NT V1 stays on NT matches.
 
 Rules (in order):
-  1. Competition in _NT_COMPETITIONS  → national_team  (shadow_v2_pit_candidate_v1)
-  2. Competition in _CONTINENTAL_CLUB → continental_club (domestic_league_legacy for now)
-  3. Competition in _DOMESTIC_CUP     → domestic_cup   (domestic_league_legacy for now)
-  4. Competition in _DOMESTIC_LEAGUES → domestic_league (domestic_league_legacy)
-  5. Otherwise                        → UNKNOWN_SCOPE_BLOCKED
+  1. Competition null/empty              → UNKNOWN_SCOPE_BLOCKED
+  2. Competition in _NT_COMPETITIONS     → national_team  (national_team_v1)
+  3. Competition in _CONTINENTAL_CLUB    → continental_club (continental_club_legacy)
+  4. Competition in _DOMESTIC_CUP        → domestic_cup   (domestic_league_legacy)
+  5. Competition in _DOMESTIC_LEAGUES    → domestic_league (domestic_league_legacy)
+  6. Otherwise (ALLOW_UNKNOWN=False)     → UNKNOWN_SCOPE_BLOCKED (no silent fallback)
+     Otherwise (ALLOW_UNKNOWN=True)      → domestic_league (DOMESTIC_LEAGUE_FALLBACK_UNKNOWN_COMPETITION)
+
+Phase 34.5 changes:
+  - ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK = False by default.
+    Unknown competitions are blocked, not silently routed to domestic_league.
+  - continental_club now uses continental_club_legacy (not domestic_league_legacy)
+    for correct provenance, even though implementation is reused.
 
 Guardrails:
   - NT guard (cross-confed bias, FIFA ranking, DC-NT) only valid for national_team scope.
@@ -96,10 +104,16 @@ _DOMESTIC_LEAGUES: frozenset[str] = frozenset({
 
 _SCOPE_TO_MODEL_FAMILY: dict[str, str] = {
     "national_team":    "national_team_v1",
-    "continental_club": "domestic_league_legacy",  # Phase 34: no separate club model yet
-    "domestic_cup":     "domestic_league_legacy",  # Phase 34: cup uses league logic
+    "continental_club": "continental_club_legacy",  # Phase 34.5: correct provenance
+    "domestic_cup":     "domestic_league_legacy",
     "domestic_league":  "domestic_league_legacy",
 }
+
+# ── Unknown competition routing policy ────────────────────────────────────────
+# Default False: unknown competitions → UNKNOWN_SCOPE_BLOCKED (no silent fallback).
+# Set True only for explicit legacy migration paths where unrecognised competitions
+# must continue to be served by the domestic league model without blocking.
+ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK: bool = False
 
 # ── NT-only features: guard names used by downstream tools ────────────────────
 
@@ -175,14 +189,18 @@ def _classify(competition: str | None, match_id: int | None) -> dict:
         scope = "domestic_league"
         reason = "DOMESTIC_LEAGUE_MATCHED"
     else:
-        # Catch-all: competitions not in any known set. This covers second divisions,
-        # minor domestic leagues, etc. — all route to domestic_league_legacy, NOT NT.
-        # Do NOT apply NT logic to unknown competitions.
-        scope = "domestic_league"
-        reason = "DOMESTIC_LEAGUE_FALLBACK_UNKNOWN_COMPETITION"
+        if ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK:
+            # Explicit opt-in legacy path only — must not be the default.
+            scope = "domestic_league"
+            reason = "DOMESTIC_LEAGUE_FALLBACK_UNKNOWN_COMPETITION"
+        else:
+            # Default: block unknown competitions. No silent fallback to domestic_league.
+            # NT logic must NEVER be applied to unknown competitions, and domestic_league
+            # logic must not silently absorb competitions that might be NT/continental.
+            return _blocked(match_id, competition, "UNKNOWN_SCOPE_BLOCKED")
 
     model_family = _SCOPE_TO_MODEL_FAMILY[scope]
-    production_allowed = (scope == "national_team" and False)  # NT V1 always shadow-only
+    production_allowed = False  # Phase 34: no scope produces production_allowed=True here
 
     return {
         "match_id": match_id,

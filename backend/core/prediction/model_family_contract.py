@@ -44,6 +44,33 @@ MODEL_FAMILY_CONTRACTS: dict[str, dict] = {
         "domestic_venue_split":       False,
         "reason": "SHADOW_ONLY_NT_CANDIDATE_V1",
     },
+    "continental_club_legacy": {
+        # Phase 34.5: continental club has its own provenance even though the
+        # implementation currently reuses domestic_league_legacy logic.
+        # This prevents continental_club matches from being mislabelled as domestic_league
+        # in provenance/reporting while we wait for a dedicated club model.
+        "candidate_id":               "continental_club_legacy_existing_path",
+        "scope":                      "continental_club",
+        "lambda_source":              "existing_league_logic",
+        "probability_engine":         "existing_production_engine",
+        "market_selector":            "existing_league_selector",
+        "decision_contract":          "existing_llm_react_path",
+        "uses_llm":                   True,   # inherits from domestic_league_legacy
+        "calibration":                "platt_scaling",
+        "bookmaker":                  "1xBet",
+        "production_allowed":         True,   # existing production path
+        "implementation_reuses":      "domestic_league_legacy",
+        # NT features off
+        "dc_nt_opponent_adjustment":  False,
+        "neutral_venue_blend":        False,
+        "fifa_ranking_allowed":       False,
+        "cross_confed_bias_guard":    False,
+        # League-like features on (UCL etc. have home/away, standings)
+        "home_away_season_aggregate": True,
+        "league_table_position":      False,  # no league table for continental cups
+        "domestic_venue_split":       False,  # continent-wide → no domestic split
+        "reason": "CONTINENTAL_CLUB_LEGACY_REUSES_LEAGUE_IMPLEMENTATION",
+    },
     "domestic_league_legacy": {
         "candidate_id":              "league_legacy_v1",
         "scope":                     "domestic_league",
@@ -93,14 +120,17 @@ def get_model_family_contract(model_family: str) -> dict:
 def get_contract_for_scope(scope: str) -> dict:
     """
     Convenience: return the appropriate contract for a given scope string.
-    Phase 34 routing:
+    Phase 34.5 routing:
       national_team    → national_team_v1
-      domestic_*       → domestic_league_legacy
-      continental_club → domestic_league_legacy
+      continental_club → continental_club_legacy (correct provenance, reuses league impl)
+      domestic_cup     → domestic_league_legacy
+      domestic_league  → domestic_league_legacy
       UNKNOWN_*        → raises ValueError with UNKNOWN_SCOPE_BLOCKED
     """
     if scope == "national_team":
         return get_model_family_contract("national_team_v1")
+    if scope == "continental_club":
+        return get_model_family_contract("continental_club_legacy")
     if scope in _LEGACY_SCOPES:
         return get_model_family_contract("domestic_league_legacy")
     if "UNKNOWN" in scope or not scope:

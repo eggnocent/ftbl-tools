@@ -91,8 +91,11 @@ def test_scope_domestic_league():
 
 
 def test_scope_continental_club():
+    # Phase 34.5: continental_club → continental_club_legacy (not domestic_league_legacy)
     c = _for_scope("continental_club")
-    assert c["candidate_id"] == "league_legacy_v1"
+    assert c["candidate_id"] == "continental_club_legacy_existing_path"
+    assert c["scope"] == "continental_club"
+    assert c["implementation_reuses"] == "domestic_league_legacy"
 
 
 def test_scope_domestic_cup():
@@ -132,6 +135,28 @@ def test_validate_league_agg_ok_for_league():
     from backend.core.prediction.model_family_contract import validate_scope_feature_access
     ok, reason = validate_scope_feature_access("domestic_league", "home_away_season_aggregate")
     assert ok is True
+
+
+# ── 7b. continental_club_legacy contract (Phase 34.5) ────────────────────────
+
+def test_continental_club_legacy_contract():
+    c = _contract("continental_club_legacy")
+    assert c["scope"] == "continental_club"
+    assert c["candidate_id"] == "continental_club_legacy_existing_path"
+    assert c["implementation_reuses"] == "domestic_league_legacy"
+    # NT features off
+    assert c["dc_nt_opponent_adjustment"] is False
+    assert c["fifa_ranking_allowed"] is False
+    assert c["cross_confed_bias_guard"] is False
+    # uses_llm/production reused from league impl
+    assert c["uses_llm"] is True
+    assert c["production_allowed"] is True
+
+
+def test_continental_club_scope_routing():
+    c = _for_scope("continental_club")
+    assert c["scope"] == "continental_club"
+    assert c["candidate_id"] == "continental_club_legacy_existing_path"
 
 
 # ── 8. Contract is a copy (mutation-safe) ────────────────────────────────────

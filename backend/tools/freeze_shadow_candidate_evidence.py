@@ -83,6 +83,9 @@ _DUPLICATE             = "DUPLICATE_EVIDENCE"
 _CONTRACT_INVALID      = "CONTRACT_INVALID"
 _UPSTREAM_BLOCKED      = "UPSTREAM_BLOCKED"
 _INTERNAL_ERROR        = "INTERNAL_ERROR"
+# Phase 34.5 — scope guard reasons
+_SCOPE_NOT_NATIONAL_TEAM = "SCOPE_NOT_NATIONAL_TEAM"
+_UNKNOWN_SCOPE_BLOCKED   = "UNKNOWN_SCOPE_BLOCKED"
 
 
 # ── Poisson helpers ───────────────────────────────────────────────────────────
@@ -674,6 +677,31 @@ def run(
             all_matches = [m for m in all_matches if m.id in set(match_ids)]
 
         for m in all_matches:
+            # Phase 34.5 — explicit per-match scope guard.
+            # freeze_shadow_candidate_evidence is NT-only. Even though all_matches
+            # is pre-filtered by _is_nt(), we also check via the router so that:
+            #   (a) tests can inject non-NT/unknown matches and verify skip reasons;
+            #   (b) the guard is auditable and explicit in the skipped_reasons dict.
+            try:
+                from backend.core.prediction.model_scope_router import resolve_model_scope
+                _scope_res = resolve_model_scope(m)
+                _scope = _scope_res.get("model_scope", "")
+            except Exception:
+                _scope = ""
+            if _scope == "UNKNOWN_SCOPE_BLOCKED":
+                _inc(_UNKNOWN_SCOPE_BLOCKED)
+                results.append({"match_id": m.id, "fixture": f"{m.home_team} vs {m.away_team}",
+                                 "reason": _UNKNOWN_SCOPE_BLOCKED,
+                                 "competition": getattr(m, "league", None)})
+                continue
+            if _scope != "national_team":
+                _inc(_SCOPE_NOT_NATIONAL_TEAM)
+                results.append({"match_id": m.id, "fixture": f"{m.home_team} vs {m.away_team}",
+                                 "reason": _SCOPE_NOT_NATIONAL_TEAM,
+                                 "competition": getattr(m, "league", None),
+                                 "detected_scope": _scope})
+                continue
+
             kickoff = _self._aware_v(m.match_date)
             if kickoff is None:
                 _inc(_UPSTREAM_BLOCKED)
@@ -884,6 +912,15 @@ def run(
         "used_for_final_prediction": False,
         "production_write": False,
         "llm_guardrail": {"uses_llm": False, "llm_call_count": 0, "status": "OK_NO_LLM"},
+        # Phase 34.5 — scope provenance (this tool is NT-only)
+        "scope_provenance": {
+            "model_scope":         "national_team",
+            "model_family":        "shadow_v2_pit_candidate_v1",
+            "scope_router_reason": "NT_COMPETITION_SCOPE_TOOL",
+            "nt_guards_applicable":     True,
+            "league_guards_applicable": False,
+            "scope_guard_reasons_used": [_SCOPE_NOT_NATIONAL_TEAM, _UNKNOWN_SCOPE_BLOCKED],
+        },
     }
 
     # ── Market audit summary (Phase 28.5) ─────────────────────────────────────

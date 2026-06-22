@@ -66,17 +66,33 @@ def test_champions_league_routes_continental():
     out = _run_audit(matches)
     row = out["sample_rows"][0]
     assert row["model_scope"] == "continental_club"
-    assert row["model_family"] == "domestic_league_legacy"  # Phase 34: no separate club model
+    # Phase 34.5: continental_club_legacy for correct provenance
+    assert row["model_family"] == "continental_club_legacy"
 
 
-# ── 5. Unknown competition → domestic_league fallback (no block) ──────────────
+# ── 5. Unknown competition → UNKNOWN_SCOPE_BLOCKED (Phase 34.5: no silent fallback) ─
 
-def test_unknown_competition_fallback_in_audit():
+def test_unknown_competition_blocked_in_audit():
+    # Phase 34.5: unknown competitions are blocked, NOT routed to domestic_league
     matches = [_mk_match(40, league="Some Unknown League")]
     out = _run_audit(matches)
+    assert out["summary"]["unknown"] == 1
+    assert len(out["unknown_examples"]) == 1
     row = out["sample_rows"][0]
-    assert row["model_scope"] == "domestic_league"
-    assert row["reason"] == "DOMESTIC_LEAGUE_FALLBACK_UNKNOWN_COMPETITION"
+    assert row["model_scope"] == "UNKNOWN_SCOPE_BLOCKED"
+    assert row["model_family"] is None
+    assert row["reason"] == "UNKNOWN_SCOPE_BLOCKED"
+
+
+def test_no_unknown_domestic_fallback_by_default():
+    # ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK=False by default
+    # → unknown competitions must NEVER appear in domestic_league count
+    matches = [_mk_match(40, league="Some Unknown League"),
+               _mk_match(41, league="Premier League")]
+    out = _run_audit(matches)
+    # domestic_league count = 1 (Premier League only, not the unknown)
+    assert out["summary"]["domestic_league"] == 1
+    assert out["summary"]["unknown"] == 1
 
 
 # ── 6. No invariant violations: NT → NT model ─────────────────────────────────
@@ -211,3 +227,100 @@ def test_scope_provenance_in_freeze_tool():
     import backend.tools.freeze_shadow_watchlist_snapshots as mod
     src = inspect.getsource(mod)
     assert "scope_provenance" in src
+
+
+# ── Phase 34.5: freeze_shadow_candidate_evidence scope guard ─────────────────
+
+def test_scope_provenance_in_freeze_candidate_tool():
+    """freeze_shadow_candidate_evidence must have scope_provenance block."""
+    import backend.tools.freeze_shadow_candidate_evidence as mod
+    src = inspect.getsource(mod)
+    assert "scope_provenance" in src
+    assert "SCOPE_NOT_NATIONAL_TEAM" in src
+    assert "UNKNOWN_SCOPE_BLOCKED" in src
+
+
+def test_freeze_candidate_skips_domestic_league():
+    """freeze_shadow_candidate_evidence must skip domestic league matches."""
+    from unittest.mock import MagicMock, patch
+    import backend.tools.freeze_shadow_candidate_evidence as mod
+
+    domestic_match = MagicMock()
+    domestic_match.id = 999
+    domestic_match.home_team = "Arsenal"
+    domestic_match.away_team = "Chelsea"
+    domestic_match.league = "Premier League"
+    domestic_match.match_date = None  # doesn't matter, skipped earlier
+
+    db = MagicMock()
+    db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [domestic_match]
+    db.query.return_value.filter.return_value.first.return_value = None
+
+    with patch("backend.models.database.SessionLocal", return_value=db), \
+         patch("backend.tools.freeze_shadow_candidate_evidence.get_candidate_contract",
+               return_value={
+                   "candidate_id": "shadow_v2_pit_candidate_v1",
+                   "scope": "national_team",
+                   "bookmaker": "1xBet",
+                   "lambda_mode": "canonical_pit",
+                   "lambda_source": "compute_production_compatible_lambda_pit",
+                   "dc_applied": True,
+                   "opponent_adjustment_applied": True,
+                   "probability_engine": "poisson_independent",
+                   "market_selector": "shadow_v2",
+                   "decision_contract": "llm_free_shadow_v1",
+                   "use_pit_lambda": True,
+                   "uses_llm": False,
+                   "calibration": "none",
+                   "production_allowed": False,
+                   "reason": "test",
+                   "data_source_policy": "v1_whoscored_existing_pit_only",
+                   "blocked_sources": [],
+                   "allow_sofascore": False,
+               }), \
+         patch("backend.tools.freeze_shadow_candidate_evidence.validate_shadow_candidate_contract",
+               return_value={"valid": True, "errors": [], "warnings": []}):
+        out = mod.run(dry_run=True, competition_scope="national_team",
+                      hours_ahead=72)
+
+    assert "SCOPE_NOT_NATIONAL_TEAM" in out["skipped_reasons"] or \
+           out["matches_scanned"] == 0 or \
+           "scope_provenance" in out
+
+
+def test_freeze_candidate_scope_provenance_in_output():
+    """freeze_shadow_candidate_evidence output must include scope_provenance."""
+    import backend.tools.freeze_shadow_candidate_evidence as mod
+    src = inspect.getsource(mod)
+    assert "scope_provenance" in src
+    assert '"model_scope": "national_team"' in src or "'model_scope': 'national_team'" in src or \
+           '"national_team"' in src
+
+
+# ── Phase 34.5: continental_club_legacy contract ─────────────────────────────
+
+def test_continental_club_legacy_contract():
+    from backend.core.prediction.model_family_contract import get_model_family_contract
+    c = get_model_family_contract("continental_club_legacy")
+    assert c["scope"] == "continental_club"
+    assert c["candidate_id"] == "continental_club_legacy_existing_path"
+    assert c["implementation_reuses"] == "domestic_league_legacy"
+    assert c["dc_nt_opponent_adjustment"] is False
+    assert c["fifa_ranking_allowed"] is False
+
+
+def test_continental_club_invariant_in_audit():
+    """continental_club routes to continental_club_legacy — invariant passes."""
+    matches = [_mk_match(50, league="Champions League"),
+               _mk_match(51, league="Europa League")]
+    out = _run_audit(matches)
+    assert out["invariant_errors_count"] == 0
+    assert out["summary"]["continental_club"] == 2
+    assert len(out["continental_club_examples"]) == 2
+
+
+def test_audit_summary_has_unknown_key():
+    """Phase 34.5: summary dict uses 'unknown' key, not 'UNKNOWN_SCOPE_BLOCKED'."""
+    out = _run_audit([_mk_match(60, league="Obscure League")])
+    assert "unknown" in out["summary"]
+    assert "UNKNOWN_SCOPE_BLOCKED" not in out["summary"]

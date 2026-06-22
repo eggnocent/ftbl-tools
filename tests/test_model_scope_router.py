@@ -77,7 +77,8 @@ def test_major_domestic_leagues():
 def test_champions_league_continental_club():
     r = _route("Champions League")
     assert r["model_scope"] == "continental_club"
-    assert r["model_family"] == "domestic_league_legacy"
+    # Phase 34.5: continental_club uses continental_club_legacy for correct provenance
+    assert r["model_family"] == "continental_club_legacy"
     assert r["reason"] == "CONTINENTAL_CLUB_COMPETITION_MATCHED"
 
 
@@ -102,13 +103,18 @@ def test_domestic_cup_routing():
 # Unknown competitions fall to domestic_league_legacy, not UNKNOWN_SCOPE_BLOCKED,
 # because NT logic must NOT be applied silently to unknown competitions.
 
-def test_unknown_competition_fallback():
+def test_unknown_competition_blocked():
+    # Phase 34.5: unknown competition → UNKNOWN_SCOPE_BLOCKED (no silent domestic fallback)
     r = _route("Some Random League")
-    assert r["model_scope"] == "domestic_league"
-    assert r["model_family"] == "domestic_league_legacy"
-    assert r["reason"] == "DOMESTIC_LEAGUE_FALLBACK_UNKNOWN_COMPETITION"
-    assert r["production_allowed"] is False  # phase 34: domestic legacy is allowed...
-    # but new unvalidated scopes are conservatively False
+    assert r["model_scope"] == "UNKNOWN_SCOPE_BLOCKED"
+    assert r["model_family"] is None
+    assert r["reason"] == "UNKNOWN_SCOPE_BLOCKED"
+    assert r["production_allowed"] is False
+
+
+def test_allow_unknown_flag_is_false_by_default():
+    from backend.core.prediction.model_scope_router import ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK
+    assert ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK is False
 
 
 def test_no_competition_blocked():
@@ -131,6 +137,9 @@ def test_nt_v1_not_used_for_domestic():
         assert r["model_family"] != "national_team_v1", (
             f"NT V1 must not be used for {comp} (scope={r['model_scope']})"
         )
+        # Phase 34.5: continental club gets continental_club_legacy, not domestic
+        if comp == "Champions League":
+            assert r["model_family"] == "continental_club_legacy"
 
 
 # ── 10. League legacy not used for NT ────────────────────────────────────────

@@ -1,8 +1,15 @@
 """
-Model Scope Routing Audit — Phase 34.
+Model Scope Routing Audit — Phase 34 / Phase 34.5.
 
 Audits how matches in the DB would be routed by the model_scope_router.
 Samples matches from each known scope and verifies correct routing.
+
+Phase 34.5 additions:
+  - Summary key "unknown" (was "UNKNOWN_SCOPE_BLOCKED") for cleaner JSON.
+  - unknown_examples: up to 10 matches that resolved to UNKNOWN_SCOPE_BLOCKED.
+  - continental_club_examples: up to 10 continental club matches.
+  - Invariant: unknown → domestic_league is a routing error (no silent fallback).
+  - Invariant: continental_club must use continental_club_legacy (not domestic_league_legacy).
 
 Usage:
   PYTHONPATH=. venv/bin/python -m backend.tools.audit_model_scope_routing \\
@@ -25,7 +32,8 @@ _SAMPLE_LIMIT = 200  # max matches to audit from DB
 def run(output_json: str | None = None, sample_limit: int = _SAMPLE_LIMIT) -> dict:
     """Audit scope routing for a sample of DB matches. No DB writes."""
     from backend.models.database import SessionLocal, Match
-    from backend.core.prediction.model_scope_router import resolve_model_scope
+    from backend.core.prediction.model_scope_router import (
+        resolve_model_scope, ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK)
 
     db = SessionLocal()
     try:
@@ -38,10 +46,12 @@ def run(output_json: str | None = None, sample_limit: int = _SAMPLE_LIMIT) -> di
         "domestic_league": 0,
         "continental_club": 0,
         "domestic_cup": 0,
-        "UNKNOWN_SCOPE_BLOCKED": 0,
+        "unknown": 0,
     }
     routing_errors: list[dict] = []
     sample_rows: list[dict] = []
+    unknown_examples: list[dict] = []
+    continental_club_examples: list[dict] = []
 
     for m in matches:
         try:
@@ -55,20 +65,29 @@ def run(output_json: str | None = None, sample_limit: int = _SAMPLE_LIMIT) -> di
             continue
 
         scope = result["model_scope"]
-        counts[scope] = counts.get(scope, 0) + 1
-        sample_rows.append({
+        # Normalise the blocked scope to the summary key "unknown"
+        count_key = "unknown" if scope == "UNKNOWN_SCOPE_BLOCKED" else scope
+        counts[count_key] = counts.get(count_key, 0) + 1
+
+        row = {
             "match_id": m.id,
             "fixture": f"{m.home_team} vs {m.away_team}",
             "competition": result["competition"],
             "model_scope": scope,
             "model_family": result["model_family"],
             "reason": result["reason"],
-        })
+        }
+        sample_rows.append(row)
+
+        if scope == "UNKNOWN_SCOPE_BLOCKED" and len(unknown_examples) < 10:
+            unknown_examples.append(row)
+        if scope == "continental_club" and len(continental_club_examples) < 10:
+            continental_club_examples.append(row)
 
     # ── Invariant checks ──────────────────────────────────────────────────────
     invariant_errors: list[str] = []
 
-    # NT matches must not use domestic_league_legacy
+    # NT matches must use national_team_v1
     nt_rows = [r for r in sample_rows if r["model_scope"] == "national_team"]
     for r in nt_rows:
         if r["model_family"] != "national_team_v1":
@@ -88,13 +107,38 @@ def run(output_json: str | None = None, sample_limit: int = _SAMPLE_LIMIT) -> di
                 "(domestic leagues must not use NT V1)"
             )
 
+    # Continental club must use continental_club_legacy (not domestic_league_legacy)
+    club_rows = [r for r in sample_rows if r["model_scope"] == "continental_club"]
+    for r in club_rows:
+        if r["model_family"] != "continental_club_legacy":
+            invariant_errors.append(
+                f"CONTINENTAL_CLUB_MISLABELLED: match {r['match_id']} competition "
+                f"'{r['competition']}' → model_family='{r['model_family']}' "
+                "(expected continental_club_legacy for correct provenance)"
+            )
+
+    # Unknown must not have been routed to domestic_league
+    # (only possible if ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK=True was used)
+    if ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK:
+        fallback_rows = [r for r in sample_rows
+                         if r.get("reason") == "DOMESTIC_LEAGUE_FALLBACK_UNKNOWN_COMPETITION"]
+        for r in fallback_rows:
+            invariant_errors.append(
+                f"UNKNOWN_SILENTLY_ROUTED_TO_LEAGUE: match {r['match_id']} competition "
+                f"'{r['competition']}' was routed to domestic_league via silent fallback. "
+                "ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK should be False in production."
+            )
+
     all_errors = routing_errors + [{"invariant_error": e} for e in invariant_errors]
 
     out = {
         "tool": "audit_model_scope_routing",
         "sample_size": len(matches),
         "routed": len(sample_rows),
+        "allow_unknown_fallback": ALLOW_UNKNOWN_COMPETITION_DOMESTIC_FALLBACK,
         "summary": counts,
+        "unknown_examples": unknown_examples,
+        "continental_club_examples": continental_club_examples,
         "routing_errors": all_errors,
         "invariant_errors_count": len(invariant_errors),
         "routing_error_count": len(routing_errors),
@@ -112,7 +156,7 @@ def run(output_json: str | None = None, sample_limit: int = _SAMPLE_LIMIT) -> di
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    ap = argparse.ArgumentParser(description="Model Scope Routing Audit (Phase 34)")
+    ap = argparse.ArgumentParser(description="Model Scope Routing Audit (Phase 34.5)")
     ap.add_argument("--output-json", default=None)
     ap.add_argument("--sample-limit", type=int, default=_SAMPLE_LIMIT)
     ap.add_argument("--quiet", action="store_true")
