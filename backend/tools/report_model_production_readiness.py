@@ -123,6 +123,26 @@ def run(output_json: str | None = None) -> dict:
             "eligible_for_calibration": False,
             "production_forward_evidence_allowed": False,
         },
+        # Phase 36 — watch-only sample collection
+        "watch_only_collection": {
+            "forward_sample_count": 0,
+            "watch_only_count": 0,
+            "target_min_monitoring_sample": 20,
+            "target_min_calibration_sample": 100,
+            "ready_for_sample_review": False,
+            "ready_for_calibration": False,
+        },
+        "market_shape_tags": {
+            "dog_ml_market_shape_risk_count": 0,
+            "favorite_fade_signal_count":     0,
+            "under_blowout_risk_count":       0,
+            "high_edge_anomaly_count":        0,
+        },
+        "clv_quality": {
+            "clv_informative_count":                   0,
+            "clv_uninformative_single_snapshot_count": 0,
+            "clv_missing_count":                       0,
+        },
         # Phase 30/31 — data source migration status
         "data_source_effect": {
             "source_policy":               "v1_whoscored_existing_pit_only",

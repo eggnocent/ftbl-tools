@@ -77,6 +77,58 @@ def run(
             blockers.append("FORWARD_SAMPLE_MIN_100_NOT_MET")
         blockers.append("CALIBRATION_NOT_VALIDATED")
 
+        # Phase 36 — watch-only and market-shape tag counts
+        import json as _json
+        watch_only_count = 0
+        market_shape_tag_counts: dict[str, int] = {}
+        clv_uninformative_count = 0
+        clv_informative_count = 0
+        clv_missing_count = 0
+
+        for r in forward_only:
+            # Watch-only count
+            tags_raw = r.anomaly_tags
+            if tags_raw:
+                try:
+                    tags = _json.loads(tags_raw)
+                    if "WATCH_ONLY" in tags:
+                        watch_only_count += 1
+                    for t in tags:
+                        if t in (
+                            "DOG_ML_MARKET_SHAPE_RISK", "FAVORITE_FADE_SIGNAL",
+                            "UNDER_BLOWOUT_RISK", "UNDER_TOTAL_LAMBDA_CONFLICT",
+                            "HIGH_EDGE_ANOMALY", "CROSS_CONFED_UNDER_RISK",
+                            "TOURNAMENT_FORM_CONFLICTS_UNDER",
+                            "TOURNAMENT_FORM_CONFLICTS_DOG_ML",
+                        ):
+                            market_shape_tag_counts[t] = market_shape_tag_counts.get(t, 0) + 1
+                except Exception:
+                    pass
+            # CLV quality — Phase 36: retroactively detect uninformative single snapshot.
+            # Pre-Phase-36 rows have clv_status="CLV_ZERO" but same entry/closing odds.
+            cs = r.clv_status
+            try:
+                same_odds = (
+                    r.closing_odds is not None
+                    and r.raw_odds is not None
+                    and abs(float(r.closing_odds) - float(r.raw_odds)) < 0.001
+                )
+            except (TypeError, ValueError):
+                same_odds = False
+            if cs == "CLV_UNINFORMATIVE_SINGLE_SNAPSHOT" or (cs == "CLV_ZERO" and same_odds):
+                clv_uninformative_count += 1
+            elif cs in ("CLV_POSITIVE_ODDS_MOVED_AWAY", "CLV_NEGATIVE_ODDS_MOVED_TOWARDS", "CLV_ZERO"):
+                clv_informative_count += 1
+            elif cs == "CLV_MISSING_CLOSING_ODDS" or r.clv is None:
+                clv_missing_count += 1
+
+        pending_count = sum(1 for r in forward_only if r.settlement_status == "pending")
+
+        verdict = (
+            "READY_FOR_PHASE_37_SAMPLE_REVIEW" if n_forward >= _MIN_MONITORING
+            else "CONTINUE_WATCH_ONLY_COLLECTION"
+        )
+
         out = {
             "tool": "report_shadow_candidate_forward_evidence",
             "candidate_id": candidate_contract,
@@ -84,10 +136,22 @@ def run(
             "forward_sample": {
                 "total": n_forward,
                 "all_rows_including_excluded": total,
+                "settled_count": len(settled),
+                "pending_count": pending_count,
+                "watch_only_count": watch_only_count,
                 "eligible_for_monitoring": eligible_monitoring,
                 "eligible_for_calibration": eligible_calibration,
                 "minimum_monitoring": _MIN_MONITORING,
                 "minimum_calibration": _MIN_CALIBRATION,
+            },
+            "watch_only_collection": {
+                "forward_sample_count": n_forward,
+                "watch_only_count": watch_only_count,
+                "target_min_monitoring_sample": _MIN_MONITORING,
+                "target_min_calibration_sample": _MIN_CALIBRATION,
+                "ready_for_sample_review": eligible_monitoring,
+                "ready_for_calibration": eligible_calibration,
+                "verdict": verdict,
             },
             "clv": {
                 "with_closing_odds": len(clv_rows),
@@ -96,6 +160,16 @@ def run(
                 "avg_clv": avg_clv,
                 "note": "CLV = closing_devig_implied - entry_devig_implied; >0 = market moved in our favour",
             },
+            "clv_quality": {
+                "clv_informative_count":                   clv_informative_count,
+                "clv_uninformative_single_snapshot_count": clv_uninformative_count,
+                "clv_missing_count":                       clv_missing_count,
+                "note": (
+                    "SINGLE_BOOK (1xBet only): CLV is CLV_UNINFORMATIVE_SINGLE_SNAPSHOT "
+                    "when only one snapshot was captured. This is expected, not an error."
+                ),
+            },
+            "market_shape_tags": market_shape_tag_counts,
             "settlement": {
                 "settled": len(settled),
                 "win": len(wins),

@@ -622,6 +622,7 @@ def run(
     include_market_audit: bool = False,
     match_ids: list[int] | None = None,
     output_json: str | None = None,
+    watch_only: bool = True,   # Phase 36: all new candidates are WATCH_ONLY by default
 ) -> dict:
     """Scan upcoming matches and freeze shadow evidence. Dry-run by default."""
     import backend.tools.freeze_shadow_candidate_evidence as _self
@@ -818,6 +819,37 @@ def run(
             tags = _assign_anomaly_tags(
                 m.home_team, m.away_team,
                 thesis["market"], thesis["selection"])
+
+            # Phase 36: market-shape diagnostic tags from audit_nt_v1_market_shape.
+            # Tags are for post-hoc analysis only — never block or alter freeze.
+            try:
+                from backend.tools.audit_nt_v1_market_shape import compute_tags as _compute_shape_tags
+                _shape_row = {
+                    "market":             thesis["market"],
+                    "selection":          thesis["selection"],
+                    "raw_odds":           thesis.get("raw_odds"),
+                    "edge":               thesis.get("edge"),
+                    "model_prob":         thesis.get("model_prob"),
+                    "devig_implied_prob": thesis.get("devig_implied_prob"),
+                    "lambda_home":        lh,
+                    "lambda_away":        la,
+                    "lambda_total":       round(lh + la, 4),
+                    # Not yet settled — actual_result/market_result not known at freeze
+                    "actual_result":      None,
+                    "market_result":      None,
+                }
+                _shape_tags = _compute_shape_tags(_shape_row)
+                # HIGH_EDGE_ANOMALY already in base tags; add remaining shape tags
+                for t in _shape_tags:
+                    if t not in tags:
+                        tags.append(t)
+            except Exception:
+                pass  # shape tags are non-critical; never block freeze
+
+            # Phase 36: WATCH_ONLY tag for all new candidates
+            if watch_only and "WATCH_ONLY" not in tags:
+                tags.append("WATCH_ONLY")
+
             mkt_universe_snap = _build_market_universe_audit_snapshot(audit)
 
             # Phase 30 — source provenance from pit lambda output
@@ -908,6 +940,7 @@ def run(
         "duplicates": n_dup,
         "skipped_reasons": {k: v for k, v in reason_counts.items()},
         "accounting_balanced": (n_scan == n_eligible + n_skip + n_dup),
+        "watch_only": watch_only,          # Phase 36
         "results": results,
         "used_for_final_prediction": False,
         "production_write": False,
@@ -992,6 +1025,11 @@ def main() -> None:
     ap.add_argument("--required-edge", type=float, default=0.05)
     ap.add_argument("--dry-run", action="store_true", default=True)
     ap.add_argument("--no-dry-run", dest="dry_run", action="store_false")
+    ap.add_argument("--execute", dest="dry_run", action="store_false",
+                    help="Phase 36 alias for --no-dry-run: actually write rows")
+    ap.add_argument("--watch-only", action="store_true", default=True,
+                    help="Phase 36: tag all new candidates WATCH_ONLY (default)")
+    ap.add_argument("--no-watch-only", dest="watch_only", action="store_false")
     ap.add_argument("--include-market-audit", action="store_true", default=False)
     ap.add_argument("--match-ids", default=None,
                     help="Comma-separated match IDs to restrict freeze (e.g. 100,101,102)")
@@ -1013,6 +1051,7 @@ def main() -> None:
         include_market_audit=args.include_market_audit,
         match_ids=match_ids,
         output_json=args.output_json,
+        watch_only=args.watch_only,
     )
     if not args.quiet:
         print(json.dumps({k: v for k, v in out.items() if k != "results"}, indent=2, default=str))

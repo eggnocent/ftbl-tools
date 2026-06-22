@@ -220,6 +220,32 @@ def run(candidate_contract: str = "shadow_v2_pit_candidate_v1",
             "production_forward_evidence_allowed": False,
             "note": "Run report_shadow_candidate_forward_evidence for live stats.",
         },
+        # Phase 36 — watch-only sample collection tracking
+        "watch_only_collection": {
+            "forward_sample_count": 0,
+            "watch_only_count": 0,
+            "target_min_monitoring_sample": 20,
+            "target_min_calibration_sample": 100,
+            "ready_for_sample_review": False,
+            "ready_for_calibration": False,
+            "note": "Accumulate ≥20 WATCH_ONLY forward samples before phase 37 review.",
+        },
+        "market_shape_tags": {
+            "dog_ml_market_shape_risk_count": 0,
+            "favorite_fade_signal_count":     0,
+            "under_blowout_risk_count":       0,
+            "high_edge_anomaly_count":        0,
+            "note": "Live counts via report_shadow_candidate_forward_evidence.",
+        },
+        "clv_quality": {
+            "clv_informative_count":                   0,
+            "clv_uninformative_single_snapshot_count": 0,
+            "clv_missing_count":                       0,
+            "note": (
+                "SINGLE_BOOK (1xBet only): CLV_UNINFORMATIVE_SINGLE_SNAPSHOT is expected "
+                "when only one pre-kickoff snapshot was captured — not an error."
+            ),
+        },
         # Phase 34 — model scope provenance
         "scope_provenance": {
             "model_scope":         "national_team",

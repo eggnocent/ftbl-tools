@@ -32,6 +32,7 @@ def _mk_evidence(eid=1, match_id=100, market="1x2", selection="Home",
     ev.closing_snapshot_at = None
     ev.closing_devig_implied_prob = None
     ev.clv_status = None
+    ev.snapshot_at = None   # Phase 36: must be explicit so snapshot_gap_min stays None
     ev.kickoff_at = (kickoff or _PAST_KO).replace(tzinfo=None)
     ev.excluded_from_metrics = excluded
     ev.updated_at = None

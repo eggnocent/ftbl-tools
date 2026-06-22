@@ -1,5 +1,5 @@
 """
-Update Shadow Candidate CLV — Phase 27.
+Update Shadow Candidate CLV — Phase 27 / Phase 36.
 
 Updates closing odds + CLV for shadow evidence rows where closing_odds is
 not yet recorded. Only processes rows where kickoff_at is in the past.
@@ -10,12 +10,22 @@ CLV formula:
 CLV > 0 = odds moved in our favour after entry (closing market agrees more with model).
 CLV < 0 = odds moved against us (market corrected after our entry).
 
-CLV status codes:
-  CLV_POSITIVE_ODDS_MOVED_AWAY     (closing implied < entry implied → odds drifted up)
-  CLV_NEGATIVE_ODDS_MOVED_TOWARDS  (closing implied > entry implied → odds shortened)
-  CLV_ZERO
+CLV status codes (Phase 36 additions in bold):
+  CLV_POSITIVE_ODDS_MOVED_AWAY        (closing implied < entry implied → odds drifted up)
+  CLV_NEGATIVE_ODDS_MOVED_TOWARDS     (closing implied > entry implied → odds shortened)
+  CLV_ZERO                            (closing == entry, but two distinct snapshots exist)
+  **CLV_UNINFORMATIVE_SINGLE_SNAPSHOT** (only one snapshot available; clv_informative=False)
   CLV_MISSING_CLOSING_ODDS
   CLV_COMPUTE_ERROR
+
+SINGLE_BOOK policy (1xBet only):
+  With a single bookmaker and no second odds pull, the "closing" odds are just
+  the same pre-kickoff snapshot re-read from the DB. In this case:
+    - clv_status = CLV_UNINFORMATIVE_SINGLE_SNAPSHOT
+    - clv_informative = False
+  This is NOT a data error — it documents the known limitation accurately.
+  CLV is informative only when closing_snapshot_at > snapshot_at + a meaningful gap
+  (i.e., a second real-time odds pull was made after entry).
 
 Usage:
   PYTHONPATH=. venv/bin/python -m backend.tools.update_shadow_candidate_clv \\
@@ -41,6 +51,9 @@ except ImportError:
 
 _CANDIDATE_ID = "shadow_v2_pit_candidate_v1"
 _CLOSING_WINDOW_BEFORE_KO_HOURS = 2.0  # odds within 2h before KO = closing
+# Phase 36: if entry and closing snapshot are within this many minutes,
+# treat as same snapshot (no meaningful market movement observable).
+_SINGLE_SNAPSHOT_THRESHOLD_MINUTES = 30
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -63,6 +76,8 @@ def run(
     updated = 0
     missing_odds = 0
     errors = 0
+    clv_informative_count = 0
+    clv_uninformative_count = 0
     results: list[dict] = []
 
     try:
@@ -126,12 +141,42 @@ def run(
             snap_devig = ev.devig_implied_prob or 0.0
 
             clv = round(closing_devig - snap_devig, 4)
-            if clv > 0:
+
+            # Phase 36: detect single-snapshot uninformative CLV.
+            # If the entry snapshot and closing fetch are within the threshold,
+            # or if the odds are identical (re-read of same DB odds), the CLV
+            # does NOT reflect any real market movement — label it explicitly.
+            entry_snap = _aware(ev.snapshot_at)
+            snapshot_gap_min = (
+                (now - entry_snap).total_seconds() / 60
+                if entry_snap else None
+            )
+            same_odds = (
+                closing_raw is not None
+                and ev.raw_odds is not None
+                and abs(closing_raw - ev.raw_odds) < 0.001
+            )
+            single_snapshot = same_odds or (
+                snapshot_gap_min is not None
+                and snapshot_gap_min < _SINGLE_SNAPSHOT_THRESHOLD_MINUTES
+            )
+
+            if single_snapshot:
+                clv_status = "CLV_UNINFORMATIVE_SINGLE_SNAPSHOT"
+                clv_informative = False
+                clv_uninformative_count += 1
+            elif clv > 0:
                 clv_status = "CLV_POSITIVE_ODDS_MOVED_AWAY"
+                clv_informative = True
+                clv_informative_count += 1
             elif clv < 0:
                 clv_status = "CLV_NEGATIVE_ODDS_MOVED_TOWARDS"
+                clv_informative = True
+                clv_informative_count += 1
             else:
                 clv_status = "CLV_ZERO"
+                clv_informative = True   # two distinct snapshots, market stable
+                clv_informative_count += 1
 
             ev.closing_odds = closing_raw
             ev.closing_snapshot_at = now.replace(tzinfo=None)
@@ -141,18 +186,27 @@ def run(
             ev.updated_at = now.replace(tzinfo=None)
             updated += 1
             results.append({
-                "evidence_id": ev.id,
-                "match_id": ev.match_id,
-                "fixture": ev.fixture,
-                "market": ev.market,
-                "selection": ev.selection,
-                "entry_implied": snap_devig,
-                "closing_implied": round(closing_devig, 4),
-                "entry_odds": ev.raw_odds,
-                "closing_odds": closing_raw,
-                "odds_movement": round((closing_raw or 0) - (ev.raw_odds or 0), 4),
-                "clv": clv,
-                "clv_status": clv_status,
+                "evidence_id":        ev.id,
+                "match_id":           ev.match_id,
+                "fixture":            ev.fixture,
+                "market":             ev.market,
+                "selection":          ev.selection,
+                "entry_implied":      snap_devig,
+                "entry_snapshot_at":  ev.snapshot_at.isoformat() if ev.snapshot_at else None,
+                "closing_implied":    round(closing_devig, 4),
+                "closing_snapshot_at": now.isoformat(),
+                "entry_odds":         ev.raw_odds,
+                "closing_odds":       closing_raw,
+                "odds_movement":      round((closing_raw or 0) - (ev.raw_odds or 0), 4),
+                "clv":                clv,
+                "clv_status":         clv_status,
+                "clv_informative":    clv_informative,
+                "single_snapshot":    single_snapshot,
+                "snapshot_gap_minutes": round(snapshot_gap_min, 1) if snapshot_gap_min is not None else None,
+                "reason": (
+                    "Only one valid pre-kickoff snapshot available (same 1xBet odds re-read)"
+                    if single_snapshot else None
+                ),
             })
 
         db.commit()
@@ -171,6 +225,17 @@ def run(
         "updated": updated,
         "missing_closing_odds": missing_odds,
         "errors": errors,
+        # Phase 36 — CLV quality summary
+        "clv_quality": {
+            "clv_informative_count":                 clv_informative_count,
+            "clv_uninformative_single_snapshot_count": clv_uninformative_count,
+            "clv_missing_count":                     missing_odds,
+            "note": (
+                "SINGLE_BOOK policy (1xBet only): CLV is informative only when "
+                "a second real-time odds pull was made after entry. "
+                "CLV_UNINFORMATIVE_SINGLE_SNAPSHOT = known limitation, not an error."
+            ),
+        },
         "results": results,
         "production_write": False,
         "used_for_final_prediction": False,
