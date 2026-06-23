@@ -131,6 +131,7 @@ def _build_turn1_prompt(
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
     player_module: dict | None = None,
+    ws_features: dict | None = None,
 ) -> str:
     home_section   = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
     away_section   = _format_team_section(away_team, away_stats, away_record, away_streaks, "AWAY")
@@ -144,6 +145,19 @@ def _build_turn1_prompt(
     player_module_section = _format_player_module_section(player_module)
     cup_section = _format_cup_context(cup_context, home_team, away_team)
     ah_form_section = _format_ah_form_section(home_team, away_team, home_ah_form or [], away_ah_form or [])
+
+    # WhoScored/FotMob/H2H section
+    ws_section = ""
+    if ws_features:
+        try:
+            from backend.core.formatters.whoscored import format_ws_features_section
+            _is_nt = bool(league and league in _NT_COMPETITIONS)
+            ws_section = format_ws_features_section(
+                home_team=home_team, away_team=away_team,
+                ws_data=ws_features, is_nt=_is_nt,
+            )
+        except Exception:
+            pass
 
     # [D] Data completeness warning — flag tim tanpa xG/xGA data agar LLM lebih konservatif
     _missing_xg_teams = []
@@ -171,6 +185,7 @@ def _build_turn1_prompt(
 {away_section}
 
 {lineup_section}{player_section}{player_module_section}{h2h_section}
+{ws_section}
 {ah_form_section}
 ANALYSIS GUIDE (use numbers from data above):
 1. ATTACK/DEFENSE: Compare venue-level xG/M and xGA/M. Who is sharper / more vulnerable?
@@ -232,20 +247,33 @@ def _extract_turn1_1x2(t1_text: str) -> str:
 
 
 def _extract_turn1_ou(t1_text: str) -> str:
-    """Extract O/U lean from Turn 1. Returns 'Over'/'Under' or ''.
-    Note: Turn 1 format does not include O/U — this is a best-effort extraction.
+    """Extract O/U lean dari explicit verdict line Turn 1.
+    Format: 'O/U lean: Over (conviction: moderate)'
     """
     _PATTERNS_OU = [
-        r"[Oo]/[Uu]\s+lean\s*:\s*(\w+)",
-        r"[Oo]/[Uu]\s*[=:→\-]\s*(\w+)",
-        r"over\s*/\s*under\s+lean\s*:\s*(\w+)",
+        r"[Oo]/[Uu]\s+lean\s*:\s*(Over|Under)",           # primary: exact format
+        r"[Oo]/[Uu]\s*[=:→\-]\s*(Over|Under)",            # alt separator
+        r"over\s*/\s*under\s+lean\s*:\s*(Over|Under)",    # verbose label
+        r"over\s*/\s*under\s*[=:→\-]\s*(Over|Under)",
     ]
     for pat in _PATTERNS_OU:
         m = re.search(pat, t1_text, re.IGNORECASE)
         if m:
-            v = m.group(1).strip().lower()
-            if v == "over":  return "Over"
-            if v == "under": return "Under"
+            return m.group(1).capitalize()
+    return ""
+
+
+def _extract_turn1_ou_conv(t1_text: str) -> str:
+    """Extract conviction dari O/U lean verdict line.
+    Format: 'O/U lean: Over (conviction: moderate)'
+    Returns 'strong'|'moderate'|'lean'|''
+    """
+    m = re.search(
+        r"[Oo]/[Uu]\s+lean\s*:\s*\w+\s*\(conviction\s*:\s*(strong|moderate|lean)\)",
+        t1_text, re.IGNORECASE
+    )
+    if m:
+        return m.group(1).lower()
     return ""
 
 
@@ -314,6 +342,7 @@ def _react_predict(
     league_ha_ratio: float | None = None,
     home_btts_rate: float | None = None,
     away_btts_rate: float | None = None,
+    ws_features: dict | None = None,
 ) -> tuple[dict, dict]:
     """
     ReAct pipeline: Turn 1 (qualitative + direction picks) → Python market selection.
@@ -358,7 +387,7 @@ def _react_predict(
         _momentum_prefix = (
             f"\n⚠️ MOMENTUM DIVERGENCE — AWAY TEAM SURGING (READ BEFORE ANALYSIS):\n"
             f"   Away ({away_team}): Off {_a_off:+.1f}% | Def {_a_def:+.1f}% (L5 vs season)\n"
-            f"   Home ({home_team}): Off {_h_off:+.1f}% | Def {_h_def:+.1f}%\n"
+            f"   Home ({home_team}): Off {(_h_off or 0):+.1f}% | Def {(_h_def or 0):+.1f}%\n"
             f"   Season λ: Home={_lh:.2f} | Away={_la:.2f}\n"
             f"   L5-momentum-adjusted λ: Home={_lh_adj:.2f} | Away={_la_adj:.2f}\n"
             f"   → Away team is trending significantly better in BOTH attack and defense.\n"
@@ -371,7 +400,7 @@ def _react_predict(
         _momentum_prefix = (
             f"\n⚠️ MOMENTUM DIVERGENCE — HOME TEAM SURGING (READ BEFORE ANALYSIS):\n"
             f"   Home ({home_team}): Off {_h_off:+.1f}% | Def {_h_def:+.1f}% (L5 vs season)\n"
-            f"   Away ({away_team}): Off {_a_off:+.1f}% | Def {_a_def:+.1f}%\n"
+            f"   Away ({away_team}): Off {(_a_off or 0):+.1f}% | Def {(_a_def or 0):+.1f}%\n"
             f"   Season λ: Home={_lh:.2f} | Away={_la:.2f}\n"
             f"   L5-momentum-adjusted λ: Home={_lh_adj:.2f} | Away={_la_adj:.2f}\n"
             f"   → Home team is trending significantly better in BOTH attack and defense.\n"
@@ -388,6 +417,7 @@ def _react_predict(
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
             player_module=player_module,
+            ws_features=ws_features,
         )
         if _momentum_prefix:
             t1_content = _momentum_prefix + t1_content
@@ -424,6 +454,7 @@ def _react_predict(
         t1_verdict  = _extract_turn1_verdict(t1)
         t1_1x2      = _extract_turn1_1x2(t1)
         t1_ou       = _extract_turn1_ou(t1)
+        t1_ou_conv  = _extract_turn1_ou_conv(t1)
         t1_ah_side  = _extract_turn1_ah(t1)
         t1_1x2_conv = _extract_turn1_conviction(t1, "1x2")
         t1_ah_conv  = _extract_turn1_conviction(t1, "ah")
@@ -433,11 +464,13 @@ def _react_predict(
         if log_queue:
             log_queue.put(f"[Python] Mode Python-only: {home_team} vs {away_team}...\\n")
         t1 = "llm_skipped"
-        t1_verdict = t1_1x2 = t1_ou = t1_ah_side = ""
+        t1_verdict = t1_1x2 = t1_ou = t1_ou_conv = t1_ah_side = ""
         t1_1x2_conv = t1_ah_conv = ""
     logger.info(
         f"[ReAct] Turn 1 extracts: verdict='{t1_verdict}' "
-        f"1x2='{t1_1x2}'({t1_1x2_conv or '-'}) ou='{t1_ou}' ah='{t1_ah_side}'({t1_ah_conv or '-'})"
+        f"1x2='{t1_1x2}'({t1_1x2_conv or '-'}) "
+        f"ou='{t1_ou}'({t1_ou_conv or '-'}) "
+        f"ah='{t1_ah_side}'({t1_ah_conv or '-'})"
     )
 
     # ── Python market selection (Opsi A: no Turn 2 LLM call) ──
@@ -496,6 +529,7 @@ def _react_predict(
         away_team=away_team,
         turn1_1x2=t1_1x2,
         turn1_ou=t1_ou,
+        turn1_ou_conv=t1_ou_conv,
         turn1_ah_side=t1_ah_side,
         turn1_1x2_conv=t1_1x2_conv,
         turn1_ah_conv=t1_ah_conv,
@@ -619,6 +653,8 @@ def _build_prompt(
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
     player_module: dict | None = None,
+    ws_features: dict | None = None,
+    match_league: str | None = None,
 ) -> str:
 
     home_section    = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
@@ -636,6 +672,22 @@ def _build_prompt(
     )
     player_module_section = _format_player_module_section(player_module)
 
+    # WhoScored/FotMob/H2H section — replaces sc_* Sofascore proxy
+    ws_section = ""
+    if ws_features:
+        try:
+            from backend.core.formatters.whoscored import format_ws_features_section
+            _is_nt = bool(match_league and match_league in _NT_COMPETITIONS)
+            ws_section = format_ws_features_section(
+                home_team=home_team,
+                away_team=away_team,
+                ws_data=ws_features,
+                is_nt=_is_nt,
+            )
+        except Exception as _ws_fmt_err:
+            import logging as _lg
+            _lg.getLogger(__name__).warning(f"[WS-fmt] {_ws_fmt_err}")
+
     league = home_stats.get("league", "Unknown")
 
     return f"""Analisis pertandingan dan return JSON prediksi.
@@ -647,7 +699,7 @@ MATCH: {home_team} vs {away_team} | {league}
 {away_section}
 
 {lineup_section}{player_section}{player_module_section}{h2h_section}
-
+{ws_section}
 {poisson_sec}
 
 {odds_section}
@@ -844,6 +896,7 @@ def predict_match(
     league_ha_ratio: float | None = None,
     home_btts_rate: float | None = None,
     away_btts_rate: float | None = None,
+    ws_features: dict | None = None,
 ) -> dict:
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
     # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
@@ -1253,6 +1306,7 @@ def predict_match(
             league_ha_ratio=league_ha_ratio,
             home_btts_rate=home_btts_rate,
             away_btts_rate=away_btts_rate,
+            ws_features=ws_features,
         )
         # Inject poisson probs into 1x2 if new format didn't include them
         if "1x2" in result and result["1x2"].get("home_prob") is None:
@@ -1291,6 +1345,8 @@ def predict_match(
         home_players,
         away_players,
         player_module=player_module,
+        ws_features=ws_features,
+        match_league=match_league,
     )
 
     # Qwen3: think=False skip think block, JSON output ~1000-1200 token cukup
@@ -1390,6 +1446,7 @@ def predict_match(
                     away_team=away_team,
                     turn1_1x2=_ss_1x2,
                     turn1_ou="",
+                    turn1_ou_conv="",
                     turn1_ah_side="",
                     home_off_mom=_ss_h_off,
                     home_def_mom=_ss_h_def,
