@@ -833,6 +833,33 @@ class PredictionService:
         _home_btts_rate = get_team_btts_rate(match.home_team, match.league, self.db, venue="home")
         _away_btts_rate = get_team_btts_rate(match.away_team, match.league, self.db, venue="away")
 
+        # 8c-WS. WhoScored + FotMob + H2H features — replace/supplement sc_* Sofascore.
+        # Club: ws_cache JSON | NT: PlayerStats aggregate. Non-critical, silent on failure.
+        _ws_features: dict = {}
+        try:
+            from backend.services.ws_team_features_service import get_match_ws_features
+            _is_nt_flag = bool(match.league and match.league in _NT_COMPETITIONS)
+            _ws_features = get_match_ws_features(
+                home_team=match.home_team,
+                away_team=match.away_team,
+                league=match.league or "",
+                league_id=getattr(match, "league_id", match.league or ""),
+                season=home_stats.get("season") or "",
+                is_nt=_is_nt_flag,
+                db=self.db,
+            )
+            _tier = _ws_features.get("data_tier", "SPARSE")
+            logger.info(
+                f"       WS-Features tier={_tier} "
+                f"home={'OK' if _ws_features.get('home_ws') else '-'} "
+                f"away={'OK' if _ws_features.get('away_ws') else '-'} "
+                f"h2h={'OK' if _ws_features.get('h2h') else '-'} "
+                f"fm_h={'OK' if _ws_features.get('home_fm') else '-'} "
+                f"fm_a={'OK' if _ws_features.get('away_fm') else '-'}"
+            )
+        except Exception as _ws_err:
+            logger.warning(f"  [WS-Features] failed (non-critical): {_ws_err}")
+
         # [Snapshot] Build prematch graph snapshot — freeze state BEFORE LLM/math.
         # Tidak mengubah production pick. Untuk corpus + auditability.
         _history_ctx: dict | None = None
@@ -899,6 +926,7 @@ class PredictionService:
             league_ha_ratio=_league_ha_ratio,
             home_btts_rate=_home_btts_rate,
             away_btts_rate=_away_btts_rate,
+            ws_features=_ws_features or None,
         )
 
         if "error" in result:
@@ -921,6 +949,7 @@ class PredictionService:
                 model_result=result,
                 persist_requested=bool(persist),
                 backtest=bool(backtest),
+                match_league=match.league,
             )
             if _feature_snapshot:
                 _feature_snapshot["prediction_readiness"] = _prediction_readiness

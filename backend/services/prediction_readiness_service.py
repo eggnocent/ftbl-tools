@@ -56,6 +56,7 @@ def build_prediction_readiness(
     persist_requested: bool = False,
     backtest: bool = False,
     required_markets: tuple[str, ...] | None = None,
+    match_league: str | None = None,
 ) -> dict[str, Any]:
     """Build multi-level readiness without blocking probability calculation."""
     audit = audit_snapshot or {}
@@ -90,10 +91,39 @@ def build_prediction_readiness(
         for market in missing_markets:
             reason_codes.append(_MARKET_REASON_CODES.get(market, f"MARKET_{market.upper()}_MISSING"))
 
+    # NT exemption: untuk national team competitions (WC, qualifiers, continental),
+    # 1xBet sering tidak cover fixture → ODDS_1XBET_MISSING dan AUDIT_FAIL (dari
+    # graph audit yang gagal karena odds/lineup absen) selalu blokir best_bet.
+    # Tapi model NT tetap punya directional signal genuine (WC 2026: O/U 65.6% acc;
+    # DC-NT ratings ter-validasi 54.5% 1x2 PIT). Exemption:
+    # (1) Tolak hanya bila ada bloker FUNDAMENTAL: PLAYER_POST_KICKOFF_BLOCKED,
+    #     MODEL_PROBABILITY_MISSING, atau audit FAIL karena data corruption (bukan odds absen)
+    # (2) ODDS_1XBET_MISSING / AUDIT_FAIL karena lineup/odds kosong → IZINKAN market selection
+    # (3) value_bet tetap di-suppress (edge vs fake implied = no genuine value signal)
+    _nt_odds_exempt = False
+    _nt_hard_blockers = {"PLAYER_POST_KICKOFF_BLOCKED", "MODEL_PROBABILITY_MISSING"}
+    if match_league is not None:
+        try:
+            from backend.core.config import _NT_COMPETITIONS as _NT_COMP_READINESS
+            if (match_league in _NT_COMP_READINESS
+                    and not any(rc in _nt_hard_blockers for rc in reason_codes)):
+                _nt_odds_exempt = True
+        except ImportError:
+            pass
+
+    # For NT exempt matches: probability model gate passes if model probabilities exist
+    # (regardless of graph audit result, which fails due to missing odds/lineup not data corruption)
+    _eff_prob_ready = ready_for_probability_model or (
+        _nt_odds_exempt and _model_probability_available(model_result)
+    )
+
     ready_for_market_selection = (
-        ready_for_probability_model
-        and not any(code.startswith("ODDS_1XBET_") for code in reason_codes)
-        and not missing_markets
+        _eff_prob_ready
+        and (
+            not any(code.startswith("ODDS_1XBET_") for code in reason_codes)
+            or _nt_odds_exempt  # NT exemption: model signal valid without market pricing
+        )
+        and (not missing_markets or _nt_odds_exempt)
     )
 
     model_probability_available = _model_probability_available(model_result)

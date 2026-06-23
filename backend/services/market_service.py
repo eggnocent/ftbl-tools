@@ -339,6 +339,11 @@ def _calibrate_confidence(prob_pct: float, edge: float = 0.0, market: str = "") 
     return 0.57
 
 
+# ── Minimum eligible pick odds (risk/reward filter) ──────────────────────────
+# Odds < 1.30 → implied >77% → absolute EV terlalu kecil, variance per unit tinggi.
+# Berlaku untuk AH, O/U, BTTS, EU. 1x2 tidak difilter (directional pick tetap berguna).
+_MIN_PICK_ODDS: float = float(os.environ.get("MIN_PICK_ODDS", "1.30"))
+
 # ── RBF: Handicap Type Structural Bonus (Hegarty & Whelan 2024) ──────────────
 # Bettors lose systematically more on .5 lines (no refund possible) than integer
 # lines (full refund) or .75/.25 lines (half refund). Average loss rates across
@@ -371,6 +376,7 @@ def _python_select_markets(
     away_team: str,
     turn1_1x2: str = "",
     turn1_ou: str = "",
+    turn1_ou_conv: str = "",   # O/U lean conviction dari Turn 1 ("strong"|"moderate"|"lean"|"")
     turn1_ah_side: str = "",
     turn1_1x2_conv: str = "",  # Sprint 1: self-reported LLM conviction ("strong"|"moderate"|"lean"|"")
     turn1_ah_conv: str = "",
@@ -917,6 +923,13 @@ def _python_select_markets(
         "Süper Lig", "Scottish Premiership",               # Full coverage leagues
         "Primeira Liga", "Ekstraklasa",                    # Iberian + Polish
         "Eerste Divisie", "Pro League",                    # Dutch/Belgian
+        # Tier 3: NT competitions — xGA dari synthetic Sofascore stats (sc_xg_per_match)
+        # atau xg_per_match aggregate; tidak ada Understat tapi xGA riil tersedia via nt_service
+        "FIFA World Cup", "UEFA Nations League", "Copa America", "Africa Cup of Nations",
+        "Asian Cup", "UEFA WC Qualifiers", "CONMEBOL WC Qualifiers", "AFC WC Qualifiers",
+        "CAF WC Qualifiers", "CONCACAF WC Qualifiers", "CONMEBOL WC Qualifiers",
+        "UEFA European Championship", "CONCACAF Gold Cup",
+        "International Friendlies",
     }
     if match_league and match_league not in _XGA_LEAGUES:
         h_xga = 0.0
@@ -1044,6 +1057,22 @@ def _python_select_markets(
         "Champions League":  57.0,
         "Europa League":     55.0,
         "Conference League": 53.0,
+        # NT/International: underdog teams score consolation goals frequently;
+        # Group Stage = high motivation both sides; DC-NT underestimates λ_away.
+        # WC 2026 actual: 25/44 BTTS Yes = 56.8% avg 3.05 goals/match.
+        "FIFA World Cup":         57.0,
+        "EURO":                   54.0,
+        "Copa America":           50.0,
+        "UEFA Nations League":    53.0,
+        "CONCACAF Nations League":52.0,
+        "Africa Cup of Nations":  50.0,
+        "AFC Asian Cup":          50.0,
+        "FIFA Friendlies":        54.0,
+        "UEFA WC Qualifiers":     52.0,
+        "CONMEBOL WC Qualifiers": 52.0,
+        "CONCACAF WC Qualifiers": 51.0,
+        "AFC WC Qualifiers":      51.0,
+        "CAF WC Qualifiers":      50.0,
     }
     _btts_league_baseline_raw = (
         _LEAGUE_BTTS_BASELINE.get(match_league or "", 50.0)
@@ -1182,8 +1211,19 @@ def _python_select_markets(
                 )
                 _both_attack_ok = _p_btts_blended >= 52.0 or _cup_btts_leg2_boosted
             else:
-                # Tidak ada xGA dan tidak ada form history → fallback Poisson di threshold 52%
-                _both_attack_ok = _p_btts_yes >= 52.0 or _cup_btts_leg2_boosted
+                # Tidak ada xGA dan tidak ada form history → fallback Poisson.
+                # NT (WC/EURO/dll): threshold 50% karena underdog sering score
+                # consolation; DC-NT underestimate λ_away secara sistematis.
+                # Non-NT: 52% (Poisson tanpa xGA lebih noisy).
+                from backend.core.config import _NT_COMPETITIONS as _NT_COMP_BTTS
+                _is_nt_match = match_league in _NT_COMP_BTTS
+                _no_xga_thr = 50.0 if _is_nt_match else 52.0
+                _both_attack_ok = _p_btts_yes >= _no_xga_thr or _cup_btts_leg2_boosted
+                if _is_nt_match and _both_attack_ok != (_p_btts_yes >= 52.0):
+                    logger.info(
+                        f"[BTTS-NT] NT no-xGA threshold relaxed: 52%→50% "
+                        f"(p_yes={_p_btts_yes:.1f}% → both_attack_ok={_both_attack_ok})"
+                    )
         pick_btts = "Yes" if _both_attack_ok else "No"
     else:
         # Gray zone No rescue: p_btts_yes < threshold tapi kedua tim xGA tinggi
@@ -1211,6 +1251,35 @@ def _python_select_markets(
         logger.info(
             f"[PySelect] BTTS No skeptic: p_yes={_p_btts_yes:.1f}% > baseline={_btts_league_baseline:.0f}% tapi pick No → conf capped"
         )
+
+    # ── Contra-market gate ────────────────────────────────────────────────────
+    # Jika model pick No tapi market net lean Yes (implied_yes > 50%) dan model
+    # LEBIH conservative dari market (≥5pp gap) → flip ke Yes.
+    # Rationale: DC-NT systematically underestimate λ_away underdog; market
+    # (liquid WC/major NT) lebih cepat update dari model. Gap ≥5pp = signal nyata,
+    # bukan noise round-trip devig. Tidak berlaku saat market juga lean No.
+    _cm_btts_real = (market_odds or {}).get("btts") or {}
+    _cm_implied_yes = (
+        float(_cm_btts_real["implied_yes"]) * 100
+        if _cm_btts_real.get("implied_yes") is not None else None
+    )
+    if (
+        pick_btts == "No"
+        and _cm_implied_yes is not None
+        and _cm_implied_yes > 50.0                     # market net lean Yes
+        and _p_btts_yes < _cm_implied_yes - 5.0        # model ≥5pp lebih conservative
+    ):
+        pick_btts = "Yes"
+        _btts_xga_blend_note += (
+            f" [ContraMarket-flip: mkt_yes={_cm_implied_yes:.1f}%>50% "
+            f"model_yes={_p_btts_yes:.1f}% gap={_cm_implied_yes - _p_btts_yes:.1f}pp → flip No→Yes]"
+        )
+        logger.info(
+            f"[BTTS-ContraMarket] Flip No→Yes: mkt_implied_yes={_cm_implied_yes:.1f}%>50% "
+            f"model_yes={_p_btts_yes:.1f}% (gap={_cm_implied_yes - _p_btts_yes:.1f}pp≥5pp) "
+            f"→ market lebih informatif untuk underdog attack"
+        )
+
     model_pct_btts = _p_btts_yes if pick_btts == "Yes" else (100.0 - _p_btts_yes)
     # Implied BTTS per-pick: odds RIIL (Shin de-vig) bila ada, else baseline liga/tim.
     # FIX (2 bug): (1) dulu implied=baseline → abaikan odds riil (inkonsisten
@@ -1656,6 +1725,37 @@ def _python_select_markets(
     _ou_has_any_odds = bool((totals_odds and totals_line_float) or _totals_lines)
     edge_ou = round(best_ou_model_pct - implied_ou, 1)
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")
+
+    # ── LLM O/U lean modulation (Framework B-style, conservative) ──────────────
+    # LLM diminta menghasilkan explicit "O/U lean: Over/Under (conviction: X)" di Turn 1.
+    # Tidak dijadikan primary (belum divalidasi seperti 1x2 Framework B) — hanya modulator
+    # confidence. AGREE: LLM konfirmasi arah model → boost kecil. DISAGREE: penalty kecil,
+    # model direction dipertahankan (berbeda dari 1x2 di mana LLM override Poisson).
+    _llm_ou_valid    = turn1_ou in ("Over", "Under")
+    _llm_ou_agree    = _llm_ou_valid and turn1_ou == ou_dir
+    _llm_ou_disagree = _llm_ou_valid and turn1_ou != ou_dir
+    _llm_ou_tag      = ""   # ditambahkan ke reasoning string agar bisa di-audit dari DB
+    if _llm_ou_agree:
+        _ou_boost = {"strong": 0.03, "moderate": 0.02, "lean": 0.01}.get(turn1_ou_conv, 0.02)
+        _old_co = conf_ou
+        conf_ou = min(conf_ou + _ou_boost, 0.79)
+        _llm_ou_tag = f" [LLM-OU:AGREE {turn1_ou_conv or 'mod'} +{_ou_boost:.2f}]"
+        logger.info(
+            f"[LLM-OU] AGREE: LLM={turn1_ou}({turn1_ou_conv or 'default'}) model={ou_dir} "
+            f"→ conf {_old_co:.3f}→{conf_ou:.3f} (+{_ou_boost:.2f})"
+        )
+    elif _llm_ou_disagree:
+        _ou_penalty = {"strong": 0.02, "moderate": 0.015, "lean": 0.005}.get(turn1_ou_conv, 0.01)
+        _old_co = conf_ou
+        conf_ou = max(conf_ou - _ou_penalty, 0.52)
+        _llm_ou_tag = f" [LLM-OU:DIS {turn1_ou_conv or 'mod'} LLM={turn1_ou} -{_ou_penalty:.3f}]"
+        logger.info(
+            f"[LLM-OU] DISAGREE: LLM={turn1_ou}({turn1_ou_conv or 'default'}) model={ou_dir} "
+            f"→ conf {_old_co:.3f}→{conf_ou:.3f} (-{_ou_penalty:.3f}) | model direction retained"
+        )
+    elif _llm_ou_valid:
+        _llm_ou_tag = f" [LLM-OU:{turn1_ou}({turn1_ou_conv or '?'})]"
+
     # Backtest fix: Over 2.5 conf=0.76 dan conf=0.73 sama-sama 56% akurasi.
     # Kenaikan conf 0.73→0.76 tidak prediktif untuk Over lines — model sistematis
     # overestimate scoring probability (terutama EPL). Cap Over conf di 0.73.
@@ -1714,12 +1814,17 @@ def _python_select_markets(
                 )
         elif ou_dir == "Over":
             # Reaches here only if cup/UEFA bypassed the flip, or DCI in [0.55, 0.65)
+            # NT competitions (WC/qualifiers/continental): avg 3.05 goals/match (WC 2026),
+            # attacking tournaments → DCI "defensive equilibrium" signal less applicable.
+            # Evidence: WC 2026 Over picks 70% correct (7/10) → soften penalty vs ×0.85.
+            from backend.core.config import _NT_COMPETITIONS as _NT_COMP_DCI_OU
+            _dci_over_mult = 0.93 if match_league in _NT_COMP_DCI_OU else 0.85
             _old_conf = conf_ou
-            conf_ou = round(conf_ou * 0.85, 4)
+            conf_ou = round(conf_ou * _dci_over_mult, 4)
             edge_ou = round(edge_ou * 0.6, 1)  # shrink edge — Over is suspect here
             logger.info(
-                f"[DCI-OverPenalty] DCI={_dci_score:.2f} → conf {_old_conf:.3f}→{conf_ou:.3f} "
-                f"edge shrunk (Over acc 40.9% at DCI≥0.55)"
+                f"[DCI-OverPenalty] DCI={_dci_score:.2f} mult={_dci_over_mult} → conf {_old_conf:.3f}→{conf_ou:.3f} "
+                f"edge shrunk (Over acc: NT=70%, league=40.9% at DCI≥0.55)"
             )
 
     # ── Edge floor (final guard): cegah O/U jadi best_bet tanpa genuine edge ─────
@@ -1741,6 +1846,24 @@ def _python_select_markets(
             f"[OU-EdgeFloor] {ou_dir} {best_ou_line}: edge={edge_ou:+.1f}% < floor={_ou_edge_floor:+.1f}% "
             f"({'exact_line' if _ou_line_exact_match else 'bk_line=' + str(totals_line_float) if _ou_has_any_odds else 'no_odds'}) "
             f"→ conf capped 0.52, excluded from best_bet"
+        )
+
+    # ── NT O/U minimum confidence floor (pre-Platt) ─────────────────────────────
+    # Tanpa real odds, implied O/U = hardcoded league average (palsu) → edge = model − fake.
+    # _calibrate_confidence dengan edge palsu + DCI penalty bisa collapse conf ke 0.52-0.55
+    # padahal model signal genuine (WC 2026: non-gated O/U 65.6%, conf 0.62-0.65 = 79%).
+    # Floor 0.58 hanya berlaku jika: NT competition + tanpa real odds + model yakin (≥60%) + tidak terfloored edge.
+    from backend.core.config import _NT_COMPETITIONS as _NT_COMP_OU_FLOOR
+    if (match_league in _NT_COMP_OU_FLOOR
+            and not _ou_has_any_odds
+            and best_ou_model_pct >= 60.0
+            and not _ou_edge_floored
+            and conf_ou < 0.58):
+        _old_conf_ou = conf_ou
+        conf_ou = 0.58
+        logger.info(
+            f"[NT-OU-Floor] {match_league}: conf {_old_conf_ou:.3f}→0.58 "
+            f"(no real odds → fake implied → floor applied; model={best_ou_model_pct:.1f}%)"
         )
 
     # #2: O/U submodel-disagreement flag + haircut (Poisson goal-rate vs GAP shot-process)
@@ -1765,7 +1888,7 @@ def _python_select_markets(
         "reasoning": (
             f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}{_dci_note}; "
             f"{ou_dir} {best_ou_line} model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% → edge={edge_ou:+.1f}%"
-            + (" [FLOORED]" if _ou_edge_floored else "") + _ou_disagree_note
+            + (" [FLOORED]" if _ou_edge_floored else "") + _ou_disagree_note + _llm_ou_tag
         ),
     }
 
@@ -2635,6 +2758,59 @@ def _python_select_markets(
         ),
     }
 
+    # ── EU min-odds flip: jika eu_side +1 terlalu murah → coba sisi lawan ──────
+    # Jika odds pilihan saat ini < _MIN_PICK_ODDS (default 1.30), sistem mencoba
+    # eu_flip_side +1 (tim lawan).  Contoh: eu_side=Home, odds DC 1X=1.114 → flip
+    # ke Away +1 (DC X2, mis. 2.73).  Flip valid jika:
+    #   - odds flip > _MIN_PICK_ODDS
+    #   - model P(flip cover) > implied (positive edge)
+    # P(eu_flip +1 covers) = 1 − P(eu_side menang dengan margin ≥ 2)
+    # karena EU +1 hilang HANYA jika pihak lawan kalah ≥ 2 gol.
+    _eu_flip_applied = False
+    if best_eu_n == -1:  # only +1 line makes sense to flip (≥0 & ≤-1 lines too sticky)
+        _mo = market_odds or {}
+        _dc_mo = _mo.get("double_chance") or {}
+        _eu_nat_odds = _dc_mo.get("1X" if eu_side == "Home" else "X2")
+        if _eu_nat_odds is not None and _eu_nat_odds < _MIN_PICK_ODDS:
+            # Coba flip ke sisi lawan +1
+            _flip_side = "Away" if eu_side == "Home" else "Home"
+            _flip_dc_key = "X2" if eu_side == "Home" else "1X"
+            _flip_raw_odds = _dc_mo.get(_flip_dc_key)
+            _flip_implied, _ = _eu_implied_fn(_flip_side, -1)  # +1 line di sisi flip
+            _flip_pct = _eu_pct_fn(_flip_side, -1)
+            if _flip_raw_odds is not None and _flip_raw_odds > _MIN_PICK_ODDS and _flip_pct is not None:
+                _flip_edge = round(_flip_pct - _flip_implied, 1)
+                if _flip_edge > 0:
+                    _old_eu = f"{eu_side} +1 odds={_eu_nat_odds:.3f}<{_MIN_PICK_ODDS}"
+                    eu_side = _flip_side
+                    best_eu_n = -1
+                    best_eu_line_fmt = "+1"
+                    best_eu_pct_val = _flip_pct
+                    best_eu_edge_val = _flip_edge
+                    edge_eu = _flip_edge
+                    implied_eu = _flip_implied
+                    conf_eu = _calibrate_confidence(_flip_pct, edge=_flip_edge, market="eu_handicap")
+                    _gate_reason_eu = None  # reset negative-edge gate jika ada
+                    _eu_flip_applied = True
+                    result_eu = {
+                        "side": eu_side, "line": "+1", "confidence": conf_eu,
+                        "reasoning": (
+                            f"EU +1 flip → {eu_side} (lawan terlalu murah: {_old_eu}); "
+                            f"model={_flip_pct:.1f}% vs implied={_flip_implied:.1f}%[dc] "
+                            f"→ edge={_flip_edge:+.1f}% [EU-FlipMinOdds]"
+                        ),
+                    }
+                    logger.info(
+                        f"[EU-FlipMinOdds] {_old_eu} → flip ke {eu_side} +1 "
+                        f"odds={_flip_raw_odds:.3f} model={_flip_pct:.1f}% "
+                        f"implied={_flip_implied:.1f}% edge={_flip_edge:+.1f}%"
+                    )
+                else:
+                    logger.info(
+                        f"[EU-FlipMinOdds] {eu_side} +1 odds={_eu_nat_odds:.3f}<{_MIN_PICK_ODDS} "
+                        f"tapi flip {_flip_side}+1 edge={_flip_edge:+.1f}% ≤0 → gated saja"
+                    )
+
     # ── Fix 3: Data-poor league confidence cap ──
     # Liga tanpa xG/data memadai (US amateur, South Am lower div, dll) → cap conf ke 0.62
     # agar tidak masuk MEDIUM/HIGH bucket yang misleading.
@@ -2857,6 +3033,19 @@ def _python_select_markets(
     }
     _ou_prior *= _LEAGUE_OU_MODIFIER.get(match_league or "", 1.0)
 
+    # NT O/U prior boost: WC 2026 empirical O/U accuracy 65.6% (non-gated), vs default prior 0.61.
+    # 14 picks di conf 0.62-0.65 = 79% accuracy — clear evidence of higher reliability in NT context.
+    # Boost ×1.05 capped at 0.68 (conservative — n=32, satu turnamen saja).
+    from backend.core.config import _NT_COMPETITIONS as _NT_COMP_OU_PRIOR
+    if match_league in _NT_COMP_OU_PRIOR:
+        _old_ou_prior = _ou_prior
+        _ou_prior = min(_ou_prior * 1.05, 0.68)
+        if abs(_ou_prior - _old_ou_prior) > 0.001:
+            logger.info(
+                f"[NT-OU-Prior] {match_league}: prior {_old_ou_prior:.3f}→{_ou_prior:.3f} ×1.05 "
+                f"(WC 2026: 65.6% non-gated, 79% at conf 0.62-0.65)"
+            )
+
     # No-xGA league gates: tanpa xG data, lambda O/U dihitung dari raw goals (bukan xG)
     # → less reliable. Dua layer protection, liga dengan xGA tidak terpengaruh:
     #
@@ -2931,6 +3120,61 @@ def _python_select_markets(
         _BB_HARD_EXCLUDED.add("asian_handicap")
         logger.info(f"[BB-Score] AH hard-excluded: Away -0.25 (52.9% accuracy, n=170)")
 
+    # ── NT/WC-specific AH BB gates ─────────────────────────────────────────
+    # Evidence: WC 2026 (20 AH picks, 9 losses). Tiga pola kegagalan spesifik NT:
+    #
+    # Gate NT-1 — Away underdog shallow line (+0.25/+0.50):
+    #   WC2026 Away underdog +0.50: 1W/4L = 20%. DC-NT underestimate home margin;
+    #   Away +0.50 hanya cover saat draw/away win — too shallow saat home wins by 1+.
+    #   Home underdog +0.50 TIDAK kena gate (3W/0L — mereka sering menang matchnya).
+    #
+    # Gate NT-2 — model_pct < 62% di NT:
+    #   WC2026 zone 55-60%: 5W/7L=42%; zone 60-65%: 3W/1L=75%.
+    #   NT matches punya noise lebih tinggi (thin data, DC-NT blend) → conviction
+    #   rendah tidak mengandung edge nyata. Threshold naik dari 55% ke 62%.
+    #
+    # Gate NT-3 — Short favorite line (-0.25/-0.50) dengan draw prob ≥ 20%:
+    #   -0.25 = half-loss saat draw; -0.50 = full loss saat draw.
+    #   WC2026: Iran -0.25 (pd=25%, drew 2-2), Portugal -0.50 (pd=22%, drew 1-1).
+    #   pd ≥ 20% = draw sangat mungkin → garis pendek tidak terlindungi.
+    #   -0.75 dikecualikan dari gate ini (high-fav, draw biasanya lebih jarang).
+    from backend.core.config import _NT_COMPETITIONS as _NT_COMP_AH_BB
+    _is_nt_ah_match = match_league in _NT_COMP_AH_BB
+    if _is_nt_ah_match and "asian_handicap" not in _BB_HARD_EXCLUDED:
+        _pd_ah = round(100.0 - ph - pa, 1)
+
+        # Gate NT-1: Away underdog shallow line (positive line ≤ +0.50 for Away side)
+        # Pakai tanda garis bukan is_ah_fav — is_ah_fav bisa berubah post-LLM-flip
+        # dan menjadi tidak konsisten. Positive line = Away mendapat proteksi = underdog.
+        _ah_line_val = float(best_ah_line) if best_ah_line else 0.0
+        if (ah_side == "Away"
+                and _ah_line_val > 0          # positive = Away underdog protection
+                and _ah_line_val <= 0.50):
+            _BB_HARD_EXCLUDED.add("asian_handicap")
+            logger.info(
+                f"[AH-NT] BB exclude Gate NT-1: Away underdog {_ah_sel_str} "
+                f"(WC2026 Away+0.25/+0.50: home fav wins by 1+ more than DC-NT predicts)"
+            )
+
+        # Gate NT-2: model_pct < 62% (applies to all NT AH picks)
+        elif best_ah_pct < 62.0:
+            _BB_HARD_EXCLUDED.add("asian_handicap")
+            logger.info(
+                f"[AH-NT] BB exclude Gate NT-2: model_pct={best_ah_pct:.1f}%<62% "
+                f"(WC2026 55-62% zone: 5W/7L=42%; NT noise too high for low conviction)"
+            )
+
+        # Gate NT-3: Short fav line + high draw probability
+        elif (is_ah_fav
+              and _ah_line_abs <= 0.50       # only -0.25 and -0.50 (not -0.75)
+              and _pd_ah >= 20.0):
+            _line_risk = "half-loss" if _ah_line_abs == 0.25 else "full loss"
+            _BB_HARD_EXCLUDED.add("asian_handicap")
+            logger.info(
+                f"[AH-NT] BB exclude Gate NT-3: {_ah_sel_str} fav with pd={_pd_ah:.1f}%≥20% "
+                f"(draw = {_line_risk}; WC2026: Iran -0.25 pd=25%, Portugal -0.50 pd=22% both drew)"
+            )
+
     # AH Cover Form Gate — cover rate < 40% → hard exclude
     def _ah_cover_rate(form: list[dict] | None) -> float | None:
         if not form:
@@ -2999,12 +3243,27 @@ def _python_select_markets(
     # di conf=0.52-0.57 dengan edge ≥ 3% menang 8/9 di BB-None pool. Defensive leagues
     # (Championship, Serie A, Bundesliga 2) = BTTS No lebih predictable dari Yes.
     # Syarat: edge ≥ 3% AND model_pct ≥ 58% (cegah pick weak-baseline, 50-58% zone).
+    # Signal guard untuk No: butuh setidaknya satu konfirmasi empiris bahwa underdog
+    # benar-benar tidak bisa cetak gol. Tanpa xGA DAN tanpa team BTTS rate history
+    # (kasus NT/WC: xGA=0, btts_rate=None), model_pct dari Poisson saja tidak cukup —
+    # DC-NT systematically underestimate λ_away → p_btts_yes rendah palsu.
+    _btts_no_has_signal = (
+        _has_xga                                               # xGA data tersedia (≥0.5)
+        or (home_btts_rate is not None and away_btts_rate is not None)  # atau team BTTS rate dari form history
+    )
     _btts_yes_eligible = (pick_btts == "Yes" and conf_btts >= 0.65)
     _btts_no_eligible  = (
         pick_btts == "No"
         and edge_btts >= 3.0
         and model_pct_btts >= 58.0
+        and _btts_no_has_signal
     )
+    if pick_btts == "No" and not _btts_no_has_signal:
+        logger.info(
+            f"[BTTS-NoSignal] No BB: xGA={_has_xga} (h={h_xga:.2f}/a={a_xga:.2f}), "
+            f"btts_rate={'ok' if home_btts_rate is not None else 'None'} → "
+            f"no empirical confirmation underdog can't score (NT/data-poor)"
+        )
     _btts_bb_eligible = _btts_yes_eligible or _btts_no_eligible
     if _btts_yes_eligible:
         _btts_prior = 0.57   # Wilson LB (n=72)
@@ -3129,12 +3388,15 @@ def _python_select_markets(
         _eu_pct = best_eu_pct_val
         _eu_edge = edge_eu
         _eu_conf = market_confs.get("eu_handicap", 0)
-        if _eu_pct >= 60.0 and _eu_edge >= 3.0 and _eu_conf >= 0.55:
+        # Flip picks: threshold diturunkan ke 45% (market-structure correction, bukan direction bet)
+        _eu_pct_threshold = 45.0 if _eu_flip_applied else 60.0
+        _eu_edge_threshold = 5.0 if _eu_flip_applied else 3.0  # ketat sedikit utk flip
+        if _eu_pct >= _eu_pct_threshold and _eu_edge >= _eu_edge_threshold and _eu_conf >= 0.55:
             best_mkt = "eu_handicap"
             logger.info(
                 f"[BB-Fallback] EU HDP rescue: {market_selections['eu_handicap']} "
                 f"pct={_eu_pct:.1f}% edge={_eu_edge:+.1f}% conf={_eu_conf:.2f} "
-                f"(data: EU 72% hit rate in BB-None sample)"
+                f"({'flip-pick threshold 45%' if _eu_flip_applied else 'data: EU 72% hit rate in BB-None sample'})"
             )
 
     if best_mkt is None:
@@ -3144,6 +3406,7 @@ def _python_select_markets(
             "market":     best_mkt,
             "selection":  market_selections[best_mkt],
             "confidence": market_confs[best_mkt],
+            "edge":       market_edges[best_mkt],
             "reasoning":  (
                 f"Best edge: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
                 f"(conf={market_confs[best_mkt]:.2f})"
@@ -3212,6 +3475,90 @@ def _python_select_markets(
     # jujur (kalibrasi per-market dari AccuracyLog, fit via POST /api/calibration/fit).
     # No-op per market bila platt_coefficients.json belum punya market itu.
     # Hard caps + global floor di bawah me-rebound nilai terkalibrasi (lihat komentar).
+    # ── Minimum pick odds filter (risk/reward gate) ──────────────────────────
+    # AH, O/U, BTTS, EU: odds < _MIN_PICK_ODDS (default 1.30) → short-priced,
+    # absolute EV terlalu kecil walau ada edge. 1x2 dan DC tidak difilter.
+    def _pick_raw_odds(market: str, side: str | None = None) -> float | None:
+        """Ambil raw odds bookmaker untuk pick terpilih."""
+        mo = market_odds or {}
+        if market == "over_under":
+            # Cari di totals_lines berdasarkan best_ou_line
+            for tl in (mo.get("totals_lines") or []):
+                try:
+                    if abs(float(tl["line"]) - float(best_ou_line)) < 0.01:
+                        return tl.get("over" if ou_dir == "Over" else "under")
+                except (KeyError, TypeError, ValueError):
+                    pass
+            # Fallback ke main totals
+            t = mo.get("totals") or {}
+            return t.get("over" if ou_dir == "Over" else "under")
+        elif market == "asian_handicap":
+            _best_ah_line_f = float(best_ah_line) if best_ah_line else None
+            for sl in (mo.get("spreads_lines") or []):
+                try:
+                    if _best_ah_line_f is not None and abs(float(sl["line"]) - _best_ah_line_f) < 0.01:
+                        return sl.get("home" if ah_side == "Home" else "away")
+                except (KeyError, TypeError, ValueError):
+                    pass
+        elif market == "btts":
+            b = mo.get("btts") or {}
+            return b.get("home_odds" if pick_btts == "Yes" else "away_odds")
+        elif market == "eu_handicap":
+            # EU tidak punya raw odds langsung — proxy dari market anchor:
+            # EU +1 ↔ double_chance (1X/X2), EU 0 ↔ h2h outright
+            eu_line_val = result_eu.get("line", "+1")
+            if eu_line_val in ("+1",):
+                dc = mo.get("double_chance") or {}
+                _side_key = "1X" if eu_side == "Home" else "X2"
+                return dc.get(_side_key)
+            elif eu_line_val in ("+0", "0", "0.0"):
+                _h2h = mo.get("h2h") or {}
+                _hkey = "home_odds" if eu_side == "Home" else "away_odds"
+                return _h2h.get(_hkey)
+            # EU -1/-2: proxy dari spreads (interpolasi linear tidak mudah di sini → None)
+        return None
+
+    _min_odds_gates = {
+        "over_under":    ("over_under",    None),
+        "asian_handicap": ("asian_handicap", None),
+        "btts":          ("btts",           None),
+        "eu_handicap":   ("eu_handicap",    None),
+    }
+    _mkt_results_map = {
+        "over_under":    result_ou,
+        "asian_handicap": result_ah,
+        "btts":          result_btts,
+        "eu_handicap":   result_eu,
+    }
+    _gate_reason_minodds: dict[str, str] = {}
+    for _mkt_key, (_mkt_name, _side) in _min_odds_gates.items():
+        _mres = _mkt_results_map[_mkt_key]
+        if _mres.get("gated"):  # sudah di-gate sebelumnya → skip
+            continue
+        _raw = _pick_raw_odds(_mkt_name, _side)
+        if _raw is not None and _raw < _MIN_PICK_ODDS:
+            _reason = (
+                f"MinOdds: pick odds {_raw:.3f} < {_MIN_PICK_ODDS:.2f} "
+                f"(implied >{1/_MIN_PICK_ODDS*100:.0f}%, risk/reward tidak layak)"
+            )
+            if _mkt_key == "over_under":
+                _gate_reason_ou = _gate_reason_ou or _reason
+            elif _mkt_key == "asian_handicap":
+                _gate_reason_ah = _gate_reason_ah or _reason
+            elif _mkt_key == "eu_handicap":
+                _gate_reason_eu = _gate_reason_eu or _reason
+            elif _mkt_key == "btts":
+                _gate_reason_minodds["btts"] = _reason
+            logger.info(f"[MinOdds] {_mkt_key} {_raw:.3f} < {_MIN_PICK_ODDS:.2f} → gated")
+
+    # Apply BTTS min-odds gate (BTTS tidak punya _gate_reason_btts variable, pakai manual)
+    if "btts" in _gate_reason_minodds:
+        _r_btts = _gate_reason_minodds["btts"]
+        result_btts["confidence"] = min(result_btts.get("confidence", 0.52), 0.52)
+        result_btts["gated"] = True
+        result_btts["gate_reason"] = _r_btts
+        result_btts["reasoning"] = (result_btts.get("reasoning") or "") + f" [GATED: {_r_btts}]"
+
     # Flag `gated` terstruktur — bedakan "collapse 0.52 oleh gate" (sinyal
     # struktural: excluded dari BB, angka BUKAN estimasi terkalibrasi) dari
     # "memang lemah/floored". Hanya bila reason ada DAN conf masih ≤0.52
@@ -3341,7 +3688,16 @@ def _python_select_markets(
         # B/C = phantom-edge risk), ATAU (b) submodel totals MARKET ITU rapuh (#2).
         # Case A (anchored) + submodel agree → sinyal totals bisa genuine (GAP shot-
         # process, Wheatcroft) → PERTAHANKAN. O/U & BTTS dinilai TERPISAH (decoupled).
+        # EU flip exception: jika pick EU hasil flip min-odds (sisi lawan, counter-
+        # direction), sinyal bukan dari model direction melainkan odds-correction →
+        # perlakukan seperti totals (hanya suppress jika edge negatif, bukan by default).
         _suppressed = set(_SIDE_FAMILY)
+        if _eu_flip_applied and edge_eu > 0 and _gate_reason_eu is None:
+            _suppressed.discard("eu_handicap")
+            logger.info(
+                f"[NT-Guard] EU flip exempted dari suppression: "
+                f"counter-direction pick {eu_side}+1 edge={edge_eu:+.1f}% (market-structure, bukan model-dir)"
+            )
         if (not _nt_anchored) or _ou_dis_lvl > 0:
             _suppressed.add("over_under")
         if (not _nt_anchored) or _btts_dis_lvl > 0:
@@ -3382,6 +3738,27 @@ def _python_select_markets(
         if best_bet and best_bet.get("market") in _suppressed:
             logger.info(f"[NT-XConf] Invalidating best_bet ({_why}, market={best_bet.get('market')})")
             best_bet = None
+            # Post-guard rescue: jika EU flip aktif & eu_handicap tidak di-suppress → rescue
+            if (_eu_flip_applied and "eu_handicap" not in _suppressed
+                    and edge_eu > 5.0 and best_eu_pct_val >= 45.0
+                    and (market_confs.get("eu_handicap") or 0) >= 0.55
+                    and _gate_reason_eu is None):
+                _eu_sel = market_selections.get("eu_handicap", f"{eu_side} +1")
+                best_bet = {
+                    "market":    "eu_handicap",
+                    "selection": _eu_sel,
+                    "confidence": market_confs.get("eu_handicap"),
+                    "edge":      edge_eu,
+                    "reasoning": (
+                        f"EU flip post-guard rescue: {_eu_sel} model={best_eu_pct_val:.1f}% "
+                        f"vs implied={implied_eu:.1f}% edge={edge_eu:+.1f}% "
+                        f"[NT-FlipRescue: market-structure bet, bukan phantom direction]"
+                    ),
+                }
+                logger.info(
+                    f"[NT-XConf] EU-flip post-guard rescue: {_eu_sel} "
+                    f"edge={edge_eu:+.1f}% model={best_eu_pct_val:.1f}% (eu_handicap exempt)"
+                )
         logger.info(
             f"[NT-XConf] Guard FIRED {home_team} vs {away_team} [{match_league}]: {_why} → "
             f"suppress={sorted(_suppressed)} retained={sorted(_retained) or '∅'} "
@@ -3414,6 +3791,38 @@ def _python_select_markets(
         }
         if _fwb_applied_intent and _boost_blocked:
             _r1x2["reasoning"] = (_r1x2.get("reasoning") or "") + f" [llm-boost BLOCKED: {_boost_blocked}]"
+
+    # ── NT λ divergence note ─────────────────────────────────────────────────────
+    # Saat market-joint λ signifikan beda dari DC-NT, edge O/U bisa phantom.
+    # Append note ke best_bet reasoning sebagai transparansi — tidak ubah pick.
+    _nt_div_note: str | None = None
+    if (best_bet
+            and poisson_data.get("dc_source") == "nt"):
+        _mjl = poisson_data.get("market_lambda_joint") or {}
+        _mj_home = _mjl.get("market_lambda_home")
+        _mj_away = _mjl.get("market_lambda_away")
+        if _mj_home is not None and _mj_away is not None and not _mjl.get("fallback_used"):
+            _lam_sum_model  = round(lam_home + lam_away, 2)
+            _lam_sum_market = round(float(_mj_home) + float(_mj_away), 2)
+            _lam_div = round(abs(_lam_sum_model - _lam_sum_market), 2)
+            if _lam_div >= 0.4:
+                _dir = "konservatif" if _lam_sum_model < _lam_sum_market else "agresif"
+                _nt_div_note = (
+                    f"[NT-λ-DIV] Model λ_sum={_lam_sum_model} vs market-joint λ_sum={_lam_sum_market} "
+                    f"(gap={_lam_div:+.2f}, model lebih {_dir}). "
+                    f"Edge O/U mungkin ter-inflasi — market-implied lebih akurat untuk top NT."
+                )
+                best_bet["reasoning"] = (best_bet.get("reasoning") or "") + " " + _nt_div_note
+                best_bet["nt_lambda_divergence"] = {
+                    "model_lambda_sum":  _lam_sum_model,
+                    "market_lambda_sum": _lam_sum_market,
+                    "gap":               _lam_div,
+                    "direction":         _dir,
+                }
+                logger.info(
+                    f"[NT-λ-DIV] {home_team} vs {away_team}: "
+                    f"model={_lam_sum_model} market={_lam_sum_market} gap={_lam_div:+.2f} ({_dir})"
+                )
 
     # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
     # Satu blok: tiap market pick | conf-final | edge | gated | gate-reason.
