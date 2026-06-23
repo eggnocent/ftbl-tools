@@ -269,12 +269,23 @@ class ScrapePlannerService:
             })
         steps.extend(lineup_plan["steps"])
         player_stats_plan = self.build_match_player_stats_plan(match_id)
-        if player_stats_plan.get("status") != "READY":
-            return player_stats_plan
-        steps.extend([
-            step for step in player_stats_plan["steps"]
-            if not (step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup")
-        ])
+        if player_stats_plan.get("status") == "READY":
+            steps.extend([
+                step for step in player_stats_plan["steps"]
+                if not (step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup")
+            ])
+        else:
+            # Soft-fail: fotmob_match_id belum di-mapping atau deps lain tidak siap.
+            # Jangan abort seluruh plan — tambah SKIPPED step, lanjutkan step berikutnya.
+            steps.append({
+                "provider": "fotmob",
+                "action": "scrape_player_stats",
+                "match_id": match_id,
+                "execution_status": "SKIPPED_NOT_AVAILABLE",
+                "reason": player_stats_plan.get("status"),
+                "missing": player_stats_plan.get("missing", []),
+                "candidates": player_stats_plan.get("candidates", []),
+            })
         manager_plan = self.build_match_manager_context_plan(match_id)
         if manager_plan.get("status") == "READY":
             steps.extend([
@@ -290,6 +301,21 @@ class ScrapePlannerService:
                 "reason": manager_plan.get("status"),
                 "missing": manager_plan.get("missing", []),
             })
+        # H2H + recent form: baca dari FotMobMatchLineupRaw.raw_json['h2h'] yg sudah ada
+        # (tidak butuh Playwright extra — data sudah di-fetch saat scrape_lineup)
+        steps.append({
+            "provider": "fotmob",
+            "action": "save_form_h2h",
+            "match_id": match_id,
+            "home_canonical_team_id": deps["home"]["canonical_team_id"],
+            "away_canonical_team_id": deps["away"]["canonical_team_id"],
+        })
+        # Odds: 1xBet by team name + date, tidak butuh sofascore_event_id
+        steps.append({
+            "provider": "1xbet",
+            "action": "fetch_odds",
+            "match_id": match_id,
+        })
         return {
             "status": "READY",
             "match_id": match_id,

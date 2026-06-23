@@ -333,6 +333,17 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_lineup":
         return scrape_lineup_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_player_stats":
+        if step.get("execution_status"):
+            return {
+                "status": step.get("execution_status"),
+                "job_type": job.job_type,
+                "provider": "fotmob",
+                "action": "scrape_player_stats",
+                "match_id": step.get("match_id") or job.scope_key,
+                "reason": step.get("reason"),
+                "missing": step.get("missing", []),
+                "candidates": step.get("candidates", []),
+            }
         return scrape_player_stats_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_manager_context":
         if step.get("execution_status"):
