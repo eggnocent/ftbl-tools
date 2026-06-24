@@ -3085,6 +3085,23 @@ def _python_select_markets(
         _BB_HARD_EXCLUDED.add("asian_handicap")
         logger.info("[BB-Score] AH hard-excluded: PL AH market 46% — force BB ke EU HDP / O/U")
 
+    # ── NT extreme mismatch: AH-only BB (opsi 1+2) ───────────────────────────
+    # Untuk λ_ratio ≥ 2.5, double_chance di-exclude dari BB karena:
+    # 1. Prior DC (0.68/0.80) dikalibrasi dari liga domestik — tidak transfer ke NT
+    #    cross-confed extreme mismatch.
+    # 2. DC sering menang BB scoring secara artefak (prior tinggi × conf) walau
+    #    edge-nya jauh di bawah AH (Haiti-Scotland: DC X2 +5.3% menang atas AH -0.50 +14.2%).
+    # 3. Opsi 1 (skip): jika AH juga tidak punya edge → AH-NT gates handle → no BB.
+    # 4. Opsi 2 (terima -0.25): NT-AH-BestEdge memastikan AH picks best-edge line.
+    # O/U sudah handled by blowout gate + edge floor; EU sudah di-set awal.
+    if _is_nt_extreme_mismatch:
+        _lam_ratio_log = max(lam_home, lam_away) / max(0.01, min(lam_home, lam_away))
+        _BB_HARD_EXCLUDED.add("double_chance")
+        logger.info(
+            f"[BB-Score] NT-extreme-mismatch (λ_ratio={_lam_ratio_log:.2f}): "
+            f"double_chance excluded → AH/BTTS only"
+        )
+
     # ── O/U prior (re-calibrated from 3755 BB predictions, Wilson CI LB) ────
     _ou_pick_str = f"{ou_dir} {best_ou_line}"
     _OU_PRIOR = {
