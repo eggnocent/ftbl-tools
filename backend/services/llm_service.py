@@ -1054,6 +1054,24 @@ def predict_match(
     _dc_w = home_stats.get("dc_blend_w", _dcr.DC_RATINGS_WEIGHT)
     _dc_lh = home_stats.get("dc_lambda")
     _dc_la = away_stats.get("dc_lambda")
+
+    # ── Adaptive DC-NT weight untuk extreme cross-confed skill gap ──────────────
+    # DC-NT MLE lebih akurat dari raw-stats untuk extreme mismatch karena raw-stats
+    # mencerminkan lawan di kompetisi biasa (Germany vs France/Spain di Nations League
+    # → raw λ ~2.3; Curacao vs Jamaica di CONCACAF → raw λ ~2.2 → hampir sama).
+    # DC-NT ratings opponent-adjusted justru menangkap gap 6:1 ini.
+    # Threshold: ≥5.0 → +0.15 (extreme, mis. Germany-Curacao 6.27); ≥3.0 → +0.10 (large).
+    if home_stats.get("dc_source") == "nt" and _dc_lh and _dc_la:
+        _dc_lh_f, _dc_la_f = float(_dc_lh), float(_dc_la)
+        if _dc_lh_f > 0 and _dc_la_f > 0:
+            _dc_ratio_nt = max(_dc_lh_f, _dc_la_f) / max(0.01, min(_dc_lh_f, _dc_la_f))
+            if _dc_ratio_nt >= 5.0:
+                _dc_w = min(0.90, _dc_w + 0.15)
+                logger.info(f"[DC-AdaptiveW] NT extreme gap dc_ratio={_dc_ratio_nt:.2f} ≥ 5.0 → w={_dc_w:.2f}")
+            elif _dc_ratio_nt >= 3.0:
+                _dc_w = min(0.85, _dc_w + 0.10)
+                logger.info(f"[DC-AdaptiveW] NT large gap dc_ratio={_dc_ratio_nt:.2f} ≥ 3.0 → w={_dc_w:.2f}")
+
     if _dc_w > 0 and _dc_lh and _dc_la:
         _pre_h, _pre_a = lam_home, lam_away
         lam_home = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
@@ -1168,6 +1186,40 @@ def predict_match(
                     )
                 except Exception as _ace:
                     logger.warning(f"[Anchor-Compression] skip (non-critical): {_ace}")
+
+            elif (_hc and _ac and _hc != _ac           # lintas-konfederasi
+                    and _dc_fav == _mlam_fav            # arah model & market SAMA
+                    and not _nt_market_anchored):       # belum di-anchor
+                # ── NT Dominant-Amplify: arah sama tapi pasar jauh lebih ekstrem ──────
+                # NT-MktAnchor hanya nyala saat arah BERLAWANAN (directional flip).
+                # Kasus ini: DC-NT dan pasar SETUJU arah favorit, tapi pasar price
+                # dominant team jauh lebih tinggi dari model (mis. Germany λ=2.58
+                # tapi pasar 4.09 — DC-NT masih conservatif karena raw-stats dari
+                # UEFA competitive matches).
+                # Fix: nudge λ dominant 25% ke arah market. Satu-sisi (underdog TIDAK
+                # disentuh) agar tidak circular full-blend. Blowout-gate di market_service
+                # tetap melindungi Under picks jika ratio naik di atas threshold.
+                _dom_is_home = lam_home >= lam_away
+                _mod_dom = lam_home if _dom_is_home else lam_away
+                _mkt_dom = _mlam[0] if _dom_is_home else _mlam[1]
+                _mkt_total = _mlam[0] + _mlam[1]
+                _mkt_frac = _mkt_dom / _mkt_total if _mkt_total > 0 else 0
+                _dom_amp_ratio = _mkt_dom / max(0.01, _mod_dom)
+                # Trigger: market fraction ≥65% (clearly lopsided) AND ratio ≥1.40 (≥40% gap)
+                if _mkt_frac >= 0.65 and _dom_amp_ratio >= 1.40:
+                    _NT_DOM_AMP_W = 0.25
+                    _pre_dom = _mod_dom
+                    _new_dom = round((1 - _NT_DOM_AMP_W) * _mod_dom + _NT_DOM_AMP_W * _mkt_dom, 3)
+                    if _dom_is_home:
+                        lam_home = _new_dom
+                    else:
+                        lam_away = _new_dom
+                    logger.info(
+                        f"[NT-DomAmplify] {'home' if _dom_is_home else 'away'} "
+                        f"λ {_pre_dom:.3f}→{_new_dom:.3f} "
+                        f"(mkt={_mkt_dom:.3f} frac={_mkt_frac:.0%} ratio={_dom_amp_ratio:.2f}) "
+                        f"w={_NT_DOM_AMP_W} — DC-NT conservative on x-confed extreme gap"
+                    )
 
     # Variance untuk NB: venue-specific fallback ke overall
     var_home = home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")
