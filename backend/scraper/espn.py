@@ -365,7 +365,7 @@ REQUEST_DELAY = 0.5
 
 def _get(url: str, params: dict | None = None) -> dict | None:
     try:
-        resp = requests.get(url, headers=HEADERS, params=params, timeout=10)
+        resp = requests.get(url, headers=HEADERS, params=params, timeout=30)
         resp.raise_for_status()
         time.sleep(REQUEST_DELAY)
         return resp.json()

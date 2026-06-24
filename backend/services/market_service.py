@@ -1866,6 +1866,35 @@ def _python_select_markets(
             f"(no real odds → fake implied → floor applied; model={best_ou_model_pct:.1f}%)"
         )
 
+    # ── Blowout suppression gate ─────────────────────────────────────────────────
+    # Ketika λ_mismatch tinggi (satu tim jauh lebih kuat), distribusi gol menjadi
+    # heavy-tailed ke kanan — tim favorit bisa cetak 4-5 gol sendirian.
+    # Poisson/NB *underestimate* probabilitas skor ekstrem ini → Under pada matchup
+    # mismatch sangat sering salah meski edge terlihat bagus vs implied pasar.
+    # Kasus: Portugal 2.055 / Uzbekistan 0.778 = 2.64 → Under 3.5 dipilih → Portugal 5-0.
+    #
+    # Threshold:
+    #   NT:     ratio > 2.5  (cross-confed mismatch lebih sering; ξ_NT long half-life flatten gap)
+    #   Leagues: ratio > 3.5 (lebih jarang; Liga domestik jarang ada 3.5× gap final-λ)
+    # Action: hard-exclude O/U dari best_bet via _ou_edge_floored. Market pick tetap ada
+    # (conf tidak di-collapse ke 0.52) — hanya tidak boleh jadi BB rekomendasi taruhan.
+    _ou_blowout_gated = False
+    if ou_dir == "Under" and not _ou_edge_floored:
+        _lam_min = max(0.01, min(lam_home, lam_away))
+        _lam_max = max(lam_home, lam_away)
+        _lam_mismatch_ratio = _lam_max / _lam_min
+        from backend.core.config import _NT_COMPETITIONS as _NT_COMP_BLOWOUT
+        _blowout_thresh = 2.5 if match_league in _NT_COMP_BLOWOUT else 3.5
+        if _lam_mismatch_ratio >= _blowout_thresh:
+            _ou_blowout_gated = True
+            logger.info(
+                f"[Blowout-Gate] Under {best_ou_line} suppressed: "
+                f"λ_mismatch={_lam_mismatch_ratio:.2f} ≥ {_blowout_thresh} "
+                f"(λ_home={lam_home:.3f} λ_away={lam_away:.3f}) "
+                f"— Poisson underestimates heavy-tailed blowout risk "
+                f"({'NT' if match_league in _NT_COMP_BLOWOUT else 'league'} threshold)"
+            )
+
     # #2: O/U submodel-disagreement flag + haircut (Poisson goal-rate vs GAP shot-process)
     _ou_disagree_note = ""
     _ou_dis_lvl, _ou_dis_cut = _totals_disagree_level(_poi_gap_divergence)
@@ -3076,6 +3105,14 @@ def _python_select_markets(
         logger.info(
             f"[BB-Score] O/U hard-excluded: edge floor aktif "
             f"({ou_dir} {best_ou_line} edge={edge_ou:+.1f}% < floor={_ou_edge_floor:+.1f}%)"
+        )
+
+    # Blowout gate hard-exclude: Under pada mismatch ekstrem → heavy-tailed risk
+    if _ou_blowout_gated:
+        _BB_HARD_EXCLUDED.add("over_under")
+        logger.info(
+            f"[BB-Score] O/U hard-excluded: Blowout-Gate aktif "
+            f"(Under {best_ou_line} λ_ratio={max(lam_home, lam_away)/max(0.01, min(lam_home, lam_away)):.2f})"
         )
 
     # ── AH prior (per-line, re-calibrated from 1274 AH BB predictions) ─────
