@@ -2098,9 +2098,28 @@ def _python_select_markets(
                         ah_candidates.append((lk, round(100.0 - float(mirror_pct), 1)))
                 except (ValueError, TypeError):
                     pass
-    # Hard cap: max line -0.75 (backtest: -1.00+ win rate 0-33%)
-    # Note: _ah_flipped is always False while FLIP is disabled (shadow-only).
-    _ah_depth_cap = 0.50 if _ah_flipped else 0.75
+    # Hard cap: max line -0.75 (backtest liga domestik: -1.00+ win rate 0-33%).
+    # EXCEPTION: NT extreme mismatch (λ_ratio ≥ 2.5) → relax ke 2.75.
+    # Di NT WC/qualifier, tim dominan bisa menang 4-6 goal; -1.5 sampai -2.75 valid
+    # (Germany -2.25 vs Curacao, Brazil -1.75 vs Haiti, dll). Backtest liga tidak
+    # merepresentasikan cross-confed extreme gap.
+    _lam_min_ah = max(0.01, min(lam_home, lam_away))
+    _lam_max_ah = max(lam_home, lam_away)
+    _lam_ratio_ah = _lam_max_ah / _lam_min_ah
+    from backend.core.config import _NT_COMPETITIONS as _NT_AH_COMP
+    _is_nt_extreme_mismatch = (
+        match_league in _NT_AH_COMP
+        and is_ah_fav
+        and _lam_ratio_ah >= 2.5
+    )
+    if _is_nt_extreme_mismatch:
+        _ah_depth_cap = 2.75
+        logger.info(
+            f"[AH-DepthCap] NT extreme mismatch λ_ratio={_lam_ratio_ah:.2f} ≥ 2.5 "
+            f"→ depth cap relaxed 0.75→2.75 (allow deeper lines for blowout scenarios)"
+        )
+    else:
+        _ah_depth_cap = 0.50 if _ah_flipped else 0.75
     ah_candidates = [(lk, pct) for lk, pct in ah_candidates if abs(float(lk)) <= _ah_depth_cap]
     logger.info(f"[PySelect] AH candidates after -{_ah_depth_cap} cap: {[(lk, round(pct,1)) for lk, pct in ah_candidates]}")
     spreads_odds = (market_odds or {}).get("spreads", {})
@@ -2195,10 +2214,44 @@ def _python_select_markets(
                 f"[PySelect] AH RBF type bonus: {best_ah_line} "
                 f"eff={_eff_val:.2f}% raw={best_ah_pct:.1f}%"
             )
+    # ── NT Extreme Mismatch: edge-preference override ────────────────────────────
+    # L*-target memilih line berdasarkan depth (~62% eff pct), bukan edge langsung.
+    # Di NT extreme mismatch, L* sering target -2.0+ yang edge-nya negatif (pasar
+    # agresif di deep lines), tapi shallow line (-0.75) mungkin punya positive edge
+    # (pasar belum fully price "short" handicap untuk heavy NT favorite).
+    # Fix: jika L*-target line punya edge di bawah edge_floor, scan semua kandidat
+    # untuk line dengan edge terbaik. Brazil-Haiti: -0.75 edge+4.4% > -2.00 edge-4.5%.
+    if _is_nt_extreme_mismatch and ah_candidates:
+        _floor_for_override = _OU_EDGE_FLOOR_CFG  # 1.5%
+        _best_edge_line = best_ah_line
+        _best_edge_pct = best_ah_pct
+        _best_edge_val = -999.0
+        for _lk, _pc in ah_candidates:
+            _imp_cand = _ah_implied_at(_lk, ah_side)
+            if _imp_cand is None:
+                continue
+            _edge_cand = _pc - _imp_cand
+            if _edge_cand > _best_edge_val:
+                _best_edge_val = _edge_cand
+                _best_edge_line = _lk
+                _best_edge_pct = _pc
+        # Hanya override jika kandidat terbaik punya genuine edge DAN lebih baik dari pick L*
+        if _best_edge_val >= _floor_for_override and _best_edge_line != best_ah_line:
+            _old_sel = best_ah_line
+            best_ah_line = _best_edge_line
+            best_ah_pct = _best_edge_pct
+            logger.info(
+                f"[NT-AH-BestEdge] Override L*-target {_old_sel} → {best_ah_line} "
+                f"(edge={_best_edge_val:+.1f}% ≥ floor {_floor_for_override}% — "
+                f"deep line edge negatif, shallow line lebih baik)"
+            )
+
     # Apply caps
+    # NT extreme mismatch: skip momentum surge cap — underdog NT team form dari
+    # kompetisi lokal tidak relevan vs UEFA/CONMEBOL top team di WC.
     _away_surge = (away_off_mom or 0) > 15 and (away_def_mom or 0) > 15
     _home_surge = (home_off_mom or 0) > 15 and (home_def_mom or 0) > 15
-    if _away_surge and ah_side == "Home":
+    if _away_surge and ah_side == "Home" and not _is_nt_extreme_mismatch:
         try:
             if float(best_ah_line) < -0.5:
                 best_ah_line = "-0.75"
@@ -2207,7 +2260,7 @@ def _python_select_markets(
                 logger.info(f"[PySelect] AH Home capped at -0.75 (Away momentum surge)")
         except (ValueError, TypeError):
             pass
-    if _home_surge and ah_side == "Away":
+    if _home_surge and ah_side == "Away" and not _is_nt_extreme_mismatch:
         try:
             if float(best_ah_line) < -0.5:
                 best_ah_line = "-0.75"
