@@ -126,6 +126,10 @@ _player_tasks: dict[str, dict] = {}
 
 _ws_ctx_tasks: dict[str, dict] = {}
 
+# ─── WhoScored per-league scrape task store ────────────────────────────────────
+
+_ws_league_tasks: dict[str, dict] = {}
+
 LEAGUES_BY_CONTINENT = {
     "europe": [
         "Premier League", "Championship", "League One", "League Two",
@@ -3330,6 +3334,50 @@ def scrape_player_stats_by_league(
     }
 
 
+@router.post("/scrape/whoscored/league")
+def scrape_whoscored_league_endpoint(
+    league: str,
+    background_tasks: BackgroundTasks,
+    season: str | None = None,
+):
+    """
+    Scrape SELURUH skuad satu liga dari WhoScored dalam satu sesi browser
+    (roster di-discover live dari halaman tournament → stage reguler). Background task —
+    biarkan jalan, poll progress di GET /scrape/whoscored/league/task/{task_id}.
+    Cup TIDAK didukung di sini (roster tak tetap → pakai per-tim/match).
+    `season` opsional (default canonical_season liga). Hasil → PlayerStats (source=whoscored).
+    """
+    from backend.scraper.whoscored import WHOSCORED_TOURNAMENTS
+
+    if league not in WHOSCORED_TOURNAMENTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Liga '{league}' tidak ada di WHOSCORED_TOURNAMENTS. "
+                   f"Tersedia: {sorted(WHOSCORED_TOURNAMENTS)}",
+        )
+    task_id = str(uuid.uuid4())
+    _ws_league_tasks[task_id] = {
+        "status": "running", "league": league, "season": None,
+        "done": 0, "total": 0, "current": None,
+        "teams_scraped": 0, "saved": 0, "failed": [], "reason": None,
+        "started_at": time.time(),
+    }
+    background_tasks.add_task(_run_whoscored_league_scrape, task_id, league, season)
+    return {
+        "task_id": task_id,
+        "league": league,
+        "note": "background — poll GET /scrape/whoscored/league/task/{task_id}",
+    }
+
+
+@router.get("/scrape/whoscored/league/task/{task_id}")
+def get_whoscored_league_task(task_id: str):
+    t = _ws_league_tasks.get(task_id)
+    if not t:
+        raise HTTPException(status_code=404, detail="task tidak ditemukan")
+    return t
+
+
 @router.post("/scrape/whoscored/url/{match_id}")
 def save_whoscored_url(
     match_id: int,
@@ -3473,34 +3521,233 @@ def get_whoscored_match_context_status(
     return {"task_id": latest_key[0], **latest_key[1]}
 
 
-# ─── WhoScored league stage IDs (season 2024-2025) ───────────────────────────
+# ─── WhoScored league stage IDs (season 2025-2026) ───────────────────────────
 # Format: league_key → (stage_id, region_id, tournament_id, season_id)
+# Resolved & adapter-validated 2026-06-28 (apps = musim penuh selesai).
+# CATATAN: tournament_id = SEO id; stage_id yang menentukan data (region/tour cuma prefix).
+# Liga ber-playoff (eng.2/ita.2/esp.2): stage_id = REGULER (discover_team_stats_stage bisa
+# salah ambil stage playoff → jangan andalkan auto-discover untuk liga ini).
 _WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
-    "eng.1":  (22076, 252,  2,    9618),   # Premier League 24/25
-    "esp.1":  (22197, 206, 87,    9825),   # La Liga 24/25
-    "ita.1":  (22244, 108, 55,    9862),   # Serie A 24/25
-    "ger.1":  (22174, 81,  52,    9800),   # Bundesliga 24/25
-    "fra.1":  (22167, 74,  22,    9766),   # Ligue 1 24/25
-    "eng.2":  (22084, 252, 3,     9698),   # Championship 24/25
+    #           (stage_id, region_id, tournament_id, season_id)
+    "eng.1":      (24533, 252,   2, 10743),   # Premier League 25/26
+    "esp.1":      (24622, 206,   4, 10803),   # La Liga 25/26 (SEO tour 4; 87 lama tak perlu)
+    "ita.1":      (24500, 108,   5, 10732),   # Serie A 25/26
+    "ger.1":      (24478,  81,   3, 10720),   # Bundesliga 25/26
+    "fra.1":      (24609,  74,  22, 10792),   # Ligue 1 25/26
+    "eng.2":      (24580, 252,   7, 10784),   # Championship 25/26 (REGULER; playoff=25405)
+    "esp.2":      (24623, 206,  63, 10804),   # La Liga 2 25/26 (REGULER; playoff=25512)
+    "ita.2":      (24726, 108,  19, 10866),   # Serie B 25/26 (REGULER; playoff=25453/25454)
+    "ger.2":      (24479,  81,   6, 10721),   # 2. Bundesliga 25/26
+    "ger.3":      (24481,  81, 308, 10723),   # 3. Liga 25/26
+    # FIFA World Cup 2026 — stage 25505 = group-stage aggregate (48 tim, satu tabel).
+    # stage_id BISA bergeser saat turnamen lanjut ke knockout; endpoint auto-discover
+    # stage baru via discover_team_stats_stage() bila stage stale (redirect).
+    "fifa.world": (25505, 247, 36,   10498),   # FIFA World Cup 2026
 }
+
+# Competition display name + season string per league key (untuk metadata record).
+_WS_LEAGUE_META: dict[str, tuple[str, str]] = {
+    # competition name HARUS == TeamStats.league (dipakai filter persist club)
+    "eng.1":      ("Premier League", "2025-2026"),
+    "esp.1":      ("La Liga",        "2025-2026"),
+    "ita.1":      ("Serie A",        "2025-2026"),
+    "ger.1":      ("Bundesliga",     "2025-2026"),
+    "fra.1":      ("Ligue 1",        "2025-2026"),
+    "eng.2":      ("Championship",   "2025-2026"),
+    "esp.2":      ("La Liga 2",      "2025-2026"),
+    "ita.2":      ("Serie B",        "2025-2026"),
+    "ger.2":      ("2. Bundesliga",  "2025-2026"),
+    "ger.3":      ("3. Liga",        "2025-2026"),
+    "fifa.world": ("FIFA World Cup", "2026"),
+}
+
+# WhoScored team-name → ESPN/produksi name (HANYA yang beda; sisanya exact match).
+# Dipakai saat persist xG/xGA WhoScored ke TeamStats (join by nama produksi).
+_WS_TEAM_NAME_MAP: dict[str, str] = {
+    "Turkiye":                 "Türkiye",
+    "USA":                     "United States",
+    "Bosnia and Herzegovina":  "Bosnia-Herzegovina",
+    "Cabo Verde":              "Cape Verde",
+    "DR Congo":                "Congo DR",
+    "Iran":                    "IR Iran",
+}
+
+# WhoScored team-name → ESPN name untuk LIGA KLUB (short-form WhoScored vs nama panjang ESPN
+# yang fuzzy gagal aman-kan). Dipakai di _save_whoscored_team_stats_club sebelum normalisasi.
+_WS_CLUB_NAME_MAP: dict[str, str] = {
+    "West Ham":             "West Ham United",
+    "Wolves":               "Wolverhampton Wanderers",
+    "Inter":                "Internazionale",
+    "Roma":                 "AS Roma",
+    "Borussia M.Gladbach":  "Borussia Mönchengladbach",
+    "FC Koln":              "FC Cologne",
+    "Rennes":               "Stade Rennais",
+    "Hull":                 "Hull City",
+}
+
+
+def _save_whoscored_team_stats(
+    db: Session, records: list[dict], competition: str,
+) -> dict:
+    """
+    Persist WhoScored team-level xG/xGA ke kolom TERPISAH (ws_xg_per_match/
+    ws_xga_per_match/ws_xg_apps/ws_xg_competition) di TeamStats.
+
+    Desain (opsi 2 — kolom terpisah):
+    - Sumber INDEPENDEN dari proxy goals-conceded nt_service (avg_ga) → tak bentrok;
+      nt_service.recompute tidak menyentuh kolom ws_*.
+    - Tulis ke SEMUA row NT milik tim (season=='NT' OR league∈NT_COMPETITIONS) supaya
+      read-path (_get_enriched_stats memilih row primary mana pun + EuroBlend) selalu
+      membawanya. Untuk WC: row primary biasanya 'National Team', secondary 'FIFA World Cup'.
+    - Hanya UPDATE row yang sudah ada — tidak membuat row sparse baru (hindari kekacauan
+      season-versioned read path).
+
+    Return: {saved_teams, updated_rows, unmatched[]}.
+    """
+    nt_keys = set(ESPN_NT_COMPETITIONS.keys())
+    saved, updated_rows, unmatched = 0, 0, []
+
+    overall = [
+        r for r in records
+        if r.get("scope") == "Overall" and r.get("xga_pm") is not None
+    ]
+    for r in overall:
+        ws_name = (r.get("team_name") or "").strip()
+        if not ws_name:
+            continue
+        espn_name = _WS_TEAM_NAME_MAP.get(ws_name, ws_name)
+        rows = (
+            db.query(TeamStats)
+            .filter(
+                TeamStats.team_name == espn_name,
+                or_(TeamStats.season == "NT", TeamStats.league.in_(nt_keys)),
+            )
+            .all()
+        )
+        if not rows:
+            unmatched.append(ws_name)
+            continue
+        xg_pm  = round(r["xg_pm"], 4)  if r.get("xg_pm")  is not None else None
+        xga_pm = round(r["xga_pm"], 4)
+        apps   = int(r["apps"]) if r.get("apps") else None
+        for ts in rows:
+            ts.ws_xg_per_match   = xg_pm
+            ts.ws_xga_per_match  = xga_pm
+            ts.ws_xg_apps        = apps
+            ts.ws_xg_competition = competition
+            updated_rows += 1
+        saved += 1
+
+    db.commit()
+    logger.info(
+        f"[WS-STATS] Persist '{competition}': {saved} tim → {updated_rows} row "
+        f"(unmatched={unmatched})"
+    )
+    return {"saved_teams": saved, "updated_rows": updated_rows, "unmatched": unmatched}
+
+
+def _ws_norm_team(s: str) -> str:
+    """Normalisasi nama tim untuk match WhoScored↔ESPN: strip aksen/umlaut (ue/oe/ae/ß),
+    buang token organisasi (FC/SC/SV/…), lowercase. Dipakai persist team-stats liga klub."""
+    import unicodedata, re as _re2
+    s = (s or "").replace("ß", "ss")
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    s = s.replace("ue", "u").replace("oe", "o").replace("ae", "a").replace("ss", "s")
+    s = _re2.sub(r"[^a-z0-9 ]", " ", s)
+    drop = {"fc", "sc", "cf", "cd", "sd", "sv", "vfl", "vfb", "tsv", "msv", "spvgg",
+            "ssv", "afc", "ac", "us", "calcio", "club", "de", "la", "el"}
+    toks = [t for t in s.split() if t not in drop and not t.isdigit()]
+    return " ".join(toks).strip()
+
+
+def _ws_match_score(a: str, b: str) -> float:
+    """Skor kemiripan dua nama ter-normalisasi: max(difflib, token-containment).
+    Containment menangani nama-inti yang jadi substring (mis. 'braunschweig' ⊆
+    'eintracht braunschweig'); guard token distinctif ≥5 char cegah false-positive."""
+    import difflib
+    if a == b:
+        return 1.0
+    ratio = difflib.SequenceMatcher(None, a, b).ratio()
+    sa, sb = set(a.split()), set(b.split())
+    if sa and sb:
+        shared = sa & sb
+        if any(len(t) >= 5 for t in shared):
+            ratio = max(ratio, len(shared) / min(len(sa), len(sb)))
+    return ratio
+
+
+def _save_whoscored_team_stats_club(db, records, league_display: str, season: str):
+    """
+    Persist xG/xGA WhoScored ke kolom ws_* TeamStats untuk liga KLUB (bukan NT).
+    UPDATE-ONLY (tidak buat baris baru — lindungi read-path season-versioned). Match
+    nama WhoScored→ESPN via normalisasi + fuzzy (threshold 0.86, audit #4). Log unmatched.
+    """
+    rows = (
+        db.query(TeamStats)
+        .filter(TeamStats.league == league_display, TeamStats.season == season)
+        .all()
+    )
+    if not rows:
+        logger.warning(f"[WS-STATS/club] '{league_display}' season {season}: 0 baris TeamStats "
+                       f"→ tak ada yang di-update (scrape base stats dulu)")
+        return {"saved_teams": 0, "updated_rows": 0, "unmatched": "ALL (no rows)"}
+
+    norm_index = {ts: _ws_norm_team(ts.team_name) for ts in rows}
+    overall = [r for r in records if r.get("scope") == "Overall" and r.get("xga_pm") is not None]
+    saved, unmatched, matched_log = 0, [], []
+    used_ids = set()
+    for r in overall:
+        ws_name = (r.get("team_name") or "").strip()
+        if not ws_name:
+            continue
+        ws_name = _WS_CLUB_NAME_MAP.get(ws_name, ws_name)  # alias short-form → ESPN
+        wn = _ws_norm_team(ws_name)
+        best, best_ratio = None, 0.0
+        for ts, tn in norm_index.items():
+            if ts.id in used_ids:
+                continue
+            ratio = _ws_match_score(wn, tn)
+            if ratio > best_ratio:
+                best, best_ratio = ts, ratio
+        if not best or best_ratio < 0.86:
+            unmatched.append(f"{ws_name}({best_ratio:.2f})")
+            continue
+        used_ids.add(best.id)
+        best.ws_xg_per_match   = round(r["xg_pm"], 4) if r.get("xg_pm") is not None else None
+        best.ws_xga_per_match  = round(r["xga_pm"], 4)
+        best.ws_xg_apps        = int(r["apps"]) if r.get("apps") else None
+        best.ws_xg_competition = league_display
+        saved += 1
+        matched_log.append(f"{ws_name}→{best.team_name}({best_ratio:.2f})")
+    db.commit()
+    logger.info(f"[WS-STATS/club] '{league_display}' {season}: {saved}/{len(overall)} tim ke-update "
+                f"| unmatched={unmatched}")
+    return {"saved_teams": saved, "updated_rows": saved, "unmatched": unmatched, "matched": matched_log}
 
 
 @router.post("/scrape/whoscored/team-stats")
 def scrape_whoscored_team_stats(
     league: str | None = None,
     stage_id: int | None = None,
-    region_id: int = 252,
-    tournament_id: int = 2,
-    season_id: int = 9618,
+    region_id: int | None = None,
+    tournament_id: int | None = None,
+    season_id: int | None = None,
     competition: str = "",
     season: str = "",
     scopes: str = "Overall,Home,Away",
     include_xg_venue: bool = True,
+    persist: bool = False,
+    db: Session = Depends(get_db),
 ):
     """
-    [Phase 1 — Shadow] Scrape team stats dari WhoScored untuk satu liga.
+    Scrape team stats dari WhoScored untuk satu liga.
 
-    Gunakan `league` (misal 'eng.1') untuk preset, ATAU berikan
+    Default `persist=False` → shadow only (return records, tak nulis DB).
+    `persist=true` → simpan xG/xGA ke kolom TERPISAH ws_xg_per_match/ws_xga_per_match
+    di TeamStats (lihat _save_whoscored_team_stats). Butuh `competition` name resolvable
+    (preset `league` mengisinya otomatis: mis. fifa.world → 'FIFA World Cup').
+
+    Gunakan `league` (misal 'eng.1' / 'fifa.world') untuk preset, ATAU berikan
     stage_id/region_id/tournament_id/season_id manual.
 
     Return: list of per-team records (tidak disimpan ke DB — shadow only).
@@ -3522,33 +3769,81 @@ def scrape_whoscored_team_stats(
                        f"atau gunakan stage_id manual."
             )
         sid, rid, tid, ssid = _WS_LEAGUE_MAP[league]
-        if not stage_id:      stage_id      = sid
-        if not region_id:     region_id     = rid
-        if not tournament_id: tournament_id = tid
-        if not season_id:     season_id     = ssid
-        if not competition:   competition   = league
-        if not season:        season        = "2024-2025"
+        # Preset menang untuk semua komponen — manual override hanya berlaku saat
+        # `league` tidak diberikan. (Dulu default param truthy 252/2/9618 bikin
+        # region/tournament/season tidak pernah ke-override → preset selain eng.1 salah.)
+        stage_id      = stage_id or sid
+        region_id     = region_id if region_id is not None else rid
+        tournament_id = tournament_id if tournament_id is not None else tid
+        season_id     = season_id if season_id is not None else ssid
+        _comp, _seas = _WS_LEAGUE_META.get(league, (league, "unknown"))
+        if not competition: competition = _comp
+        if not season:      season      = _seas
 
     if not stage_id:
         raise HTTPException(400, detail="Berikan 'league' atau 'stage_id'")
+    # Fallback default WhoScored URL components (jalur manual tanpa league)
+    if region_id is None:     region_id     = 252
+    if tournament_id is None: tournament_id = 2
+    if season_id is None:     season_id     = 9618
 
     scope_list = [s.strip() for s in scopes.split(",") if s.strip() in ("Overall", "Home", "Away")]
     if not scope_list:
         scope_list = ["Overall", "Home", "Away"]
 
-    try:
-        adapter = WhoScoredTeamStatsAdapter(
-            stage_id=stage_id,
+    def _build_adapter(_stage: int) -> WhoScoredTeamStatsAdapter:
+        return WhoScoredTeamStatsAdapter(
+            stage_id=_stage,
             region_id=region_id,
             tournament_id=tournament_id,
             season_id=season_id,
-            competition=competition or str(stage_id),
+            competition=competition or str(_stage),
             season=season or "unknown",
             scopes=tuple(scope_list),
         )
+
+    try:
+        adapter = _build_adapter(stage_id)
         records = adapter.fetch(close_after=False, include_xg_venue=include_xg_venue)
     except WhoScoredChallengeError as e:
-        raise HTTPException(503, detail=f"WhoScored challenge: {e}")
+        # stage_id mungkin stale (turnamen live → stage rollover). Coba discover ulang.
+        disc_url = None
+        try:
+            disc_url = discover_team_stats_stage(region_id, tournament_id, season_id)
+        except WhoScoredChallengeError:
+            disc_url = None
+        m = _re.search(r"/stages/(\d+)/", disc_url or "", _re.I)
+        if m and int(m.group(1)) != stage_id:
+            new_stage = int(m.group(1))
+            logger.info(
+                f"[WS-STATS] stage {stage_id} stale untuk league='{league}' → "
+                f"discover stage baru {new_stage}, retry"
+            )
+            try:
+                adapter = _build_adapter(new_stage)
+                records = adapter.fetch(close_after=False, include_xg_venue=include_xg_venue)
+                stage_id = new_stage
+            except WhoScoredChallengeError as e2:
+                raise HTTPException(503, detail=f"WhoScored challenge (post-discover): {e2}")
+        else:
+            raise HTTPException(503, detail=f"WhoScored challenge: {e}")
+
+    persist_result = None
+    if persist:
+        if not competition:
+            raise HTTPException(
+                400,
+                detail="persist=true butuh 'competition' name (atau pakai preset 'league').",
+            )
+        if competition in ESPN_NT_COMPETITIONS:
+            persist_result = _save_whoscored_team_stats(db, records, competition)
+        else:
+            if not season:
+                raise HTTPException(
+                    400,
+                    detail="persist=true (liga klub) butuh 'season' (mis. 2025-2026).",
+                )
+            persist_result = _save_whoscored_team_stats_club(db, records, competition, season)
 
     return {
         "ok": True,
@@ -4488,6 +4783,107 @@ def _run_player_stats_scrape(match_id: int, task_id: str | None = None):
         if task_id and task_id in _player_tasks:
             _player_tasks[task_id]["status"] = "error"
             _player_tasks[task_id]["error"] = str(e)
+    finally:
+        db.close()
+
+
+_WS_PLAYER_FIELDS = (
+    "player_name", "team_name", "position", "age",
+    "appearances", "minutes", "goals", "assists",
+    "yellow_cards", "red_cards", "avg_rating",
+    "shots_pg", "shots_on_target_pg", "key_passes_pg",
+    "dribbles_pg", "tackles_pg", "interceptions_pg",
+    "clearances_pg", "blocks_pg", "aerial_won_pg", "aerial_won_pct",
+    "passes_pg", "pass_accuracy", "long_balls_pg", "cross_accuracy",
+    "through_balls_pg", "big_chances_created_pg",
+    "offsides_pg", "fouls_pg", "fouled_pg", "dispossessed_pg", "turnovers_pg",
+    "motm", "def_rating", "off_rating", "pass_rating",
+    "xg_pg", "xa_pg", "xg_total", "xa_total",
+    "xg_diff", "shots_total", "xg_per_shot", "xg_rating",
+    "home_goals", "away_goals", "home_rating", "away_rating",
+    "home_appearances", "away_appearances",
+    "home_stats", "away_stats",
+)
+
+
+def _upsert_ws_players(db, players: list[dict], league: str, season_label: str, team_name: str) -> int:
+    """Upsert daftar pemain WhoScored ke PlayerStats (source=whoscored), keyed by player_id."""
+    from datetime import datetime as _dt
+    upserted = 0
+    for pd in players:
+        pid = pd.get("player_id")
+        if not pid:
+            continue
+        existing = db.query(PlayerStats).filter(
+            PlayerStats.player_id == pid,
+            PlayerStats.league == league,
+            PlayerStats.season == season_label,
+            PlayerStats.source == "whoscored",
+        ).first()
+        if not existing:
+            existing = PlayerStats(
+                player_id=pid, league=league, season=season_label, source="whoscored",
+            )
+            db.add(existing)
+        for field in _WS_PLAYER_FIELDS:
+            val = pd.get(field)
+            if val is not None:
+                setattr(existing, field, val)
+        existing.team_name = team_name  # nama tim dari roster (lebih bersih dari truncated WS name)
+        if not existing.player_name:
+            existing.player_name = pd.get("player_name") or f"Player {pid}"
+        existing.scraped_at = _dt.utcnow()
+        upserted += 1
+    db.commit()
+    return upserted
+
+
+def _run_whoscored_league_scrape(task_id: str, league: str, season: str | None = None):
+    """
+    Background: scrape seluruh skuad satu liga (single browser session via
+    scrape_whoscored_league) → upsert PlayerStats. Update progress di _ws_league_tasks.
+    """
+    from backend.models.database import SessionLocal
+    from backend.scraper.whoscored import scrape_whoscored_league, WHOSCORED_TEAMS
+
+    db = SessionLocal()
+    try:
+        season_label = season or canonical_season(league)
+        if task_id in _ws_league_tasks:
+            _ws_league_tasks[task_id]["season"] = season_label
+
+        # Reverse map id→nama-bagus (key WHOSCORED_TEAMS), fallback ke nama hasil discovery.
+        id_to_name: dict[int, str] = {}
+        for k, (tid, _slug) in WHOSCORED_TEAMS.items():
+            id_to_name.setdefault(tid, k)
+
+        def _progress(done: int, total: int, current: str | None):
+            if task_id in _ws_league_tasks:
+                _ws_league_tasks[task_id].update(done=done, total=total, current=current)
+
+        result = scrape_whoscored_league(league, progress_cb=_progress)
+
+        saved_total = 0
+        for team in result.get("teams", []):
+            team_name = id_to_name.get(team["id"], team.get("name") or f"team-{team['id']}")
+            saved_total += _upsert_ws_players(db, team.get("players", []), league, season_label, team_name)
+
+        if task_id in _ws_league_tasks:
+            _ws_league_tasks[task_id].update(
+                status="partial" if result.get("partial") else "done",
+                saved=saved_total,
+                teams_scraped=result.get("scraped", 0),
+                total=result.get("total", 0),
+                failed=result.get("failed", []),
+                reason=result.get("reason"),
+                current=None,
+            )
+        logger.info(f"[WhoScored/League] '{league}' selesai: {saved_total} pemain disimpan "
+                    f"({result.get('scraped')}/{result.get('total')} tim)")
+    except Exception as e:
+        logger.error(f"[WhoScored/League] Error liga '{league}': {e}", exc_info=True)
+        if task_id in _ws_league_tasks:
+            _ws_league_tasks[task_id].update(status="error", reason=str(e))
     finally:
         db.close()
 

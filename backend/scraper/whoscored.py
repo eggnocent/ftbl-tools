@@ -14,6 +14,7 @@ Jika gagal (captured_json kosong / parser return []) → caller harus fallback k
 
 import asyncio
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -542,6 +543,97 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
     "Wolverhampton Wanderers":           (   161,  "england-wolves"),
     "Wycombe Wanderers":                 (   196,  "england-wycombe"),
 
+    # ── Serie B (Italy) ──  (Padova/Venezia already mapped above → not repeated)
+    "Bari":                       (   74, "italy-bari"),
+    "Carrarese":                  ( 1499, "italy-carrarese"),
+    "Catanzaro":                  ( 2213, "italy-catanzaro"),
+    "Cesena":                     (19415, "italy-cesena"),
+    "Empoli":                     (  272, "italy-empoli"),
+    "Frosinone":                  ( 2732, "italy-frosinone"),
+    "Juve Stabia":                ( 2891, "italy-juve-stabia"),
+    "Mantova":                    ( 2733, "italy-mantova"),
+    "Modena":                     ( 1287, "italy-modena"),
+    "Monza":                      (  269, "italy-monza"),
+    "Palermo":                    ( 1285, "italy-palermo"),
+    "Pescara":                    (  277, "italy-pescara"),
+    "Reggiana":                   ( 1498, "italy-ac-reggiana-1919"),
+    "Sampdoria":                  (  271, "italy-sampdoria"),
+    "Spezia":                     ( 1501, "italy-spezia"),
+    "Sudtirol":                   ( 8182, "italy-sudtirol"),
+    "Suditrol":                   ( 8182, "italy-sudtirol"),         # alias: ESPN/DB typo
+    "US Avellino":                (  780, "italy-avellino"),
+    "Virtus Entella":             ( 9361, "italy-virtus-entella"),
+
+    # ── 2. Bundesliga (Germany) ──
+    "1. FC Magdeburg":            (  808, "germany-magdeburg"),
+    "1. FC Nürnberg":             (  137, "germany-nuernberg"),
+    "Arminia Bielefeld":          (   40, "germany-arminia-bielefeld"),
+    "Dynamo Dresden":             ( 1731, "germany-dynamo-dresden"),
+    "Fortuna Düsseldorf":         ( 1150, "germany-fortuna-duesseldorf"),
+    "Hannover 96":                (  110, "germany-hannover-96"),
+    "Hertha Berlin":              (   47, "germany-hertha-berlin"),
+    "Holstein Kiel":              ( 1206, "germany-holstein-kiel"),
+    "Kaiserslautern":             (   43, "germany-kaiserslautern"),
+    "Karlsruher SC":              (  112, "germany-karlsruher-sc"),
+    "Preußen Münster":            ( 1157, "germany-preussen-muenster"),
+    "SC Paderborn 07":            (  810, "germany-paderborn"),
+    "SV 07 Elversberg":           ( 1134, "germany-elversberg"),
+    "SV Darmstadt 98":            ( 1147, "germany-darmstadt"),
+    "Schalke 04":                 (   39, "germany-schalke-04"),
+    "SpVgg Greuther Fürth":       (   89, "germany-greuther-fuerth"),
+    "TSV Eintracht Braunschweig": ( 1138, "germany-eintracht-braunschweig"),
+    "VfL Bochum":                 (  109, "germany-bochum"),
+
+    # ── La Liga 2 / Segunda (Spain) ──
+    "Albacete":                   (  821, "spain-albacete"),
+    "Almería":                    ( 1799, "spain-almeria"),
+    "Burgos":                     ( 1313, "spain-burgos-cf"),
+    "Castellón":                  ( 2268, "spain-castellon"),
+    "Ceuta":                      (11917, "spain-ad-ceuta-fc"),
+    "Cultural Leonesa":           ( 1351, "spain-cultural-leonesa"),
+    "Cádiz":                      ( 1354, "spain-cadiz"),
+    "Córdoba":                    (  820, "spain-cordoba"),
+    "Deportivo La Coruña":        (   59, "spain-deportivo-de-a-coruna"),
+    "Eibar":                      (  824, "spain-eibar"),
+    "FC Andorra":                 (28647, "andorra-fc-andorra"),
+    "Granada":                    (  925, "spain-granada"),
+    "Huesca":                     ( 5006, "spain-sd-huesca"),
+    "Las Palmas":                 (  838, "spain-las-palmas"),
+    "Leganés":                    (  825, "spain-leganes"),
+    "Mirandés":                   ( 2257, "spain-cd-mirandes"),
+    "Málaga":                     (   69, "spain-malaga"),
+    "Racing Santander":           (   56, "spain-racing-santander"),
+    "Real Sociedad II":           ( 6151, "spain-real-sociedad-b"),
+    "Real Valladolid":            (   58, "spain-real-valladolid"),
+    "Real Zaragoza":              (   66, "spain-real-zaragoza"),
+    "Sporting Gijón":             (  830, "spain-sporting-gijon"),
+
+    # ── 3. Liga (Germany) ──  (no ESPN names in DB yet; keys from WhoScored, verify vs ESPN when scraped)
+    "1860 Munich":                (   34, "germany-1860-munich"),
+    "MSV Duisburg":               (   35, "germany-msv-duisburg"),
+    "Hansa Rostock":              (   48, "germany-hansa-rostock"),
+    "SSV Ulm":                    (   49, "germany-ulm"),
+    "Alemannia Aachen":           (   90, "germany-alemannia-aachen"),
+    "Waldhof Mannheim":           (  136, "germany-waldhof-mannheim"),
+    "Energie Cottbus":            (  286, "germany-energie-cottbus"),
+    "Saarbrücken":                (  746, "germany-saarbruecken"),
+    "Saarbrucken":                (  746, "germany-saarbruecken"),   # alias ASCII
+    "Osnabrück":                  (  757, "germany-osnabrueck"),
+    "Osnabruck":                  (  757, "germany-osnabrueck"),     # alias ASCII
+    "Wehen Wiesbaden":            (  800, "germany-wehen-wiesbaden"),
+    "VfB Stuttgart II":           (  805, "germany-vfb-stuttgart-ii"),
+    "Erzgebirge Aue":             (  813, "germany-erzgebirge-aue"),
+    "Schweinfurt 05":             ( 1136, "germany-fc-schweinfurt"),
+    "Jahn Regensburg":            ( 1143, "germany-jahn-regensburg"),
+    "Rot-Weiss Essen":            ( 1145, "germany-rw-essen"),
+    "RW Essen":                   ( 1145, "germany-rw-essen"),       # alias ASCII
+    "SC Verl":                    ( 1158, "germany-sc-verl"),
+    "Ingolstadt":                 ( 3429, "germany-ingolstadt"),
+    "TSV Havelse":                ( 4741, "germany-tsv-havelse"),
+    "Hoffenheim II":              ( 4824, "germany-hoffenheim-ii"),
+    "Viktoria Köln":              (10353, "germany-viktoria-koln-1904"),
+    "Viktoria Koln":              (10353, "germany-viktoria-koln-1904"),  # alias ASCII
+
     # ── National Teams (World Cup 2026) ───────────────────────────────────────
     # Europe
     "England":                  (  345, "england-england"),
@@ -615,6 +707,36 @@ WHOSCORED_TEAMS: dict[str, tuple[int, str]] = {
 WHOSCORED_TEAM_IDS: dict[str, int] = {k: v[0] for k, v in WHOSCORED_TEAMS.items()}
 
 
+# ── Tournament (league-level) mapping ──────────────────────────────────────────
+# Nama liga (= nama ESPN di LEAGUES) → path tournament WhoScored.
+# Dipakai endpoint scrape per-liga: roster di-discover live dari halaman tournament
+# (stage reguler, bukan playoff), lalu tiap tim di-scrape dalam SATU sesi browser.
+# Verified live 2026-06-28. Cup TIDAK di sini (roster tak tetap → scrape per-tim/match).
+WHOSCORED_TOURNAMENTS: dict[str, str] = {
+    # England (region 252)
+    "Premier League": "/regions/252/tournaments/2/england-premier-league",
+    "Championship":   "/regions/252/tournaments/7/england-championship",
+    "League One":     "/regions/252/tournaments/8/england-league-one",
+    "League Two":     "/regions/252/tournaments/9/england-league-two",
+    # Spain (region 206)
+    "La Liga":        "/regions/206/tournaments/4/spain-laliga",
+    "La Liga 2":      "/regions/206/tournaments/63/spain-segunda-división",
+    # Italy (region 108)
+    "Serie A":        "/regions/108/tournaments/5/italy-serie-a",
+    "Serie B":        "/regions/108/tournaments/19/italy-serie-b",
+    # Germany (region 81)
+    "Bundesliga":     "/regions/81/tournaments/3/germany-bundesliga",
+    "2. Bundesliga":  "/regions/81/tournaments/6/germany-2-bundesliga",
+    "3. Liga":        "/regions/81/tournaments/308/germany-3-liga",
+    # France (region 74)
+    "Ligue 1":        "/regions/74/tournaments/22/france-ligue-1",
+    "Ligue 2":        "/regions/74/tournaments/37/france-ligue-2",
+    # Belgium / Greece (tournament id verified; extraction belum, jalur discovery generik)
+    "Pro League":     "/regions/22/tournaments/18/belgium-jupiler-pro-league",
+    "Super League":   "/regions/84/tournaments/65/greece-super-league",
+}
+
+
 def get_team_info(team_name: str) -> tuple[int, str] | None:
     """Lookup WhoScored (id, slug). Exact match dulu, lalu fuzzy dengan ratio check."""
     if team_name in WHOSCORED_TEAMS:
@@ -638,6 +760,73 @@ def get_team_id(team_name: str) -> int | None:
 
 # ─── Async scraper ─────────────────────────────────────────────────────────────
 
+_COOKIE_CONSENT_SELECTORS = [
+    "button:has-text('Accept All')",
+    "button:has-text('Accept all')",
+    "button:has-text('Accept Cookies')",
+    "#CybotCookiebotDialogBodyButtonAccept",
+    ".cookie-accept",
+]
+
+
+async def _warmup(page):
+    """Homepage warm-up + dismiss cookie consent. Cukup dipanggil SEKALI per sesi browser."""
+    try:
+        logger.info("[WhoScored] Navigating to homepage...")
+        # domcontentloaded (bukan "load") — cukup utk set cookie Cloudflare; homepage WS berat,
+        # "load" sering timeout 60s sia-sia. Non-fatal kalau gagal.
+        await page.goto("https://www.whoscored.com/", wait_until="domcontentloaded", timeout=60_000)
+        await asyncio.sleep(2)
+        logger.info(f"[WhoScored] Homepage title: {await page.title()}")
+    except Exception as e:
+        logger.warning(f"[WhoScored] Homepage: {e}")
+
+    for consent_sel in _COOKIE_CONSENT_SELECTORS:
+        try:
+            await page.click(consent_sel, timeout=3_000)
+            logger.info(f"[WhoScored] Cookie consent dismissed: {consent_sel}")
+            await asyncio.sleep(1)
+            break
+        except Exception:
+            pass
+
+
+async def _is_cf_challenge(page) -> bool:
+    """Deteksi Cloudflare challenge / block (IP ke-flag) dari judul halaman."""
+    try:
+        t = (await page.title() or "").lower()
+    except Exception:
+        return False
+    return any(s in t for s in (
+        "just a moment", "attention required", "access denied",
+        "verifying you are human", "verification",
+    ))
+
+
+async def _scrape_one_team_page(page, team_id: int, team_slug: str) -> list[dict]:
+    """
+    Navigasi ke team show page (di page yang SUDAH warm-up), tunggu tabel render,
+    extract semua tab. Returns [] jika gagal/tak render. Tidak buka/tutup browser.
+    """
+    team_url = f"https://www.whoscored.com/teams/{team_id}/show/{team_slug}"
+    try:
+        logger.info(f"[WhoScored] Navigating to: {team_url}")
+        await page.goto(team_url, wait_until="domcontentloaded", timeout=60_000)
+        await asyncio.sleep(5)
+        logger.info(f"[WhoScored] Page title: {await page.title()} | URL: {page.url}")
+    except Exception as e:
+        logger.warning(f"[WhoScored] Navigate gagal: {e}")
+        return []
+
+    try:
+        await page.wait_for_selector("#top-player-stats-summary-grid tbody tr", timeout=30_000)
+    except Exception:
+        logger.warning("[WhoScored] Tabel summary tidak render")
+        return []
+
+    return await _scrape_team_stats_from_page(page)
+
+
 async def _scrape_whoscored_async(team_id: int, team_slug: str) -> list[dict]:
     """
     Scrape player statistics untuk satu tim dari WhoScored.
@@ -655,54 +844,8 @@ async def _scrape_whoscored_async(team_id: int, team_slug: str) -> list[dict]:
             extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
         )
         page = await context.new_page()
-
-        # ── Warm-up: homepage ──
-        try:
-            logger.info("[WhoScored] Navigating to homepage...")
-            await page.goto("https://www.whoscored.com/", wait_until="load", timeout=60_000)
-            await asyncio.sleep(2)
-            logger.info(f"[WhoScored] Homepage title: {await page.title()}")
-        except Exception as e:
-            logger.warning(f"[WhoScored] Homepage: {e}")
-
-        # ── Dismiss cookie consent (setelah homepage warm-up) ──
-        for consent_sel in [
-            "button:has-text('Accept All')",
-            "button:has-text('Accept all')",
-            "button:has-text('Accept Cookies')",
-            "#CybotCookiebotDialogBodyButtonAccept",
-            ".cookie-accept",
-        ]:
-            try:
-                await page.click(consent_sel, timeout=3_000)
-                logger.info(f"[WhoScored] Cookie consent dismissed: {consent_sel}")
-                await asyncio.sleep(1)
-                break
-            except Exception:
-                pass
-
-        # ── Team show page — tabel squad stats ada di #team-squad-stats ──
-        team_url = f"https://www.whoscored.com/teams/{team_id}/show/{team_slug}"
-        try:
-            logger.info(f"[WhoScored] Navigating to: {team_url}")
-            await page.goto(team_url, wait_until="domcontentloaded", timeout=60_000)
-            await asyncio.sleep(5)
-            title = await page.title()
-            logger.info(f"[WhoScored] Page title: {title} | URL: {page.url}")
-        except Exception as e:
-            logger.warning(f"[WhoScored] Navigate gagal: {e}")
-            await browser.close()
-            return []
-
-        # ── Tunggu tabel AngularJS render ──
-        try:
-            await page.wait_for_selector("#top-player-stats-summary-grid tbody tr", timeout=30_000)
-        except Exception:
-            logger.warning("[WhoScored] Tabel summary tidak render")
-            await browser.close()
-            return []
-
-        players = await _scrape_team_stats_from_page(page)
+        await _warmup(page)
+        players = await _scrape_one_team_page(page, team_id, team_slug)
         await browser.close()
 
     logger.info(f"[WhoScored] team_id={team_id}: {len(players)} players parsed")
@@ -1249,6 +1392,148 @@ def scrape_from_match_url(match_url: str) -> dict[str, list[dict]]:
     except Exception as e:
         logger.warning(f"[WhoScored] scrape_from_match_url gagal: {e}")
         return {"home": [], "away": []}
+
+
+# ─── League (tournament-level) scraper ─────────────────────────────────────────
+
+# Slug suffix tim yang BUKAN tim senior (youth/wanita/cadangan murni).
+# CATATAN: -ii (Jerman) & -b (Spanyol) SAH (tim reserve/filial main di 3.Liga/Segunda) → JANGAN dibuang.
+_NON_SENIOR_RE = re.compile(
+    r"-(u1[5-9]|u2[0-3]|women|fem|femminile|primavera|reserves)$", re.I
+)
+
+
+async def _discover_league_roster_async(page, tournament_path: str) -> list[dict]:
+    """
+    Resolve roster liga dari halaman tournament WhoScored (page sudah warm-up).
+    Anti-gotcha (off-season): pilih STAGE REGULER dari dropdown (buang Playoff/Qualification),
+    lalu ambil daftar tim dari halaman TeamStatistics stage tsb. Returns [{id,slug,name}].
+    """
+    url = "https://www.whoscored.com" + tournament_path
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        await asyncio.sleep(6)
+    except Exception as e:
+        logger.warning(f"[WhoScored][league] roster nav gagal: {e}")
+        return []
+
+    # Cari URL stage reguler dari dropdown stage (option dgn /Stages/ di value)
+    stage_opts = await page.evaluate(r"""() => {
+        const o = [];
+        document.querySelectorAll('select option').forEach(e => {
+          const v = e.value || '';
+          if (/\/Stages\//i.test(v)) o.push({text: (e.textContent||'').trim(), href: v});
+        });
+        return o;
+    }""")
+    reg = [o for o in stage_opts
+           if not re.search(r"playoff|qualif|relegation|promotion|apertura|clausura|group", o["text"], re.I)]
+    target = reg or stage_opts
+    if target:
+        href = target[0]["href"]
+        if not href.startswith("http"):
+            href = "https://www.whoscored.com" + href
+        teamstats_url = re.sub(r"/Show/", "/TeamStatistics/", href, flags=re.I)
+        try:
+            logger.info(f"[WhoScored][league] stage reguler → {teamstats_url}")
+            await page.goto(teamstats_url, wait_until="domcontentloaded", timeout=60_000)
+            await asyncio.sleep(6)
+        except Exception as e:
+            logger.warning(f"[WhoScored][league] teamstats nav gagal: {e}")
+
+    teams = await page.evaluate(r"""() => {
+        const m = {};
+        document.querySelectorAll("a[href*='/teams/'],a[href*='/Teams/']").forEach(a => {
+          const h = a.getAttribute('href') || '';
+          const mm = h.match(/\/[Tt]eams\/(\d+)\/show\/([a-z0-9\-]+)/i);
+          if (mm) m[mm[1]] = {id: parseInt(mm[1]), slug: mm[2], name: (a.textContent||'').trim()};
+        });
+        return Object.values(m);
+    }""")
+    teams = [t for t in teams if not _NON_SENIOR_RE.search("/" + t["slug"])]
+    logger.info(f"[WhoScored][league] roster discovered: {len(teams)} tim")
+    return teams
+
+
+async def _scrape_league_async(league: str, tournament_path: str, progress_cb=None) -> dict:
+    """
+    Scrape SELURUH skuad satu liga dalam SATU sesi browser (warm-up sekali, loop tim).
+    Abort anggun + simpan parsial kalau kena Cloudflare challenge (IP flag).
+    progress_cb(done:int, total:int, current:str|None) dipanggil tiap tim selesai.
+    """
+    import random
+    from playwright.async_api import async_playwright
+
+    result = {"league": league, "teams": [], "total": 0, "scraped": 0,
+              "failed": [], "partial": False, "reason": None}
+
+    async with async_playwright() as p:
+        browser = await p.firefox.launch(headless=True)
+        context = await browser.new_context(
+            user_agent=USER_AGENT,
+            viewport={"width": 1366, "height": 768},
+            locale="en-US",
+            extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
+        )
+        page = await context.new_page()
+        await _warmup(page)
+
+        roster = await _discover_league_roster_async(page, tournament_path)
+        result["total"] = len(roster)
+        if not roster:
+            result["reason"] = "roster discovery kosong (cek tournament_path / Cloudflare)"
+            await browser.close()
+            return result
+        if progress_cb:
+            progress_cb(0, len(roster), None)
+
+        for i, t in enumerate(roster):
+            players = await _scrape_one_team_page(page, t["id"], t["slug"])
+            if not players:
+                # Bedakan IP-flag (abort semua) vs render gagal transient (retry/skip)
+                if await _is_cf_challenge(page):
+                    result["partial"] = True
+                    result["reason"] = f"Cloudflare challenge saat scrape '{t['name']}' — abort, hasil parsial disimpan"
+                    logger.warning(f"[WhoScored][league] {result['reason']}")
+                    break
+                await asyncio.sleep(random.uniform(2, 4))
+                players = await _scrape_one_team_page(page, t["id"], t["slug"])  # retry 1×
+                if not players:
+                    result["failed"].append(t["name"])
+                    logger.warning(f"[WhoScored][league] '{t['name']}' kosong setelah retry — skip")
+                    if progress_cb:
+                        progress_cb(i + 1, len(roster), t["name"])
+                    continue
+
+            result["teams"].append({**t, "players": players})
+            result["scraped"] += 1
+            logger.info(f"[WhoScored][league] [{i+1}/{len(roster)}] {t['name']}: {len(players)} pemain")
+            if progress_cb:
+                progress_cb(i + 1, len(roster), t["name"])
+            await asyncio.sleep(random.uniform(3, 6))  # jitter antar tim (anti rate-limit)
+
+        await browser.close()
+
+    return result
+
+
+def scrape_whoscored_league(league: str, progress_cb=None) -> dict:
+    """
+    Sync wrapper: scrape seluruh skuad satu liga.
+    Returns dict {league, teams:[{id,slug,name,players}], total, scraped, failed, partial, reason}.
+    """
+    path = WHOSCORED_TOURNAMENTS.get(league)
+    if not path:
+        logger.warning(f"[WhoScored] Liga '{league}' tidak ada di WHOSCORED_TOURNAMENTS")
+        return {"league": league, "teams": [], "total": 0, "scraped": 0,
+                "failed": [], "partial": False, "reason": "liga tidak ada di WHOSCORED_TOURNAMENTS"}
+    logger.info(f"[WhoScored] Scraping liga '{league}' (single-session)...")
+    try:
+        return asyncio.run(_scrape_league_async(league, path, progress_cb))
+    except Exception as e:
+        logger.warning(f"[WhoScored] scrape_whoscored_league gagal: {e}")
+        return {"league": league, "teams": [], "total": 0, "scraped": 0,
+                "failed": [], "partial": False, "reason": str(e)}
 
 
 # ─── Sync wrapper ──────────────────────────────────────────────────────────────
