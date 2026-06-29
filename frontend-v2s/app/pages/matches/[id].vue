@@ -897,12 +897,18 @@ async function scrapeAllMatchData() {
   scrapeAllRunning.value = true
   scrapeAllError.value = null
   try {
-    const queued = await $fetch<{ status: string; job_id?: number; job_type?: string }>(
+    const queued = await $fetch<{ status: string; job_id?: number; job_type?: string; missing?: string[] }>(
       `/scrape/match/${matchId.value}/all`,
       { baseURL: config.public.apiBase, method: 'POST' }
     )
     scrapeAllJob.value = { id: queued.job_id, status: queued.status, result_json: queued }
     if (!queued.job_id) {
+      // Plan tidak READY (mis. MATCH_PROVIDER_MAPPING_REQUIRED) → tak ada job di-queue.
+      // Surface alasannya alih-alih diam.
+      if (queued.status && queued.status !== 'QUEUED') {
+        const miss = queued.missing?.length ? ` — butuh: ${queued.missing.join(', ')}` : ''
+        scrapeAllError.value = `Belum bisa scrape: ${queued.status}${miss}`
+      }
       scrapeAllRunning.value = false
       await refreshGraphData()
       return
@@ -1059,6 +1065,8 @@ async function scrapeOdds() {
 const lineup = ref<Lineup | null>(null)
 const lineupPending = ref(false)
 const lineupScraping = ref(false)
+const lineupScrapeError = ref<string | null>(null)
+let lineupScrapePoll: ReturnType<typeof setInterval> | null = null
 
 async function fetchLineup() {
   lineupPending.value = true
@@ -1078,14 +1086,43 @@ async function fetchLineup() {
   }
 }
 
+async function pollLineupScrapeJob(jobId: number) {
+  try {
+    const status = await $fetch<ScrapeJobStatus>(
+      `/scrape/jobs/${jobId}`,
+      { baseURL: config.public.apiBase }
+    )
+    if (terminalJobStatuses.has(status.status)) {
+      if (lineupScrapePoll) clearInterval(lineupScrapePoll)
+      lineupScrapePoll = null
+      lineupScraping.value = false
+      await fetchLineup()
+    }
+  } catch {
+    lineupScrapeError.value = 'Gagal membaca status job refresh lineup.'
+    if (lineupScrapePoll) clearInterval(lineupScrapePoll)
+    lineupScrapePoll = null
+    lineupScraping.value = false
+  }
+}
+
 async function scrapeLineup() {
   if (lineupScraping.value) return
   lineupScraping.value = true
+  lineupScrapeError.value = null
   try {
-    await scrapeAllMatchData()
+    const queued = await $fetch<{ status: string; job_id?: number }>(
+      `/scrape/match/${matchId.value}/lineup-and-stats`,
+      { method: 'POST', baseURL: config.public.apiBase }
+    )
+    if (!queued.job_id) {
+      lineupScrapeError.value = queued.status || 'Gagal memulai refresh lineup.'
+      lineupScraping.value = false
+      return
+    }
+    lineupScrapePoll = setInterval(() => pollLineupScrapeJob(queued.job_id!), 3000)
   } catch {
-    // scrapeAllMatchData mengatur error state sendiri
-  } finally {
+    lineupScrapeError.value = 'Refresh lineup gagal dijalankan.'
     lineupScraping.value = false
   }
 }
@@ -1134,8 +1171,60 @@ async function runPredict() {
   await predict(matchId.value, async () => {
     await refreshMatch()
     await fetchPredictionReadiness()
+    // Auto-generate analisis AI atas prediksi BARU (force → regen vs cache lama).
+    // Non-blocking: kegagalan analisis tak menggagalkan flow predict.
+    generateAiAnalysis(true).catch(() => {})
   }, selectedSeason.value)
 }
+
+// ─── Analisis AI (OpenAI) atas hasil prediksi ─────────────────────────────────
+interface AiSuggestion {
+  market: string; label: string; selection: string
+  rationale: string; caveat: string; edge_pp: number | null; confidence_pct: number
+  odds?: number | null
+}
+interface AiAnalysis {
+  analysis: string; suggestion: AiSuggestion | null
+  has_best_bet: boolean; generated_at?: string; model?: string
+  cached?: boolean; stale?: boolean
+}
+const aiAnalysis = ref<AiAnalysis | null>(null)
+const aiLoading = ref(false)
+const aiError = ref<string | null>(null)
+
+async function fetchAiAnalysis() {
+  if (!matchId.value) return
+  try {
+    const res = await $fetch<{ available: boolean; analysis: AiAnalysis | null }>(
+      `/predict/${matchId.value}/analysis`,
+      { baseURL: config.public.apiBase },
+    )
+    aiAnalysis.value = res.available ? res.analysis : null
+  } catch {
+    aiAnalysis.value = null
+  }
+}
+
+async function generateAiAnalysis(force = false) {
+  if (!matchId.value || aiLoading.value) return
+  aiLoading.value = true
+  aiError.value = null
+  try {
+    aiAnalysis.value = await $fetch<AiAnalysis>(
+      `/predict/${matchId.value}/analysis`,
+      { baseURL: config.public.apiBase, method: 'POST', query: { force } },
+    )
+  } catch (e: any) {
+    aiError.value = e?.data?.detail || 'Gagal membuat analisis AI.'
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+// auto-ambil cache saat prediksi tersedia (GET saja — tidak auto-generate)
+watch(() => match.value?.predictions?.length, (n) => {
+  if (n && !aiAnalysis.value) fetchAiAnalysis()
+}, { immediate: true })
 
 // ─── Tab lazy loading ─────────────────────────────────────────────────────────
 
@@ -1684,6 +1773,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (playerStatsPoll)   clearInterval(playerStatsPoll)
   if (scrapeAllPoll) clearInterval(scrapeAllPoll)
+  if (lineupScrapePoll) clearInterval(lineupScrapePoll)
 })
 
 </script>
@@ -2103,6 +2193,90 @@ onUnmounted(() => {
                   </div>
                 </div>
               </div>
+            </div>
+
+            <!-- Analisis AI (OpenAI) -->
+            <div class="rounded-2xl border border-border bg-card p-5 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  ✨ Analisis AI
+                </p>
+                <button
+                  v-if="aiAnalysis"
+                  class="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground px-2.5 py-1 rounded-lg hover:bg-muted transition-colors disabled:opacity-50"
+                  :disabled="aiLoading"
+                  @click="generateAiAnalysis(true)"
+                >
+                  <Loader2 v-if="aiLoading" class="w-3.5 h-3.5 animate-spin" />
+                  <RefreshCw v-else class="w-3.5 h-3.5" />
+                  Perbarui
+                </button>
+              </div>
+
+              <!-- Belum ada analisis → tombol generate -->
+              <div v-if="!aiAnalysis && !aiLoading" class="space-y-2">
+                <p class="text-sm text-muted-foreground">
+                  Minta AI menganalisis hasil prediksi ini{{ match.best_bet ? '' : ' dan menyarankan 1 market' }}.
+                </p>
+                <button
+                  class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg bg-[#5478FF]/10 text-[#5478FF] hover:bg-[#5478FF]/20 transition-colors"
+                  @click="generateAiAnalysis(false)"
+                >
+                  ✨ Buat Analisis AI
+                </button>
+              </div>
+
+              <!-- Loading -->
+              <div v-else-if="aiLoading && !aiAnalysis" class="flex items-center gap-2 text-sm text-muted-foreground py-2">
+                <Loader2 class="w-4 h-4 animate-spin" /> Menganalisis hasil prediksi…
+              </div>
+
+              <!-- Hasil analisis -->
+              <template v-if="aiAnalysis">
+                <p
+                  v-if="aiAnalysis.stale"
+                  class="text-[11px] text-amber-600 bg-amber-50 rounded-md px-2 py-1"
+                >
+                  ⚠ Prediksi sudah berubah sejak analisis ini dibuat — klik "Perbarui".
+                </p>
+                <p class="text-sm leading-relaxed text-foreground whitespace-pre-line">
+                  {{ aiAnalysis.analysis }}
+                </p>
+
+                <!-- Saran market (saat tak ada best bet) -->
+                <div
+                  v-if="aiAnalysis.suggestion"
+                  class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 space-y-1.5"
+                >
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-[#5478FF]">
+                    Saran AI (diskresioner)
+                  </p>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs text-muted-foreground">{{ aiAnalysis.suggestion.label }}</span>
+                    <span class="px-2.5 py-1 rounded-lg text-sm font-semibold capitalize bg-[#5478FF]/10 text-[#5478FF]">
+                      {{ aiAnalysis.suggestion.selection }}
+                    </span>
+                    <span v-if="aiAnalysis.suggestion.odds != null" class="px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-100 text-emerald-700 tabular-nums">
+                      @ {{ aiAnalysis.suggestion.odds.toFixed(2) }}
+                    </span>
+                    <span class="text-xs text-muted-foreground tabular-nums">
+                      conf {{ aiAnalysis.suggestion.confidence_pct }}%<template v-if="aiAnalysis.suggestion.edge_pp != null"> · edge {{ aiAnalysis.suggestion.edge_pp > 0 ? '+' : '' }}{{ aiAnalysis.suggestion.edge_pp }}pp</template>
+                    </span>
+                  </div>
+                  <p v-if="aiAnalysis.suggestion.rationale" class="text-xs text-foreground">
+                    {{ aiAnalysis.suggestion.rationale }}
+                  </p>
+                  <p v-if="aiAnalysis.suggestion.caveat" class="text-xs text-amber-600">
+                    ⚠ {{ aiAnalysis.suggestion.caveat }}
+                  </p>
+                </div>
+
+                <p class="text-[10px] text-muted-foreground">
+                  {{ aiAnalysis.model }} · analisis naratif, bukan saran finansial.
+                </p>
+              </template>
+
+              <p v-if="aiError" class="text-xs text-rose-500">{{ aiError }}</p>
             </div>
 
             <!-- Re-generate + Backtest -->
@@ -3436,32 +3610,36 @@ onUnmounted(() => {
 
             </div>
 
-            <!-- Actions row: Scrape Player Stats + Refresh Lineup -->
-            <div class="flex items-center justify-between flex-wrap gap-2">
-              <p class="text-xs text-muted-foreground">
-                FotMob match graph data
-              </p>
-              <div class="flex items-center gap-2 ml-auto">
-                <button
-                  :disabled="scrapeAllRunning"
-                  :class="[
-                    'flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg transition-colors disabled:opacity-40',
-                    'text-muted-foreground hover:text-foreground hover:bg-muted',
-                  ]"
-                  @click="scrapeAllMatchData"
-                >
-                  <Loader2 v-if="scrapeAllRunning" class="w-3.5 h-3.5 animate-spin" />
-                  <Users v-else class="w-3.5 h-3.5" />
-                  {{ scrapeAllRunning ? 'Scraping...' : 'Refresh Match Data' }}
-                </button>
-                <button
-                  class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground px-3 py-1.5 rounded-lg hover:bg-muted transition-colors"
-                  :disabled="lineupScraping"
-                  @click="scrapeLineup"
-                >
-                  <RefreshCw :class="['w-3.5 h-3.5', lineupScraping && 'animate-spin']" />
-                  Refresh Lineup
-                </button>
+            <!-- Actions row: Refresh Lineup + Refresh Match Data -->
+            <div class="space-y-1.5">
+              <p v-if="lineupScrapeError" class="text-xs text-destructive">{{ lineupScrapeError }}</p>
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <p class="text-xs text-muted-foreground">
+                  FotMob match graph data
+                </p>
+                <div class="flex items-center gap-2 ml-auto">
+                  <button
+                    :disabled="scrapeAllRunning || lineupScraping"
+                    :class="[
+                      'flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg transition-colors disabled:opacity-40',
+                      'text-muted-foreground hover:text-foreground hover:bg-muted',
+                    ]"
+                    @click="scrapeAllMatchData"
+                  >
+                    <Loader2 v-if="scrapeAllRunning" class="w-3.5 h-3.5 animate-spin" />
+                    <Users v-else class="w-3.5 h-3.5" />
+                    {{ scrapeAllRunning ? 'Scraping...' : 'Refresh Match Data' }}
+                  </button>
+                  <button
+                    class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground px-3 py-1.5 rounded-lg hover:bg-muted transition-colors disabled:opacity-40"
+                    :disabled="lineupScraping || scrapeAllRunning"
+                    @click="scrapeLineup"
+                  >
+                    <Loader2 v-if="lineupScraping" class="w-3.5 h-3.5 animate-spin" />
+                    <RefreshCw v-else class="w-3.5 h-3.5" />
+                    {{ lineupScraping ? 'Refreshing...' : 'Refresh Lineup & Stats' }}
+                  </button>
+                </div>
               </div>
             </div>
           </template>

@@ -1,0 +1,351 @@
+"""Analisis AI naratif atas hasil prediksi (gpt-4o-mini / provider aktif).
+
+Membaca 6 market yang sudah diprediksi (Prediction rows + best_bet) lalu meminta
+LLM menarasikan gambaran prediksi dalam Bahasa Indonesia. Jika TIDAK ada best_bet,
+LLM menyarankan TEPAT 1 market (non-gated) sebagai pilihan diskresioner + caveat.
+
+Grounded: LLM hanya diberi angka yang SUDAH dihitung pipeline (pick, confidence,
+edge vs pasar, status gated/value) → tidak menghitung ulang / berhalusinasi. Untuk
+saran, market yang `gated` dilarang; prioritas edge positif / value-bet; boleh bilang
+"tidak ada yang layak" bila semua lemah.
+
+Cache di Match.ai_analysis (JSON) dengan signature = hash dari prediksi saat ini →
+re-generate prediksi otomatis meng-invalidate (signature beda). `force=True` paksa.
+"""
+import hashlib
+import json
+import logging
+import re
+from datetime import datetime, timezone
+
+from backend.models.database import Match, Prediction
+from backend.core.config import DEFAULT_MODEL
+from backend.core.llm_provider import chat_stream
+
+logger = logging.getLogger(__name__)
+
+_EDGE_RE = re.compile(r"model=([\d.]+)%\s*vs\s*implied=([\d.]+)%")
+_MKT_LABEL = {
+    "1x2": "1X2 (Hasil Akhir)", "asian_handicap": "Asian Handicap",
+    "over_under": "Over/Under", "btts": "BTTS (Kedua Tim Cetak)",
+    "eu_handicap": "EU Handicap", "double_chance": "Double Chance",
+}
+_MKT_ORDER = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "double_chance"]
+
+# Saran AI WAJIB odds > ambang ini (keputusan user: jangan rekomendasi odds rendah).
+_AI_MIN_ODDS = 1.40
+
+
+def _interp_odds(lines: list[dict] | None, target: float, key: str) -> float | None:
+    """Odds untuk `target` line dari ladder via interpolasi LINEAR di ruang implied-prob
+    (1/odds), lalu balik ke odds — lebih benar dari interpolasi odds langsung (odds
+    non-linear). Exact match dikembalikan apa adanya; di luar rentang → clamp endpoint.
+    Skip entri tanpa odds valid (>1.0). Dipakai utk garis AH/OU yang tak diquote persis
+    (mis. AH -0.25 di antara 0 & -0.5; OU 2.75 di antara 2.5 & 3.0)."""
+    pts = []
+    for e in (lines or []):
+        ln, od = e.get("line"), e.get(key)
+        if ln is None or not isinstance(od, (int, float)) or od <= 1.0:
+            continue
+        pts.append((float(ln), float(od)))
+    if not pts:
+        return None
+    pts.sort()
+    for ln, od in pts:
+        if abs(ln - target) < 1e-9:
+            return od
+    if target <= pts[0][0]:
+        return pts[0][1]
+    if target >= pts[-1][0]:
+        return pts[-1][1]
+    for i in range(1, len(pts)):
+        (l1, o1), (l2, o2) = pts[i - 1], pts[i]
+        if l1 <= target <= l2 and l2 > l1:
+            p1, p2 = 1.0 / o1, 1.0 / o2
+            p = p1 + (p2 - p1) * (target - l1) / (l2 - l1)
+            return 1.0 / p if p > 0 else None
+    return None
+
+
+def _pick_odds(ptype: str, pvalue: str, summary: dict | None) -> float | None:
+    """Odds bookmaker riil untuk pick (ptype, pvalue) dari get_odds_summary.
+    None bila tak tersedia. Mirror market_service._pick_raw_odds (versi ringkas)."""
+    if not summary:
+        return None
+    parts = (pvalue or "").split()
+    direction = parts[0] if parts else ""
+    line = None
+    if len(parts) > 1:
+        try:
+            line = float(parts[1])
+        except ValueError:
+            line = None
+    if ptype == "1x2":
+        h = summary.get("h2h") or {}
+        return {"Home": h.get("home"), "Draw": h.get("draw"), "Away": h.get("away")}.get(direction)
+    if ptype == "over_under":
+        _key = "over" if direction == "Over" else "under"
+        if line is not None:
+            _o = _interp_odds(summary.get("totals_lines"), line, _key)
+            if _o is not None:
+                return _o
+        t = summary.get("totals") or {}
+        return t.get(_key)
+    if ptype == "asian_handicap":
+        _key = "home" if direction == "Home" else "away"
+        # ladder.line = perspektif HOME; best_ah_line (di prediction_value) = handicap
+        # perspektif SISI. Away handicap X ≡ home-line −X → negasi utk Away; Home apa adanya.
+        # (Verif 15768 "Away +0.50": negasi → ~2.09 [benar, Bosnia+0.5 menang 1-1];
+        #  tanpa negasi → 5.08 salah.)
+        if line is not None:
+            _ladder_line = line if direction == "Home" else -line
+            return _interp_odds(summary.get("spreads_lines"), _ladder_line, _key)
+        return None
+    if ptype == "btts":
+        b = summary.get("btts") or {}
+        return b.get("home_odds" if direction.lower() == "yes" else "away_odds")
+    if ptype == "double_chance":
+        dc = summary.get("double_chance") or {}
+        return dc.get(direction)   # "1X"/"X2"/"12"
+    if ptype == "eu_handicap":
+        # EU +1 ↔ double_chance (1X/X2); EU 0 ↔ h2h; EU -1/-2 tak ada quote langsung → None
+        if line == 1.0 or (len(parts) > 1 and parts[1] == "+1"):
+            dc = summary.get("double_chance") or {}
+            return dc.get("1X" if direction == "Home" else "X2")
+        if line == 0.0:
+            h = summary.get("h2h") or {}
+            return h.get("home" if direction == "Home" else "away")
+        return None
+    return None
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "analysis": {"type": "string"},
+        "suggested_market_type": {"type": "string"},   # "" bila best_bet sudah ada / tak ada yg layak
+        "suggested_selection": {"type": "string"},
+        "suggested_rationale": {"type": "string"},
+        "suggested_caveat": {"type": "string"},
+    },
+    "required": ["analysis", "suggested_market_type", "suggested_selection",
+                 "suggested_rationale", "suggested_caveat"],
+    "additionalProperties": False,
+}
+
+
+def _edge_from_reasoning(reasoning: str | None) -> float | None:
+    if not reasoning:
+        return None
+    m = _EDGE_RE.search(reasoning)
+    return round(float(m.group(1)) - float(m.group(2)), 1) if m else None
+
+
+def _collect(db, match: Match) -> tuple[list[dict], dict | None]:
+    preds = db.query(Prediction).filter(Prediction.match_id == match.id).all()
+    by_type = {p.prediction_type: p for p in preds}
+    try:
+        from backend.services import odds_service
+        _summary = odds_service.get_odds_summary(match.id, db)
+    except Exception:
+        _summary = None
+    rows = []
+    for t in _MKT_ORDER:
+        p = by_type.get(t)
+        if not p:
+            continue
+        _odds = _pick_odds(t, p.prediction_value, _summary)
+        rows.append({
+            "type": t,
+            "label": _MKT_LABEL.get(t, t),
+            "pick": p.prediction_value,
+            "confidence_pct": round((p.confidence or 0) * 100),
+            "edge_pp": _edge_from_reasoning(p.reasoning),
+            "gated": bool(p.is_gated),
+            "value_bet": bool(p.is_value_bet),
+            "odds": round(_odds, 2) if isinstance(_odds, (int, float)) else None,
+            # eligible jadi saran AI: tidak gated + odds DIKETAHUI & > ambang
+            "ai_eligible": (not bool(p.is_gated)) and isinstance(_odds, (int, float)) and _odds > _AI_MIN_ODDS,
+        })
+    best_bet = None
+    if match.best_bet:
+        try:
+            best_bet = json.loads(match.best_bet)
+        except Exception:
+            best_bet = None
+    return rows, best_bet
+
+
+def _signature(rows: list[dict], best_bet: dict | None) -> str:
+    payload = json.dumps(
+        {"rows": [(r["type"], r["pick"], r["confidence_pct"], r["gated"], r["edge_pp"]) for r in rows],
+         "bb": best_bet},
+        sort_keys=True, ensure_ascii=False, default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None) -> str:
+    lines = [
+        f"Pertandingan: {match.home_team} vs {match.away_team} ({match.league}).",
+        "",
+        "Hasil prediksi pipeline per market (Home = tuan rumah = tim kiri):",
+    ]
+    for r in rows:
+        tags = []
+        if r["gated"]:
+            tags.append("GATED/dikecualikan")
+        if r["value_bet"]:
+            tags.append("VALUE-BET")
+        if r["odds"] is not None and r["odds"] <= _AI_MIN_ODDS:
+            tags.append(f"ODDS RENDAH ≤{_AI_MIN_ODDS} (tak boleh disarankan)")
+        edge = f"{r['edge_pp']:+.1f}pp" if r["edge_pp"] is not None else "n/a"
+        odds = f"{r['odds']:.2f}" if r["odds"] is not None else "n/a"
+        lines.append(
+            f"- {r['label']}: pilih '{r['pick']}' | odds {odds} | confidence {r['confidence_pct']}% | "
+            f"edge vs pasar {edge}{' | ' + ', '.join(tags) if tags else ''}"
+        )
+    lines.append("")
+    if best_bet:
+        lines.append(
+            f"BEST BET pipeline SUDAH ADA: {best_bet.get('market')} "
+            f"{best_bet.get('selection')} (conf {round((best_bet.get('confidence') or 0)*100)}%). "
+            "Karena best bet sudah ada, JANGAN isi saran market (kosongkan suggested_market_type) "
+            "— cukup beri analisis singkat yang mengontekstualisasi best bet ini."
+        )
+    else:
+        _eligible = [r for r in rows if r["ai_eligible"]]
+        _elig_names = ", ".join(r["type"] for r in _eligible) or "(tidak ada)"
+        lines.append(
+            f"BEST BET pipeline TIDAK ADA. Sarankan TEPAT 1 market dari DAFTAR ELIGIBLE berikut "
+            f"saja: [{_elig_names}]. ATURAN KERAS: hanya market dengan odds > {_AI_MIN_ODDS} yang "
+            f"boleh disarankan (odds ≤ {_AI_MIN_ODDS} DILARANG, walau confidence tinggi). Dari "
+            f"daftar eligible, pilih yang edge-nya PALING TINGGI; kalau semua edge tipis/negatif, "
+            f"pilih yang paling tidak buruk TAPI suggested_caveat WAJIB jujur (edge tipis → stake "
+            f"kecil/skip). Bila daftar eligible KOSONG (tak ada market odds > {_AI_MIN_ODDS} yang "
+            f"non-gated), kosongkan suggested_market_type dan jelaskan di analysis."
+        )
+    return "\n".join(lines)
+
+
+_SYSTEM = (
+    "Kamu analis taruhan sepak bola yang jujur dan ringkas, berbahasa Indonesia santai. "
+    "Tugasmu menarasikan hasil prediksi model (BUKAN menghitung ulang) dan, bila diminta, "
+    "menyarankan satu market. Aturan keras: (1) hanya pakai angka yang diberikan; (2) jangan "
+    "rekomendasikan market yang GATED; (3) edge negatif = model kalah dari harga pasar, jangan "
+    "dijual sebagai bagus; (4) confidence tinggi tapi edge ~0 = sesuai harga pasar, bukan value; "
+    "(5) jujur kalau tidak ada yang layak. Analisis 2-4 kalimat. Output JSON sesuai schema."
+)
+
+
+def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        return {"error": "match not found"}
+    rows, best_bet = _collect(db, match)
+    if not rows:
+        return {"error": "belum ada prediksi untuk match ini — generate prediksi dulu"}
+
+    sig = _signature(rows, best_bet)
+    # cache hit?
+    if not force and match.ai_analysis:
+        try:
+            cached = json.loads(match.ai_analysis)
+            if cached.get("signature") == sig:
+                cached["cached"] = True
+                return cached
+        except Exception:
+            pass
+
+    prompt = _build_prompt(match, rows, best_bet)
+    try:
+        buf = "".join(chat_stream(
+            model=DEFAULT_MODEL,
+            messages=[{"role": "system", "content": _SYSTEM},
+                      {"role": "user", "content": prompt}],
+            options={"temperature": 0.4, "num_predict": 600},
+            json_schema=_SCHEMA,
+        ))
+        data = json.loads(buf)
+    except Exception as e:
+        logger.warning(f"[AI-Analysis] gagal: {e}")
+        return {"error": f"analisis gagal: {e}"}
+
+    # bersihkan saran: tolak bila gated / tak ada di rows
+    sug_type = (data.get("suggested_market_type") or "").strip()
+    suggestion = None
+    if sug_type and not best_bet:
+        _row = next((r for r in rows if r["type"] == sug_type), None)
+        # Enforce server-side: non-gated + odds DIKETAHUI & > ambang (ai_eligible).
+        if _row and _row["ai_eligible"]:
+            suggestion = {
+                "market": sug_type,
+                "label": _MKT_LABEL.get(sug_type, sug_type),
+                "selection": (data.get("suggested_selection") or _row["pick"]).strip(),
+                "rationale": (data.get("suggested_rationale") or "").strip(),
+                "caveat": (data.get("suggested_caveat") or "").strip(),
+                "edge_pp": _row["edge_pp"],
+                "confidence_pct": _row["confidence_pct"],
+                "odds": _row["odds"],
+            }
+        else:
+            _why = ("gated/tak ada" if not _row or _row["gated"]
+                    else f"odds {_row['odds']} ≤ {_AI_MIN_ODDS} / tak diketahui")
+            logger.info(f"[AI-Analysis] saran '{sug_type}' ditolak ({_why}) → fallback")
+
+    # Fallback deterministik: bila best_bet tak ada & AI gagal pilih market valid,
+    # TAPI ada market eligible (non-gated, odds > ambang) → server pilih yang terbaik
+    # (edge tertinggi → odds tertinggi → conf) supaya selalu ada saran saat memungkinkan.
+    if suggestion is None and not best_bet:
+        _elig = [r for r in rows if r["ai_eligible"]]
+        if _elig:
+            _best = max(_elig, key=lambda r: (
+                r["edge_pp"] if r["edge_pp"] is not None else -999.0, r["odds"], r["confidence_pct"]))
+            suggestion = {
+                "market": _best["type"],
+                "label": _MKT_LABEL.get(_best["type"], _best["type"]),
+                "selection": _best["pick"],
+                "rationale": (data.get("suggested_rationale") or
+                              "Pilihan eligible dengan dukungan terbaik (odds > "
+                              f"{_AI_MIN_ODDS}).").strip(),
+                "caveat": (data.get("suggested_caveat") or
+                           "Edge tipis — pertimbangkan stake kecil atau skip.").strip(),
+                "edge_pp": _best["edge_pp"],
+                "confidence_pct": _best["confidence_pct"],
+                "odds": _best["odds"],
+                "auto_selected": True,
+            }
+            logger.info(f"[AI-Analysis] fallback pilih market eligible terbaik: "
+                        f"{_best['type']} {_best['pick']} @ {_best['odds']}")
+
+    result = {
+        "analysis": (data.get("analysis") or "").strip(),
+        "suggestion": suggestion,
+        "has_best_bet": bool(best_bet),
+        "signature": sig,
+        "model": DEFAULT_MODEL,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "cached": False,
+    }
+    try:
+        match.ai_analysis = json.dumps(result, ensure_ascii=False)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        logger.warning(f"[AI-Analysis] persist gagal: {e}")
+    return result
+
+
+def get_cached_analysis(db, match_id: int) -> dict | None:
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match or not match.ai_analysis:
+        return None
+    try:
+        cached = json.loads(match.ai_analysis)
+    except Exception:
+        return None
+    # tandai stale bila prediksi berubah sejak analisis dibuat
+    rows, best_bet = _collect(db, match)
+    if rows:
+        cached["stale"] = cached.get("signature") != _signature(rows, best_bet)
+    cached["cached"] = True
+    return cached

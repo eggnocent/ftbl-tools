@@ -344,6 +344,37 @@ def _calibrate_confidence(prob_pct: float, edge: float = 0.0, market: str = "") 
 # Berlaku untuk AH, O/U, BTTS, EU. 1x2 tidak difilter (directional pick tetap berguna).
 _MIN_PICK_ODDS: float = float(os.environ.get("MIN_PICK_ODDS", "1.30"))
 
+
+def _interp_ladder_odds(lines: "list[dict] | None", target: float, key: str) -> "float | None":
+    """Odds untuk `target` line dari ladder via interpolasi LINEAR di ruang implied-prob
+    (1/odds → interp → balik ke odds; odds non-linear). Exact match apa adanya; di luar
+    rentang → clamp endpoint. Skip entri tanpa odds valid (>1.0). Dipakai utk garis AH/OU
+    yang tak diquote persis (quarter-line). Mirror ai_analysis_service._interp_odds —
+    jaga sinkron bila salah satu diubah."""
+    pts = []
+    for e in (lines or []):
+        ln, od = e.get("line"), e.get(key)
+        if ln is None or not isinstance(od, (int, float)) or od <= 1.0:
+            continue
+        pts.append((float(ln), float(od)))
+    if not pts:
+        return None
+    pts.sort()
+    for ln, od in pts:
+        if abs(ln - target) < 1e-9:
+            return od
+    if target <= pts[0][0]:
+        return pts[0][1]
+    if target >= pts[-1][0]:
+        return pts[-1][1]
+    for i in range(1, len(pts)):
+        (l1, o1), (l2, o2) = pts[i - 1], pts[i]
+        if l1 <= target <= l2 and l2 > l1:
+            p1, p2 = 1.0 / o1, 1.0 / o2
+            p = p1 + (p2 - p1) * (target - l1) / (l2 - l1)
+            return 1.0 / p if p > 0 else None
+    return None
+
 # ── RBF: Handicap Type Structural Bonus (Hegarty & Whelan 2024) ──────────────
 # Bettors lose systematically more on .5 lines (no refund possible) than integer
 # lines (full refund) or .75/.25 lines (half refund). Average loss rates across
@@ -3589,24 +3620,33 @@ def _python_select_markets(
         """Ambil raw odds bookmaker untuk pick terpilih."""
         mo = market_odds or {}
         if market == "over_under":
-            # Cari di totals_lines berdasarkan best_ou_line
-            for tl in (mo.get("totals_lines") or []):
-                try:
-                    if abs(float(tl["line"]) - float(best_ou_line)) < 0.01:
-                        return tl.get("over" if ou_dir == "Over" else "under")
-                except (KeyError, TypeError, ValueError):
-                    pass
-            # Fallback ke main totals
+            # Interpolasi ladder utk garis non-standar (quarter, mis. 2.75) — dulu
+            # exact-match only → quarter line jatuh ke main totals (garis SALAH).
+            _ou_key = "over" if ou_dir == "Over" else "under"
+            try:
+                _o = _interp_ladder_odds(mo.get("totals_lines"), float(best_ou_line), _ou_key)
+                if _o is not None:
+                    return round(_o, 3)
+            except (TypeError, ValueError):
+                pass
             t = mo.get("totals") or {}
-            return t.get("over" if ou_dir == "Over" else "under")
+            return t.get(_ou_key)
         elif market == "asian_handicap":
-            _best_ah_line_f = float(best_ah_line) if best_ah_line else None
-            for sl in (mo.get("spreads_lines") or []):
-                try:
-                    if _best_ah_line_f is not None and abs(float(sl["line"]) - _best_ah_line_f) < 0.01:
-                        return sl.get("home" if ah_side == "Home" else "away")
-                except (KeyError, TypeError, ValueError):
-                    pass
+            # FIX (audit 2026-06): dulu exact-match ladder (perspektif HOME) ke
+            # best_ah_line (perspektif SISI) TANPA negasi → 100% pick AH (quarter line)
+            # dapat None → gate MinOdds SKIP utk SEMUA AH (31% pick <1.30 lolos).
+            # Kini: negasi garis utk Away (Away+X ≡ home-line −X) + interpolasi ladder.
+            try:
+                _ah_line_f = float(best_ah_line) if best_ah_line else None
+            except (TypeError, ValueError):
+                _ah_line_f = None
+            if _ah_line_f is not None:
+                _ladder_line = _ah_line_f if ah_side == "Home" else -_ah_line_f
+                _o = _interp_ladder_odds(
+                    mo.get("spreads_lines"), _ladder_line,
+                    "home" if ah_side == "Home" else "away")
+                if _o is not None:
+                    return round(_o, 3)
         elif market == "btts":
             b = mo.get("btts") or {}
             return b.get("home_odds" if pick_btts == "Yes" else "away_odds")
@@ -3691,10 +3731,18 @@ def _python_select_markets(
         _platt = _load_platt()
     except Exception:
         _platt = {}
+    # 1x2 DIKECUALIKAN dari remap Platt: koefisien fit (a≈0.91, b≈-0.47) memetakan
+    # SELURUH rentang tier [0.52–0.76] ke ~[0.50–0.55] → setelah floor 0.52 confidence
+    # 1x2 kolaps flat (non-informatif), terlepas dari prob/edge. accuracy_before==after
+    # (0.481) membuktikan remap ini nol diskriminasi = destruktif, bukan kalibratif.
+    # tier-conf (_calibrate_confidence) sudah monoton di prob+edge → dipertahankan apa
+    # adanya. raw_confidence 1x2 (=tier) tetap dipersist → refit Platt ke depan punya
+    # datanya; aktifkan lagi via _PLATT_EXCLUDE bila coeff baru benar-benar kalibratif.
+    _PLATT_EXCLUDE = {"1x2"}
     if _platt:
         def _platt_cal(_c, _mk):
             _co = _platt.get(_mk)
-            if _c is None or not _co:
+            if _c is None or not _co or _mk in _PLATT_EXCLUDE:
                 return _c
             _z = max(-20.0, min(20.0, _co.get("a", 1.0) * float(_c) + _co.get("b", 0.0)))
             return round(1.0 / (1.0 + math.exp(-_z)), 3)
@@ -3704,7 +3752,7 @@ def _python_select_markets(
             _pres["confidence"] = _platt_cal(_pres.get("confidence"), _pm)
         if best_bet and best_mkt:
             best_bet["confidence"] = _platt_cal(best_bet.get("confidence"), best_mkt)
-        logger.info("[Platt] calibration applied to reported confidences (picks/best_bet unchanged)")
+        logger.info(f"[Platt] calibration applied (excl {sorted(_PLATT_EXCLUDE)}) — picks/best_bet unchanged")
 
     # ── Re-enforce hard caps after calibration ──────────────────────────────────
     # Platt/hand-tuned calibration bisa override hard epistemic caps
@@ -3899,9 +3947,12 @@ def _python_select_markets(
         if _fwb_applied_intent and _boost_blocked:
             _r1x2["reasoning"] = (_r1x2.get("reasoning") or "") + f" [llm-boost BLOCKED: {_boost_blocked}]"
 
-    # ── NT λ divergence note ─────────────────────────────────────────────────────
+    # ── NT λ divergence note + O/U BB suppression ────────────────────────────────
     # Saat market-joint λ signifikan beda dari DC-NT, edge O/U bisa phantom.
-    # Append note ke best_bet reasoning sebagai transparansi — tidak ubah pick.
+    # Gap ≥ 0.40 → append note (transparansi).
+    # Gap ≥ 0.50 + arah berlawanan dengan O/U pick → suppress BB:
+    #   - model "agresif" (λ_model > λ_market) + pick Over → market prediksi lebih sedikit gol → suppress
+    #   - model "konservatif" (λ_model < λ_market) + pick Under → market prediksi lebih banyak gol → suppress
     _nt_div_note: str | None = None
     if (best_bet
             and poisson_data.get("dc_source") == "nt"):
@@ -3930,6 +3981,99 @@ def _python_select_markets(
                     f"[NT-λ-DIV] {home_team} vs {away_team}: "
                     f"model={_lam_sum_model} market={_lam_sum_market} gap={_lam_div:+.2f} ({_dir})"
                 )
+
+                # Re-select BB tanpa O/U saat divergence berlawanan dengan arah pick.
+                # Daripada suppress total (sayang BB slot), coba fallback ke market non-O/U
+                # yang sudah di-score sebelumnya. O/U tetap tampil sebagai market biasa,
+                # hanya tidak jadi BB.
+                _NT_DIV_SUPPRESS_GAP = 0.50
+                if _lam_div >= _NT_DIV_SUPPRESS_GAP and best_bet.get("market") == "over_under":
+                    _bb_sel = (best_bet.get("selection") or "").lower()
+                    _ou_contradicts = (
+                        (_dir == "agresif"     and "over"  in _bb_sel) or
+                        (_dir == "konservatif" and "under" in _bb_sel)
+                    )
+                    if _ou_contradicts:
+                        # Re-select: drop over_under dari _bb_scores, pilih sisanya
+                        _bb_scores_no_ou = {mk: s for mk, s in _bb_scores.items() if mk != "over_under"}
+                        _new_best_mkt: str | None = None
+                        if _bb_scores_no_ou:
+                            _new_best_mkt = max(_bb_scores_no_ou, key=_bb_scores_no_ou.get)
+                            # MinConv gate sama seperti seleksi awal
+                            _nbc = market_confs.get(_new_best_mkt, 0)
+                            _nbe = market_edges.get(_new_best_mkt, 0)
+                            if _nbc <= 0.52 and _nbe < 5.0:
+                                _new_best_mkt = None
+                        # Jika masih None, coba EU rescue (edge ≥ 3%, pct ≥ 60%)
+                        if _new_best_mkt is None:
+                            _eu_pct_r = best_eu_pct_val
+                            _eu_edge_r = edge_eu
+                            _eu_conf_r = market_confs.get("eu_handicap", 0)
+                            if _eu_pct_r >= 60.0 and _eu_edge_r >= 3.0 and _eu_conf_r >= 0.55:
+                                _new_best_mkt = "eu_handicap"
+                        if _new_best_mkt is not None:
+                            best_mkt = _new_best_mkt
+                            best_bet = {
+                                "market":     best_mkt,
+                                "selection":  market_selections[best_mkt],
+                                "confidence": market_confs[best_mkt],
+                                "edge":       market_edges[best_mkt],
+                                "reasoning":  (
+                                    f"Best edge: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
+                                    f"(conf={market_confs[best_mkt]:.2f})"
+                                ),
+                            }
+                            logger.info(
+                                f"[NT-λ-DIV-RESELECT] O/U BB dropped (model {_dir}, gap={_lam_div:+.2f}), "
+                                f"re-selected: {best_mkt} {market_selections[best_mkt]} "
+                                f"edge={market_edges[best_mkt]:+.1f}%"
+                            )
+                        else:
+                            best_bet = None
+                            best_mkt = None
+                            logger.info(
+                                f"[NT-λ-DIV-SUPPRESS] BB suppressed (model {_dir}, gap={_lam_div:+.2f}): "
+                                f"O/U BB di-drop, tidak ada fallback market dengan edge cukup"
+                            )
+
+    # ── NT best_bet AH-only gate (env NT_BB_AH_ONLY, default OFF) ───────────────
+    # Audit NT leak-free (NT_PIT, n=58, LLM-on gpt-4o-mini): asian_handicap SATU-
+    # SATUNYA market +EV (realized +18pp, Wilson-LB 63.5% > breakeven implied 58%);
+    # O/U −2, BTTS −3, 1x2 −4, EU/DC ≈0 (memory project_nt_market_audit). BB NT
+    # non-AH menyeret akurasi (OU 53% vs AH 77%). Flag membatasi best_bet NT HANYA
+    # ke asian_handicap. Ditaruh di SINI = setelah SEMUA jalur seleksi/fallback/
+    # reselect (NT-λ-DIV bisa re-pick non-AH) → final. Default OFF → produksi identik;
+    # nyalakan utk shadow/eval (n=58 kecil, JANGAN hard-switch sebelum korpus tumbuh).
+    if best_mkt and best_mkt != "asian_handicap" and best_mkt is not None:
+        from backend.core.config import _NT_COMPETITIONS as _NT_COMP_BBAH
+        if (match_league in _NT_COMP_BBAH
+                and os.getenv("NT_BB_AH_ONLY", "").lower() in ("1", "true", "yes")):
+            logger.info(
+                f"[NT-BB-AH-Only] best_bet {best_mkt} di-suppress "
+                f"(NT + flag on; hanya AH eligible sbg BB) → best_bet=None"
+            )
+            best_mkt = None
+            best_bet = None
+
+    # ── 1x2 confidence = P(pick) [keputusan user 2026-06-27] ────────────────────
+    # Confidence 1x2 yang DILAPORKAN = probabilitas model utk outcome terpilih
+    # (P(pick menang)) — informatif & self-calibrating, ganti skala conviction
+    # (tier + Platt + cap humility Cup-E/NT-hard/floor) yang dulu meratakan SEMUA
+    # 1x2 NT ke 0.55 (dan kolaps liga ke floor 0.52 via Platt). Di-set di SINI,
+    # setelah semua cap humility, dari pick FINAL + ensemble p1x2 (robust thd
+    # Scenario-D / x-confed override). TIDAK di-floor (Norway 41% → 0.41 = jujur).
+    # Suppression STRUKTURAL tetap dihormati: gated (unreliable-league / no-bet)
+    # & nt_xconf_divergence (model lawan pasar) → biarkan capped, JANGAN override.
+    _r1x2_final = _final_markets.get("1x2")
+    if (isinstance(_r1x2_final, dict)
+            and not _r1x2_final.get("gated")
+            and not _r1x2_final.get("nt_xconf_divergence")):
+        _ppick_pct = {"Home": ph, "Draw": pd_, "Away": pa}.get(_r1x2_final.get("prediction"))
+        if _ppick_pct is not None:
+            _conf_ppick = round(float(_ppick_pct) / 100.0, 3)
+            _r1x2_final["confidence"] = _conf_ppick
+            _r1x2_final["raw_confidence"] = _conf_ppick
+            _r1x2_final["confidence_basis"] = "model_prob_pick"
 
     # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
     # Satu blok: tiap market pick | conf-final | edge | gated | gate-reason.

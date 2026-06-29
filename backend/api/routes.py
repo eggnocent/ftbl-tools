@@ -1,7 +1,7 @@
 import os
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -1339,6 +1339,25 @@ def get_predict_task_status(task_id: str):
     return {"status": "error", "error": task["error"], "match_id": task["match_id"]}
 
 
+@router.get("/predict/{match_id}/analysis")
+def get_ai_analysis(match_id: int, db: Session = Depends(get_db)):
+    """Ambil analisis AI yang sudah ter-cache (tanpa generate). null bila belum ada."""
+    from backend.services.ai_analysis_service import get_cached_analysis
+    cached = get_cached_analysis(db, match_id)
+    return {"available": cached is not None, "analysis": cached}
+
+
+@router.post("/predict/{match_id}/analysis")
+def make_ai_analysis(match_id: int, force: bool = False, db: Session = Depends(get_db)):
+    """Generate (atau ambil cache) analisis AI naratif atas hasil prediksi match.
+    force=true → regenerate walau cache valid. Butuh prediksi sudah ada."""
+    from backend.services.ai_analysis_service import generate_match_analysis
+    result = generate_match_analysis(db, match_id, force=force)
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
 @router.get("/predict/task/{task_id}/logs")
 def stream_predict_logs(task_id: str):
     """SSE endpoint — stream token Ollama secara realtime ke client."""
@@ -2159,11 +2178,15 @@ def _run_sofascore_scrape(match_id: int):
         db.close()
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 class WhoScoredUrlBody(BaseModel):
+    # Field di-rename dari `validate` → `do_validate` karena `validate` menimpa
+    # method bawaan BaseModel (Pydantic UserWarning). Alias menjaga JSON key publik
+    # tetap "validate"; populate_by_name biar nama field juga diterima.
+    model_config = ConfigDict(populate_by_name=True)
     url: str
-    validate: bool = True
+    do_validate: bool = Field(default=True, alias="validate")
 
 
 class WhoScoredIdScanLeagueBody(BaseModel):
@@ -2434,13 +2457,99 @@ def scrape_match_manager_context_job(
     return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id), "job_type": "MATCH_MANAGER_CONTEXT"}
 
 
+@router.post("/scrape/match/{match_id}/lineup-and-stats")
+def scrape_match_lineup_and_stats_job(
+    match_id: int,
+    background_tasks: BackgroundTasks,
+    mode: str = "force_refresh",
+    db: Session = Depends(get_db),
+):
+    """Refresh lineup + player season stats (FotMob profiles). Default force_refresh."""
+    planner = ScrapePlannerService(db)
+    lineup_plan = planner.build_match_lineup_plan(match_id)
+    if lineup_plan.get("status") != "READY":
+        return lineup_plan
+    player_plan = planner.build_match_player_stats_plan(match_id)
+    if player_plan.get("status") != "READY":
+        return player_plan
+
+    # Merge steps: lineup first, then player stats (dedup lineup step jika sudah ada)
+    steps = lineup_plan.get("steps", [])
+    for s in player_plan.get("steps", []):
+        if not any(x.get("action") == s.get("action") and x.get("provider") == s.get("provider") for x in steps):
+            steps.append(s)
+
+    combined_plan = {**lineup_plan, "steps": steps, "estimated_items": len(steps)}
+    job = _queue_planned_scrape_job(
+        db,
+        job_type="MATCH_LINEUP",
+        scope_type="match",
+        scope_key=match_id,
+        mode=mode,
+        plan=combined_plan,
+    )
+    job_id = job.id
+
+    def _run():
+        from backend.tools.scrape_job_worker import run_job
+        run_job(job_id)
+
+    background_tasks.add_task(_run)
+    return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id), "mode": mode}
+
+
+def _autoresolve_fotmob_match_mapping(db: Session, match_id: int) -> str | None:
+    """Self-heal `fotmob_match_id`: resolve + persist bila ada kandidat AUTO_VERIFIED
+    (exact team-ids + tanggal dekat). Dipakai endpoint scrape-all agar button tak 'diam'
+    untuk match yang baru ter-resolve dari placeholder (knockout) — match-provider-id
+    dulu tak terbentuk saat tim masih placeholder. Ambiguous candidate TIDAK di-auto-link
+    (biarkan user review manual). Return fotmob_match_id baru, atau None bila tak ada/aman."""
+    from backend.services.match_identity_service import MatchIdentityService
+    svc = MatchIdentityService(db)
+    if svc.resolve_match_provider_id(match_id, "fotmob"):
+        return None  # sudah ter-resolve
+    try:
+        cand = svc.best_fotmob_match_candidate(match_id)
+    except Exception as e:
+        logger.warning(f"[scrape-all] fotmob candidate search gagal match={match_id}: {e}")
+        return None
+    if not cand or not cand.get("provider_match_id") or str(cand.get("status")) != "AUTO_VERIFIED":
+        return None
+    try:
+        svc.upsert_match_provider_id(
+            match_id=match_id,
+            provider="fotmob",
+            provider_match_id=str(cand["provider_match_id"]),
+            provider_match_name=cand.get("provider_match_name"),
+            confidence=float(cand.get("confidence") or 0),
+            status="AUTO_VERIFIED",
+            source=str(cand.get("source") or "fotmob_search"),
+        )
+        db.commit()
+        logger.info(
+            f"[scrape-all] auto-resolved fotmob_match_id={cand['provider_match_id']} "
+            f"untuk match={match_id} ({cand.get('reason')})"
+        )
+        return str(cand["provider_match_id"])
+    except Exception as e:
+        db.rollback()
+        logger.warning(f"[scrape-all] auto-resolve fotmob match-id gagal match={match_id}: {e}")
+        return None
+
+
 @router.post("/scrape/match/{match_id}/all")
 def scrape_match_all_data_job(
     match_id: int,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    plan = ScrapePlannerService(db).build_match_all_data_plan(match_id)
+    planner = ScrapePlannerService(db)
+    plan = planner.build_match_all_data_plan(match_id)
+    # Self-heal: plan terblok krn fotmob_match_id belum ter-verifikasi → coba auto-resolve
+    # kandidat AUTO_VERIFIED, lalu rebuild. Mencegah button "diam" untuk match knockout.
+    if plan.get("status") != "READY":
+        if _autoresolve_fotmob_match_mapping(db, match_id):
+            plan = planner.build_match_all_data_plan(match_id)
     if plan.get("status") != "READY":
         return plan
     job = _queue_planned_scrape_job(
@@ -3390,7 +3499,7 @@ def save_whoscored_url(
     if not match:
         raise HTTPException(status_code=404, detail="Match tidak ditemukan")
 
-    result = validate_and_persist_whoscored_url(db, match_id, body.url, validate=body.validate)
+    result = validate_and_persist_whoscored_url(db, match_id, body.url, validate=body.do_validate)
     if result.get("status") == "MATCH_URL_MISMATCH":
         raise HTTPException(status_code=400, detail=result)
     if result.get("status") == "INVALID_URL":
@@ -3756,9 +3865,15 @@ def scrape_whoscored_team_stats(
     - Overall scope: summary + defensive + offensive + xg + xga
     - Home/Away scope: summary only (WhoScored Angular tab-reset behavior)
     - Waktu scrape: ~60-90 detik (3 scope × navigate + tab clicks)
+    - WC (`fifa.world`): bila stage_id stale (redirect saat turnamen lanjut),
+      endpoint auto-discover stage baru lalu retry sekali.
     """
+    import re as _re
     from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
-    from backend.scraper.whoscored_http import WhoScoredChallengeError
+    from backend.scraper.whoscored_http import (
+        WhoScoredChallengeError,
+        discover_team_stats_stage,
+    )
 
     if league:
         if league not in _WS_LEAGUE_MAP:
@@ -3854,6 +3969,7 @@ def scrape_whoscored_team_stats(
         "scopes": scope_list,
         "n_teams": len([r for r in records if r["scope"] == "Overall"]),
         "n_records": len(records),
+        "persisted": persist_result,
         "records": records,
     }
 
@@ -4943,6 +5059,31 @@ def _save_sofascore_fixtures(league: str, db: Session):
     logger.info(f"[Sofascore Fixtures] {league}: {saved} baru, {updated} diperbarui")
 
 
+def _resolve_placeholder_names(db: Session, existing: "Match", f: dict) -> None:
+    """Saat ESPN mengisi nama placeholder knockout (mis. 'Group A 2nd Place' → 'South
+    Africa'), update nama display DAN re-point canonical_team_id ke identitas tim asli.
+
+    Fix bug: dulu hanya nama display yang diupdate, `canonical_team_id` tetap nunjuk
+    placeholder yatim (yang tak punya mapping provider) → panel Stats Tim & graph
+    governance kena WHOSCORED_TEAM_MAPPING_REQUIRED meski datanya ada. Re-resolve pakai
+    best_canonical_id_for_name (pilih canonical dgn verified-mapping terbanyak → identitas
+    tim sungguhan di atas placeholder/duplikat).
+    """
+    _svc = None
+    for side in ("home", "away"):
+        if not _PLACEHOLDER_RE.search(getattr(existing, f"{side}_team") or ""):
+            continue
+        real = f[f"{side}_team"]
+        setattr(existing, f"{side}_team", real)
+        if real and not _PLACEHOLDER_RE.search(real):
+            if _svc is None:
+                from backend.services.team_identity_service import TeamIdentityService
+                _svc = TeamIdentityService(db)
+            cid = _svc.best_canonical_id_for_name(real)
+            if cid is not None:
+                setattr(existing, f"{side}_canonical_team_id", cid)
+
+
 def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = None):
     """Simpan upcoming fixtures dari ESPN ke DB + update status match kemarin yang sudah selesai."""
     ahead = days_ahead if days_ahead is not None else (30 if league in ESPN_CUP_LEAGUES else 14)
@@ -4955,10 +5096,7 @@ def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = 
         existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
         if existing:
             # Resolve placeholder team names when ESPN returns the real name
-            if _PLACEHOLDER_RE.search(existing.home_team or ""):
-                existing.home_team = f["home_team"]
-            if _PLACEHOLDER_RE.search(existing.away_team or ""):
-                existing.away_team = f["away_team"]
+            _resolve_placeholder_names(db, existing, f)
             existing.status = f["status"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")
@@ -5003,10 +5141,7 @@ def _save_espn_fixtures(league: str, db: Session):
         existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
         if existing:
             # Resolve placeholder team names when ESPN returns the real name
-            if _PLACEHOLDER_RE.search(existing.home_team or ""):
-                existing.home_team = f["home_team"]
-            if _PLACEHOLDER_RE.search(existing.away_team or ""):
-                existing.away_team = f["away_team"]
+            _resolve_placeholder_names(db, existing, f)
             existing.status = f["status"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")
@@ -5054,10 +5189,7 @@ def _save_espn_fixtures_nt(competition: str, db: Session):
         espn_id = f["espn_id"]
         existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
         if existing:
-            if _PLACEHOLDER_RE.search(existing.home_team or ""):
-                existing.home_team = f["home_team"]
-            if _PLACEHOLDER_RE.search(existing.away_team or ""):
-                existing.away_team = f["away_team"]
+            _resolve_placeholder_names(db, existing, f)
             existing.status = f["status"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")

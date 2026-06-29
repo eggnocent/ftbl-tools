@@ -58,6 +58,7 @@ class Match(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     best_bet = Column(Text, nullable=True)   # JSON string dari Ollama: {market, selection, odds, confidence, stat_argument}
+    ai_analysis = Column(Text, nullable=True)  # JSON cache analisis AI naratif (ai_analysis_service): {analysis, suggestion, signature, ...}
     forebet_url  = Column(String, nullable=True)   # URL halaman Forebet untuk match ini
     forebet_data = Column(Text, nullable=True)     # JSON: {prob_home, prob_draw, prob_away, prediction_1x2, predicted_score, avg_goals, prob_over25, prob_btts_yes, home_form, away_form, h2h, ...}
     whoscored_url = Column(String, nullable=True)  # URL match preview WhoScored untuk scrape player stats
@@ -296,6 +297,15 @@ class TeamStats(Base):
     # Sofascore xG (tidak tersedia di endpoint ini)
     sc_xg_per_match        = Column(Float, nullable=True)
     sc_xga_per_match       = Column(Float, nullable=True)
+
+    # WhoScored team-level model xG/xGA (sumber TERPISAH dari proxy goals-conceded NT).
+    # Diisi via POST /scrape/whoscored/team-stats?persist=true. Tidak disentuh nt_service
+    # (proxy avg_ga) → kolom independen. ws_xg_apps = sample size (WC grup ~3 game = kecil).
+    # ws_xg_competition = tag kompetisi sumber (anti-kontaminasi lintas-kompetisi).
+    ws_xg_per_match        = Column(Float, nullable=True)
+    ws_xga_per_match       = Column(Float, nullable=True)
+    ws_xg_apps             = Column(Integer, nullable=True)
+    ws_xg_competition      = Column(String, nullable=True)
 
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -1646,6 +1656,7 @@ def init_db():
             ("predictions",  "odds_at_prediction",    "TEXT"),
             ("predictions",  "odds_at_close",         "TEXT"),
             ("matches",      "best_bet",               "TEXT"),
+            ("matches",      "ai_analysis",            "TEXT"),
             ("matches",      "forebet_url",            "TEXT"),
             ("matches",      "forebet_data",           "TEXT"),
             ("matches",      "whoscored_url",          "TEXT"),
@@ -1741,6 +1752,10 @@ def init_db():
             ("team_stats",   "dribbles_pm",              "REAL"),
             ("team_stats",   "sc_xg_per_match",          "REAL"),
             ("team_stats",   "sc_xga_per_match",         "REAL"),
+            ("team_stats",   "ws_xg_per_match",          "REAL"),
+            ("team_stats",   "ws_xga_per_match",         "REAL"),
+            ("team_stats",   "ws_xg_apps",               "INTEGER"),
+            ("team_stats",   "ws_xg_competition",        "TEXT"),
             # Sofascore extended stats
             ("team_stats",   "sc_avg_rating",            "REAL"),
             ("team_stats",   "sc_assists_pm",            "REAL"),

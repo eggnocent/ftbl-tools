@@ -80,6 +80,28 @@ def _format_cup_context(cup_context: dict | None, home_team: str, away_team: str
     return "\n".join(lines)
 
 
+def _format_fifa_section(home_team: str, away_team: str, fr: dict | None) -> str:
+    """FIFA ranking → blok KONTEKS KUALITATIF (NT saja). Sengaja BUKAN input λ:
+    riset menunjukkan FIFA rank market-dominated (pasar 91% sepakat, menang saat beda)
+    + kolinear dgn DC-NT → dipakai LLM sbg konteks arah/sanity lunak, JANGAN override
+    odds/momentum. Lihat memory project_nt_market_audit."""
+    if not fr:
+        return ""
+    h, a = fr.get("home") or {}, fr.get("away") or {}
+    hr, ar = h.get("rank"), a.get("rank")
+    if not hr or not ar:
+        return ""
+    _higher = home_team if hr < ar else away_team   # rank lebih kecil = lebih tinggi
+    gap = fr.get("ranking_gap")
+    return (
+        "\n── FIFA RANKING (konteks kekuatan global, NT) ──\n"
+        f"  {home_team}: #{hr} ({h.get('points')} pts) | {away_team}: #{ar} ({a.get('points')} pts)"
+        f" | selisih {abs(gap) if gap is not None else '?'} peringkat → {_higher} lebih tinggi\n"
+        "  (Peringkat FIFA = kekuatan jangka panjang. Pasar BIASANYA sudah memperhitungkannya — "
+        "pakai sebagai konteks arah & sanity check, JANGAN menimpa sinyal odds/momentum.)\n"
+    )
+
+
 def _format_player_module_section(pm: dict | None) -> str:
     """Player module → blok KONTEKS prompt: apakah XI hari ini menyimpang dari kekuatan
     NORMAL tim (delta). Tunjukkan status per-tim + apakah masuk λ."""
@@ -145,6 +167,10 @@ def _build_turn1_prompt(
     player_module_section = _format_player_module_section(player_module)
     cup_section = _format_cup_context(cup_context, home_team, away_team)
     ah_form_section = _format_ah_form_section(home_team, away_team, home_ah_form or [], away_ah_form or [])
+    # FIFA rank (NT only) — konteks lunak, di-stash di home_stats oleh prediction_service.
+    fifa_section = ""
+    if league and league in _NT_COMPETITIONS:
+        fifa_section = _format_fifa_section(home_team, away_team, home_stats.get("fifa_ranking"))
 
     # WhoScored/FotMob/H2H section
     ws_section = ""
@@ -186,7 +212,7 @@ def _build_turn1_prompt(
 
 {lineup_section}{player_section}{player_module_section}{h2h_section}
 {ws_section}
-{ah_form_section}
+{ah_form_section}{fifa_section}
 ANALYSIS GUIDE (use numbers from data above):
 1. ATTACK/DEFENSE: Compare venue-level xG/M and xGA/M. Who is sharper / more vulnerable?
 2. MOMENTUM: Off/Def momentum % — who is trending up or down in last 5?
@@ -487,8 +513,29 @@ def _react_predict(
 
     _home_off_mom, _home_def_mom = _calc_mom(home_stats)
     _away_off_mom, _away_def_mom = _calc_mom(away_stats)
-    _home_xga = float(home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or 0)
-    _away_xga = float(away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or 0)
+
+    # xGA untuk gate _has_xga / BTTS-xGA-blend di market_service.
+    # Prefer WhoScored team-level model xGA (kolom ws_*, sumber TERPISAH) bila:
+    #   (a) tersedia, (b) sample cukup (ws_xg_apps≥2), (c) tag kompetisi == match ini.
+    # Untuk NT/WC ini menggantikan proxy goals-conceded (avg_ga) yang sering keliru
+    # ekstrem (mis. Tunisia avg_ga=0.12 padahal xGA WC riil ≈2.0) → no-xGA gate
+    # release dengan benar. NON-gate (lambda Poisson) TIDAK disentuh — tetap proxy lama.
+    def _resolve_xga(stats: dict, venue_key: str) -> tuple[float, str]:
+        ws      = stats.get("ws_xga_per_match")
+        ws_apps = stats.get("ws_xg_apps") or 0
+        ws_comp = stats.get("ws_xg_competition")
+        if ws and ws_apps >= 2 and (not match_league or ws_comp == match_league):
+            return float(ws), "ws"
+        return float(stats.get(venue_key) or stats.get("xga_per_match") or 0), "proxy"
+
+    _home_xga, _hx_src = _resolve_xga(home_stats, "xga_home_pm")
+    _away_xga, _ax_src = _resolve_xga(away_stats, "xga_away_pm")
+    if _hx_src == "ws" or _ax_src == "ws":
+        logger.info(
+            f"[gate] xGA source → home={_hx_src}({_home_xga:.2f}) "
+            f"away={_ax_src}({_away_xga:.2f}) "
+            f"[WhoScored team-level override NT goals-proxy]"
+        )
 
     # Early-season: hitung total matches dari record musim ini (W+D+L)
     # Fallback ke matches_played dari TeamStats jika record kosong (mis. national team)
@@ -689,6 +736,9 @@ def _build_prompt(
             _lg.getLogger(__name__).warning(f"[WS-fmt] {_ws_fmt_err}")
 
     league = home_stats.get("league", "Unknown")
+    fifa_section = ""
+    if match_league and match_league in _NT_COMPETITIONS:
+        fifa_section = _format_fifa_section(home_team, away_team, home_stats.get("fifa_ranking"))
 
     return f"""Analisis pertandingan dan return JSON prediksi.
 
@@ -699,7 +749,7 @@ MATCH: {home_team} vs {away_team} | {league}
 {away_section}
 
 {lineup_section}{player_section}{player_module_section}{h2h_section}
-{ws_section}
+{ws_section}{fifa_section}
 {poisson_sec}
 
 {odds_section}
@@ -918,7 +968,8 @@ def predict_match(
         "Europa League":     (0.95, 0.90),  # Mild dampen
         "Conference League": (0.93, 0.88),  # More dampen — lower quality, defensive
     }
-    if match_league in _UEFA_COMPETITIONS:
+    from backend.core.ablation import disabled as _abl
+    if match_league in _UEFA_COMPETITIONS and not _abl("cup_dampen"):
         h_src = home_stats.get("stats_source", home_stats.get("league", ""))
         a_src = away_stats.get("stats_source", away_stats.get("league", ""))
         _factor_home, _factor_away = _UEFA_DAMPEN.get(match_league, (0.93, 0.88))
@@ -928,7 +979,7 @@ def predict_match(
         if a_src != match_league:
             lam_away_raw = round(lam_away_raw * _factor_away, 3)
             logger.info(f"[Cup-B/C] λ_away ×{_factor_away} ({match_league}, stats from [{a_src}])")
-    elif match_league in _DOMESTIC_CUPS:
+    elif match_league in _DOMESTIC_CUPS and not _abl("cup_dampen"):
         # [C] Domestic cup: away team juga lebih defensif
         lam_home_raw = round(lam_home_raw * 0.93, 3)
         lam_away_raw = round(lam_away_raw * 0.90, 3)
@@ -938,7 +989,7 @@ def predict_match(
     # Goals-as-xG proxy produces extreme lambdas (Japan 2.84, Morocco GA 0.48).
     # Shrink toward global NT mean to regularize — stronger without shots data.
     # Less shrinkage if real shots data available (better parameter quality).
-    if match_league and match_league in _NT_COMPETITIONS:
+    if match_league and match_league in _NT_COMPETITIONS and not _abl("nt_shrink"):
         _NT_MEAN_ATK = 1.35   # Global NT average goals/match
         _NT_MEAN_DEF = 1.35   # Symmetric: avg goals conceded ≈ avg goals scored globally
 
@@ -967,7 +1018,7 @@ def predict_match(
     # Skipped saat adj_lambda sudah ada (opponent-adjusted) — OffEff sudah tidak applicable.
     _gf_h = home_stats.get("avg_goals_for")
     _xg_h = home_stats.get("xg_per_match")
-    if _gf_h and _xg_h and float(_xg_h) > 0 and not home_stats.get("adj_lambda"):
+    if _gf_h and _xg_h and float(_xg_h) > 0 and not home_stats.get("adj_lambda") and not _abl("off_eff"):
         _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
         if abs(_off_eff_h - 1.0) > 0.05:
             lam_home_raw = round(lam_home_raw * _off_eff_h, 3)
@@ -978,7 +1029,7 @@ def predict_match(
 
     _gf_a = away_stats.get("avg_goals_for")
     _xg_a = away_stats.get("xg_per_match")
-    if _gf_a and _xg_a and float(_xg_a) > 0 and not away_stats.get("adj_lambda"):
+    if _gf_a and _xg_a and float(_xg_a) > 0 and not away_stats.get("adj_lambda") and not _abl("off_eff"):
         _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
         if abs(_off_eff_a - 1.0) > 0.05:
             lam_away_raw = round(lam_away_raw * _off_eff_a, 3)
@@ -992,7 +1043,7 @@ def predict_match(
     # PL/Serie A/La Liga (top-tier high-variance + tactical chess): 50/50
     # → captures manager changes, rotation, recent form swings (Path C)
     _high_variance_leagues = {"Premier League", "Serie A", "La Liga"}
-    _l5_w = 0.50 if match_league in _high_variance_leagues else 0.30
+    _l5_w = 0.0 if _abl("l5_momentum") else (0.50 if match_league in _high_variance_leagues else 0.30)
     lam_home = _apply_l5_momentum(
         lam_home_raw, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm"),
         l5_weight=_l5_w,
@@ -1146,6 +1197,7 @@ def predict_match(
             _mlam_fav = "Home" if _mlam[0] >= _mlam[1] else "Away"  # arah λ-pasar (spreads/totals)
             _lead_pp = ((_imp.get(_mkt_fav) or 0.0) - (_imp.get(_dc_fav) or 0.0)) * 100
             if (_hc and _ac and _hc != _ac          # lintas-konfederasi
+                    and not _abl("nt_anchor")
                     and _dc_fav != _mkt_fav         # DC-NT menentang arah pasar (h2h)
                     and _mkt_fav == _mlam_fav       # cacat #2: h2h & ladder SEPAKAT arah
                     #   (cegah anchor ke arah SALAH saat sumber pasar konflik / ladder
@@ -1188,6 +1240,7 @@ def predict_match(
                     logger.warning(f"[Anchor-Compression] skip (non-critical): {_ace}")
 
             elif (_hc and _ac and _hc != _ac           # lintas-konfederasi
+                    and not _abl("nt_amplify")
                     and _dc_fav == _mlam_fav            # arah model & market SAMA
                     and not _nt_market_anchored):       # belum di-anchor
                 # ── NT Dominant-Amplify: arah sama tapi pasar jauh lebih ekstrem ──────

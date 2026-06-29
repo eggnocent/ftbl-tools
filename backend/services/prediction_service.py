@@ -150,6 +150,12 @@ class PredictionService:
         None = jangan filter season (liga NT punya sentinel sendiri "NT"/None).
         Produksi: canonical season musim berjalan. Backtest: self._read_season.
         """
+        # Sentinel backtest (PIT/NT_PIT) di-request EKSPLISIT via read_season → honor
+        # walau NT (NT normalnya season-agnostic → None). Tanpa ini jalur baca NT_PIT
+        # PUTUS (sentinel di-exclude di fallback _query_team_stats) → backtest_nt_pit
+        # diam-diam baca stats produksi NT yang BOCOR. Produksi tak pernah set sentinel.
+        if self._read_season in _SENTINEL_SEASONS:
+            return self._read_season
         if league in _NT_COMPETITIONS:
             return None
         return self._read_season or canonical_season(league)
@@ -241,6 +247,9 @@ class PredictionService:
                     _CUP_VENUE_BLEND = 0.40  # Knockout — reduced but still exists
             else:
                 _CUP_VENUE_BLEND = 0.50
+            from backend.core.ablation import disabled as _abl_cupb
+            if _abl_cupb("cup_blend"):
+                _CUP_VENUE_BLEND = 0.0
             for _s in (home_stats, away_stats):
                 _ovr_xg = _s.get("xg_per_match") or 0
                 if _ovr_xg:
@@ -273,7 +282,8 @@ class PredictionService:
                 else:
                     _LEAGUE_HA_BLEND = 0.0    # Strong HA — trust venue splits
 
-                if _LEAGUE_HA_BLEND > 0:
+                from backend.core.ablation import disabled as _abl
+                if _LEAGUE_HA_BLEND > 0 and not _abl("ha_cal"):
                     for _s in (home_stats, away_stats):
                         _ovr_xg = _s.get("xg_per_match") or 0
                         if _ovr_xg:
@@ -292,8 +302,10 @@ class PredictionService:
         # [LeagueEff] Scale xG by league-wide efficiency — ONLY when HA is also weak.
         # PL: eff=0.911 + ha=1.006 → apply. La Liga: eff=0.886 + ha=1.526 → skip.
         # xG overestimation is only problematic when combined with broken home advantage.
+        from backend.core.ablation import disabled as _abl
         if (match.league not in _CUP_LEAGUES
-                and _league_ha_ratio is not None and _league_ha_ratio < 1.10):
+                and _league_ha_ratio is not None and _league_ha_ratio < 1.10
+                and not _abl("league_eff")):
             _lg_eff = self._compute_league_xg_efficiency(match.league)
             if _lg_eff is not None:
                 for _s in (home_stats, away_stats):
@@ -369,11 +381,32 @@ class PredictionService:
         a_pos = away_standing.get("position") if away_standing else "?"
         logger.info(f"       Rank → {match.home_team}: #{h_pos} | {match.away_team}: #{a_pos}")
 
+        # NT: liga standings kosong ("#?") → surface FIFA ranking sebagai gantinya
+        # (data ada di fifa_ranking_service tapi dulu tak pernah dilog di flow).
+        if match.league in _NT_COMPETITIONS:
+            try:
+                from backend.services.fifa_ranking_service import build_match_fifa_ranking_summary
+                _fr = build_match_fifa_ranking_summary(self.db, match_id)
+                if _fr:
+                    # stash utk prompt LLM (konteks lunak NT) — BUKAN input λ
+                    home_stats["fifa_ranking"] = _fr
+                    _h, _a = _fr.get("home", {}), _fr.get("away", {})
+                    logger.info(
+                        f"       FIFA Rank → {match.home_team}: #{_h.get('rank')} ({_h.get('points')}pts) | "
+                        f"{match.away_team}: #{_a.get('rank')} ({_a.get('points')}pts) | "
+                        f"gap={_fr.get('ranking_gap')} pts_gap={_fr.get('points_gap')}"
+                    )
+                else:
+                    logger.info(f"       FIFA Rank → tidak tersedia (perlu canonical team id + data FotMob)")
+            except Exception as _fr_e:
+                logger.warning(f"       FIFA Rank load failed (non-critical): {_fr_e}")
+
         # 3b. Opponent-adjusted lambda (Dixon-Coles style)
         adj_h, adj_a = self._compute_adjusted_lambdas(
             home_stats, away_stats, match.league
         )
-        if adj_h is not None:
+        from backend.core.ablation import disabled as _abl_adj
+        if adj_h is not None and not _abl_adj("adj_lambda"):
             home_stats["adj_lambda"] = adj_h
             away_stats["adj_lambda"] = adj_a
             raw_h = home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or home_stats.get("xg_per_match")
@@ -561,12 +594,18 @@ class PredictionService:
         # 8b. Load player stats — ID-first (fotmob_player_id), name-fallback only when ID unavailable.
         #     FotmobMatchLineupPlayer punya fotmob_player_id → join ke PlayerStats by ID.
         #     Legacy MatchLineup (Sofascore) hanya simpan nama → fallback name-join.
+        logger.info(f"  [7/8] Loading player stats & features...")
         home_players, away_players = None, None
         home_bench_players, away_bench_players = None, None
         _player_join_report: dict = {}   # untuk snapshot
+        # FAST_PREDICT: skip enrichment pemain (join name-fuzzy ke PlayerStats fotmob
+        # = ~83% wall-time, dan player_module masih report-only / λ capped ±0.05).
+        # Untuk iterasi debug pipeline; produksi biarkan default (unset). Skip ini
+        # men-nonaktifkan player_module + lineup-xG + missing-player adj.
+        _fast_predict = os.getenv("FAST_PREDICT", "").lower() in ("1", "true", "yes")
         try:
             lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-            if lineup_row:
+            if lineup_row and not _fast_predict:
                 import json as _json
                 home_starting = _json.loads(lineup_row.home_starting or "[]")
                 away_starting = _json.loads(lineup_row.away_starting or "[]")
@@ -777,7 +816,9 @@ class PredictionService:
                     logger.warning(f"       PlayerModuleSnapshot persist failed (non-critical): {e}")
 
         # Rest days quantitative adjustment (Lago-Peñas 2011)
-        self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
+        from backend.core.ablation import disabled as _abl_rest
+        if not _abl_rest("rest_adj"):
+            self._apply_rest_adjustment(home_stats, away_stats, match.home_team, match.away_team)
 
         # SC composite features — quantify Sofascore stats yang sebelumnya cuma untuk LLM
         from backend.core.math.sc_features import (
@@ -789,14 +830,15 @@ class PredictionService:
         away_stats["sc_features"] = away_sc
 
         # Apply DVI (defensive vulnerability) → boost λ_opponent
-        if home_sc["dvi"] is not None and "adj_lambda" in away_stats:
+        from backend.core.ablation import disabled as _abl_sc
+        if home_sc["dvi"] is not None and "adj_lambda" in away_stats and not _abl_sc("dvi"):
             f = dvi_lambda_factor(home_sc["dvi"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = away_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 away_stats["adj_lambda"] = new_lam
                 logger.info(f"       DVI[{match.home_team}={home_sc['dvi']}] → λ_{match.away_team} {old_lam}→{new_lam} (×{f:.3f})")
-        if away_sc["dvi"] is not None and "adj_lambda" in home_stats:
+        if away_sc["dvi"] is not None and "adj_lambda" in home_stats and not _abl_sc("dvi"):
             f = dvi_lambda_factor(away_sc["dvi"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = home_stats["adj_lambda"]
@@ -805,14 +847,14 @@ class PredictionService:
                 logger.info(f"       DVI[{match.away_team}={away_sc['dvi']}] → λ_{match.home_team} {old_lam}→{new_lam} (×{f:.3f})")
 
         # Apply IBQ (in-box quality) → refine λ_self (clinical teams convert better)
-        if home_sc["ibq"] is not None and "adj_lambda" in home_stats:
+        if home_sc["ibq"] is not None and "adj_lambda" in home_stats and not _abl_sc("ibq"):
             f = ibq_lambda_factor(home_sc["ibq"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = home_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 home_stats["adj_lambda"] = new_lam
                 logger.info(f"       IBQ[{match.home_team}={home_sc['ibq']}] → λ_self {old_lam}→{new_lam} (×{f:.3f})")
-        if away_sc["ibq"] is not None and "adj_lambda" in away_stats:
+        if away_sc["ibq"] is not None and "adj_lambda" in away_stats and not _abl_sc("ibq"):
             f = ibq_lambda_factor(away_sc["ibq"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = away_stats["adj_lambda"]
@@ -1423,7 +1465,9 @@ class PredictionService:
           rest None   → 1.00  (no data, neutral)
         """
         def _rest_factor(rest_days: int | None) -> float:
-            if rest_days is None:
+            # rest_days<=0 = artefak (match "selesai" tanggal sama / duplikat fixture);
+            # tim mustahil main <1 hari → treat sbg no-data neutral, jangan hukum λ.
+            if rest_days is None or rest_days <= 0:
                 return 1.00
             if rest_days < 3:   return 0.92
             if rest_days < 5:   return 0.97
@@ -1802,21 +1846,41 @@ class PredictionService:
             r = _norm(rt)
             return bool(r and tn and (r == tn or tn in r or r in tn))
 
-        rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
-        if not rows:
+        # Cache baris fotmob + nama ter-normalisasi sekali per service instance
+        # (dulu di-query + _norm ulang 20k× per predict → 83% wall-time). Precompute
+        # (row, norm_name) sekali; partisi ke pool tim vs global.
+        if getattr(self, "_fotmob_cand", None) is None:
+            _rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+            self._fotmob_cand = [(r, _norm(r.player_name)) for r in _rows]
+        cand = self._fotmob_cand
+        if not cand:
             return None
+        aligned = [(r, rn) for (r, rn) in cand if _team_aligned(r.team_name)]
+
+        def _best(nn, pool, team_bonus):
+            """Best (row, score) untuk nama nn di pool. Substring → floor 0.9 (skip
+            difflib); ratio<0.6 di-cutoff (tak akan capai 0.86)."""
+            bn, br = None, 0.0
+            for r, rn in pool:
+                if nn and (nn in rn or rn in nn):
+                    sc = 0.9
+                else:
+                    sc = SequenceMatcher(None, nn, rn).ratio()
+                    if sc < 0.6:
+                        continue
+                if team_bonus and sc >= 0.8:
+                    sc += 0.05
+                if sc > br:
+                    bn, br = r, sc
+            return bn, br
+
         out = []
         for nm, is_start in names:
             nn = _norm(nm)
-            bn, br = None, 0.0
-            for r in rows:
-                sc = SequenceMatcher(None, nn, _norm(r.player_name)).ratio()
-                if nn and (nn in _norm(r.player_name) or _norm(r.player_name) in nn):
-                    sc = max(sc, 0.9)
-                if sc >= 0.8 and _team_aligned(r.team_name):
-                    sc += 0.05   # tiebreaker tim (soft)
-                if sc > br:
-                    bn, br = r, sc
+            # Pool tim dulu (murah ~25 baris); global hanya bila tim gagal capai ambang.
+            bn, br = _best(nn, aligned, team_bonus=True)
+            if not (bn and br >= 0.86):
+                bn, br = _best(nn, cand, team_bonus=False)
             if bn and br >= 0.86:   # nama match (diakritik/typo lolos; agak ketat krn global)
                 d = {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
                 d["is_starting"] = is_start
@@ -1957,6 +2021,11 @@ class PredictionService:
             "dribbles_pm":            getattr(stats, "dribbles_pm",            None),
             "sc_xg_per_match":        getattr(stats, "sc_xg_per_match",        None),
             "sc_xga_per_match":       getattr(stats, "sc_xga_per_match",       None),
+            # WhoScored team-level model xG/xGA (sumber terpisah, untuk gate _has_xga di NT/WC)
+            "ws_xg_per_match":        getattr(stats, "ws_xg_per_match",        None),
+            "ws_xga_per_match":       getattr(stats, "ws_xga_per_match",       None),
+            "ws_xg_apps":             getattr(stats, "ws_xg_apps",             None),
+            "ws_xg_competition":      getattr(stats, "ws_xg_competition",      None),
             # Bug fix — var_goals (kritikal untuk NegBinomial)
             "var_goals_home":         getattr(stats, "var_goals_home",         None),
             "var_goals_away":         getattr(stats, "var_goals_away",         None),
