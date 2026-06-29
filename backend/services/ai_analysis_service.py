@@ -131,6 +131,39 @@ _NT_MARKET_RELIABILITY = {
 }
 
 
+# Tier prioritas best-bet NT (urutan reliabilitas audit: AH proven; EU/1x2 terburuk).
+# Mencegah analis mengejar phantom-edge market NOISE (mis. EU) di ATAS AH/OU.
+# Lower = lebih diutamakan. (Caveat: di-tune di n=58 → prior, bukan kepastian.)
+_NT_BB_TIER = {"asian_handicap": 0, "over_under": 1, "btts": 1,
+               "eu_handicap": 2, "1x2": 2, "double_chance": 3}
+
+
+def _nt_better_tier_exists(rows: list[dict], sug_type: str) -> bool:
+    """True bila ada market eligible +edge dgn tier LEBIH BAIK dari sug_type (NT only)."""
+    st = _NT_BB_TIER.get(sug_type, 9)
+    return any(r["ai_eligible"] and (r["edge_pp"] or -99) > 0
+               and _NT_BB_TIER.get(r["type"], 9) < st for r in rows)
+
+
+def _select_eligible(rows: list[dict], is_nt: bool) -> tuple[dict | None, bool]:
+    """Pick deterministik dari eligible. +edge dulu; NT → tier reliabilitas (AH > OU/BTTS
+    > EU/1x2 > DC) lalu edge tertinggi DALAM tier; non-NT → edge tertinggi. Bila semua
+    eligible −edge → least-negative (no_value=True). Return (row|None, no_value)."""
+    el = [r for r in rows if r["ai_eligible"]]
+    if not el:
+        return None, False
+    pos = [r for r in el if (r["edge_pp"] or -99) > 0]
+    if not pos:
+        best = max(el, key=lambda r: (r["edge_pp"] if r["edge_pp"] is not None else -999.0,
+                                      r["odds"] or 0, r["confidence_pct"]))
+        return best, True
+    if is_nt:
+        best = min(pos, key=lambda r: (_NT_BB_TIER.get(r["type"], 9), -(r["edge_pp"] or -999.0)))
+    else:
+        best = max(pos, key=lambda r: (r["edge_pp"], r["odds"] or 0, r["confidence_pct"]))
+    return best, False
+
+
 def _favorite_from_h2h(summary: dict | None) -> str | None:
     h = (summary or {}).get("h2h") or {}
     ih, ia = h.get("implied_home"), h.get("implied_away")
@@ -299,17 +332,30 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
             _bb_note = (
                 f"Best bet PIPELINE = {_bb_mkt} {best_bet.get('selection')} — boleh kamu dukung sebagai "
                 f"pilihanmu BILA memang terbaik di antara eligible. ")
-    # WAJIB selalu pilih 1 best bet (keputusan user: analyst harus selalu punya pilihan).
+    # WAJIB selalu pilih 1 best bet (keputusan user) — TAPI edge jadi gate utama
+    # supaya tak merekomendasi −EV padahal +EV tersedia.
+    _pos = [r for r in _eligible if (r["edge_pp"] or -99) > 0]
+    _pos_names = ", ".join(r["type"] for r in _pos) or "(tidak ada)"
     lines.append(
         f"TUGAS — WAJIB pilih TEPAT 1 market sebagai BEST BET versi analis dari DAFTAR ELIGIBLE: "
-        f"[{_elig_names}] (hanya odds > {_AI_MIN_ODDS} & non-gated; odds ≤ {_AI_MIN_ODDS} atau gated "
-        f"DILARANG). {_bb_note}"
-        f"Urutan pertimbangan: (1) reliabilitas market (NT: AH paling andal, hindari NOISE/PRICED), "
-        f"(2) searah KONSENSUS arah bila kuat, (3) edge tertinggi. Isi suggested_market_type + "
-        f"suggested_selection + suggested_rationale + suggested_caveat. Pilihan ini WAJIB ADA walau "
-        f"sulit — bila semua opsi lemah, tetap pilih yang PALING TIDAK BURUK dan tulis kesulitannya di "
-        f"suggested_caveat (mis. 'pilihan sulit, edge tipis, stake kecil'). HANYA kosongkan "
-        f"suggested_market_type bila daftar eligible BENAR-BENAR KOSONG."
+        f"[{_elig_names}] (odds > {_AI_MIN_ODDS} & non-gated). {_bb_note}"
+        f"ATURAN EDGE: JANGAN pilih market ber-edge NEGATIF selama ada eligible ber-edge POSITIF "
+        f"(edge negatif = kalah harga pasar). Eligible ber-edge POSITIF: [{_pos_names}]. "
+        + (
+            "ATURAN TIER NT (PENTING — edge market NOISE sering PHANTOM, jangan dikejar): "
+            "urutan prioritas reliabilitas = asian_handicap (terbaik) > over_under & btts > "
+            "eu_handicap & 1x2 > double_chance. WAJIB pilih dari TIER TERBAIK yang punya edge "
+            "positif; JANGAN pilih market tier lebih rendah hanya karena edge-nya lebih tinggi "
+            "(mis. jangan ambil EU +10% kalau O/U/AH +edge tersedia). Di DALAM tier, baru ambil "
+            "edge tertinggi. "
+            if is_nt else
+            "Cara pilih: di antara edge POSITIF, utamakan reliabilitas & searah KONSENSUS, lalu "
+            "edge tertinggi. "
+        )
+        + f"Isi suggested_market_type + "
+        f"suggested_selection + suggested_rationale + suggested_caveat. Pilihan WAJIB ADA: bila SEMUA "
+        f"eligible edge negatif (tak ada value), tetap pilih yang edge PALING TINGGI tapi caveat WAJIB "
+        f"tegas 'tidak ada value, hindari / stake minimal'. Kosongkan HANYA bila eligible kosong."
     )
     return "\n".join(lines)
 
@@ -365,12 +411,18 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     # bersihkan saran: tolak bila gated / tak ada di rows. SELALU pilih (tak lagi
     # tergantung ada/tidaknya best_bet pipeline) — keputusan user: analyst harus selalu
     # punya best bet, walau pilihan sulit.
+    # Ada eligible ber-edge positif? → pick edge-negatif harus DITOLAK (anti-ngawur −EV).
+    _has_pos_edge = any(r["ai_eligible"] and (r["edge_pp"] or -99) > 0 for r in rows)
     sug_type = (data.get("suggested_market_type") or "").strip()
     suggestion = None
     if sug_type:
         _row = next((r for r in rows if r["type"] == sug_type), None)
-        # Enforce server-side: non-gated + odds DIKETAHUI & > ambang (ai_eligible).
-        if _row and _row["ai_eligible"]:
+        # Enforce server-side: non-gated + odds DIKETAHUI & > ambang (ai_eligible)
+        # + bila ada opsi edge-positif, jangan terima pick edge-negatif
+        # + NT: tolak pick tier-rendah bila ada tier-lebih-baik +edge (anti phantom-edge).
+        _row_neg = _row and (_row["edge_pp"] or -99) <= 0
+        _worse_tier = bool(_row and is_nt and _nt_better_tier_exists(rows, sug_type))
+        if _row and _row["ai_eligible"] and not (_has_pos_edge and _row_neg) and not _worse_tier:
             suggestion = {
                 "market": sug_type,
                 "label": _MKT_LABEL.get(sug_type, sug_type),
@@ -383,35 +435,33 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
             }
         else:
             _why = ("gated/tak ada" if not _row or _row["gated"]
+                    else "tier NT lebih rendah (ada AH/OU +edge)" if _worse_tier
+                    else f"edge {_row['edge_pp']} negatif padahal ada eligible +edge" if (_row and _row["ai_eligible"] and _has_pos_edge)
                     else f"odds {_row['odds']} ≤ {_AI_MIN_ODDS} / tak diketahui")
             logger.info(f"[AI-Analysis] saran '{sug_type}' ditolak ({_why}) → fallback")
 
-    # Fallback deterministik: AI gagal pilih market valid TAPI ada market eligible → server
-    # pilih sendiri supaya SELALU ada best bet. NT-aware: prioritaskan AH (satu-satunya edge
-    # NT) bila eligible, baru edge tertinggi → odds → conf.
+    # Fallback deterministik: AI gagal/ditolak TAPI ada market eligible → server pilih sendiri.
+    # Tier-aware (NT: AH>OU/BTTS>EU/1x2>DC; +edge dulu). Anti phantom-edge EU.
     if suggestion is None:
-        _elig = [r for r in rows if r["ai_eligible"]]
-        if _elig:
-            _ah = [r for r in _elig if r["type"] == "asian_handicap"]
-            _pool = _ah if (is_nt and _ah) else _elig
-            _best = max(_pool, key=lambda r: (
-                r["edge_pp"] if r["edge_pp"] is not None else -999.0, r["odds"], r["confidence_pct"]))
+        _best, _no_value = _select_eligible(rows, is_nt)
+        if _best:
             suggestion = {
                 "market": _best["type"],
                 "label": _MKT_LABEL.get(_best["type"], _best["type"]),
                 "selection": _best["pick"],
                 "rationale": (data.get("suggested_rationale") or
-                              "Pilihan eligible dengan dukungan terbaik (odds > "
+                              "Pilihan eligible dengan edge terbaik (odds > "
                               f"{_AI_MIN_ODDS}).").strip(),
-                "caveat": (data.get("suggested_caveat") or
-                           "Edge tipis — pertimbangkan stake kecil atau skip.").strip(),
+                "caveat": (("Tidak ada value (semua edge negatif) — hindari / stake minimal."
+                            if _no_value else (data.get("suggested_caveat") or
+                                               "Edge tipis — pertimbangkan stake kecil."))).strip(),
                 "edge_pp": _best["edge_pp"],
                 "confidence_pct": _best["confidence_pct"],
                 "odds": _best["odds"],
                 "auto_selected": True,
             }
-            logger.info(f"[AI-Analysis] fallback pilih market eligible terbaik: "
-                        f"{_best['type']} {_best['pick']} @ {_best['odds']}")
+            logger.info(f"[AI-Analysis] fallback pilih: {_best['type']} {_best['pick']} "
+                        f"@ {_best['odds']} edge={_best['edge_pp']} (no_value={_no_value})")
 
     result = {
         "analysis": (data.get("analysis") or "").strip(),

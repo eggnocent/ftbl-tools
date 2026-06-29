@@ -2025,6 +2025,13 @@ def _python_select_markets(
     except Exception:
         pass
 
+    # NT_AH_GATES_OFF (env, default off): matikan gate AH NT yang terbukti membuang
+    # pemenang (audit leak-free n=45: gated AH menang 76%, realized +19.5pp). Mematikan
+    # AH-FwB-disagree (toss-up skip) + AH-NT-2 (<62%). NT-scoped, runtime-settable.
+    from backend.core.config import _NT_COMPETITIONS as _NT_COMP_AHOFF
+    _nt_ah_off = ((match_league in _NT_COMP_AHOFF)
+                  and os.environ.get("NT_AH_GATES_OFF", "").lower() in ("1", "true", "yes"))
+
     # ── Asian Handicap — Margin-Based (Independent from 1x2) ──
     # AH is about MARGIN (how many goals), not direction (who wins).
     # Expected margin from ensemble matrix determines side + depth.
@@ -2434,20 +2441,22 @@ def _python_select_markets(
                 logger.info(
                     f"[AH-FwB] FLIP abort: ah_table missing LLM-side shallow line → skip BB"
                 )
-        elif 3.0 <= edge_ah < 5.0:
+        elif 3.0 <= edge_ah < 5.0 and not _nt_ah_off:
             conf_ah = 0.52
             _ah_disagree_skip = True
             _gate_reason_ah = "AH-FwB: LLM vs margin DISAGREE edge 3-5% (toss-up)"
             logger.info(
                 f"[AH-FwB] DISAGREE edge 3-5%: margin 40%/LLM 60% toss-up → skip BB (conf→0.52)"
             )
-        elif edge_ah > 8.0:
+        elif edge_ah > 8.0 and not _nt_ah_off:
             conf_ah = 0.52
             _ah_disagree_skip = True
             _gate_reason_ah = "AH-FwB: LLM vs margin DISAGREE edge ≥8% (toss-up)"
             logger.info(
                 f"[AH-FwB] DISAGREE edge ≥8%: margin 50% (toss-up) → skip BB (conf→0.52)"
             )
+        elif _nt_ah_off and (3.0 <= edge_ah < 5.0 or edge_ah > 8.0):
+            logger.info(f"[AH-FwB] DISAGREE skip DIMATIKAN (NT_AH_GATES_OFF) — AH dipertahankan")
         else:
             # edge < 3%: margin 80% correct di sample ini → trust margin, no penalty
             logger.info(
@@ -3295,7 +3304,8 @@ def _python_select_markets(
             )
 
         # Gate NT-2: model_pct < 62% (applies to all NT AH picks)
-        elif best_ah_pct < 62.0:
+        # DIMATIKAN bila NT_AH_GATES_OFF — audit leak-free: gate ini buang 24 AH yg menang 75%.
+        elif best_ah_pct < 62.0 and not _nt_ah_off:
             _BB_HARD_EXCLUDED.add("asian_handicap")
             logger.info(
                 f"[AH-NT] BB exclude Gate NT-2: model_pct={best_ah_pct:.1f}%<62% "
