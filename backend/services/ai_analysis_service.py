@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from backend.models.database import Match, Prediction
 from backend.core.config import DEFAULT_MODEL
 from backend.core.llm_provider import chat_stream
+from backend.scraper.espn import NT_COMPETITIONS as _NT_COMPS
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,64 @@ def _pick_odds(ptype: str, pvalue: str, summary: dict | None) -> float | None:
         return None
     return None
 
+# Reliabilitas market NT dari audit leak-free n=58 (lihat project_nt_market_audit).
+# Dipakai agar AI MENGKRITISI best_bet di market noise, bukan mengendorse buta.
+_NT_MARKET_RELIABILITY = {
+    "asian_handicap": ("EDGE",   "satu-satunya market NT ber-edge terbukti (+18pp, LB 63.5% > breakeven)"),
+    "over_under":     ("NOISE",  "TIDAK ada edge terbukti di NT (realized −2pp, LB 47.5%)"),
+    "btts":           ("NOISE",  "noise di NT (−3pp, LB 40.8%)"),
+    "1x2":            ("NOISE",  "−EV; pasar efisien soal arah NT"),
+    "eu_handicap":    ("NOISE",  "tidak ada edge terbukti di NT"),
+    "double_chance":  ("PRICED", "hit-rate tinggi tapi −EV (sudah priced)"),
+}
+
+
+def _favorite_from_h2h(summary: dict | None) -> str | None:
+    h = (summary or {}).get("h2h") or {}
+    ih, ia = h.get("implied_home"), h.get("implied_away")
+    if ih is None or ia is None:
+        return None
+    return "Home" if ih > ia else "Away"
+
+
+def _directional_consensus(db, match: Match, rows: list[dict], summary: dict | None, is_nt: bool) -> dict:
+    """Favorit per sumber INDEPENDEN (Model/Pasar/FIFA) + tingkat kesepakatan. 'Model' =
+    pick 1x2 final (sudah memuat DC-NT + LLM). FIFA hanya NT. Insight robust = saat
+    sumber-sumber sepakat arah."""
+    model_fav = None
+    for r in rows:
+        if r["type"] == "1x2" and r["pick"]:
+            model_fav = r["pick"].split()[0]   # Home/Away/Draw
+            break
+    market_fav = _favorite_from_h2h(summary)
+    fifa_fav = None
+    if is_nt:
+        try:
+            from backend.services.fifa_ranking_service import build_match_fifa_ranking_summary
+            fr = build_match_fifa_ranking_summary(db, match.id)
+            if fr:
+                hr = (fr.get("home") or {}).get("rank"); ar = (fr.get("away") or {}).get("rank")
+                if hr and ar:
+                    fifa_fav = "Home" if hr < ar else "Away"
+        except Exception:
+            pass
+    sources = {"Model": model_fav, "Pasar": market_fav}
+    if is_nt:
+        sources["FIFA"] = fifa_fav
+    dirs = [v for v in sources.values() if v in ("Home", "Away")]
+    agreement = None
+    if dirs:
+        from collections import Counter
+        top, cnt = Counter(dirs).most_common(1)[0]
+        agreement = {"direction": top,
+                     "team": match.home_team if top == "Home" else match.away_team,
+                     "count": cnt, "total": len(dirs), "unanimous": cnt == len(dirs)}
+
+    def _name(v):
+        return {"Home": match.home_team, "Away": match.away_team, "Draw": "Seri"}.get(v, "?")
+    return {"sources": {k: _name(v) for k, v in sources.items()}, "agreement": agreement}
+
+
 _SCHEMA = {
     "type": "object",
     "properties": {
@@ -140,7 +199,7 @@ def _edge_from_reasoning(reasoning: str | None) -> float | None:
     return round(float(m.group(1)) - float(m.group(2)), 1) if m else None
 
 
-def _collect(db, match: Match) -> tuple[list[dict], dict | None]:
+def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None]:
     preds = db.query(Prediction).filter(Prediction.match_id == match.id).all()
     by_type = {p.prediction_type: p for p in preds}
     try:
@@ -172,7 +231,7 @@ def _collect(db, match: Match) -> tuple[list[dict], dict | None]:
             best_bet = json.loads(match.best_bet)
         except Exception:
             best_bet = None
-    return rows, best_bet
+    return rows, best_bet, _summary
 
 
 def _signature(rows: list[dict], best_bet: dict | None) -> str:
@@ -184,7 +243,8 @@ def _signature(rows: list[dict], best_bet: dict | None) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None) -> str:
+def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
+                  consensus: dict | None = None, is_nt: bool = False) -> str:
     lines = [
         f"Pertandingan: {match.home_team} vs {match.away_team} ({match.league}).",
         "",
@@ -205,35 +265,65 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None) -> str:
             f"edge vs pasar {edge}{' | ' + ', '.join(tags) if tags else ''}"
         )
     lines.append("")
+
+    # Konsensus arah (sumber independen) — insight paling robust kalau sepakat.
+    _ag = (consensus or {}).get("agreement")
+    if _ag:
+        _src = ", ".join(f"{k}:{v}" for k, v in (consensus.get("sources") or {}).items())
+        _rob = "ROBUST — semua sumber sepakat" if _ag["unanimous"] else f"{_ag['count']}/{_ag['total']} sepakat"
+        lines.append(
+            f"KONSENSUS ARAH (sumber independen): {_src} → {_ag['count']}/{_ag['total']} ke "
+            f"{_ag['team']} ({_rob}).")
+
+    # Reliabilitas market NT (meta-knowledge audit) — supaya AI tak mengendorse market noise.
+    if is_nt:
+        lines.append("\nRELIABILITAS MARKET NT (audit leak-free n=58 — hipotesis KUAT, bukan kepastian):")
+        for r in rows:
+            rel = _NT_MARKET_RELIABILITY.get(r["type"])
+            if rel:
+                lines.append(f"  - {r['label']}: {rel[0]} — {rel[1]}")
+    lines.append("")
+
+    _eligible = [r for r in rows if r["ai_eligible"]]
+    _elig_names = ", ".join(r["type"] for r in _eligible) or "(tidak ada)"
+    _bb_mkt = (best_bet or {}).get("market")
+    _bb_rel = _NT_MARKET_RELIABILITY.get(_bb_mkt) if (best_bet and is_nt) else None
+    _bb_note = ""
     if best_bet:
-        lines.append(
-            f"BEST BET pipeline SUDAH ADA: {best_bet.get('market')} "
-            f"{best_bet.get('selection')} (conf {round((best_bet.get('confidence') or 0)*100)}%). "
-            "Karena best bet sudah ada, JANGAN isi saran market (kosongkan suggested_market_type) "
-            "— cukup beri analisis singkat yang mengontekstualisasi best bet ini."
-        )
-    else:
-        _eligible = [r for r in rows if r["ai_eligible"]]
-        _elig_names = ", ".join(r["type"] for r in _eligible) or "(tidak ada)"
-        lines.append(
-            f"BEST BET pipeline TIDAK ADA. Sarankan TEPAT 1 market dari DAFTAR ELIGIBLE berikut "
-            f"saja: [{_elig_names}]. ATURAN KERAS: hanya market dengan odds > {_AI_MIN_ODDS} yang "
-            f"boleh disarankan (odds ≤ {_AI_MIN_ODDS} DILARANG, walau confidence tinggi). Dari "
-            f"daftar eligible, pilih yang edge-nya PALING TINGGI; kalau semua edge tipis/negatif, "
-            f"pilih yang paling tidak buruk TAPI suggested_caveat WAJIB jujur (edge tipis → stake "
-            f"kecil/skip). Bila daftar eligible KOSONG (tak ada market odds > {_AI_MIN_ODDS} yang "
-            f"non-gated), kosongkan suggested_market_type dan jelaskan di analysis."
-        )
+        if _bb_rel and _bb_rel[0] in ("NOISE", "PRICED"):
+            _bb_note = (
+                f"Best bet PIPELINE = {_bb_mkt} {best_bet.get('selection')}, TAPI market itu "
+                f"reliabilitas {_bb_rel[0]} di NT ({_bb_rel[1]}) → JANGAN otomatis ikut; pilih market "
+                f"lebih andal (AH bila eligible) atau yang searah konsensus, dan caveat best bet pipeline. ")
+        else:
+            _bb_note = (
+                f"Best bet PIPELINE = {_bb_mkt} {best_bet.get('selection')} — boleh kamu dukung sebagai "
+                f"pilihanmu BILA memang terbaik di antara eligible. ")
+    # WAJIB selalu pilih 1 best bet (keputusan user: analyst harus selalu punya pilihan).
+    lines.append(
+        f"TUGAS — WAJIB pilih TEPAT 1 market sebagai BEST BET versi analis dari DAFTAR ELIGIBLE: "
+        f"[{_elig_names}] (hanya odds > {_AI_MIN_ODDS} & non-gated; odds ≤ {_AI_MIN_ODDS} atau gated "
+        f"DILARANG). {_bb_note}"
+        f"Urutan pertimbangan: (1) reliabilitas market (NT: AH paling andal, hindari NOISE/PRICED), "
+        f"(2) searah KONSENSUS arah bila kuat, (3) edge tertinggi. Isi suggested_market_type + "
+        f"suggested_selection + suggested_rationale + suggested_caveat. Pilihan ini WAJIB ADA walau "
+        f"sulit — bila semua opsi lemah, tetap pilih yang PALING TIDAK BURUK dan tulis kesulitannya di "
+        f"suggested_caveat (mis. 'pilihan sulit, edge tipis, stake kecil'). HANYA kosongkan "
+        f"suggested_market_type bila daftar eligible BENAR-BENAR KOSONG."
+    )
     return "\n".join(lines)
 
 
 _SYSTEM = (
-    "Kamu analis taruhan sepak bola yang jujur dan ringkas, berbahasa Indonesia santai. "
-    "Tugasmu menarasikan hasil prediksi model (BUKAN menghitung ulang) dan, bila diminta, "
-    "menyarankan satu market. Aturan keras: (1) hanya pakai angka yang diberikan; (2) jangan "
-    "rekomendasikan market yang GATED; (3) edge negatif = model kalah dari harga pasar, jangan "
-    "dijual sebagai bagus; (4) confidence tinggi tapi edge ~0 = sesuai harga pasar, bukan value; "
-    "(5) jujur kalau tidak ada yang layak. Analisis 2-4 kalimat. Output JSON sesuai schema."
+    "Kamu analis taruhan sepak bola yang jujur, kritis, dan ringkas, berbahasa Indonesia santai. "
+    "Tugasmu menarasikan hasil prediksi model (BUKAN menghitung ulang) — boleh TIDAK setuju dgn "
+    "pipeline bila bukti menunjukkan demikian. Aturan keras: (1) hanya pakai angka/konteks yang "
+    "diberikan; (2) jangan rekomendasikan market GATED; (3) edge negatif = model kalah pasar, "
+    "jangan dijual bagus; (4) confidence tinggi + edge ~0 = sesuai harga pasar, bukan value; "
+    "(5) jujur kalau tak ada yang layak; (6) HORMATI blok RELIABILITAS MARKET NT — jangan "
+    "mengendorse market ber-label NOISE/PRICED walau itu best_bet pipeline; beri caveat dan "
+    "arahkan ke sinyal robust; (7) bila KONSENSUS ARAH kuat (sumber sepakat), itu insight utama — "
+    "angkat & sebut tim favoritnya. Analisis 2-4 kalimat. Output JSON sesuai schema."
 )
 
 
@@ -241,7 +331,7 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         return {"error": "match not found"}
-    rows, best_bet = _collect(db, match)
+    rows, best_bet, summary = _collect(db, match)
     if not rows:
         return {"error": "belum ada prediksi untuk match ini — generate prediksi dulu"}
 
@@ -256,7 +346,9 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         except Exception:
             pass
 
-    prompt = _build_prompt(match, rows, best_bet)
+    is_nt = bool(match.league and match.league in _NT_COMPS)
+    consensus = _directional_consensus(db, match, rows, summary, is_nt)
+    prompt = _build_prompt(match, rows, best_bet, consensus=consensus, is_nt=is_nt)
     try:
         buf = "".join(chat_stream(
             model=DEFAULT_MODEL,
@@ -270,10 +362,12 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         logger.warning(f"[AI-Analysis] gagal: {e}")
         return {"error": f"analisis gagal: {e}"}
 
-    # bersihkan saran: tolak bila gated / tak ada di rows
+    # bersihkan saran: tolak bila gated / tak ada di rows. SELALU pilih (tak lagi
+    # tergantung ada/tidaknya best_bet pipeline) — keputusan user: analyst harus selalu
+    # punya best bet, walau pilihan sulit.
     sug_type = (data.get("suggested_market_type") or "").strip()
     suggestion = None
-    if sug_type and not best_bet:
+    if sug_type:
         _row = next((r for r in rows if r["type"] == sug_type), None)
         # Enforce server-side: non-gated + odds DIKETAHUI & > ambang (ai_eligible).
         if _row and _row["ai_eligible"]:
@@ -292,13 +386,15 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
                     else f"odds {_row['odds']} ≤ {_AI_MIN_ODDS} / tak diketahui")
             logger.info(f"[AI-Analysis] saran '{sug_type}' ditolak ({_why}) → fallback")
 
-    # Fallback deterministik: bila best_bet tak ada & AI gagal pilih market valid,
-    # TAPI ada market eligible (non-gated, odds > ambang) → server pilih yang terbaik
-    # (edge tertinggi → odds tertinggi → conf) supaya selalu ada saran saat memungkinkan.
-    if suggestion is None and not best_bet:
+    # Fallback deterministik: AI gagal pilih market valid TAPI ada market eligible → server
+    # pilih sendiri supaya SELALU ada best bet. NT-aware: prioritaskan AH (satu-satunya edge
+    # NT) bila eligible, baru edge tertinggi → odds → conf.
+    if suggestion is None:
         _elig = [r for r in rows if r["ai_eligible"]]
         if _elig:
-            _best = max(_elig, key=lambda r: (
+            _ah = [r for r in _elig if r["type"] == "asian_handicap"]
+            _pool = _ah if (is_nt and _ah) else _elig
+            _best = max(_pool, key=lambda r: (
                 r["edge_pp"] if r["edge_pp"] is not None else -999.0, r["odds"], r["confidence_pct"]))
             suggestion = {
                 "market": _best["type"],
@@ -321,6 +417,8 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         "analysis": (data.get("analysis") or "").strip(),
         "suggestion": suggestion,
         "has_best_bet": bool(best_bet),
+        "consensus": consensus,          # arah Model/Pasar/FIFA + kesepakatan (utk UI)
+        "is_nt": is_nt,
         "signature": sig,
         "model": DEFAULT_MODEL,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -344,7 +442,7 @@ def get_cached_analysis(db, match_id: int) -> dict | None:
     except Exception:
         return None
     # tandai stale bila prediksi berubah sejak analisis dibuat
-    rows, best_bet = _collect(db, match)
+    rows, best_bet, _ = _collect(db, match)
     if rows:
         cached["stale"] = cached.get("signature") != _signature(rows, best_bet)
     cached["cached"] = True

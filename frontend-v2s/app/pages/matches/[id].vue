@@ -1183,9 +1183,14 @@ interface AiSuggestion {
   rationale: string; caveat: string; edge_pp: number | null; confidence_pct: number
   odds?: number | null
 }
+interface AiConsensus {
+  sources: Record<string, string>
+  agreement: { direction: string; team: string; count: number; total: number; unanimous: boolean } | null
+}
 interface AiAnalysis {
   analysis: string; suggestion: AiSuggestion | null
-  has_best_bet: boolean; generated_at?: string; model?: string
+  has_best_bet: boolean; consensus?: AiConsensus | null; is_nt?: boolean
+  generated_at?: string; model?: string
   cached?: boolean; stale?: boolean
 }
 const aiAnalysis = ref<AiAnalysis | null>(null)
@@ -2216,7 +2221,7 @@ onUnmounted(() => {
               <!-- Belum ada analisis → tombol generate -->
               <div v-if="!aiAnalysis && !aiLoading" class="space-y-2">
                 <p class="text-sm text-muted-foreground">
-                  Minta AI menganalisis hasil prediksi ini{{ match.best_bet ? '' : ' dan menyarankan 1 market' }}.
+                  Minta AI menganalisis hasil prediksi & memilih best bet versi analis.
                 </p>
                 <button
                   class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg bg-[#5478FF]/10 text-[#5478FF] hover:bg-[#5478FF]/20 transition-colors"
@@ -2243,13 +2248,29 @@ onUnmounted(() => {
                   {{ aiAnalysis.analysis }}
                 </p>
 
-                <!-- Saran market (saat tak ada best bet) -->
+                <!-- Konsensus arah (sumber independen) -->
+                <div v-if="aiAnalysis.consensus?.agreement" class="flex items-center gap-2 flex-wrap text-xs">
+                  <span class="text-muted-foreground">Konsensus arah:</span>
+                  <span
+                    class="px-2 py-0.5 rounded-md font-semibold"
+                    :class="aiAnalysis.consensus.agreement.unanimous ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'"
+                  >
+                    {{ aiAnalysis.consensus.agreement.count }}/{{ aiAnalysis.consensus.agreement.total }} → {{ aiAnalysis.consensus.agreement.team }}
+                  </span>
+                  <span class="text-muted-foreground">({{ Object.entries(aiAnalysis.consensus.sources).map(([k,v]) => `${k}: ${v}`).join(' · ') }})</span>
+                </div>
+
+                <!-- Best bet versi analis AI (selalu ada) -->
                 <div
                   v-if="aiAnalysis.suggestion"
                   class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 space-y-1.5"
                 >
                   <p class="text-[11px] font-semibold uppercase tracking-wider text-[#5478FF]">
-                    Saran AI (diskresioner)
+                    Best Bet Analis AI
+                    <span
+                      v-if="match.best_bet && aiAnalysis.suggestion.market !== match.best_bet.market"
+                      class="ml-1 normal-case font-normal text-amber-600"
+                    >· beda dari best bet pipeline ({{ bestBetMarketLabel(match.best_bet.market) }})</span>
                   </p>
                   <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-xs text-muted-foreground">{{ aiAnalysis.suggestion.label }}</span>
