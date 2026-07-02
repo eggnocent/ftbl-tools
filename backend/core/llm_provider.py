@@ -116,3 +116,81 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
         ollama_kwargs["format"] = "json"
     for _chunk in _ollama_client.chat(**ollama_kwargs):
         yield _chunk["message"]["content"]
+
+
+def chat_structured_logprobs(
+    model: str,
+    messages: list[dict],
+    options: dict | None = None,
+    json_schema: dict | None = None,
+    schema_name: str = "turn1_verdict",
+    want_logprobs: bool = True,
+    top_logprobs: int = 8,
+) -> "tuple[str, list | None]":
+    """Non-streaming structured call. Return (content_str, logprobs_content|None).
+
+    logprobs_content = response.choices[0].logprobs.content (list token objects,
+    tiap objek punya .token + .top_logprobs) — HANYA di OpenAI non-reasoning.
+    None di Ollama (tak ada logprobs) / reasoning models / bila API menolak.
+
+    Dipakai Turn-1 ReAct: satu call = structured output (schema strict) SEKALIGUS
+    distribusi token pick (conviction empiris) — tanpa call kedua.
+    """
+    options = options or {}
+    model = resolve_model(model)
+
+    if LLM_PROVIDER == "openai":
+        _is_reasoning = model.startswith(("o1", "o3", "o4"))
+        if _is_reasoning:
+            # Caller seharusnya gating pre-call (legacy path) — defensive only.
+            raise ValueError("reasoning model: logprobs/response_format unsupported — pakai jalur legacy")
+        client = _get_openai_client()
+        oai_kwargs: dict = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+        }
+        if "temperature" in options:
+            oai_kwargs["temperature"] = options["temperature"]
+        if "top_p" in options:
+            oai_kwargs["top_p"] = options["top_p"]
+        if "num_predict" in options:
+            oai_kwargs["max_tokens"] = options["num_predict"]
+        if json_schema is not None:
+            oai_kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": schema_name, "strict": True, "schema": json_schema},
+            }
+        if want_logprobs:
+            oai_kwargs["logprobs"] = True
+            oai_kwargs["top_logprobs"] = top_logprobs
+        try:
+            resp = client.chat.completions.create(**oai_kwargs)
+        except Exception as e:
+            # Proxy/model non-OpenAI bisa menolak kombinasi logprobs+json_schema →
+            # retry SEKALI tanpa logprobs (structured tetap jalan; conviction fallback
+            # self-report di caller). Error lain biarkan naik (caller fallback legacy).
+            if want_logprobs and "logprob" in str(e).lower():
+                logger.warning(f"[chat_structured_logprobs] logprobs ditolak API ({e}) → retry tanpa logprobs")
+                oai_kwargs.pop("logprobs", None)
+                oai_kwargs.pop("top_logprobs", None)
+                resp = client.chat.completions.create(**oai_kwargs)
+            else:
+                raise
+        choice = resp.choices[0]
+        content = choice.message.content or ""
+        lp = choice.logprobs.content if (getattr(choice, "logprobs", None) and choice.logprobs) else None
+        return content, lp
+
+    # Ollama: structured via format=schema, tanpa logprobs.
+    ollama_kwargs = dict(
+        model=model,
+        messages=messages,
+        think=False,
+        stream=False,
+        options=options,
+    )
+    if json_schema is not None:
+        ollama_kwargs["format"] = json_schema
+    resp = _ollama_client.chat(**ollama_kwargs)
+    return resp["message"]["content"], None

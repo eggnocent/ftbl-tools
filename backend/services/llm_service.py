@@ -10,6 +10,7 @@ from backend.core.config import (
     OllamaReActError,
     _LLM_PROVIDER,
     SYSTEM_PROMPT_REACT,
+    SYSTEM_PROMPT_REACT_STRUCTURED,
     SYSTEM_PROMPT,
     DEFAULT_MODEL,
     _UEFA_COMPETITIONS,
@@ -25,7 +26,7 @@ from backend.core.formatters.h2h import _format_h2h
 from backend.core.formatters.poisson import _format_poisson_section
 from backend.core.formatters.ah_form import _format_ah_form_section
 from backend.services.market_service import _python_select_markets
-from backend.core.llm_provider import chat_stream
+from backend.core.llm_provider import chat_stream, chat_structured_logprobs, resolve_model
 
 import ollama
 
@@ -154,6 +155,7 @@ def _build_turn1_prompt(
     away_ah_form: list[dict] | None = None,
     player_module: dict | None = None,
     ws_features: dict | None = None,
+    structured: bool = False,
 ) -> str:
     home_section   = _format_team_section(home_team, home_stats, home_record, home_streaks, "HOME")
     away_section   = _format_team_section(away_team, away_stats, away_record, away_streaks, "AWAY")
@@ -204,6 +206,22 @@ def _build_turn1_prompt(
     lineup_note   = f"Formations: {home_team} {home_form_str} vs {away_team} {away_form_str}. Analyze tactical matchup and key absences impact." \
                     if (home_lineup or away_lineup) else "No lineup data available yet."
 
+    # Footer output: structured (json_schema) vs legacy (4 baris + conviction).
+    # Root-cause fix konflik instruksi: footer legacy dulu cuma 3 baris TANPA conviction
+    # & O/U — MENIMPA SYSTEM_PROMPT_REACT (yang minta 4 baris) → conviction/OU extraction
+    # silent-fail. Kini legacy konsisten dgn system prompt; structured tanpa format baris.
+    if structured:
+        _footer = (
+            "Fill the JSON fields. Put your full analysis (max 120 words, with specific "
+            "numbers) in `analysis`, then your verdicts with conviction ratings."
+        )
+    else:
+        _footer = """Write max 120 words using specific numbers. Then output exactly:
+Overall assessment: [Home advantage / Close match / Away likely]
+1X2 pick: [Home / Draw / Away] (conviction: [strong / moderate / lean])
+AH side: [Home / Away] (conviction: [strong / moderate / lean])
+O/U lean: [Over / Under] (conviction: [strong / moderate / lean])"""
+
     return f"""MATCH: {home_team} vs {away_team} | {league}
 {cup_section}
 {home_section}
@@ -219,10 +237,7 @@ ANALYSIS GUIDE (use numbers from data above):
 3. H2H + FORM: Who dominates recent meetings? Any clean sheet or scoring streaks?
 4. KEY FACTOR: {lineup_note} Any absences or tactical mismatch that shifts the balance?
 
-Write max 120 words using specific numbers. Then output exactly:
-Overall assessment: [Home advantage / Close match / Away likely]
-1X2 pick: [Home / Draw / Away]
-AH side: [Home / Away]"""
+{_footer}"""
 
 
 def _extract_turn1_verdict(t1_text: str) -> str:
@@ -338,6 +353,115 @@ def _extract_turn1_conviction(t1_text: str, dimension: str) -> str:
     return ""
 
 
+# ─── Turn 1 Structured Output (json_schema strict) ───────────────────────────
+# Urutan properti PENTING: `analysis` pertama (chain-of-thought sebelum verdict —
+# strict schema mempertahankan urutan properti di output), pick_1x2 setelah
+# overall_assessment → token pick di-generate SETELAH analisis (logprobs informatif).
+_TURN1_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "analysis":           {"type": "string"},
+        "overall_assessment": {"type": "string", "enum": ["Home advantage", "Close match", "Away likely"]},
+        "pick_1x2":           {"type": "string", "enum": ["Home", "Draw", "Away"]},
+        "conviction_1x2":     {"type": "string", "enum": ["strong", "moderate", "lean"]},
+        "ah_side":            {"type": "string", "enum": ["Home", "Away"]},
+        "conviction_ah":      {"type": "string", "enum": ["strong", "moderate", "lean"]},
+        "ou_lean":            {"type": "string", "enum": ["Over", "Under"]},
+        "conviction_ou":      {"type": "string", "enum": ["strong", "moderate", "lean"]},
+    },
+    "required": ["analysis", "overall_assessment", "pick_1x2", "conviction_1x2",
+                 "ah_side", "conviction_ah", "ou_lean", "conviction_ou"],
+    "additionalProperties": False,
+}
+
+
+def _p_to_conviction(p: float) -> str:
+    """Map p_pick empiris (dari logprobs) → vocab conviction downstream.
+    Threshold env-tunable — bila top_logprobs ternyata temperature-scaled @0.1
+    (semua p≈1.0), geser threshold dari data shadow llm_dir_probs, JANGAN naikkan
+    temperature (mengubah perilaku pick)."""
+    if p >= float(os.getenv("TURN1_CONV_STRONG", "0.70")):
+        return "strong"
+    if p >= float(os.getenv("TURN1_CONV_MODERATE", "0.50")):
+        return "moderate"
+    return "lean"
+
+
+def _logprob_pick_dist(content: str, lp_content: list | None) -> dict | None:
+    """Distribusi P(Home/Draw/Away) dari top_logprobs token nilai pick_1x2.
+
+    Cari char-span nilai pick_1x2 di content (strict schema → key persis sekali),
+    walk offset token (konkat token == content), ambil token pertama yang overlap
+    span DAN mengandung alfabet (handle token `"Home`, quote-only, split `Aw`+`ay`
+    — huruf pertama H/D/A unik). Agregasi top_logprobs token itu via prefix-match.
+    Return {"home","draw","away","p_pick"} atau None (fallback self-report).
+    """
+    if not lp_content:
+        return None
+    m = re.search(r'"pick_1x2"\s*:\s*"(Home|Draw|Away)"', content)
+    if not m:
+        return None
+    span_start, span_end = m.start(1), m.end(1)
+
+    # Walk offset → temukan token nilai
+    pos = 0
+    target = None
+    for tok in lp_content:
+        t = getattr(tok, "token", None)
+        if t is None:
+            return None
+        tok_start, tok_end = pos, pos + len(t)
+        pos = tok_end
+        if tok_end <= span_start:
+            continue
+        if tok_start >= span_end:
+            break
+        if any(c.isalpha() for c in t):
+            target = tok
+            break
+    if target is None:
+        return None
+
+    _WORDS = ("home", "draw", "away")
+
+    def _classify(raw: str) -> str | None:
+        cleaned = raw.strip().strip('"').strip().lower()
+        if not cleaned:
+            return None
+        for w in _WORDS:
+            if cleaned.startswith(w) or w.startswith(cleaned):
+                return w
+        return None
+
+    mass = {"home": 0.0, "draw": 0.0, "away": 0.0}
+    entries = list(getattr(target, "top_logprobs", None) or [])
+    # Pastikan token terpilih sendiri terhitung sekali (biasanya sudah ada di
+    # top_logprobs; kalau tidak, tambahkan manual)
+    if not any(getattr(e, "token", "") == target.token for e in entries):
+        entries.append(target)
+    seen: set[str] = set()
+    for e in entries:
+        raw = getattr(e, "token", "")
+        if raw in seen:
+            continue
+        seen.add(raw)
+        cls = _classify(raw)
+        if cls is None:
+            continue
+        try:
+            mass[cls] += math.exp(float(e.logprob))
+        except (TypeError, ValueError, AttributeError):
+            continue
+
+    total = sum(mass.values())
+    if total < 0.20:
+        # grammar-masking aneh / token bukan awal nilai → jangan percaya
+        return None
+    dist = {k: round(v / total, 4) for k, v in mass.items()}
+    dist["p_pick"] = dist[m.group(1).lower()]
+    return dist
+
+
 # ─── ReAct Orchestrator ───────────────────────────────────────────────────────
 
 def _react_predict(
@@ -435,37 +559,98 @@ def _react_predict(
 
     # ── Turn 1: Qualitative analysis (skipped when use_llm_turn1=False) ──
     if use_llm_turn1:
-        t1_content = _build_turn1_prompt(
-            home_team, away_team, home_stats, away_stats, h2h,
-            home_record, away_record, home_streaks, away_streaks, league,
-            home_lineup, away_lineup, home_players, away_players,
-            cup_context=cup_context,
-            home_ah_form=home_ah_form,
-            away_ah_form=away_ah_form,
-            player_module=player_module,
-            ws_features=ws_features,
+        # Jalur structured (json_schema strict + logprobs) — kill-switch TURN1_STRUCTURED.
+        # Reasoning models (o1/o3/o4) tak dukung response_format/logprobs → legacy.
+        _structured_on = (
+            os.getenv("TURN1_STRUCTURED", "1").lower() in ("1", "true", "yes")
+            and not resolve_model(model).startswith(("o1", "o3", "o4"))
         )
+        _logprobs_on = (
+            _structured_on and _LLM_PROVIDER == "openai"
+            and os.getenv("TURN1_LOGPROBS", "1").lower() in ("1", "true", "yes")
+        )
+
+        def _mk_t1_content(_structured: bool) -> str:
+            _c = _build_turn1_prompt(
+                home_team, away_team, home_stats, away_stats, h2h,
+                home_record, away_record, home_streaks, away_streaks, league,
+                home_lineup, away_lineup, home_players, away_players,
+                cup_context=cup_context,
+                home_ah_form=home_ah_form,
+                away_ah_form=away_ah_form,
+                player_module=player_module,
+                ws_features=ws_features,
+                structured=_structured,
+            )
+            return (_momentum_prefix + _c) if _momentum_prefix else _c
+
         if _momentum_prefix:
-            t1_content = _momentum_prefix + t1_content
             logger.info(f"[ReAct] Momentum alert injected into Turn 1 prompt")
-        messages.append({"role": "user", "content": t1_content})
-        logger.info("[ReAct] Turn 1/1 — qualitative analysis + direction picks...")
+        if _structured_on:
+            messages[0] = {"role": "system", "content": SYSTEM_PROMPT_REACT_STRUCTURED}
+        messages.append({"role": "user", "content": _mk_t1_content(_structured_on)})
+        logger.info(
+            f"[ReAct] Turn 1/1 — qualitative analysis + direction picks... "
+            f"(structured={_structured_on} logprobs={_logprobs_on})"
+        )
         if log_queue:
             log_queue.put(f"[ReAct] Menganalisis {home_team} vs {away_team}...\\n")
         t1_start = time.time()
-        t1_raw = ""
-        for _tok in chat_stream(
-            model=model,
-            messages=messages,
-            options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
-            think=False,
-        ):
-            t1_raw += _tok
+
+        _t1_obj: dict | None = None
+        _t1_dist: dict | None = None
+        if _structured_on:
+            try:
+                _content, _lp = chat_structured_logprobs(
+                    model=model,
+                    messages=messages,
+                    options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+                    json_schema=_TURN1_SCHEMA,
+                    want_logprobs=_logprobs_on,
+                )
+                _t1_obj = json.loads(_content)
+                if not (_t1_obj.get("analysis") or "").strip():
+                    raise ValueError("structured analysis kosong")
+                if _logprobs_on:
+                    _t1_dist = _logprob_pick_dist(_content, _lp)
+            except Exception as _se:
+                logger.warning(f"[Turn1-Structured] gagal ({_se}) → fallback legacy streaming")
+                _t1_obj = None
+                _t1_dist = None
+
+        if _t1_obj is not None:
+            # Rebuild t1 text format legacy — kompat hilir: logging line-by-line,
+            # debug["turn1"] → react_reasoning (UI), dan semua regex extractor lama
+            # tetap bisa parse teks ini (belt-and-suspenders).
+            t1 = (
+                f"{_t1_obj['analysis'].strip()}\n\n"
+                f"Overall assessment: {_t1_obj['overall_assessment']}\n"
+                f"1X2 pick: {_t1_obj['pick_1x2']} (conviction: {_t1_obj['conviction_1x2']})\n"
+                f"AH side: {_t1_obj['ah_side']} (conviction: {_t1_obj['conviction_ah']})\n"
+                f"O/U lean: {_t1_obj['ou_lean']} (conviction: {_t1_obj['conviction_ou']})"
+            )
             if log_queue:
-                log_queue.put(_tok.replace("\n", "\\n"))
-        t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
-        if not t1:
-            raise OllamaReActError("Turn 1 empty after stripping think block")
+                # non-streaming — push sekali (UI polling tetap dapat output)
+                log_queue.put(t1.replace("\n", "\\n"))
+        else:
+            # Legacy streaming path (regex) — jalur utama saat TURN1_STRUCTURED=0 /
+            # reasoning model, sekaligus fallback bila structured gagal (prompt+system
+            # di-rebuild ke versi legacy agar footer 4-baris konsisten dgn extractor).
+            messages[0] = {"role": "system", "content": SYSTEM_PROMPT_REACT}
+            messages[-1] = {"role": "user", "content": _mk_t1_content(False)}
+            t1_raw = ""
+            for _tok in chat_stream(
+                model=model,
+                messages=messages,
+                options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+                think=False,
+            ):
+                t1_raw += _tok
+                if log_queue:
+                    log_queue.put(_tok.replace("\n", "\\n"))
+            t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
+            if not t1:
+                raise OllamaReActError("Turn 1 empty after stripping think block")
         messages.append({"role": "assistant", "content": t1})
 
         t1_elapsed = time.time() - t1_start
@@ -476,14 +661,58 @@ def _react_predict(
             logger.info(f"  {line}")
         logger.info("=" * 60)
 
-        # Extract Turn 1 direction picks
-        t1_verdict  = _extract_turn1_verdict(t1)
-        t1_1x2      = _extract_turn1_1x2(t1)
-        t1_ou       = _extract_turn1_ou(t1)
-        t1_ou_conv  = _extract_turn1_ou_conv(t1)
-        t1_ah_side  = _extract_turn1_ah(t1)
-        t1_1x2_conv = _extract_turn1_conviction(t1, "1x2")
-        t1_ah_conv  = _extract_turn1_conviction(t1, "ah")
+        if _t1_obj is not None:
+            # Assignment langsung dari field JSON — regex tak diperlukan.
+            t1_verdict  = _t1_obj["overall_assessment"]
+            t1_1x2      = _t1_obj["pick_1x2"]
+            t1_ou       = _t1_obj["ou_lean"]
+            t1_ou_conv  = _t1_obj["conviction_ou"]
+            t1_ah_side  = _t1_obj["ah_side"]
+            t1_ah_conv  = _t1_obj["conviction_ah"]
+            _conv_self  = _t1_obj["conviction_1x2"]
+            # Guard degenerate: token pick digenerate SETELAH analysis (schema order =
+            # CoT dulu) → bila model sudah "komit" di prosa, p_pick kolaps ke ~1.0 =
+            # self-consistency textual, BUKAN uncertainty asli (verif: logprobs RAW,
+            # test temp 0.1 vs 1.0 identik; 15838 conv_self=lean tapi p=1.00). Distribusi
+            # degenerate JANGAN dipakai upgrade conviction — fallback self-report.
+            _degen_cap = float(os.getenv("TURN1_CONV_DEGENERATE", "0.995"))
+            if _t1_dist is not None and _t1_dist["p_pick"] <= _degen_cap:
+                # Conviction 1x2 EMPIRIS dari distribusi logprobs (Framework B upgrade)
+                t1_1x2_conv = _p_to_conviction(_t1_dist["p_pick"])
+                _conv_src = "logprobs"
+            elif _t1_dist is not None:
+                t1_1x2_conv = _conv_self
+                _conv_src = "logprobs_degenerate"
+            else:
+                t1_1x2_conv = _conv_self
+                _conv_src = "self_report"
+            # Shadow: simpan distribusi mentah → poisson_probs (persist) utk refit
+            # threshold p→conviction & eval "p_pick empiris vs self-report".
+            poisson_data["llm_dir_probs"] = {
+                **({k: _t1_dist[k] for k in ("home", "draw", "away", "p_pick")} if _t1_dist else {}),
+                "pick": t1_1x2,
+                # conv_emp = mapping empiris MENTAH (utk eval), conv_applied = yg dipakai routing
+                "conv_emp": _p_to_conviction(_t1_dist["p_pick"]) if _t1_dist is not None else None,
+                "conv_applied": t1_1x2_conv,
+                "conv_self": _conv_self,
+                "source": _conv_src,
+                "structured": True,
+            }
+            logger.info(
+                "[Turn1-Structured] "
+                + (f"p_dist H/D/A={_t1_dist['home']:.2f}/{_t1_dist['draw']:.2f}/{_t1_dist['away']:.2f} "
+                   f"p_pick={_t1_dist['p_pick']:.2f} " if _t1_dist else "p_dist n/a ")
+                + f"conv_applied={t1_1x2_conv} conv_self={_conv_self} source={_conv_src}"
+            )
+        else:
+            # Extract Turn 1 direction picks (legacy regex)
+            t1_verdict  = _extract_turn1_verdict(t1)
+            t1_1x2      = _extract_turn1_1x2(t1)
+            t1_ou       = _extract_turn1_ou(t1)
+            t1_ou_conv  = _extract_turn1_ou_conv(t1)
+            t1_ah_side  = _extract_turn1_ah(t1)
+            t1_1x2_conv = _extract_turn1_conviction(t1, "1x2")
+            t1_ah_conv  = _extract_turn1_conviction(t1, "ah")
     else:
         # Bypass LLM — Python pipeline runs standalone (no direction override)
         logger.info("[ReAct] Turn 1 SKIPPED (use_llm_turn1=False) — Python-only mode")
