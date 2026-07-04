@@ -3650,6 +3650,11 @@ _WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
     "ger.3":      (24481,  81, 308, 10723),   # 3. Liga 25/26
     "sco.1":      (24550, 253,  20, 10760),   # Scottish Premiership 25/26 (REGULER; 12 tim, xG confirmed 2026-07-04)
     "bel.1":      (24549,  22,  18, 10759),   # Belgium Pro League 25/26 (Jupiler REGULER; 16 tim, xG confirmed 2026-07-04)
+    "ned.1":      (24542, 155,  13, 10752),   # Eredivisie 25/26 (18 tim, xG confirmed 2026-07-04)
+    "por.1":      (24568, 177,  21, 10774),   # Primeira Liga 25/26 (18 tim, xG confirmed 2026-07-04)
+    "rus.1":      (24555, 182,  77, 10764),   # Russian Premier League 25/26 (16 tim, xG confirmed 2026-07-04)
+    "tur.1":      (24627, 225,  17, 10807),   # Süper Lig 25/26 (18 tim, xG confirmed 2026-07-04)
+    "usa.1":      (24960, 233,  85, 10957),   # MLS 2026 (kalender; 30 tim, xG confirmed 2026-07-04)
     # FIFA World Cup 2026 — stage 25505 = group-stage aggregate (48 tim, satu tabel).
     # stage_id BISA bergeser saat turnamen lanjut ke knockout; endpoint auto-discover
     # stage baru via discover_team_stats_stage() bila stage stale (redirect).
@@ -3671,6 +3676,11 @@ _WS_LEAGUE_META: dict[str, tuple[str, str]] = {
     "ger.3":      ("3. Liga",        "2025-2026"),
     "sco.1":      ("Scottish Premiership", "2025-2026"),
     "bel.1":      ("Pro League",     "2025-2026"),
+    "ned.1":      ("Eredivisie",     "2025-2026"),
+    "por.1":      ("Primeira Liga",  "2025-2026"),
+    "rus.1":      ("Russian Premier League", "2025-2026"),
+    "tur.1":      ("Süper Lig",      "2025-2026"),
+    "usa.1":      ("MLS",            "2026"),
     "fifa.world": ("FIFA World Cup", "2026"),
 }
 
@@ -3701,6 +3711,10 @@ _WS_CLUB_NAME_MAP: dict[str, str] = {
     "Genk":                 "Racing Genk",
     "Gent":                 "KAA Gent",
     "St.Truiden":           "Sint-Truidense",
+    "Ajax":                 "Ajax Amsterdam",
+    "AVS Futebol SAD":      "AVS",
+    "FK Akhmat":            "Akhmat Grozny",
+    "Los Angeles FC":       "LAFC",
 }
 
 
