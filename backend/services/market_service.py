@@ -1283,12 +1283,17 @@ def _python_select_markets(
             f"[PySelect] BTTS No skeptic: p_yes={_p_btts_yes:.1f}% > baseline={_btts_league_baseline:.0f}% tapi pick No → conf capped"
         )
 
-    # ── Contra-market gate ────────────────────────────────────────────────────
+    # ── Contra-market gate (NT-ONLY) ──────────────────────────────────────────
     # Jika model pick No tapi market net lean Yes (implied_yes > 50%) dan model
     # LEBIH conservative dari market (≥5pp gap) → flip ke Yes.
     # Rationale: DC-NT systematically underestimate λ_away underdog; market
     # (liquid WC/major NT) lebih cepat update dari model. Gap ≥5pp = signal nyata,
     # bukan noise round-trip devig. Tidak berlaku saat market juga lean No.
+    # FIX audit #3 (2026-07-03): scope NT-only. Dulu gate ini fire di SEMUA liga
+    # padahal rationale & evidence murni DC-NT — di liga domestik ini anchoring
+    # pick ke pasar tepat saat model divergen (validate_market_divergence.py:
+    # di liga, divergensi besar → model MENANG → jangan flip ikut pasar).
+    from backend.core.config import _NT_COMPETITIONS as _NT_COMP_CM
     _cm_btts_real = (market_odds or {}).get("btts") or {}
     _cm_implied_yes = (
         float(_cm_btts_real["implied_yes"]) * 100
@@ -1296,6 +1301,7 @@ def _python_select_markets(
     )
     if (
         pick_btts == "No"
+        and match_league in _NT_COMP_CM                # NT-only (audit #3)
         and _cm_implied_yes is not None
         and _cm_implied_yes > 50.0                     # market net lean Yes
         and _p_btts_yes < _cm_implied_yes - 5.0        # model ≥5pp lebih conservative
@@ -1695,7 +1701,15 @@ def _python_select_markets(
         baseline, _ = _ou_implied_pct(lv, ou_dir)
         return mp, mp - baseline
 
-    best_ou_line, best_ou_model_pct, best_ou_gap = "2.5", float(ou_table.get("2.5", 50.0)), -999.0
+    # FIX audit #6 (2026-07-03): default arah-AWARE. Dulu init = ou_table["2.5"]
+    # = P(Over 2.5) tanpa peduli ou_dir → bila Pass 1 & Pass 2 dua-duanya gagal
+    # (semua mp < 55, mis. arah dipaksa Under oleh H2H/DCI di λ_sum tinggi),
+    # pick "Under 2.5" dilaporkan dengan model_pct = P(Over) → edge/conf sampah
+    # (P(O)=65 → edge phantom +7 padahal P(U)=35 → edge riil −23).
+    _p_o25_default = float(ou_table.get("2.5", 50.0))
+    best_ou_line = "2.5"
+    best_ou_model_pct = _p_o25_default if ou_dir == "Over" else round(100.0 - _p_o25_default, 1)
+    best_ou_gap = -999.0
 
     # GAP line cap: jika blend P(O2.5) < 60% → jangan ambil Over 3.5 (terlalu agresif)
     # Logika: kalau blend hanya 57% untuk O2.5, tidak masuk akal pilih O3.5 (butuh lebih banyak gol)
@@ -1982,13 +1996,35 @@ def _python_select_markets(
                 )
             else:
                 # O/U edge lebih lemah → flip Under 2.5 → Over 2.5
+                # FIX audit #2 (2026-07-03): dulu edge pakai best_ou_model_pct yang MASIH
+                # P(Under) + implied hardcoded _TYPICAL_IMPLIED_OVER → sign error
+                # (P(U2.5)=58% → edge +3% padahal P(O2.5)=42% vs implied riil = −13%)
+                # → phantom edge bisa lolos min-conv gate & jadi BB. Kini: model_pct
+                # dikomplemen ke arah baru, implied via ladder (_ou_implied_pct),
+                # edge floor di-recheck, result dict disinkronkan.
                 ou_dir = "Over"
-                edge_ou = round(best_ou_model_pct - _TYPICAL_IMPLIED_OVER.get(float(best_ou_line), 55.0), 1)
+                best_ou_model_pct = round(100.0 - best_ou_model_pct, 1)
+                implied_ou, _ou_implied_real = _ou_implied_pct(float(best_ou_line), "Over")
+                _ou_has_real_odds = _ou_implied_real
+                edge_ou = round(best_ou_model_pct - implied_ou, 1)
+                if edge_ou < _ou_edge_floor and not _ou_edge_floored:
+                    _ou_edge_floored = True
+                    logger.info(
+                        f"[OU-EdgeFloor] post-flip: Over {best_ou_line} edge={edge_ou:+.1f}% "
+                        f"< floor={_ou_edge_floor:+.1f}% → excluded from best_bet"
+                    )
                 conf_ou = 0.55
                 result_ou.update({
                     "prediction": "Over",
                     "confidence": conf_ou,
-                    "reasoning": result_ou["reasoning"] + f" [cross→Over: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%]",
+                    "model_pct": best_ou_model_pct,
+                    "edge": edge_ou,
+                    "edge_floored": _ou_edge_floored,
+                    "reasoning": result_ou["reasoning"] + (
+                        f" [cross→Over: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%; "
+                        f"model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% "
+                        f"→ edge={edge_ou:+.1f}%]"
+                    ),
                 })
                 logger.info(
                     f"[Cross-market] O/U Under→Over (edge_ou={edge_ou:+.1f}% < edge_btts={edge_btts:+.1f}%,"
@@ -2162,6 +2198,11 @@ def _python_select_markets(
     logger.info(f"[PySelect] AH candidates after -{_ah_depth_cap} cap: {[(lk, round(pct,1)) for lk, pct in ah_candidates]}")
     spreads_odds = (market_odds or {}).get("spreads", {})
     _spreads_lines_ah = (market_odds or {}).get("spreads_lines") or []
+    # FIX audit #4 (2026-07-03): mirror _ou_has_any_odds — bedakan edge riil vs
+    # edge fiktif. Tanpa spreads/ladder sama sekali, implied jatuh ke konstanta 50
+    # sementara seleksi L*-target by construction pilih garis pct≈62% → edge
+    # "struktural" ≈ +12% palsu di SEMUA match odds-less.
+    _ah_has_real_odds = bool(spreads_odds) or bool(_spreads_lines_ah)
 
     def _ah_implied_at(line_str: str, side: str) -> float | None:
         """Implied% (0-100) utk bet (side, line) di GARIS PILIHAN, interpolasi dari
@@ -2347,7 +2388,21 @@ def _python_select_markets(
     _impl_picked = _ah_implied_at(best_ah_line, ah_side)
     if _impl_picked is not None:
         implied_ah = _impl_picked
-    edge_ah = round(best_ah_pct - implied_ah, 1)
+    # FIX audit #4 (2026-07-03): edge hanya dihitung bila ada odds AH riil.
+    # Dulu tanpa odds: edge = pct − 50 ≈ +12% fiktif → lolos carve-out tier-gate
+    # (edge≥3.5) + BB edge-fallback (edge≥5) + inflasi tier _calibrate_confidence
+    # → AH sistematis jadi BB ber-edge palsu di match odds-less. Kini edge=0
+    # (unknown): conf murni dari pct, jalur edge-dependent tak terpicu; AH masih
+    # bisa BB via conf×prior (pct≥60 → conf 0.67 lolos minconv) — NT tanpa odds
+    # tetap hidup, tapi jujur soal ketiadaan sinyal pasar.
+    if _ah_has_real_odds:
+        edge_ah = round(best_ah_pct - implied_ah, 1)
+    else:
+        edge_ah = 0.0
+        logger.info(
+            f"[AH-NoOdds] spreads/ladder absen → edge di-nol-kan "
+            f"(pct={best_ah_pct:.1f}% vs implied konstanta {implied_ah:.1f}% = fiktif)"
+        )
     conf_ah = _calibrate_confidence(best_ah_pct, edge=edge_ah, market="asian_handicap")
     if edge_ah < 0:
         conf_ah = min(conf_ah, 0.52)
@@ -2580,16 +2635,23 @@ def _python_select_markets(
             )
 
     _ah_flip_note = f" [FwB-FLIP from {_margin_ah_side}]" if _ah_flipped else ""
+    _ah_noodds_tag = "" if _ah_has_real_odds else " [AH-no-odds: implied konstanta, edge di-nol-kan]"
     result_ah = {
         "side": ah_side, "line": best_ah_line, "confidence": conf_ah,
         "reasoning": (
             f"margin={_exp_margin:+.3f}; side={ah_side} line={best_ah_line} "
             f"model={best_ah_pct:.1f}% vs implied={implied_ah:.1f}% → edge={edge_ah:+.1f}%"
-            f" [{_ah_agree_tag}]{_ah_flip_note}"
+            f" [{_ah_agree_tag}]{_ah_flip_note}{_ah_noodds_tag}"
         ),
     }
 
     # ── SC Composite Features → AH conf adjustments (CAI for underdog, TCI for fav) ──
+    # FIX audit #5 (2026-07-03): dulu boost menulis HANYA ke result_ah["confidence"],
+    # TIDAK ke variabel conf_ah — padahal semua hilir (data-poor/early-season/NT cap,
+    # HA-penalty, snapshot market_confs → BB scoring) baca conf_ah → boost tak pernah
+    # memengaruhi seleksi BB & di-clobber diam-diam oleh cap pertama yang assign
+    # result_ah["confidence"] = conf_ah (dua sumber kebenaran). Kini boost ke conf_ah
+    # lalu mirror ke result — pola sama dgn boost SPT BTTS (yang dari awal benar).
     from backend.core.math.sc_features import cai_ah_underdog_boost, tci_ah_fav_boost
     _ah_side_features = home_sc_features if ah_side == "Home" else away_sc_features
     if _ah_side_features:
@@ -2597,16 +2659,18 @@ def _python_select_markets(
             # Underdog AH — boost conf if team has high counter-attack index
             _cai_boost = cai_ah_underdog_boost(_ah_side_features.get("cai"))
             if _cai_boost > 0:
-                _old = result_ah["confidence"]
-                result_ah["confidence"] = min(_old + _cai_boost, 0.70)
-                logger.info(f"[SC-CAI] {ah_side} underdog CAI={_ah_side_features['cai']} → conf {_old:.3f}→{result_ah['confidence']:.3f}")
+                _old = conf_ah
+                conf_ah = min(conf_ah + _cai_boost, 0.70)
+                result_ah["confidence"] = conf_ah
+                logger.info(f"[SC-CAI] {ah_side} underdog CAI={_ah_side_features['cai']} → conf {_old:.3f}→{conf_ah:.3f}")
         else:
             # Favourite AH — boost conf if team has high territorial control
             _tci_boost = tci_ah_fav_boost(_ah_side_features.get("tci"))
             if _tci_boost > 0:
-                _old = result_ah["confidence"]
-                result_ah["confidence"] = min(_old + _tci_boost, 0.70)
-                logger.info(f"[SC-TCI] {ah_side} fav TCI={_ah_side_features['tci']} → conf {_old:.3f}→{result_ah['confidence']:.3f}")
+                _old = conf_ah
+                conf_ah = min(conf_ah + _tci_boost, 0.70)
+                result_ah["confidence"] = conf_ah
+                logger.info(f"[SC-TCI] {ah_side} fav TCI={_ah_side_features['tci']} → conf {_old:.3f}→{conf_ah:.3f}")
 
     # ── EU Handicap ──
     # EU side always follows poisson_fav (statistical favorite), independent of AH.
@@ -3052,6 +3116,15 @@ def _python_select_markets(
         conf_dc = min(conf_dc, 0.60)
     if _nt_cap is not None:
         conf_dc = min(conf_dc, _nt_cap)
+    # FIX audit #9 (moderate, 2026-07-03): DC dulu satu-satunya market yang lolos
+    # data-poor cap (blok "Fix 3" di bawah dihitung sebelum conf_dc eksis, jadi tak
+    # menyentuhnya) — di liga tanpa data memadai, DC bisa lapor conf tinggi sendirian
+    # sementara 5 market lain sudah di-cap 0.62. Counterpart di sini (pola sama NT-cap
+    # persis di atas); _is_data_poor didefinisikan di blok "Fix 3" tapi Python tidak
+    # peduli urutan definisi selama dipakai setelah assignment — aman krn blok itu
+    # jalan lebih dulu di alur eksekusi (line ~3000, sebelum blok DC ini).
+    if _is_data_poor:
+        conf_dc = min(conf_dc, 0.62)
     _dc_imp_str = f"{_dc_imp:.1f}%" if _dc_imp is not None else "n/a"
     result_double_chance = {
         "prediction": _dc_pick, "confidence": conf_dc,
@@ -3079,6 +3152,65 @@ def _python_select_markets(
             f"[HA-Penalty] ha_ratio={league_ha_ratio:.3f}<1.10 → "
             f"direction conf ×{_ha_pen} (AH={conf_ah:.2f} EU={conf_eu:.2f})"
         )
+
+    # ── EdgeCap: cap confidence ke 0.55 jika edge vs implied > 20% ──────────
+    # Edge besar = model & market sangat beda. Di lower leagues, market biasanya benar.
+    # Backtest Batch 2: 5 picks dengan edge >15% → SEMUA loss. Turunkan threshold.
+    # FIX audit #7 (moderate, 2026-07-03): dulu blok ini jalan SETELAH best_bet
+    # dipilih & market_confs di-snapshot → market yg kena cap bisa menang BB
+    # scoring dgn confidence PRA-cap, dan best_bet["confidence"] (copy independen
+    # dari market_confs) jadi stale/inkonsisten dgn markets.<mkt>.confidence yang
+    # sudah ter-cap di response yang sama. Pindah ke sini (pola sama HA-Penalty:
+    # operasi pada variabel conf_* SEBELUM market_confs snapshot) → BB scoring &
+    # best_bet konsisten dgn confidence yang dilaporkan sejak awal.
+    _EDGE_OVERCONF_THRESHOLD = 20.0
+    for _mkt, _edge in [
+        ("over_under",     edge_ou),
+        ("btts",           edge_btts),
+        ("asian_handicap", edge_ah),
+        ("eu_handicap",    edge_eu),
+    ]:
+        _cur_conf = {"over_under": conf_ou, "btts": conf_btts,
+                     "asian_handicap": conf_ah, "eu_handicap": conf_eu}[_mkt]
+        if abs(_edge) > _EDGE_OVERCONF_THRESHOLD and _cur_conf > 0.55:
+            logger.warning(
+                f"[EdgeCap] {_mkt} edge={_edge:+.1f}% > {_EDGE_OVERCONF_THRESHOLD}% "
+                f"→ confidence capped {_cur_conf} → 0.55"
+            )
+            if _mkt == "over_under":
+                conf_ou = 0.55; result_ou["confidence"] = conf_ou
+            elif _mkt == "btts":
+                conf_btts = 0.55; result_btts["confidence"] = conf_btts
+            elif _mkt == "asian_handicap":
+                conf_ah = 0.55; result_ah["confidence"] = conf_ah
+            elif _mkt == "eu_handicap":
+                conf_eu = 0.55; result_eu["confidence"] = conf_eu
+
+    # [E] Cup: confidence cap per market berdasarkan historical accuracy
+    # 1x2=38%, AH=67%, O/U=62%, BTTS=62%, EU=50% → cap sesuai ceiling masing-masing
+    # FIX audit #7 (moderate): sama persis — dipindah ke sini agar cup cap ikut
+    # mempengaruhi BB selection & best_bet, bukan cuma display pasca-keputusan.
+    if cup_context:
+        _cup_conf_caps = {
+            "1x2":            0.55,   # 38% accuracy → tidak layak di atas 0.55
+            "eu_handicap":    0.60,   # 50% accuracy → max 0.60
+            "over_under":     0.65,   # 62% accuracy → max 0.65
+            "btts":           0.65,   # 62% accuracy → max 0.65
+            # asian_handicap: 67% → tidak di-cap (biarkan natural)
+        }
+        for _mkt, _cap in _cup_conf_caps.items():
+            _cur_conf = {"1x2": conf_1x2, "eu_handicap": conf_eu,
+                         "over_under": conf_ou, "btts": conf_btts}[_mkt]
+            if _cur_conf > _cap:
+                logger.info(f"[Cup-E] {_mkt} conf {_cur_conf:.2f}→{_cap:.2f} (cup accuracy cap)")
+                if _mkt == "1x2":
+                    conf_1x2 = _cap; result_1x2["confidence"] = conf_1x2
+                elif _mkt == "eu_handicap":
+                    conf_eu = _cap; result_eu["confidence"] = conf_eu
+                elif _mkt == "over_under":
+                    conf_ou = _cap; result_ou["confidence"] = conf_ou
+                elif _mkt == "btts":
+                    conf_btts = _cap; result_btts["confidence"] = conf_btts
 
     market_edges = {
         "1x2":            edge_1x2,
@@ -3456,8 +3588,13 @@ def _python_select_markets(
         _bb_scores[_mk] = _conf * _prior
 
     # Cup confidence floor: score must reach conf ≥ 0.60 equivalent
+    # FIX audit #8 (moderate, 2026-07-03): `or _bb_scores` dulu membatalkan floor
+    # ini sendiri — kalau tak ada market yang lolos 0.60, fallback ke pool PRA-floor
+    # (persis kondisi yang mau dicegah floor). Floor sekarang benar-benar exclude;
+    # dict kosong ditangani oleh cabang `if _bb_scores: ... else: best_mkt = None`
+    # di bawah (sudah ada, tak perlu fallback tambahan).
     if cup_context:
-        _bb_scores = {mk: s for mk, s in _bb_scores.items() if market_confs.get(mk, 0) >= 0.60} or _bb_scores
+        _bb_scores = {mk: s for mk, s in _bb_scores.items() if market_confs.get(mk, 0) >= 0.60}
 
     logger.info(
         f"[BB-Score] scores: "
@@ -3561,17 +3698,6 @@ def _python_select_markets(
             ),
         }
 
-    summary = {
-        "overall_narrative": (
-            f"{home_team} vs {away_team}: model picks {pick_1x2} "
-            f"({ph:.0f}%/{pd_:.0f}%/{pa:.0f}%). {ou_dir} {best_ou_line} expected (λ={lam_sum:.2f})."
-        ),
-        "key_insight": (
-            f"Best edge: {best_mkt} {market_selections[best_mkt]} ({market_edges[best_mkt]:+.1f}%)"
-            if best_mkt else "No eligible best bet — all markets excluded"
-        ),
-    }
-
     logger.info(
         f"[PySelect] 1X2={pick_1x2}({model_pct_1x2:.1f}%) "
         f"OU={ou_dir}{best_ou_line}({best_ou_model_pct:.1f}%) "
@@ -3580,43 +3706,6 @@ def _python_select_markets(
         f"BTTS={pick_btts}(pYes={_p_btts_yes:.1f}%{'' if pick_btts == 'Yes' else f'/pNo={model_pct_btts:.1f}%'}) | "
         + (f"best={best_mkt} edge={market_edges[best_mkt]:+.1f}%" if best_mkt else "best=None (all excluded)")
     )
-    # Cap confidence ke 0.55 jika edge vs implied > 20%
-    # Edge besar = model & market sangat beda. Di lower leagues, market biasanya benar.
-    # Backtest Batch 2: 5 picks dengan edge >15% → SEMUA loss. Turunkan threshold.
-    _EDGE_OVERCONF_THRESHOLD = 20.0
-    for _mkt, _res, _edge in [
-        ("over_under",     result_ou,   edge_ou),
-        ("btts",           result_btts, edge_btts),
-        ("asian_handicap", result_ah,   edge_ah),
-        ("eu_handicap",    result_eu,   edge_eu),
-    ]:
-        if abs(_edge) > _EDGE_OVERCONF_THRESHOLD and _res.get("confidence", 0) > 0.55:
-            logger.warning(
-                f"[EdgeCap] {_mkt} edge={_edge:+.1f}% > {_EDGE_OVERCONF_THRESHOLD}% "
-                f"→ confidence capped {_res['confidence']} → 0.55"
-            )
-            _res["confidence"] = 0.55
-
-    # [E] Cup: confidence cap per market berdasarkan historical accuracy
-    # 1x2=38%, AH=67%, O/U=62%, BTTS=62%, EU=50% → cap sesuai ceiling masing-masing
-    if cup_context:
-        _cup_conf_caps = {
-            "1x2":            0.55,   # 38% accuracy → tidak layak di atas 0.55
-            "eu_handicap":    0.60,   # 50% accuracy → max 0.60
-            "over_under":     0.65,   # 62% accuracy → max 0.65
-            "btts":           0.65,   # 62% accuracy → max 0.65
-            # asian_handicap: 67% → tidak di-cap (biarkan natural)
-        }
-        for _mkt, _cap in _cup_conf_caps.items():
-            _res_map = {
-                "1x2": result_1x2, "eu_handicap": result_eu,
-                "over_under": result_ou, "btts": result_btts,
-            }
-            _res = _res_map[_mkt]
-            if _res.get("confidence", 0) > _cap:
-                logger.info(f"[Cup-E] {_mkt} conf {_res['confidence']:.2f}→{_cap:.2f} (cup accuracy cap)")
-                _res["confidence"] = _cap
-
     # ── Platt calibration: remap REPORTED confidence → calibrated P(correct) ──
     # Di-apply SETELAH best_bet dipilih (yang pakai raw conf × prior) → TIDAK
     # mengubah pick atau market best_bet; hanya bikin confidence yang dilaporkan
@@ -3688,6 +3777,7 @@ def _python_select_markets(
         "eu_handicap":   result_eu,
     }
     _gate_reason_minodds: dict[str, str] = {}
+    _minodds_gated: set[str] = set()
     for _mkt_key, (_mkt_name, _side) in _min_odds_gates.items():
         _mres = _mkt_results_map[_mkt_key]
         if _mres.get("gated"):  # sudah di-gate sebelumnya → skip
@@ -3706,6 +3796,17 @@ def _python_select_markets(
                 _gate_reason_eu = _gate_reason_eu or _reason
             elif _mkt_key == "btts":
                 _gate_reason_minodds["btts"] = _reason
+            # FIX audit #1 (2026-07-03): dulu hanya set reason TANPA collapse conf →
+            # flag `gated` (syarat conf ≤0.521) tak pernah fire utk OU/AH/EU → gate
+            # no-op total & best_bet bisa tetap di pick odds <1.30 (justru kasus yang
+            # mau dicegah filter risk/reward ini). Kini conf di-collapse ke 0.52
+            # (struktural, konsisten cabang BTTS) + mirror ke market_confs agar
+            # rescue path downstream (NT guard EU rescue / NT-λ-DIV reselect) tidak
+            # baca conf stale pra-gate.
+            if _mres.get("confidence", 0) > 0.52:
+                _mres["confidence"] = 0.52
+            market_confs[_mkt_key] = min(market_confs.get(_mkt_key, 0.52), 0.52)
+            _minodds_gated.add(_mkt_key)
             logger.info(f"[MinOdds] {_mkt_key} {_raw:.3f} < {_MIN_PICK_ODDS:.2f} → gated")
 
     # Apply BTTS min-odds gate (BTTS tidak punya _gate_reason_btts variable, pakai manual)
@@ -3715,6 +3816,42 @@ def _python_select_markets(
         result_btts["gated"] = True
         result_btts["gate_reason"] = _r_btts
         result_btts["reasoning"] = (result_btts.get("reasoning") or "") + f" [GATED: {_r_btts}]"
+
+    # FIX audit #1: best_bet di pick short-priced → re-select dari _bb_scores tanpa
+    # market ter-gate MinOdds (minconv gate identik seleksi awal); tanpa kandidat → null.
+    if best_bet and best_bet.get("market") in _minodds_gated:
+        _old_bb_mkt = best_bet.get("market")
+        _bb_scores_mo = {mk: s for mk, s in _bb_scores.items() if mk not in _minodds_gated}
+        _new_mo_mkt = max(_bb_scores_mo, key=_bb_scores_mo.get) if _bb_scores_mo else None
+        if _new_mo_mkt is not None:
+            _nmc = market_confs.get(_new_mo_mkt, 0)
+            _nme = market_edges.get(_new_mo_mkt, 0)
+            if _nmc <= 0.52 and _nme < 5.0:
+                _new_mo_mkt = None
+        if _new_mo_mkt is not None:
+            best_mkt = _new_mo_mkt
+            best_bet = {
+                "market":     best_mkt,
+                "selection":  market_selections[best_mkt],
+                "confidence": market_confs[best_mkt],
+                "edge":       market_edges[best_mkt],
+                "reasoning":  (
+                    f"Best edge: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
+                    f"(conf={market_confs[best_mkt]:.2f}) "
+                    f"[MinOdds-reselect: {_old_bb_mkt} pick odds <{_MIN_PICK_ODDS:.2f}]"
+                ),
+            }
+            logger.info(
+                f"[MinOdds] best_bet {_old_bb_mkt} short-priced → re-selected {best_mkt} "
+                f"{market_selections[best_mkt]} (edge={market_edges[best_mkt]:+.1f}%)"
+            )
+        else:
+            logger.info(
+                f"[MinOdds] best_bet {_old_bb_mkt} short-priced, "
+                f"no eligible fallback → best_bet=None"
+            )
+            best_bet = None
+            best_mkt = None
 
     # Flag `gated` terstruktur — bedakan "collapse 0.52 oleh gate" (sinyal
     # struktural: excluded dari BB, angka BUKAN estimasi terkalibrasi) dari
@@ -4099,8 +4236,26 @@ def _python_select_markets(
             f"[PredTrace]   {_mk:14s} {str(_pk):12s} conf={_r.get('confidence')} "
             f"edge={_edge_map.get(_mk, 0):+.1f}% gated={bool(_r.get('gated'))}{_gr}"
         )
-    logger.info(f"[PredTrace]   BEST_BET={best_mkt or 'None'}"
-                + (f" ({market_selections.get(best_mkt, '')}, edge={market_edges.get(best_mkt, 0):+.1f}%)" if best_mkt else ""))
+    # FIX audit #10 (moderate, 2026-07-03): dulu log ini + summary.key_insight
+    # dibaca dari `best_mkt`/`market_edges` yang di-snapshot jauh sebelum best_bet
+    # bisa di-null-kan oleh _apply_unreliable_league_policy (line ~3916 — fungsi
+    # itu null-kan best_bet TANPA reset best_mkt), NT x-confed guard, NT-λ-DIV
+    # reselect, atau NT_BB_AH_ONLY — semuanya bisa jalan SETELAH snapshot lama.
+    # Hasilnya bisa "BEST_BET=asian_handicap" di log/key_insight sementara
+    # best_bet beneran sudah None di response. Derive dari `best_bet` FINAL saja.
+    logger.info(f"[PredTrace]   BEST_BET={best_bet.get('market') if best_bet else 'None'}"
+                + (f" ({best_bet.get('selection', '')}, edge={best_bet.get('edge', 0):+.1f}%)" if best_bet else ""))
+
+    summary = {
+        "overall_narrative": (
+            f"{home_team} vs {away_team}: model picks {pick_1x2} "
+            f"({ph:.0f}%/{pd_:.0f}%/{pa:.0f}%). {ou_dir} {best_ou_line} expected (λ={lam_sum:.2f})."
+        ),
+        "key_insight": (
+            f"Best edge: {best_bet['market']} {best_bet['selection']} ({best_bet['edge']:+.1f}%)"
+            if best_bet else "No eligible best bet — all markets excluded"
+        ),
+    }
 
     return {
         **_final_markets,

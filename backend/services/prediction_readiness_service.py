@@ -164,6 +164,15 @@ def apply_prediction_readiness_gate(model_result: dict[str, Any], readiness: dic
     if not readiness.get("ready_for_market_selection"):
         model_result["best_bet"] = None
         model_result["market_selection_note"] = readiness.get("note")
+        # FIX (2026-07-04, sanity-check regresi fix moderate #10): gate ini null-kan
+        # best_bet TANPA sync summary.key_insight → invariant "best_bet None <=>
+        # key_insight pesan default" (baru dibenerin di _python_select_markets)
+        # bocor lagi di sini (readiness gate jalan SETELAH market_service return).
+        # Ketemu via re-predict sanity-check match 21089 (EL): best_bet=null tapi
+        # key_insight masih "Best edge: eu_handicap Home +1 (+5.9%)" — stale.
+        _summary = model_result.get("summary")
+        if isinstance(_summary, dict):
+            _summary["key_insight"] = "No eligible best bet — all markets excluded"
     return model_result
 
 
