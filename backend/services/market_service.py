@@ -528,16 +528,15 @@ def _python_select_markets(
 
     # Ambil arah dari LLM Turn 1; fallback ke stat_fav jika LLM tidak valid.
     _llm_valid = turn1_1x2 in ("Home", "Away", "Draw")
-    _match_ambiguous = abs(ph - pa) < 8.0
     _draw_is_highest = pd_ >= ph and pd_ >= pa
-
-    # Two-tier ambiguity:
-    #   < 3pp  → true coin flip: stat_fav (LLM terlalu noise di sini)
-    #   3–7pp  → moderately ambiguous: LLM dihormati tapi conf akan di-cap 0.57
-    #   ≥ 8pp  → tidak ambiguous: LLM normal
+    # Cleanup dead-code (moderate audit, 2026-07-04): dulu ada rencana two-tier
+    # ambiguity (<3pp coinflip / 3-7pp moderate / >=8pp normal) via
+    # _true_coinflip/_moderate_ambig/_match_ambiguous — didefinisikan tapi tak
+    # pernah dipakai (superseded oleh cap tunggal abs(ph-pa)<5.0→conf<=0.57 di
+    # bawah, lihat generic caps setelah 1x2 confidence calibration). Dihapus
+    # supaya komentar tak menyesatkan; _ph_pa_gap dipertahankan (dipakai logging
+    # DISAGREE + cap di bawah).
     _ph_pa_gap = abs(ph - pa)
-    _true_coinflip  = _ph_pa_gap < 3.0
-    _moderate_ambig = 3.0 <= _ph_pa_gap < 8.0
 
     # Draw zone: draw probability genuine + match tidak didominasi satu tim.
     # Gate tunggal: pd >= 26% DAN draw tertinggi di antara 3 outcomes DAN tidak ada tim dominan.
@@ -2676,8 +2675,13 @@ def _python_select_markets(
     # EU side always follows poisson_fav (statistical favorite), independent of AH.
     # AH Draw-flip backs underdog for draw protection — EU has its own line depth
     # logic and doesn't need that flip. Research: EU decoupled from AH = correct approach.
+    # Cleanup dead-code (moderate audit, 2026-07-04): `is_eu_fav` dulu didefinisikan
+    # sebagai `eu_side == poisson_fav` — TAUTOLOGI (eu_side literally di-assign dari
+    # poisson_fav sebaris di atas) → selalu True → semua cabang "underdog EU" di
+    # bawah (eu_candidates=[-1] only, fallback +1) tak pernah tereksekusi. Dihapus
+    # sesuai desain yang memang didokumentasikan di komentar atas (EU SELALU sisi
+    # favorit statistik) — bukan behavior change, cuma menghapus cabang mati.
     eu_side = poisson_fav
-    is_eu_fav = (eu_side == poisson_fav)   # True → favorit statistik (gets minus lines), False → underdog (+1)
     # Baseline implied generik (fallback terakhir bila pasar padanan absen)
     if spreads_odds:
         implied_eu_base = float(
@@ -2789,26 +2793,23 @@ def _python_select_markets(
             return round(100.0 - float(val), 1) if val is not None else None
 
     # Selection strategy berdasarkan RBF + sumber EU HDP:
-    # - Favorit (is_eu_fav=True)  → minus lines: EU 0 (outright), EU -1 (win by 2+), EU -2 (win by 3+)
-    # - Underdog (is_eu_fav=False) → plus line:  EU +1 (win OR draw)
+    # EU selalu sisi favorit statistik (eu_side = poisson_fav, lihat atas) → minus
+    # lines: EU 0 (outright), EU -1 (win by 2+), EU -2 (win by 3+).
     # Close match or Away favorite: unlock EU +1 (-1 candidate) for draw protection.
     # Research: EU Away 0 = 41.6%, EU +1 = 71-74%. Close matches benefit from +1.
     _EU_MIN_PCT = {-1: 55.0, 0: 0.0, 1: 45.0, 2: 35.0}
-    best_eu_n       = 1 if is_eu_fav else -1   # default: favorit=-1, underdog=+1
+    best_eu_n       = 1   # default: -1 line (EU selalu favorit statistik)
     best_eu_pct_val = 50.0
     best_eu_edge_val = -999.0
 
     _pside_eu = ph if eu_side == "Home" else pa
     _eu_close_match = (pd_ > 22.0 or _pside_eu < 55.0)
-    _eu_away_fav = (eu_side == "Away" and is_eu_fav)  # Away 0 = 41.6%
+    _eu_away_fav = (eu_side == "Away")  # Away 0 = 41.6%
 
-    if is_eu_fav:
-        if _eu_close_match or _eu_away_fav:
-            eu_candidates = [-1, 0, 1, 2]  # +1 unlocked for draw protection
-        else:
-            eu_candidates = [0, 1, 2]
+    if _eu_close_match or _eu_away_fav:
+        eu_candidates = [-1, 0, 1, 2]  # +1 unlocked for draw protection
     else:
-        eu_candidates = [-1]
+        eu_candidates = [0, 1, 2]
 
     for n in eu_candidates:
         pct_n = _eu_pct_fn(eu_side, n)
@@ -2844,33 +2845,27 @@ def _python_select_markets(
     # Jika < 35% (match terlalu ketat), fallback ke EU 0 (outright win) karena
     # memaksa -1 dengan probabilitas rendah hampir pasti kalah.
     if best_eu_edge_val == -999.0:
-        if is_eu_fav:
-            pct_minus1 = _eu_pct_fn(eu_side, 1)
-            _pct_m1 = pct_minus1 if pct_minus1 is not None else 0.0
-            if _pct_m1 >= 35.0:
-                # P(win by 2+) cukup → gunakan EU -1
-                best_eu_n = 1
-                best_eu_pct_val = _pct_m1
-                best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 1)[0]
-                logger.info(f"[PySelect] EU fav fallback to -1: pct={best_eu_pct_val:.1f}%")
-            else:
-                # P(win by 2+) terlalu rendah → fallback ke EU 0 (outright win)
-                pct_0 = _eu_pct_fn(eu_side, 0)
-                _pside = ph if eu_side == "Home" else pa
-                best_eu_n = 0
-                best_eu_pct_val = pct_0 if pct_0 is not None else round(_pside, 1)
-                best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 0)[0]
-                logger.info(
-                    f"[PySelect] EU fav fallback to 0 (outright): "
-                    f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU 0 pct={best_eu_pct_val:.1f}%"
-                )
+        # EU selalu sisi favorit statistik → fallback favorit saja (cabang underdog
+        # dulu dead-code, dihapus — lihat catatan `is_eu_fav` cleanup di atas).
+        pct_minus1 = _eu_pct_fn(eu_side, 1)
+        _pct_m1 = pct_minus1 if pct_minus1 is not None else 0.0
+        if _pct_m1 >= 35.0:
+            # P(win by 2+) cukup → gunakan EU -1
+            best_eu_n = 1
+            best_eu_pct_val = _pct_m1
+            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 1)[0]
+            logger.info(f"[PySelect] EU fav fallback to -1: pct={best_eu_pct_val:.1f}%")
         else:
-            # Underdog fallback → EU +1 (win OR draw)
-            pct_plus1 = _eu_pct_fn(eu_side, -1)
-            best_eu_n = -1
-            best_eu_pct_val = pct_plus1 if pct_plus1 is not None else round(ph + pd_, 1)
-            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, -1)[0]
-            logger.info(f"[PySelect] EU underdog fallback to +1: pct={best_eu_pct_val:.1f}%")
+            # P(win by 2+) terlalu rendah → fallback ke EU 0 (outright win)
+            pct_0 = _eu_pct_fn(eu_side, 0)
+            _pside = ph if eu_side == "Home" else pa
+            best_eu_n = 0
+            best_eu_pct_val = pct_0 if pct_0 is not None else round(_pside, 1)
+            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 0)[0]
+            logger.info(
+                f"[PySelect] EU fav fallback to 0 (outright): "
+                f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU 0 pct={best_eu_pct_val:.1f}%"
+            )
 
     if best_eu_n == -1:
         best_eu_line_fmt = "+1"
