@@ -3648,6 +3648,8 @@ _WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
     "ita.2":      (24726, 108,  19, 10866),   # Serie B 25/26 (REGULER; playoff=25453/25454)
     "ger.2":      (24479,  81,   6, 10721),   # 2. Bundesliga 25/26
     "ger.3":      (24481,  81, 308, 10723),   # 3. Liga 25/26
+    "sco.1":      (24550, 253,  20, 10760),   # Scottish Premiership 25/26 (REGULER; 12 tim, xG confirmed 2026-07-04)
+    "bel.1":      (24549,  22,  18, 10759),   # Belgium Pro League 25/26 (Jupiler REGULER; 16 tim, xG confirmed 2026-07-04)
     # FIFA World Cup 2026 — stage 25505 = group-stage aggregate (48 tim, satu tabel).
     # stage_id BISA bergeser saat turnamen lanjut ke knockout; endpoint auto-discover
     # stage baru via discover_team_stats_stage() bila stage stale (redirect).
@@ -3667,6 +3669,8 @@ _WS_LEAGUE_META: dict[str, tuple[str, str]] = {
     "ita.2":      ("Serie B",        "2025-2026"),
     "ger.2":      ("2. Bundesliga",  "2025-2026"),
     "ger.3":      ("3. Liga",        "2025-2026"),
+    "sco.1":      ("Scottish Premiership", "2025-2026"),
+    "bel.1":      ("Pro League",     "2025-2026"),
     "fifa.world": ("FIFA World Cup", "2026"),
 }
 
@@ -3692,6 +3696,11 @@ _WS_CLUB_NAME_MAP: dict[str, str] = {
     "FC Koln":              "FC Cologne",
     "Rennes":               "Stade Rennais",
     "Hull":                 "Hull City",
+    "Hearts":               "Heart of Midlothian",
+    "Dundee FC":            "Dundee",
+    "Genk":                 "Racing Genk",
+    "Gent":                 "KAA Gent",
+    "St.Truiden":           "Sint-Truidense",
 }
 
 
@@ -3805,29 +3814,51 @@ def _save_whoscored_team_stats_club(db, records, league_display: str, season: st
     overall = [r for r in records if r.get("scope") == "Overall" and r.get("xga_pm") is not None]
     saved, unmatched, matched_log = 0, [], []
     used_ids = set()
+
+    def _apply(r, ts, ratio):
+        nonlocal saved
+        used_ids.add(ts.id)
+        ts.ws_xg_per_match   = round(r["xg_pm"], 4) if r.get("xg_pm") is not None else None
+        ts.ws_xga_per_match  = round(r["xga_pm"], 4)
+        ts.ws_xg_apps        = int(r["apps"]) if r.get("apps") else None
+        ts.ws_xg_competition = league_display
+        saved += 1
+        matched_log.append(f"{r['_ws_name']}→{ts.team_name}({ratio:.2f})")
+
+    # Pre-norm records (skip empty names, apply short-form alias).
+    recs = []
     for r in overall:
         ws_name = (r.get("team_name") or "").strip()
         if not ws_name:
             continue
         ws_name = _WS_CLUB_NAME_MAP.get(ws_name, ws_name)  # alias short-form → ESPN
-        wn = _ws_norm_team(ws_name)
+        r = {**r, "_ws_name": ws_name, "_wn": _ws_norm_team(ws_name)}
+        recs.append(r)
+
+    # ── Fase 1: EXACT norm-equality dulu (kunci) — cegah containment nyerobot
+    # pasangan induk/anak (mis. 'Dundee United' vs 'Dundee': containment=1.0 seri
+    # dengan exact → greedy bisa salah-tuker; exact-first bikin deterministik & benar).
+    pending = []
+    for r in recs:
+        exact = [ts for ts, tn in norm_index.items() if ts.id not in used_ids and tn == r["_wn"]]
+        if len(exact) == 1:
+            _apply(r, exact[0], 1.0)
+        else:
+            pending.append(r)
+
+    # ── Fase 2: fuzzy (containment/difflib) untuk sisa, dari TS yang belum kepakai.
+    for r in pending:
         best, best_ratio = None, 0.0
         for ts, tn in norm_index.items():
             if ts.id in used_ids:
                 continue
-            ratio = _ws_match_score(wn, tn)
+            ratio = _ws_match_score(r["_wn"], tn)
             if ratio > best_ratio:
                 best, best_ratio = ts, ratio
         if not best or best_ratio < 0.86:
-            unmatched.append(f"{ws_name}({best_ratio:.2f})")
+            unmatched.append(f"{r['_ws_name']}({best_ratio:.2f})")
             continue
-        used_ids.add(best.id)
-        best.ws_xg_per_match   = round(r["xg_pm"], 4) if r.get("xg_pm") is not None else None
-        best.ws_xga_per_match  = round(r["xga_pm"], 4)
-        best.ws_xg_apps        = int(r["apps"]) if r.get("apps") else None
-        best.ws_xg_competition = league_display
-        saved += 1
-        matched_log.append(f"{ws_name}→{best.team_name}({best_ratio:.2f})")
+        _apply(r, best, best_ratio)
     db.commit()
     logger.info(f"[WS-STATS/club] '{league_display}' {season}: {saved}/{len(overall)} tim ke-update "
                 f"| unmatched={unmatched}")
