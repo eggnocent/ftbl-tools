@@ -3655,6 +3655,9 @@ _WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
     "rus.1":      (24555, 182,  77, 10764),   # Russian Premier League 25/26 (16 tim, xG confirmed 2026-07-04)
     "tur.1":      (24627, 225,  17, 10807),   # Süper Lig 25/26 (18 tim, xG confirmed 2026-07-04)
     "usa.1":      (24960, 233,  85, 10957),   # MLS 2026 (kalender; 30 tim, xG confirmed 2026-07-04)
+    "eng.3":      (24581, 252,   8, 10785),   # League One 25/26 (24 tim, xG confirmed 2026-07-04)
+    "eng.4":      (24582, 252,   9, 10786),   # League Two 25/26 (24 tim, xG confirmed 2026-07-04)
+    "bra.1":      (25039,  31,  95, 10980),   # Brasileirão Série A 2026 (kalender; 20 tim, xG confirmed 2026-07-04)
     # FIFA World Cup 2026 — stage 25505 = group-stage aggregate (48 tim, satu tabel).
     # stage_id BISA bergeser saat turnamen lanjut ke knockout; endpoint auto-discover
     # stage baru via discover_team_stats_stage() bila stage stale (redirect).
@@ -3681,6 +3684,9 @@ _WS_LEAGUE_META: dict[str, tuple[str, str]] = {
     "rus.1":      ("Russian Premier League", "2025-2026"),
     "tur.1":      ("Süper Lig",      "2025-2026"),
     "usa.1":      ("MLS",            "2026"),
+    "eng.3":      ("League One",     "2025-2026"),
+    "eng.4":      ("League Two",     "2025-2026"),
+    "bra.1":      ("Brasileirão Série A", "2026"),
     "fifa.world": ("FIFA World Cup", "2026"),
 }
 
@@ -3715,6 +3721,9 @@ _WS_CLUB_NAME_MAP: dict[str, str] = {
     "AVS Futebol SAD":      "AVS",
     "FK Akhmat":            "Akhmat Grozny",
     "Los Angeles FC":       "LAFC",
+    "Cambridge U":          "Cambridge United",
+    "Notts Co.":            "Notts County",
+    "Athletico Paranaense": "Athletico-PR",
 }
 
 
