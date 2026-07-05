@@ -3923,10 +3923,12 @@ def scrape_whoscored_team_stats(
       endpoint auto-discover stage baru lalu retry sekali.
     """
     import re as _re
+    import time as _time
     from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
     from backend.scraper.whoscored_http import (
         WhoScoredChallengeError,
         discover_team_stats_stage,
+        close_session as _close_session,
     )
 
     if league:
@@ -3971,9 +3973,29 @@ def scrape_whoscored_team_stats(
             scopes=tuple(scope_list),
         )
 
+    def _fetch_xga_retry(_stage: int, attempts: int = 5) -> list[dict]:
+        """Fetch + retry saat tab xGA gagal ke-capture (flaky di page lambat →
+        summary/xg ada tapi xga KOSONG; ini BUKAN ChallengeError jadi jalur stale
+        tak menolongnya). Deteksi: xga_pm None utk SEMUA tim Overall → ulang dgn
+        sesi fresh (close+reinit). Liga yang genuine tanpa xG (mis. Greece) mentok
+        setelah `attempts` lalu return apa adanya (persist 0 → di-warn di response)."""
+        last: list[dict] = []
+        for i in range(attempts):
+            last = _build_adapter(_stage).fetch(close_after=False, include_xg_venue=include_xg_venue)
+            overall = [r for r in last if r.get("scope") == "Overall"]
+            if not overall or any(r.get("xga_pm") is not None for r in overall):
+                return last
+            if i < attempts - 1:
+                logger.warning(
+                    f"[WS-STATS] xga tab miss (attempt {i+1}/{attempts}) league='{league}' "
+                    f"stage={_stage} → retry sesi fresh"
+                )
+                _close_session()
+                _time.sleep(6)
+        return last
+
     try:
-        adapter = _build_adapter(stage_id)
-        records = adapter.fetch(close_after=False, include_xg_venue=include_xg_venue)
+        records = _fetch_xga_retry(stage_id)
     except WhoScoredChallengeError as e:
         # stage_id mungkin stale (turnamen live → stage rollover). Coba discover ulang.
         disc_url = None
@@ -3989,8 +4011,7 @@ def scrape_whoscored_team_stats(
                 f"discover stage baru {new_stage}, retry"
             )
             try:
-                adapter = _build_adapter(new_stage)
-                records = adapter.fetch(close_after=False, include_xg_venue=include_xg_venue)
+                records = _fetch_xga_retry(new_stage)
                 stage_id = new_stage
             except WhoScoredChallengeError as e2:
                 raise HTTPException(503, detail=f"WhoScored challenge (post-discover): {e2}")
@@ -4014,6 +4035,16 @@ def scrape_whoscored_team_stats(
                 )
             persist_result = _save_whoscored_team_stats_club(db, records, competition, season)
 
+    _n_overall = len([r for r in records if r["scope"] == "Overall"])
+    _n_xga = len([r for r in records if r["scope"] == "Overall" and r.get("xga_pm") is not None])
+    warning = None
+    if _n_overall > 0 and _n_xga == 0:
+        warning = ("Tab xGA tidak ter-capture setelah retry (flaky/IP throttled, atau liga "
+                   "genuine tanpa xG) — ws_xga TIDAK tersimpan. Coba ulang saat IP dingin.")
+    elif persist and isinstance(persist_result, dict) and persist_result.get("saved_teams", 0) == 0:
+        warning = ("Persist 0 baris — nama tim WhoScored tak match TeamStats (cek unmatched) "
+                   "atau base TeamStats liga ini kosong (scrape base dulu).")
+
     return {
         "ok": True,
         "league": league,
@@ -4021,7 +4052,9 @@ def scrape_whoscored_team_stats(
         "competition": competition,
         "season": season,
         "scopes": scope_list,
-        "n_teams": len([r for r in records if r["scope"] == "Overall"]),
+        "n_teams": _n_overall,
+        "n_teams_xga": _n_xga,
+        "warning": warning,
         "n_records": len(records),
         "persisted": persist_result,
         "records": records,
