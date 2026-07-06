@@ -1,0 +1,177 @@
+{
+ "fitted_at": "2026-07-06T04:21:54.351682+00:00",
+ "decision_rule": "tulis coeffs HANYA bila |z|>=2 & tanda benar di B1",
+ "fits": {
+  "B1_own_side": {
+   "n": 863,
+   "converged": true,
+   "nll": 791.578,
+   "ridge": 1.0,
+   "coeffs": {
+    "intercept": {
+     "beta": -0.0046,
+     "se": 0.0278,
+     "z": -0.17
+    },
+    "att_delta": {
+     "beta": 0.0271,
+     "se": 0.0263,
+     "z": 1.03
+    },
+    "miss_att": {
+     "beta": -0.0306,
+     "se": 0.0305,
+     "z": -1.01
+    },
+    "opp_miss_def": {
+     "beta": -0.0092,
+     "se": 0.0343,
+     "z": -0.27
+    },
+    "opp_gk_absence": {
+     "beta": -0.025,
+     "se": 0.0341,
+     "z": -0.73
+    }
+   },
+   "scaler": {
+    "att_delta": {
+     "mean": 0.0356,
+     "sd": 0.2418
+    },
+    "miss_att": {
+     "mean": 0.0745,
+     "sd": 0.1481
+    },
+    "opp_miss_def": {
+     "mean": 0.2967,
+     "sd": 0.5829
+    },
+    "opp_gk_absence": {
+     "mean": 0.0452,
+     "sd": 0.2077
+    }
+   }
+  },
+  "B2_both_side": {
+   "n": 634,
+   "converged": true,
+   "nll": 594.544,
+   "ridge": 1.0,
+   "coeffs": {
+    "intercept": {
+     "beta": -0.055,
+     "se": 0.0332,
+     "z": -1.66
+    },
+    "att_delta": {
+     "beta": 0.0295,
+     "se": 0.0312,
+     "z": 0.94
+    },
+    "miss_att": {
+     "beta": -0.0501,
+     "se": 0.0368,
+     "z": -1.36
+    },
+    "opp_miss_def": {
+     "beta": 0.0227,
+     "se": 0.0393,
+     "z": 0.58
+    },
+    "opp_gk_absence": {
+     "beta": -0.0302,
+     "se": 0.0395,
+     "z": -0.77
+    }
+   },
+   "scaler": {
+    "att_delta": {
+     "mean": 0.0278,
+     "sd": 0.2422
+    },
+    "miss_att": {
+     "mean": 0.0881,
+     "sd": 0.1612
+    },
+    "opp_miss_def": {
+     "mean": 0.4039,
+     "sd": 0.6474
+    },
+    "opp_gk_absence": {
+     "mean": 0.0615,
+     "sd": 0.2403
+    }
+   }
+  },
+  "A_production": {
+   "n": 29,
+   "converged": true,
+   "nll": 23.684,
+   "ridge": 1.0,
+   "coeffs": {
+    "intercept": {
+     "beta": 0.1099,
+     "se": 0.1421,
+     "z": 0.77
+    },
+    "att_delta_z": {
+     "beta": 0.6172,
+     "se": 0.8007,
+     "z": 0.77
+    },
+    "missing_att_z": {
+     "beta": 0.0,
+     "se": 1.0,
+     "z": 0.0
+    },
+    "opp_missing_def_z": {
+     "beta": 0.0,
+     "se": 1.0,
+     "z": 0.0
+    },
+    "opp_gk_absence": {
+     "beta": 0.0,
+     "se": 1.0,
+     "z": 0.0
+    }
+   }
+  }
+ },
+ "decision": "TIDAK menulis coeffs — konstanta modul tetap",
+ "exploratory_post_hoc": {
+  "note": "POST-HOC (garden of forking paths) — BUKAN dasar keputusan; hanya menginformasikan hipotesis primer re-test berikutnya",
+  "att_delta_by_stratum": {
+   "top5": {
+    "n": 466,
+    "beta": 0.0607,
+    "z": 1.66
+   },
+   "uefa_cups": {
+    "n": 150,
+    "beta": -0.0139,
+    "z": -0.23
+   },
+   "lainnya": {
+    "n": 247,
+    "beta": 0.0049,
+    "z": 0.1
+   }
+  },
+  "miss_att_by_stratum": {
+   "top5": {
+    "beta": -0.0163,
+    "z": -0.42
+   },
+   "uefa_cups": {
+    "beta": -0.1073,
+    "z": -1.24
+   },
+   "lainnya": {
+    "beta": -0.0626,
+    "z": -0.89
+   }
+  },
+  "next_preregistered_test": "primer: att_delta di TOP5 saja (n_top5 >= 900) + miss_att pooled; re-fit saat korpus cukup"
+ }
+}
