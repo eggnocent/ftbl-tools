@@ -287,18 +287,23 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
             if lv not in lines_map:
                 lines_map[lv] = []
             lines_map[lv].append(r)
-        spreads_lines = []
+        _raw_by_line: dict[float, tuple[float, float]] = {}
         for lv in sorted(lines_map.keys()):
             lrows = lines_map[lv]
             home_avg = _avg([r.home_odds for r in lrows if r.home_odds])
             away_avg = _avg([r.away_odds for r in lrows if r.away_odds])
             if home_avg and away_avg:
-                imp_h, imp_a = _ah_implied_prob(home_avg, away_avg, lv)
-                spreads_lines.append({
-                    "line": lv, "home": home_avg, "away": away_avg,
-                    "implied_home": imp_h,
-                    "implied_away": imp_a,
-                })
+                _raw_by_line[lv] = (home_avg, away_avg)
+        _imp_by_line = _build_spreads_implied(_raw_by_line)
+        spreads_lines = []
+        for lv in sorted(_raw_by_line.keys()):
+            home_avg, away_avg = _raw_by_line[lv]
+            imp_h, imp_a = _imp_by_line[lv]
+            spreads_lines.append({
+                "line": lv, "home": home_avg, "away": away_avg,
+                "implied_home": imp_h,
+                "implied_away": imp_a,
+            })
         if spreads_lines:
             result["spreads"]       = spreads_lines[0]   # backward compat
             result["spreads_lines"] = spreads_lines
@@ -932,6 +937,71 @@ def _shin_devig(raw_probs: list[float]) -> list[float]:
     out = _probs((lo + hi) / 2)
     s = sum(out) or 1.0
     return [p / s for p in out]
+
+
+def _build_spreads_implied(
+    raw_by_line: dict[float, tuple[float, float]],
+) -> dict[float, tuple[float, float]]:
+    """Implied per garis AH dari raw odds ladder — neighbor-averaging (audit AH #1, 2026-07-04).
+
+    Dulu: `_ah_implied_prob` per-garis dgn refund-rate KONSTAN (integer p_ref=0.28
+    dari Hegarty & Whelan) diterapkan ke SEMUA garis integer — padahal 28% itu
+    rata-rata di MAIN line (P(push) tinggi); di garis dalam P(push)≈0 → implied
+    terdistorsi masif (verif 15807: −6.0 raw 6.5%→18.7%; 0.0 raw 92.7%→80.8%) dan
+    ladder NON-MONOTONIK (validasi korpus: 62 violasi di 55/62 match ber-ladder) —
+    padahal semua interpolasi hilir (_ah_implied_at, _ah_line_implied anchor EU,
+    market_implied_lambdas, detect_value_bets) mengasumsikan monotonik.
+
+    Kini: identitas quarter-ball EKSAK di ruang prob efektif (margin diskrit):
+      eff(L_int)     = P(m≥−L+1) + 0.5·P(m=−L) = avg(eff(L−0.5), eff(L+0.5))
+      eff(L_quarter) = avg(eff(L−0.25), eff(L+0.25))   [definisi split-stake]
+    Garis .5 tanpa refund → normalisasi murni valid → jadi BASIS; integer/quarter
+    diturunkan dari kuotasi pasar sendiri di tetangga (tanpa konstanta refund).
+    Cross-check korpus: di main line, neighbor-avg vs H&W beda ≤0.46pp (konstanta
+    0.28 memang valid DI SANA saja). Fallback per-garis ke `_ah_implied_prob`
+    (konstanta H&W) hanya bila tetangga tak diquote — lalu DI-CLAMP oleh bracket
+    nilai tetangga terdekat yang market-derived (estimasi model-vig tidak boleh
+    melanggar urutan yang diberikan pasar; menghapus violasi residual di ekstrem
+    ladder, mis. −6.0 fallback vs −5.5 pure).
+    """
+    imp: dict[float, tuple[float, float]] = {}
+    fallback_lines: set[float] = set()
+    for lv, (ho, ao) in raw_by_line.items():          # pass 1: half-ball (basis)
+        if round(abs(lv) % 1, 2) == 0.5:
+            ih = (1 / ho) / (1 / ho + 1 / ao)
+            imp[lv] = (round(ih, 4), round(1 - ih, 4))
+    for _passfrac, _step in ((0.0, 0.5), (0.25, 0.25), (0.75, 0.25)):
+        for lv, (ho, ao) in raw_by_line.items():      # pass 2: integer; pass 3: quarter
+            if lv in imp or round(abs(lv) % 1, 2) != _passfrac:
+                continue
+            lo, hi = round(lv - _step, 2), round(lv + _step, 2)
+            if lo in imp and hi in imp:
+                ih = round((imp[lo][0] + imp[hi][0]) / 2, 4)
+                imp[lv] = (ih, round(1 - ih, 4))
+            else:
+                imp[lv] = _ah_implied_prob(ho, ao, lv)
+                fallback_lines.add(lv)
+    for lv, (ho, ao) in raw_by_line.items():          # catch-all: frac non-standar
+        if lv not in imp:
+            imp[lv] = _ah_implied_prob(ho, ao, lv)
+            fallback_lines.add(lv)
+    # Clamp fallback: implied_home harus non-decreasing dlm line. Nilai market-derived
+    # (half/neighbor-avg) tidak disentuh; hanya estimasi fallback yang dipaksa masuk
+    # bracket [max(bawah), min(atas)] dari garis non-fallback.
+    if fallback_lines:
+        _sorted = sorted(imp.keys())
+        for lv in fallback_lines:
+            lows = [imp[o][0] for o in _sorted if o < lv and o not in fallback_lines]
+            highs = [imp[o][0] for o in _sorted if o > lv and o not in fallback_lines]
+            ih = imp[lv][0]
+            if lows:
+                ih = max(ih, max(lows))
+            if highs:
+                ih = min(ih, min(highs))
+            ih = round(ih, 4)
+            if ih != imp[lv][0]:
+                imp[lv] = (ih, round(1 - ih, 4))
+    return imp
 
 
 def _ah_implied_prob(home_avg: float, away_avg: float, line_value: float) -> tuple[float, float]:

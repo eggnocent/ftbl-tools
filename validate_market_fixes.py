@@ -1,0 +1,203 @@
+"""Regression suite fix audit 6-market (2026-07-03/04) — Case A-J.
+
+Panggil _python_select_markets langsung (pure function) dengan input sintetis.
+Case A-F = fix major #1-#6; Case G-J = fix moderate A/B/C.
+Jalankan: venv/bin/python validate_market_fixes.py
+"""
+import sys, logging, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+from backend.services.market_service import _python_select_markets
+
+
+def base_poisson(p_btts_yes: float, ah_table: dict | None = None,
+                  home_hda=(40.0, 25.0, 35.0)):
+    return {
+        "p1x2": {"home": home_hda[0], "draw": home_hda[1], "away": home_hda[2]},
+        "p_btts": {"yes": p_btts_yes},
+        "ou_table": {"1.5": 70.0, "2.5": 38.0, "3.5": 18.0},
+        "at_table": {}, "ah_table": ah_table or {}, "eu_table": {},
+        "lambda_home": 1.3, "lambda_away": 1.1,
+        "expected_margin": 0.2,
+        "top_scores": [{"score": "1-0", "prob": 9.0}],  # P(1-1)=0 <8% → flip branch
+    }
+
+
+def base_odds(implied_yes: float, under_odds: float | None = None,
+              spreads_lines: list | None = None):
+    lines = [
+        {"line": 2.5, "implied_over": 0.42, "implied_under": 0.58},
+        {"line": 3.5, "implied_over": 0.20, "implied_under": 0.80},
+    ]
+    if under_odds is not None:  # Case C: raw odds utk gate MinOdds
+        lines[0]["under"] = under_odds
+        lines[1]["under"] = 1.10
+    odds = {
+        "totals": {"line": 2.5, "implied_over": 0.42, "implied_under": 0.58},
+        "totals_lines": lines,
+        "btts": {"implied_yes": implied_yes, "implied_no": round(1 - implied_yes, 2)},
+    }
+    if spreads_lines is not None:
+        odds["spreads_lines"] = spreads_lines
+    return odds
+
+
+def run(league, p_yes, implied_yes, under_odds=None, ah_table=None, spreads_lines=None,
+        away_sc=None, ha_ratio=None, poisson_overrides=None, h2h=None,
+        cup_context=None, home_hda=(40.0, 25.0, 35.0)):
+    pdata = base_poisson(p_yes, ah_table, home_hda=home_hda)
+    if poisson_overrides:
+        pdata.update(poisson_overrides)
+    return _python_select_markets(
+        poisson_data=pdata,
+        market_odds=base_odds(implied_yes, under_odds, spreads_lines),
+        h2h=h2h or [], turn1_verdict="", home_team="TeamA", away_team="TeamB",
+        match_league=league,
+        home_xga_pm=1.0, away_xga_pm=1.0,
+        n_home_matches=20, n_away_matches=20,
+        away_sc_features=away_sc, league_ha_ratio=ha_ratio,
+        cup_context=cup_context,
+    )
+
+
+fails = []
+
+# ── Case A (#2): BTTS Yes(66%, edge +11) + Under 2.5(62%, edge +4) → flip O/U ──
+print("=" * 70, "\nCASE A — fix #2: flip Under→Over edge harus pakai P(Over) + ladder\n")
+res = run("Serie A", 66.0, 0.55)
+ou = res["over_under"]
+bb = res.get("best_bet")
+print(f"  OU: pred={ou['prediction']} model_pct={ou.get('model_pct')} edge={ou.get('edge')} "
+      f"floored={ou.get('edge_floored')}  best_bet={bb.get('market') if bb else None}")
+if ou["prediction"] != "Over":
+    fails.append("A: OU tidak ter-flip ke Over")
+else:
+    if abs(ou.get("model_pct", 0) - 38.0) > 0.11:
+        fails.append(f"A: model_pct={ou.get('model_pct')} != 38.0")
+    if abs(ou.get("edge", 99) - (-4.0)) > 0.11:
+        fails.append(f"A: edge={ou.get('edge')} != -4.0")
+    if not ou.get("edge_floored"):
+        fails.append("A: edge_floored=False")
+    if bb and bb.get("market") == "over_under":
+        fails.append("A: O/U floored tapi jadi best_bet")
+
+# ── Case B (#3): ContraMarket flip hanya NT ──
+print("\nCASE B — fix #3: ContraMarket flip hanya NT")
+b_pl = run("Premier League", 44.0, 0.56)["btts"]
+b_wc = run("FIFA World Cup", 44.0, 0.56)["btts"]
+print(f"  PL pick={b_pl['prediction']}  WC pick={b_wc['prediction']}")
+if b_pl["prediction"] != "No" or "[ContraMarket-flip" in b_pl["reasoning"]:
+    fails.append("B: PL ter-flip")
+if b_wc["prediction"] != "Yes" or "[ContraMarket-flip" not in b_wc["reasoning"]:
+    fails.append("B: WC tidak flip")
+
+# ── Case C (#1): MinOdds — pick odds 1.25 < 1.30 → gated + BB tidak short-priced ──
+print("\nCASE C — fix #1: MinOdds enforced")
+res_c = run("Championship", 40.0, 0.42, under_odds=1.25)
+ou_c = res_c["over_under"]; bb_c = res_c.get("best_bet")
+res_c2 = run("Championship", 40.0, 0.42, under_odds=None)
+bb_c2 = res_c2.get("best_bet")
+print(f"  gated={ou_c.get('gated')} raw={ou_c.get('raw_confidence')} "
+      f"BB={bb_c.get('market') if bb_c else None} | kontrol BB={bb_c2.get('market') if bb_c2 else None}")
+if not ou_c.get("gated") or not str(ou_c.get("gate_reason", "")).startswith("MinOdds"):
+    fails.append("C: MinOdds tidak fire")
+if ou_c.get("raw_confidence") != 0.52:
+    fails.append(f"C: raw != 0.52")
+if bb_c is not None and bb_c.get("market") == "over_under":
+    fails.append("C: BB masih short-priced")
+if res_c2["over_under"].get("gated") or not bb_c2 or bb_c2.get("market") != "over_under":
+    fails.append("C-kontrol: berubah")
+
+# ── Case D (#4): AH no-odds → edge 0, bukan phantom pct−50 ──
+print("\nCASE D — fix #4: AH no-odds edge di-nol-kan")
+_LADDER = [
+    {"line": -0.25, "implied_home": 0.55, "implied_away": 0.45},
+    {"line": 0.25, "implied_home": 0.62, "implied_away": 0.38},
+]
+ah_d1 = run("Championship", 40.0, 0.42, ah_table={"-0.25": 42.0})["asian_handicap"]
+ah_d2 = run("Championship", 40.0, 0.42, ah_table={"-0.25": 42.0}, spreads_lines=_LADDER)["asian_handicap"]
+print(f"  no-odds: raw={ah_d1.get('raw_confidence')} gated={ah_d1.get('gated')} | "
+      f"ladder: raw={ah_d2.get('raw_confidence')} gated={bool(ah_d2.get('gated'))}")
+if "edge=+0.0%" not in ah_d1["reasoning"] or "[AH-no-odds" not in ah_d1["reasoning"]:
+    fails.append("D: edge tidak di-nol-kan / tag absen")
+if not ah_d1.get("gated") or ah_d1.get("raw_confidence") != 0.52:
+    fails.append("D: phantom edge lolos carve-out")
+if "edge=+13.0%" not in ah_d2["reasoning"] or ah_d2.get("gated"):
+    fails.append("D-kontrol: edge ladder salah / ter-gate")
+
+# ── Case E (#5): SC-CAI boost sinkron conf_ah (survive HA-penalty) ──
+print("\nCASE E — fix #5: SC-CAI/TCI boost sinkron ke conf_ah")
+ah_e = run("Championship", 40.0, 0.42, ah_table={"-0.25": 42.0},
+           spreads_lines=_LADDER, away_sc={"cai": 1.5}, ha_ratio=1.04)["asian_handicap"]
+ah_e0 = run("Championship", 40.0, 0.42, ah_table={"-0.25": 42.0},
+            spreads_lines=_LADDER, ha_ratio=1.04)["asian_handicap"]
+print(f"  CAI: raw={ah_e.get('raw_confidence')} (expect 0.64) | kontrol raw={ah_e0.get('raw_confidence')} (expect 0.60)")
+if ah_e.get("raw_confidence") != 0.64:
+    fails.append(f"E: boost tidak survive (raw={ah_e.get('raw_confidence')})")
+if ah_e0.get("raw_confidence") != 0.60:
+    fails.append("E-kontrol: baseline berubah")
+
+# ── Case F (#6): fallback O/U default arah-aware ──
+print("\nCASE F — fix #6: default fallback O/U arah-aware")
+ou_f = run(
+    "Championship", 40.0, 0.42,
+    poisson_overrides={"ou_table": {"1.5": 88.0, "2.5": 65.0, "3.5": 47.0},
+                       "lambda_home": 1.9, "lambda_away": 1.5},
+    h2h=[{"home_team": "TeamX", "away_team": "TeamY",
+          "home_score": 1, "away_score": 0}] * 5,
+)["over_under"]
+print(f"  pred={ou_f['prediction']} {ou_f['line']} model_pct={ou_f.get('model_pct')} edge={ou_f.get('edge')}")
+if ou_f["prediction"] != "Under" or abs(ou_f.get("model_pct", 0) - 35.0) > 0.11 \
+        or abs(ou_f.get("edge", 99) - (-23.0)) > 0.11 or not ou_f.get("edge_floored"):
+    fails.append("F: fallback masih arah-agnostic")
+
+# ── Case G (moderate A): EdgeCap fire di raw_confidence sebelum BB ──
+print("\nCASE G — moderate A: EdgeCap sebelum BB-snapshot")
+res_g = run("Serie A", 40.0, 0.42,
+            poisson_overrides={"ou_table": {"1.5": 96.0, "2.5": 92.0, "3.5": 85.0},
+                               "lambda_home": 4.5, "lambda_away": 3.8})
+ou_g = res_g["over_under"]; bb_g = res_g.get("best_bet")
+print(f"  OU raw={ou_g.get('raw_confidence')} edge={ou_g.get('edge')} BB={bb_g.get('market') if bb_g else None}")
+if ou_g.get("edge", 0) > 20.0 and (ou_g.get("raw_confidence") or 0) > 0.55:
+    fails.append("G: EdgeCap tidak fire di raw_confidence")
+if bb_g and bb_g.get("market") == "over_under" \
+        and bb_g.get("raw_confidence") != ou_g.get("raw_confidence"):
+    fails.append("G: best_bet raw != market raw (stale)")
+
+# ── Case H (moderate A): cup BB-floor benar-benar exclude ──
+print("\nCASE H — moderate A: cup BB-floor tanpa fallback pool penuh")
+res_h = run("Europa League", 40.0, 0.50,
+            poisson_overrides={"ou_table": {"1.5": 62.0, "2.5": 51.0, "3.5": 25.0},
+                               "lambda_home": 1.2, "lambda_away": 1.1},
+            cup_context={"first_leg": None, "single_match": True, "competition_type": "uefa"})
+bb_h = res_h.get("best_bet")
+_confs_h = {mk: res_h[mk].get("confidence") for mk in
+            ("over_under", "asian_handicap", "btts", "double_chance")}
+print(f"  confs={_confs_h} BB={bb_h.get('market') if bb_h else None}")
+if all((c or 0) < 0.60 for c in _confs_h.values()) and bb_h is not None:
+    fails.append("H: floor bocor")
+
+# ── Case I (moderate B): DC ikut data-poor cap ──
+print("\nCASE I — moderate B: DC data-poor cap 0.62")
+dc_i = run("Faroe Islands Premier League", 40.0, 0.42, home_hda=(70.0, 15.0, 15.0))["double_chance"]
+print(f"  DC conf={dc_i.get('confidence')}")
+if dc_i.get("confidence", 0) > 0.62:
+    fails.append(f"I: DC conf > 0.62 di liga data-poor")
+
+# ── Case J (moderate C): key_insight sinkron best_bet ──
+print("\nCASE J — moderate C: key_insight sinkron")
+_bb = res_h.get("best_bet"); _ki = res_h["summary"]["key_insight"]
+print(f"  best_bet={_bb.get('market') if _bb else None} key_insight={_ki!r}")
+if _bb is None and _ki != "No eligible best bet — all markets excluded":
+    fails.append("J: key_insight stale saat BB None")
+if _bb is not None and _ki != f"Best edge: {_bb['market']} {_bb['selection']} ({_bb['edge']:+.1f}%)":
+    fails.append("J: key_insight != best_bet")
+
+print("\n" + "=" * 70)
+if fails:
+    print("FAIL:")
+    for f in fails:
+        print("  -", f)
+    sys.exit(1)
+print("ALL PASS - cases A-J")
