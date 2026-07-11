@@ -172,6 +172,15 @@ def _get_gsheet_urls(league_url: str) -> tuple[str | None, str | None]:
 
     soup = BeautifulSoup(r.text, "html.parser")
 
+    # Peta id nav-tab → teks label ("xG For"/"xG Against"). Markup 2026: id tab
+    # di-hash (fusion-tab-8b500dde...) — substring 'xgfor' di aria-labelledby tak
+    # lagi jalan; teks link nav-nya yang tetap semantik.
+    tab_text_by_id: dict[str, str] = {}
+    for a in soup.find_all("a"):
+        aid = a.get("id", "")
+        if aid.startswith("fusion-tab-"):
+            tab_text_by_id[aid] = a.get_text(strip=True).lower().replace(" ", "").replace("-", "")
+
     # Layout 1: tab-pane dengan aria-labelledby
     xg_for_url, xga_url = None, None
     for tab in soup.find_all("div", class_="tab-pane"):
@@ -182,28 +191,35 @@ def _get_gsheet_urls(league_url: str) -> tuple[str | None, str | None]:
         src = iframe.get("data-orig-src") or iframe.get("src", "")
         if not src or "spreadsheets" not in src:
             continue
-        if "xgfor" in label or "xg-for" in label:
+        # Cocokkan via teks nav (markup baru) ATAU substring id (markup lama)
+        text = tab_text_by_id.get(label, "")
+        if "xgfor" in text or "xgfor" in label or "xg-for" in label:
             xg_for_url = src
-        elif "xgagainst" in label or "xg-against" in label:
+        elif "xgagainst" in text or "xgagainst" in label or "xg-against" in label:
             xga_url = src
 
     if xg_for_url:
         return xg_for_url, xga_url
 
     # Layout 2: iframes langsung di halaman tanpa tab
-    sheet_iframes = []
+    # Catatan markup 2026: height attr kini placeholder lazyload kecil (100-150px)
+    # → filter height>200 lama membuang SEMUA iframe. Filter dipertahankan sebagai
+    # preferensi (skip widget kecil bila ada yang besar), tapi bila hasilnya <2,
+    # fallback ke semua iframe spreadsheets berurutan.
+    all_sheets, tall_sheets = [], []
     for iframe in soup.find_all("iframe"):
         src = iframe.get("data-orig-src") or iframe.get("src", "")
         if not src or "spreadsheets" not in src:
             continue
-        # Filter by height > 200 untuk skip header/leaderboard kecil
+        all_sheets.append(src)
         try:
             h = int(iframe.get("height", 0))
         except (ValueError, TypeError):
             h = 999
         if h > 200 or h == 0:
-            sheet_iframes.append(src)
+            tall_sheets.append(src)
 
+    sheet_iframes = tall_sheets if len(tall_sheets) >= 2 else all_sheets
     if len(sheet_iframes) >= 2:
         return sheet_iframes[0], sheet_iframes[1]
     if len(sheet_iframes) == 1:
@@ -301,11 +317,19 @@ def scrape_xg_stats(league: str) -> list[dict]:
     all_teams = set(xg_data.keys()) | set(xga_data.keys())
     results = []
 
+    n_zero_mp = 0
     for team in all_teams:
         xg  = xg_data.get(team, {})
         xga = xga_data.get(team, {})
 
         overall_g = xg.get("overall_g") or xga.get("overall_g")
+
+        # Sheet baru di-reset ke musim berikut → mp=0 dgn xG=0.0 (BUKAN None).
+        # Writer downstream hanya skip None → 0.0 akan menimpa/menolkan stats.
+        # Skip baris tanpa match sama sekali.
+        if not overall_g:
+            n_zero_mp += 1
+            continue
 
         results.append({
             "team_name":      team,
@@ -322,5 +346,8 @@ def scrape_xg_stats(league: str) -> list[dict]:
             "xga_away_pm":    xga.get("away_xg"),
         })
 
+    if n_zero_mp:
+        logger.warning("TSDL: %s — %d tim di-skip (mp=0, sheet kemungkinan baru reset musim)",
+                       league, n_zero_mp)
     logger.info("TSDL: %d tim untuk %s", len(results), league)
     return results
