@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import json
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -30,43 +27,12 @@ class ParsedPlayerStats:
 
 def fetch_fotmob_match_player_stats(fotmob_match_id: str, force_refresh: bool = False) -> dict[str, Any]:
     """Fetch full FotMob match content, including playerStats."""
-    try:
-        from backend.scraper.fotmob_match import _UA
-    except Exception:  # pragma: no cover - fallback if scraper internals move
-        _UA = "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0"
-    return asyncio.run(_fetch_match_content_async(str(fotmob_match_id), _UA))
+    from backend.scraper.fotmob_match import fetch_match_content
 
-
-async def _fetch_match_content_async(fotmob_match_id: str, user_agent: str) -> dict[str, Any]:
-    from playwright.async_api import async_playwright
-
-    url = f"https://www.fotmob.com/match/{fotmob_match_id}"
-    async with async_playwright() as p:
-        browser = await p.firefox.launch(headless=True)
-        context = await browser.new_context(user_agent=user_agent, locale="en-US")
-        page = await context.new_page()
-        try:
-            ok = False
-            for wait_until, timeout in (("domcontentloaded", 40000), ("commit", 20000), ("commit", 20000)):
-                try:
-                    await page.goto(url, wait_until=wait_until, timeout=timeout)
-                    ok = True
-                    break
-                except Exception:
-                    continue
-            if not ok:
-                return {}
-            await asyncio.sleep(7)
-            html = await page.content()
-            match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
-            if not match:
-                return {}
-            content = json.loads(match.group(1)).get("props", {}).get("pageProps", {}).get("content", {})
-            if content:
-                content.setdefault("fotmob_match_id", str(fotmob_match_id))
-            return content
-        finally:
-            await browser.close()
+    content = fetch_match_content(str(fotmob_match_id))
+    if content:
+        content.setdefault("fotmob_match_id", str(fotmob_match_id))
+    return content
 
 
 def parse_fotmob_player_stats(raw: dict[str, Any], match_context: dict[str, Any]) -> ParsedPlayerStats:

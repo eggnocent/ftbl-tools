@@ -4,8 +4,10 @@ FotMob match scraper — fallback lineup + team-form saat Sofascore lineup ke-fl
 Dua tahap:
   1. resolve_match_id(home, away, date)  — HTTP ke apigw.fotmob.com/searchapi/suggest
      (TERBUKA, tanpa x-mas signing) → matchId via fuzzy nama + cek tanggal. Ringan.
-  2. scrape_match(match_id)              — Playwright goto /match/{id} (auto-redirect
-     ke canonical) → parse __NEXT_DATA__ (SSR inline; /api/matchDetails XHR di-sign/404).
+  2. scrape_match(match_id)              — plain HTTP curl_cffi GET /match/{id} →
+     parse __NEXT_DATA__ (SSR inline, sudah ada di byte pertama — TANPA browser;
+     /api/matchDetails XHR di-sign/404 jadi jangan dikejar). Fallback Playwright
+     hanya bila HTML tak ber-__NEXT_DATA__ (mis. bot challenge — belum pernah terjadi).
      Ambil content.lineup (formasi+XI) + matchFacts.teamForm (5-terakhir per tim).
 
 Catatan:
@@ -137,7 +139,38 @@ def _int(v):
         return None
 
 
-async def _scrape_async(match_id: int, swapped: bool) -> dict:
+_NEXT_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
+
+
+def fetch_match_content(match_id: int | str) -> dict:
+    """GET /match/{id} plain HTTP (curl_cffi chrome124) → pageProps.content dari
+    __NEXT_DATA__. SSR inline → ~0.3s tanpa browser. Fallback Playwright hanya bila
+    HTTP 3× gagal atau __NEXT_DATA__ absen dari HTML. Return {} bila semua gagal."""
+    from curl_cffi import requests as curl_requests
+    url = f"https://www.fotmob.com/match/{match_id}"
+    for attempt in range(3):  # jaringan VM bisa flaky → retry
+        try:
+            r = curl_requests.get(url, impersonate="chrome124", timeout=30)
+            if r.status_code != 200:
+                logger.info(f"[FotMob] HTTP {r.status_code} match {match_id} (try {attempt + 1}/3)")
+                continue
+            m = _NEXT_RE.search(r.text)
+            if not m:
+                logger.warning(f"[FotMob] __NEXT_DATA__ absen dari HTML match {match_id} → fallback browser")
+                break
+            return json.loads(m.group(1)).get("props", {}).get("pageProps", {}).get("content", {}) or {}
+        except Exception as e:
+            logger.info(f"[FotMob] retry HTTP match {match_id} (try {attempt + 1}/3): {e}")
+    try:
+        return asyncio.run(_fetch_content_playwright(match_id))
+    except Exception as e:
+        logger.warning(f"[FotMob] Playwright fallback gagal match {match_id}: {e}")
+        return {}
+
+
+async def _fetch_content_playwright(match_id: int | str) -> dict:
+    """Fallback terakhir bila HTTP diblok. __NEXT_DATA__ tetap SSR → cukup
+    domcontentloaded, tak perlu nunggu JS jalan."""
     from playwright.async_api import async_playwright
     url = f"https://www.fotmob.com/match/{match_id}"
     async with async_playwright() as p:
@@ -145,39 +178,31 @@ async def _scrape_async(match_id: int, swapped: bool) -> dict:
         ctx = await b.new_context(user_agent=_UA, locale="en-US")
         pg = await ctx.new_page()
         try:
-            ok = False
-            for _ in range(3):  # jaringan VM bisa flaky → retry goto
-                try:
-                    await pg.goto(url, wait_until="domcontentloaded", timeout=40000)
-                    ok = True
-                    break
-                except Exception:
-                    logger.info(f"[FotMob] retry goto match {match_id}")
-            if not ok:
-                return {}
-            await asyncio.sleep(7)
+            await pg.goto(url, wait_until="domcontentloaded", timeout=40000)
             html = await pg.content()
-            m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
+            m = _NEXT_RE.search(html)
             if not m:
                 logger.warning(f"[FotMob] __NEXT_DATA__ tak ditemukan (match {match_id})")
                 return {}
-            cont = json.loads(m.group(1)).get("props", {}).get("pageProps", {}).get("content", {})
-            lineups = _parse_lineup(cont.get("lineup") or {}, swapped)
-            h2h = _parse_teamform((cont.get("matchFacts") or {}).get("teamForm"),
-                                  "", swapped)
-            lu_type = (cont.get("lineup") or {}).get("lineupType", "?")
-            logger.info(f"[FotMob] match {match_id}: lineup={lu_type} "
-                        f"(home XI {len(lineups['home']['starting'])}, away XI {len(lineups['away']['starting'])}), "
-                        f"form home {len(h2h['home_form'])}/away {len(h2h['away_form'])}")
-            return {"lineups": lineups, "h2h": h2h, "lineup_type": lu_type}
+            return json.loads(m.group(1)).get("props", {}).get("pageProps", {}).get("content", {}) or {}
         finally:
             await b.close()
 
 
 def scrape_match(match_id: int, swapped: bool = False) -> dict:
-    """Sync wrapper. Return {lineups, h2h, lineup_type} atau {} bila gagal."""
+    """Return {lineups, h2h, lineup_type} atau {} bila gagal."""
     try:
-        return asyncio.run(_scrape_async(match_id, swapped))
+        cont = fetch_match_content(match_id)
+        if not cont:
+            return {}
+        lineups = _parse_lineup(cont.get("lineup") or {}, swapped)
+        h2h = _parse_teamform((cont.get("matchFacts") or {}).get("teamForm"),
+                              "", swapped)
+        lu_type = (cont.get("lineup") or {}).get("lineupType", "?")
+        logger.info(f"[FotMob] match {match_id}: lineup={lu_type} "
+                    f"(home XI {len(lineups['home']['starting'])}, away XI {len(lineups['away']['starting'])}), "
+                    f"form home {len(h2h['home_form'])}/away {len(h2h['away_form'])}")
+        return {"lineups": lineups, "h2h": h2h, "lineup_type": lu_type}
     except Exception as e:
         logger.warning(f"[FotMob] scrape_match {match_id} gagal: {e}")
         return {}
