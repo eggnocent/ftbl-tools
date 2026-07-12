@@ -5687,7 +5687,7 @@ _TEAM_NAME_MAP = {
     "Piast":                 "Piast Gliwice",
     "Widzew Lodz":           "Widzew Łódź",
     "Termalica B-B.":        "Bruk-Bet Termalica Nieciecza",
-    "Jagiellonia":           "Jagiellonia Bialystok",
+    "Jagiellonia":           "Jagiellonia Białystok",
     # Fortuna Liga (Czech)
     "Mlada Boleslav":        "Mladá Boleslav",
     "Pardubice":             "FK Pardubice",
@@ -7369,6 +7369,10 @@ def scrape_whoscored_wc2026(
                 except Exception as e:
                     logger.error(f"[WC2026] stage={sid} {sname} FAILED: {e}")
                     results.append({"stage_id": sid, "stage_name": sname, "ok": False, "error": str(e)})
+                    # Kegagalan flush/commit (mis. IntegrityError) meracuni transaksi
+                    # session — tanpa rollback, SEMUA query/upsert berikutnya (stage
+                    # lain, backfill_team_ids) ikut mati dengan PendingRollbackError.
+                    local_db.rollback()
             backfill_team_ids(national_teams_first=True, include_clubs=False, db=local_db)
             ok_count = sum(1 for r in results if r.get("ok"))
             logger.info(f"[WC2026] Done. {ok_count}/{len(results)} stages OK")
