@@ -5688,6 +5688,25 @@ _TEAM_NAME_MAP = {
     "Widzew Lodz":           "Widzew Łódź",
     "Termalica B-B.":        "Bruk-Bet Termalica Nieciecza",
     "Jagiellonia":           "Jagiellonia Białystok",
+    # Allsvenskan (TSDL → TeamStats, nama Swedia ber-diakritik/suffix klub)
+    "Elfsborg":              "IF Elfsborg",
+    "Vasteras SK":           "Västerås SK",
+    "Sirius":                "IK Sirius",
+    "Halmstad":              "Halmstads BK",
+    "Goteborg":              "IFK Göteborg",
+    "Hacken":                "BK Häcken",
+    "Djurgarden":            "Djurgårdens IF",
+    "Mjallby":               "Mjällby AIF",
+    "Brommapojkarna":        "IF Brommapojkarna",
+    "AIK Stockholm":         "AIK",
+    "Hammarby":              "Hammarby IF",
+    "Malmo FF":              "Malmö FF",
+    "Degerfors":             "Degerfors IF",
+    "Kalmar":                "Kalmar FF",
+    "Orgryte":               "Örgryte IS",
+    # Amerika Selatan (TSDL short-form)
+    "Santa Fe":              "Independiente Santa Fe",
+    "A. Lima":               "Alianza Lima",
     # Fortuna Liga (Czech)
     "Mlada Boleslav":        "Mladá Boleslav",
     "Pardubice":             "FK Pardubice",
@@ -5760,7 +5779,10 @@ _TEAM_NAME_MAP = {
     "U. de Deportes":        "Universitario de Deportes",
     "Alianza Atl.":          "Alianza Atlético de Sullana",
     "Moquegua":              "CD Moquegua",
-    "Cajamarca":             "FC Cajamarca",
+    # DUA klub Cajamarca di Liga 1 Peru 2026: TSDL 'Cajamarca' = UTC (short-name
+    # umum), 'FC Cajamarca' = klub promosi. Map lama 'Cajamarca'→'FC Cajamarca'
+    # bikin double-write ke satu row (data UTC menimpa FC Cajamarca).
+    "Cajamarca":             "Universidad Técnica de Cajamarca",
     "Sporting Cristal":      "Club Sporting Cristal",
     "AD Tarma":              "Asociación Deportiva Tarma",
     "Cusco":                 "Cusco FC",
