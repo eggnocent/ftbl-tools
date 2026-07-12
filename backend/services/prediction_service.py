@@ -72,6 +72,36 @@ _ESPN_TO_TS: dict[str, str | None] = {
     "Lillestrom":           "Lillestrøm SK",
     "Hamarkameratene":      "HamKam",
     "Aalesund":             "Aalesunds FK",
+    # ── Allsvenskan ──
+    "Djurgården":           "Djurgårdens IF",
+    # ── Liga Profesional (Argentina) ──
+    "Lanús":                "CA Lanús",
+    "Belgrano (Córdoba)":   "Club Atlético Belgrano",
+    "Talleres (Córdoba)":   "CA Talleres",
+    "Central Córdoba (Santiago del Estero)": "Central Córdoba",
+    "Unión (Santa Fe)":     "Club Atlético Unión de Santa Fe",
+    # ── Liga 1 Peru ──
+    "ADT":                  "Asociación Deportiva Tarma",
+    "UTC":                  "Universidad Técnica de Cajamarca",
+    "Alianza Atlético":     "Alianza Atlético de Sullana",
+    "Atlético Grau":        "Club Atlético Grau",
+    "Cienciano del Cusco":  "Cienciano",
+    "Deportivo Moquegua":   "CD Moquegua",
+    "Los Chankas":          "Los Chankas CYC",
+    "Universitario":        "Universitario de Deportes",
+    # ── Uruguayan Primera ── ('Nacional' aman global: ESPN Portugal pakai
+    # 'C.D. Nacional' exact match, tak pernah konsultasi map; query league-scoped)
+    "Nacional":             "C.D. Nacional",
+    "Juventud":             "Juventud de Las Piedras",
+    "Wanderers":            "Montevideo Wanderers",
+    # ── Liga BetPlay (Colombia) ──
+    "Alianza FC":           "Alianza Valledupar FC",
+    "Águilas Doradas":      "Rionegro Águilas Doradas",
+    # ── ISL (India) ──
+    "SC East Bengal":       "East Bengal FC",
+    "Sporting Club Delhi":  "Sporting Delhi",
+    # ── Thai League 1 ──
+    "Bangkok United":       "True Bangkok United",
     # ── Liga 1 (Indonesia) ──
     "Persija":              "Persija Jakarta",
     "Persib":               "Persib Bandung",
