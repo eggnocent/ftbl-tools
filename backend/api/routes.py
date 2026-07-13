@@ -5729,6 +5729,10 @@ _TEAM_NAME_MAP = {
     "Ismailia Electricity Club": "Kahrabaa Ismailia",
     "Pharco FC":             "Pharco",
     "ZED FC":                "ZED",
+    # Eerste Divisie (Sofascore nama-panjang vs TeamStats short-form)
+    "Jong PSV Eindhoven":    "Jong PSV",
+    "Jong AZ Alkmaar":       "Jong AZ",
+    "Willem II Tilburg":     "Willem II",
     # Fortuna Liga (Czech)
     "Mlada Boleslav":        "Mladá Boleslav",
     "Pardubice":             "FK Pardubice",
@@ -6226,18 +6230,22 @@ def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> st
     return best
 
 
-def _save_sofascore_team_stats(league: str, session=None, season: str | None = None):
+def _save_sofascore_team_stats(league: str, session=None, season: str | None = None,
+                                sofa_season_id: int | None = None):
     """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB.
 
     session: curl_cffi session yang bisa di-share antar liga (batch).
     season: override canonical_season() (backfill snapshot musim non-berjalan).
+    sofa_season_id: override auto-detect musim SOFASCORE (bukan label DB) —
+    perlu saat close-season gap (auto-detect bisa pilih musim yg belum mulai,
+    lihat docstring `_scrape` di sofascore_team_stats.py).
     Raise SofascoreChallengeError bila API nge-flag — caller harus abort batch.
     """
     from difflib import SequenceMatcher
     from backend.models.database import SessionLocal
     season = season or canonical_season(league)
     # Scrape dulu (boleh raise SofascoreChallengeError) sebelum buka DB → no leak
-    stats_list = sofascore_team_stats(league, session=session)
+    stats_list = sofascore_team_stats(league, session=session, season_id=sofa_season_id)
     db = SessionLocal()
     # Batasi ke musim berjalan — jangan fuzzy-match ke baris musim lalu
     existing_rows = db.query(TeamStats).filter(

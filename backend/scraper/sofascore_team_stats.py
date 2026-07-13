@@ -73,26 +73,36 @@ def _season_year(s: dict) -> tuple:
     return (0, s["id"])
 
 
-def _scrape(tournament_id: int, session) -> list[dict]:
+def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[dict]:
     """
-    Scrape semua team stats untuk satu liga (season terbaru) via curl_cffi.
+    Scrape semua team stats untuk satu liga (season terbaru, atau `season_id`
+    eksplisit) via curl_cffi.
     Return list of dict per tim — termasuk 'sofascore_team_name' dan 'sofascore_team_id'.
     Raise SofascoreChallengeError jika API nge-flag (caller harus abort batch).
+
+    `season_id`: override auto-detect. Perlu saat close-season gap (musim lama
+    kelar, musim baru belum ada event) — auto-detect (event terakhir/berikutnya
+    404) jatuh ke fallback "season terbaru by year" yg bisa memilih musim yg
+    BELUM MULAI (0 tim berstats, false-negative "no coverage"; mis. Eerste
+    Divisie 26/27 kepilih padahal yg dimaksud 25/26).
     """
     results: list[dict] = []
-    season_id = None
     season_name = None
 
+    if season_id is not None:
+        logger.info(f"[SofaStats] Tournament {tournament_id} → season (override): id={season_id}")
+
     # Cara 1a: ambil season dari event terbaru
-    events_data = api_get(session, f"/unique-tournament/{tournament_id}/events/last/0")
-    if events_data:
-        events = events_data.get("events", [])
-        if events:
-            s = events[0].get("season", {})
-            if s.get("id"):
-                season_id   = s["id"]
-                season_name = s.get("name", str(season_id))
-                logger.info(f"[SofaStats] Tournament {tournament_id} → season (from last event): {season_name} (id={season_id})")
+    if season_id is None:
+        events_data = api_get(session, f"/unique-tournament/{tournament_id}/events/last/0")
+        if events_data:
+            events = events_data.get("events", [])
+            if events:
+                s = events[0].get("season", {})
+                if s.get("id"):
+                    season_id   = s["id"]
+                    season_name = s.get("name", str(season_id))
+                    logger.info(f"[SofaStats] Tournament {tournament_id} → season (from last event): {season_name} (id={season_id})")
 
     # Cara 1b: ambil dari event berikutnya (liga yang sedang berjalan)
     if not season_id:
@@ -252,13 +262,14 @@ def _scrape(tournament_id: int, session) -> list[dict]:
 
 # ─── Public API ───────────────────────────────────────────────────────────────
 
-def scrape_league_team_stats(league_name: str, session=None) -> list[dict]:
+def scrape_league_team_stats(league_name: str, session=None, season_id: int | None = None) -> list[dict]:
     """
     Scrape team stats satu liga via curl_cffi. Return list of dict per tim.
     Caller bertanggung jawab untuk fuzzy-match ke TeamStats di DB.
 
     session: bisa di-share antar liga (batch) agar tidak bikin koneksi baru
     tiap liga. Bila None, buat session sendiri.
+    season_id: override auto-detect musim Sofascore (lihat docstring `_scrape`).
     Raise SofascoreChallengeError bila API nge-flag — caller HARUS abort batch.
     """
     from backend.scraper.sofascore import LEAGUES
@@ -268,6 +279,6 @@ def scrape_league_team_stats(league_name: str, session=None) -> list[dict]:
         return []
     logger.info(f"[SofaStats] Mulai scrape {league_name} (tournament_id={tid})")
     if session is not None:
-        return _scrape(tid, session)
+        return _scrape(tid, session, season_id=season_id)
     with make_session() as own:
-        return _scrape(tid, own)
+        return _scrape(tid, own, season_id=season_id)
