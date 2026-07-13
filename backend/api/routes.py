@@ -5717,6 +5717,18 @@ _TEAM_NAME_MAP = {
     # Amerika Selatan (TSDL short-form)
     "Santa Fe":              "Independiente Santa Fe",
     "A. Lima":               "Alianza Lima",
+    "Junior Barranquilla":   "Atlético Junior",
+    "Deportes La Serena":    "La Serena",
+    # Egyptian Premier League (Sofascore nama-panjang vs TSDL short-form)
+    "Al-Ittihad Alexandria": "Al Ittihad",
+    "Al-Masry":              "Al Masry",
+    "Cleopatra FC":          "Ceramica Cleopatra",
+    "Tala'ea El-Gaish":      "El Gaish",
+    "El Gouna FC":           "El Gounah",
+    "Ghazl El Mahalla FC":   "Ghazi El Mahallah",
+    "Ismailia Electricity Club": "Kahrabaa Ismailia",
+    "Pharco FC":             "Pharco",
+    "ZED FC":                "ZED",
     # Fortuna Liga (Czech)
     "Mlada Boleslav":        "Mladá Boleslav",
     "Pardubice":             "FK Pardubice",
@@ -6166,19 +6178,40 @@ def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> st
     _STOPWORDS = {"fc", "afc", "city", "town", "united", "county", "rovers",
                   "wanderers", "athletic", "albion", "north", "south", "east", "west"}
 
+    # Prefix generik lintas-liga (klub LatAm/Eropa sering pakai kata sama sbg
+    # awalan, beda dari _STOPWORDS yang suffix) — SequenceMatcher mentah nge-skor
+    # lebih tinggi ke klub SALAH krn prefix bersama, bukan nama-inti tim (audit
+    # 2026-07-13: 'Deportes La Serena' vs 'Deportes Limache' = 0.71 > vs 'La
+    # Serena' asli = 0.67 → salah-assign senyap). Strip token ini sblm scoring.
+    # Artikel pendek (la/el/de/...) ikut di-skip saat cari kata-inti (guard
+    # name_first) — "la"/"el" sendiri terlalu generik jadi basis guard.
+    _GENERIC_PREFIX = {"deportes", "deportivo", "sporting", "club", "atletico",
+                        "atlético", "cd", "sd"}
+    _ARTICLES = {"la", "el", "de", "los", "las", "do", "da"}
+
     def _first_meaningful_word(s: str) -> str:
-        """Ambil kata pertama yang bukan stopword."""
+        """Ambil kata pertama yang bukan stopword/prefix-generik/artikel."""
+        skip = _STOPWORDS | _GENERIC_PREFIX | _ARTICLES
         for w in s.lower().split():
-            if w not in _STOPWORDS:
+            if w not in skip:
                 return w
         return s.lower().split()[0]
+
+    def _strip_generic(s: str) -> str:
+        toks = [t for t in s.lower().split() if t not in _GENERIC_PREFIX]
+        return " ".join(toks) if toks else s.lower()
 
     best, best_score = None, 0.0
     name_l = name.lower()
     name_first = _first_meaningful_word(name)
+    name_stripped = _strip_generic(name_l)
 
     for c in candidates:
-        score = SequenceMatcher(None, name_l, c.lower()).ratio()
+        c_l = c.lower()
+        score = max(
+            SequenceMatcher(None, name_l, c_l).ratio(),
+            SequenceMatcher(None, name_stripped, _strip_generic(c_l)).ratio(),
+        )
         if score > best_score:
             best_score, best = score, c
 
