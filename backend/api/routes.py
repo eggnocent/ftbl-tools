@@ -3132,54 +3132,42 @@ def health_ollama(model: str = _DEFAULT_MODEL):
     return check_ollama_connection(model=model)
 
 
-def _get_league_tier(league_slug: str, db: Session) -> str:
+def _get_league_tier(league_name: str, db: Session) -> str:
     """
-    Determine league tier based on last complete season data availability.
-    - Tier A: Has WhoScored xG + player stats
-    - Tier B: Has TSDL/Sofascore xG + extended stats
-    - Tier C: Basic Sofascore stats only
+    Determine league tier based on last complete season data source.
+    - Tier A: WhoScored (player stats + xG)
+    - Tier B: Sofascore (team stats extended + xG)
+    - Tier C: TSDL only (xG data, no Sofascore)
+
+    Args:
+        league_name: Display name like "Premier League" (stored in TeamStats.league)
     """
     from backend.models.database import TeamStats
 
-    # Get most recent season stats (which should be from last complete season if current is empty)
+    # Get most recent season stats (fallback from current to last complete)
     latest_stats = db.query(TeamStats).filter(
-        TeamStats.league == league_slug
+        TeamStats.league == league_name
     ).order_by(TeamStats.season.desc()).first()
 
     if not latest_stats:
         return 'C'
 
-    # Check WhoScored coverage (best signal for Tier A)
-    has_ws_xg = latest_stats.ws_xg_per_match is not None or latest_stats.ws_xga_per_match is not None
+    # Check data sources
+    has_whoscored = latest_stats.ws_xg_per_match is not None or latest_stats.ws_xga_per_match is not None
+    has_sofascore = latest_stats.sc_xg_per_match is not None or latest_stats.sc_shots_off_target_pm is not None
+    has_tsdl = latest_stats.xg_per_match is not None
 
-    # Check any xG coverage (TSDL or Sofascore)
-    has_any_xg = (
-        has_ws_xg or
-        latest_stats.xg_per_match is not None or
-        latest_stats.sc_xg_per_match is not None
-    )
+    # Tier classification (priority: WhoScored > Sofascore > TSDL)
+    if has_whoscored:
+        return 'A'  # WhoScored = Tier A
 
-    # Check extended Sofascore stats
-    has_sc_extended = (
-        latest_stats.sc_shots_off_target_pm is not None or
-        latest_stats.sc_blocked_shots_pm is not None or
-        latest_stats.sc_duels_won_pct is not None
-    )
+    if has_sofascore:
+        return 'B'  # Sofascore = Tier B
 
-    # Tier logic
-    if has_ws_xg:
-        return 'A'  # WhoScored = Tier A (player stats + xG)
+    if has_tsdl:
+        return 'C'  # TSDL only = Tier C
 
-    if has_any_xg and has_sc_extended:
-        return 'B'  # xG + extended Sofascore = Tier B
-
-    if has_any_xg:
-        return 'B'  # Just xG (TSDL or Sofascore) = Tier B
-
-    if latest_stats.avg_possession is not None or has_sc_extended:
-        return 'C'  # Basic Sofascore = Tier C
-
-    return 'C'  # No data = Tier C
+    return 'C'  # No xG data = Tier C
 
 @router.get("/leagues")
 def get_leagues(db: Session = Depends(get_db)):
@@ -3207,7 +3195,7 @@ def get_leagues(db: Session = Depends(get_db)):
             if name in slug_map and name not in seen:
                 seen.add(name)
                 country = league_to_country.get(name, "Lainnya")
-                tier = _get_league_tier(slug_map[name], db)
+                tier = _get_league_tier(name, db)
                 country_map.setdefault(country, []).append({
                     "name": name,
                     "id": slug_map[name],
@@ -3229,7 +3217,7 @@ def get_leagues(db: Session = Depends(get_db)):
     for name, slug in slug_map.items():
         if name not in seen:
             country = league_to_country.get(name, "Lainnya")
-            tier = _get_league_tier(slug, db)
+            tier = _get_league_tier(name, db)
             others.setdefault(country, []).append({
                 "name": name, "id": slug, "is_cup": name in cup_set, "tier": tier,
             })
@@ -3241,7 +3229,7 @@ def get_leagues(db: Session = Depends(get_db)):
 
     # NT competitions sebagai benua "Internasional"
     nt_comps = [
-        {"name": name, "id": slug, "is_cup": True, "tier": _get_league_tier(slug, db)}
+        {"name": name, "id": slug, "is_cup": True, "tier": _get_league_tier(name, db)}
         for name, slug in ESPN_NT_COMPETITIONS.items()
     ]
     if nt_comps:
