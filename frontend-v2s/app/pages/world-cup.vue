@@ -7,6 +7,7 @@ import {
   Globe,
   Database,
   Users,
+  BarChart2,
 } from 'lucide-vue-next'
 import type { Match } from '~/composables/useMatches'
 
@@ -124,6 +125,28 @@ async function handleScrapePlayers() {
     scrapeMsg.value = 'Gagal scrape player stats'
   } finally {
     scrapingPlayers.value = false
+    scrapeTimer = setTimeout(() => { scrapeMsg.value = null }, 6000)
+  }
+}
+
+// ─── Scrape WhoScored team stats (WC 2026) ────────────────────────────────────
+
+const scrapingWhoScored = ref(false)
+
+async function handleScrapeWhoScored() {
+  if (scrapingWhoScored.value) return
+  scrapingWhoScored.value = true
+  scrapeMsg.value = 'Scraping WhoScored team stats (background)...'
+  try {
+    const res = await $fetch<{ message: string }>('/scrape/whoscored/wc2026', {
+      baseURL: config.public.apiBase,
+      method:  'POST',
+    })
+    scrapeMsg.value = res.message
+  } catch {
+    scrapeMsg.value = 'Gagal scrape WhoScored stats'
+  } finally {
+    scrapingWhoScored.value = false
     scrapeTimer = setTimeout(() => { scrapeMsg.value = null }, 6000)
   }
 }
@@ -257,20 +280,30 @@ const router = useRouter()
           Scrape xG/xA
         </button>
 
-        <!-- Scrape Stats button -->
+        <!-- Scrape Stats button (Sofascore NT) -->
         <button
           class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-violet-600 text-white hover:bg-violet-700 transition-colors disabled:opacity-50"
-          :disabled="scrapingStats || scraping || scrapingPlayers"
+          :disabled="scrapingStats || scraping || scrapingPlayers || scrapingWhoScored"
           @click="handleScrapeStats"
         >
           <Database :class="['w-4 h-4', scrapingStats ? 'animate-pulse' : '']" />
           Scrape Stats
         </button>
 
+        <!-- Scrape WhoScored Team Stats button -->
+        <button
+          class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-orange-600 text-white hover:bg-orange-700 transition-colors disabled:opacity-50"
+          :disabled="scrapingWhoScored || scraping || scrapingStats"
+          @click="handleScrapeWhoScored"
+        >
+          <BarChart2 :class="['w-4 h-4', scrapingWhoScored ? 'animate-pulse' : '']" />
+          WhoScored Stats
+        </button>
+
         <!-- Scrape Fixtures button -->
         <button
           class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-[#111FA2] text-white hover:bg-[#1a2ecc] transition-colors disabled:opacity-50"
-          :disabled="scraping || scrapingStats"
+          :disabled="scraping || scrapingStats || scrapingWhoScored"
           @click="handleScrapeFixtures"
         >
           <RefreshCw :class="['w-4 h-4', scraping ? 'animate-spin' : '']" />

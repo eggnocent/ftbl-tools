@@ -94,7 +94,7 @@ def build_audit(db: Session, match_id: int | str) -> dict[str, Any]:
 
     player_stats = _player_stats_counts(db, match.id)
     if player_stats["rows"] <= 0:
-        failures.append("FOTMOB_PLAYER_STATS_MISSING")
+        warnings.append("FOTMOB_PLAYER_STATS_MISSING")  # degraded prompt quality, not blocking
     if player_stats["duplicate_player_stats"] > 0:
         failures.append("FOTMOB_PLAYER_STATS_DUPLICATES")
     if player_stats.get("substantive_players_without_lineup", 0) > 0:

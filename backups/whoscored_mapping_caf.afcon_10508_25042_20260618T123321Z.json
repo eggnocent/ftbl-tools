@@ -1,0 +1,33 @@
+{
+  "whoscored_competitions": [
+    {
+      "id": 75,
+      "provider": "whoscored",
+      "league_key_internal": "caf.afcon",
+      "country": "International",
+      "region_id": 247,
+      "region_name": "International",
+      "tournament_id": 104,
+      "tournament_name": "Africa Cup of Nations",
+      "tournament_slug": "seasons",
+      "season_id": "10508",
+      "season_name": "2025",
+      "season_label": "2025",
+      "season_label_raw": "2025",
+      "season_key_canonical": "2025",
+      "competition_type": "international",
+      "season_completeness": "UNKNOWN_OR_DYNAMIC",
+      "raw_url": "https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/23791/show/international-africa-cup-of-nations-2025#popular",
+      "raw_request_params": "{\"seed\": {\"league_key_internal\": \"caf.afcon\", \"country\": \"International\", \"competition_name\": \"Africa Cup of Nations\", \"season\": \"2025\", \"seed_url\": \"https://www.whoscored.com/regions/247/tournaments/104/seasons/10508/stages/23791/show/international-africa-cup-of-nations-2025#popular\", \"provider\": \"whoscored\", \"scan_matches\": true, \"scan_teams\": true, \"scan_stages\": true, \"expected_teams\": null, \"expected_matches\": null, \"expected_matches_mode\": \"dynamic\", \"competition_type\": \"international\", \"season_completeness\": \"UNKNOWN_OR_DYNAMIC\", \"is_national_team\": true, \"confederation\": \"CAF\"}}",
+      "raw_payload_excerpt": "{\"warnings\": [], \"skipped_stage_matches\": [{\"match_id\": 1961897, \"match_url\": \"https://www.whoscored.com/matches/1961897/live/international-africa-cup-of-nations-2025-senegal-egypt\", \"home_team\": \"Senegal\", \"away_team\": \"Egypt\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1961897, \"match_url\": \"https://www.whoscored.com/matches/1961897/show/international-africa-cup-of-nations-2025-senegal-egypt/\", \"home_team\": \"International Africa Cup\", \"away_team\": \"Of Nations Senegal Egypt/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1961897, \"match_url\": \"https://www.whoscored.com/matches/1961897/live/international-africa-cup-of-nations-2025-senegal-egypt\", \"home_team\": \"Senegal\", \"away_team\": \"Egypt\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1961896, \"match_url\": \"https://www.whoscored.com/matches/1961896/live/international-africa-cup-of-nations-2025-nigeria-morocco\", \"home_team\": \"Nigeria\", \"away_team\": \"Morocco\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1961896, \"match_url\": \"https://www.whoscored.com/matches/1961896/show/international-africa-cup-of-nations-2025-nigeria-morocco/\", \"home_team\": \"International Africa Cup\", \"away_team\": \"Of Nations Nigeria Morocco/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1961896, \"match_url\": \"https://www.whoscored.com/matches/1961896/live/international-africa-cup-of-nations-2025-nigeria-morocco\", \"home_team\": \"Nigeria\", \"away_team\": \"Morocco\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1963377, \"match_url\": \"https://www.whoscored.com/matches/1963377/live/international-africa-cup-of-nations-2025-egypt-nigeria\", \"home_team\": \"Egypt\", \"away_team\": \"Nigeria\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1963377, \"match_url\": \"https://www.whoscored.com/matches/1963377/show/international-africa-cup-of-nations-2025-egypt-nigeria/\", \"home_team\": \"International Africa Cup\", \"away_team\": \"Of Nations Egypt Nigeria/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1963377, \"match_url\": \"https://www.whoscored.com/matches/1963377/live/international-africa-cup-of-nations-2025-egypt-nigeria\", \"home_team\": \"Egypt\", \"away_team\": \"Nigeria\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1963376, \"match_url\": \"https://www.whoscored.com/matches/1963376/live/international-africa-cup-of-nations-2025-senegal-morocco\", \"home_team\": \"Senegal\", \"away_team\": \"Morocco\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"23791\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1963376, \"match_url\": \"https://www.whoscored.com/matches/1963376/show/international-africa-cup-of-nations-2025-senegal-morocco/\", \"home_team\": \"International Africa Cup\", \"away_team\": \"Of Nations Senegal Morocco/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage",
+      "discovery_source": "page_url+network",
+      "expected_matches_mode": "dynamic",
+      "fixture_count_status": "OK_ID_INTEGRITY",
+      "scan_status": "OK",
+      "scan_error": null,
+      "status": "OK",
+      "discovered_at": "2026-06-16 07:51:07.397309",
+      "updated_at": "2026-06-16 07:54:21.684219"
+    }
+  ]
+}

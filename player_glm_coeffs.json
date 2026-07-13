@@ -1,0 +1,19 @@
+{
+ "n": 20,
+ "features": [
+  "intercept",
+  "team_base",
+  "lineup_att_delta"
+ ],
+ "beta": [
+  -0.7505500147841847,
+  0.6393700628000206,
+  -0.6472829742630185
+ ],
+ "se": [
+  0.9642404881379675,
+  0.6150178094388463,
+  0.7539510491072048
+ ],
+ "note": "DRY-RUN underpowered \u2014 jangan dipakai produksi sampai n>>100 leak-free"
+}

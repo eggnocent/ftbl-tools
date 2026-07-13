@@ -1,0 +1,33 @@
+{
+  "whoscored_competitions": [
+    {
+      "id": 74,
+      "provider": "whoscored",
+      "league_key_internal": "conmebol.copa_america",
+      "country": null,
+      "region_id": 247,
+      "region_name": null,
+      "tournament_id": 94,
+      "tournament_name": "Copa America",
+      "tournament_slug": null,
+      "season_id": "9910",
+      "season_name": null,
+      "season_label": "2024",
+      "season_label_raw": "2024",
+      "season_key_canonical": "2024",
+      "competition_type": "continental_tournament",
+      "season_completeness": null,
+      "raw_url": "https://www.whoscored.com/regions/247/tournaments/94/seasons/9910/stages/22868/teamstatistics/international-copa-america-2024",
+      "raw_request_params": "{\"source\": \"input_or_url_parse\"}",
+      "raw_payload_excerpt": "{\"warnings\": [], \"skipped_stage_matches\": [{\"match_id\": 1835838, \"match_url\": \"https://www.whoscored.com/matches/1835838/live/international-copa-america-2024-argentina-canada\", \"home_team\": \"Argentina\", \"away_team\": \"Canada\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1835838, \"match_url\": \"https://www.whoscored.com/matches/1835838/show/international-copa-america-2024-argentina-canada/\", \"home_team\": \"International Copa\", \"away_team\": \"America Argentina Canada/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1835838, \"match_url\": \"https://www.whoscored.com/matches/1835838/live/international-copa-america-2024-argentina-canada\", \"home_team\": \"Argentina\", \"away_team\": \"Canada\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1836166, \"match_url\": \"https://www.whoscored.com/matches/1836166/live/international-copa-america-2024-uruguay-colombia\", \"home_team\": \"Uruguay\", \"away_team\": \"Colombia\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1836166, \"match_url\": \"https://www.whoscored.com/matches/1836166/show/international-copa-america-2024-uruguay-colombia/\", \"home_team\": \"International Copa\", \"away_team\": \"America Uruguay Colombia/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1836166, \"match_url\": \"https://www.whoscored.com/matches/1836166/live/international-copa-america-2024-uruguay-colombia\", \"home_team\": \"Uruguay\", \"away_team\": \"Colombia\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1842690, \"match_url\": \"https://www.whoscored.com/matches/1842690/live/international-copa-america-2024-canada-uruguay\", \"home_team\": \"Canada\", \"away_team\": \"Uruguay\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1842690, \"match_url\": \"https://www.whoscored.com/matches/1842690/show/international-copa-america-2024-canada-uruguay/\", \"home_team\": \"International Copa\", \"away_team\": \"America Canada Uruguay/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1842690, \"match_url\": \"https://www.whoscored.com/matches/1842690/live/international-copa-america-2024-canada-uruguay\", \"home_team\": \"Canada\", \"away_team\": \"Uruguay\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1842689, \"match_url\": \"https://www.whoscored.com/matches/1842689/live/international-copa-america-2024-argentina-colombia\", \"home_team\": \"Argentina\", \"away_team\": \"Colombia\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"match_id\": 1842689, \"match_url\": \"https://www.whoscored.com/matches/1842689/show/international-copa-america-2024-argentina-colombia/\", \"home_team\": \"International Copa\", \"away_team\": \"America Argentina Colombia/\", \"kickoff_time\": null, \"status\": null, \"source_stage_id\": null, \"requested_stage_id\": \"22868\", \"reason\": \"SKIPPED_UNVERIFIED_STAGE\", \"discovery_source\": \"seed_page\"}, {\"matc",
+      "discovery_source": "page_url+network",
+      "expected_matches_mode": "dynamic",
+      "fixture_count_status": "OK_ID_INTEGRITY",
+      "scan_status": "OK",
+      "scan_error": null,
+      "status": "OK",
+      "discovered_at": "2026-06-16 07:48:08.966756",
+      "updated_at": "2026-06-18 12:23:13.164307"
+    }
+  ]
+}

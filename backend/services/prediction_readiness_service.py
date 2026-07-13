@@ -77,7 +77,13 @@ def build_prediction_readiness(
     if odds_status == "NOT_AVAILABLE" or "ODDS_1XBET_MISSING" in warnings:
         reason_codes.append("ODDS_1XBET_MISSING")
     elif odds_status == "STALE" or "ODDS_1XBET_STALE" in warnings:
-        reason_codes.append("ODDS_1XBET_STALE")
+        # FIX (2026-07-11, backtest PL 25/26): staleness diukur relatif ke SEKARANG —
+        # utk match historis (backtest) odds pre-match yang tersimpan justru odds
+        # kontemporer yang benar → STALE bukan bloker di mode backtest (tanpa ini
+        # SEMUA best_bet backtest ter-null → BB accuracy tak pernah bisa dievaluasi).
+        # ODDS_1XBET_MISSING tetap bloker (tak ada odds = beneran tak ada).
+        if not backtest:
+            reason_codes.append("ODDS_1XBET_STALE")
     elif odds_status == "INVALID":
         reason_codes.append("ODDS_1XBET_INVALID")
 

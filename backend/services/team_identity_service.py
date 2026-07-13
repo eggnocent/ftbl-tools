@@ -77,6 +77,43 @@ class TeamIdentityService:
             )
         return self._alias_team_cache
 
+    def best_canonical_id_for_name(self, name: str) -> int | None:
+        """
+        Resolve nama tim ASLI (bukan placeholder) → canonical_team_id dengan verified
+        provider-mapping TERBANYAK. Tie-break: id terkecil (identitas tertua, di atas
+        duplikat hasil resolution).
+
+        Dipakai untuk re-point `Match.{side}_canonical_team_id` saat placeholder
+        knockout ter-resolve ke nama asli — memilih identitas tim sungguhan (yang punya
+        mapping WhoScored/FotMob/ESPN) ketimbang placeholder yatim / duplikat kosong.
+        Nama placeholder ('Group A 2nd Place', dll) TIDAK akan match nama tim asli →
+        otomatis terabaikan. Return None bila tak ada canonical bernama sama.
+        """
+        norm = normalize_team_name(name)
+        if not norm:
+            return None
+        # Kandidat dari canonical_name DAN alias (alias-aware) — nama display ESPN sering
+        # beda dari canonical_name (mis. 'United States' vs canonical 'USA', 'Congo DR' vs
+        # 'DR Congo'); tanpa alias, selektor name-only salah pilih / miss.
+        cand_ids: set[int] = {
+            t.id for t in self._teams() if normalize_team_name(t.canonical_name) == norm
+        }
+        for alias, team in self._alias_team_rows():
+            if normalize_team_name(alias.alias) == norm:
+                cand_ids.add(team.id)
+        if not cand_ids:
+            return None
+
+        def _verified_count(cid: int) -> int:
+            return self.db.query(TeamProviderId).filter(
+                TeamProviderId.canonical_team_id == cid,
+                TeamProviderId.status.in_(VERIFIED_STATUSES),
+            ).count()
+
+        # Pilih verified-mapping terbanyak (identitas tim sungguhan di atas duplikat/
+        # placeholder kosong); tie-break id terkecil (identitas tertua).
+        return max(cand_ids, key=lambda cid: (_verified_count(cid), -cid))
+
     def resolve_team_by_provider(
         self,
         provider: str,

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.models.database import init_db
+from backend.models.database import init_db, SessionLocal
 from backend.api.routes import router
 
 import os
@@ -37,9 +37,33 @@ class _SuppressNoisyEndpoints(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(_SuppressNoisyEndpoints())
 
 
+def _cleanup_orphaned_jobs() -> None:
+    """Mark RUNNING jobs as FAILED on startup — orphaned saat server restart sebelumnya."""
+    from datetime import datetime
+    from sqlalchemy import text
+    db = SessionLocal()
+    try:
+        result = db.execute(text("""
+            UPDATE scrape_jobs
+            SET status = 'FAILED',
+                error_summary = 'orphaned: server restarted while job was running',
+                finished_at = :now,
+                updated_at = :now
+            WHERE status = 'RUNNING'
+        """), {"now": datetime.utcnow()})
+        db.commit()
+        if result.rowcount:
+            logging.getLogger(__name__).warning(
+                f"[Startup] {result.rowcount} orphaned RUNNING job(s) → FAILED"
+            )
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    _cleanup_orphaned_jobs()
     yield
 
 

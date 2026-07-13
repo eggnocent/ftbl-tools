@@ -29,7 +29,10 @@ from backend.models.database import (
 )
 from backend.services.scrape_job_service import TERMINAL_STATUSES, ScrapeJobService
 from backend.services.fotmob_lineup_service import scrape_lineup_for_match
-from backend.services.fotmob_player_stats_service import scrape_player_stats_for_match
+from backend.services.fotmob_player_stats_service import (
+    scrape_player_stats_for_match,
+    scrape_player_stats_from_profiles_for_match,
+)
 from backend.services.fotmob_manager_profile_service import scrape_manager_context_for_match
 from backend.services.fifa_ranking_service import scrape_fifa_ranking_men
 from backend.services.whoscored_match_context_service import scrape_whoscored_match_context_for_match
@@ -344,7 +347,14 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
                 "missing": step.get("missing", []),
                 "candidates": step.get("candidates", []),
             }
-        return scrape_player_stats_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
+        match_id = step.get("match_id") or job.scope_key
+        result = scrape_player_stats_for_match(db, match_id, mode=job.mode)
+        # Match belum dimainkan → playerStats belum ada di halaman match FotMob.
+        # Fallback: scrape season stats dari halaman profil masing-masing pemain di lineup.
+        if result.get("error") == "player_stats_missing_in_provider_payload":
+            result = scrape_player_stats_from_profiles_for_match(db, match_id, mode=job.mode)
+            result["fallback_from"] = "match_player_stats"
+        return result
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_manager_context":
         if step.get("execution_status"):
             return {

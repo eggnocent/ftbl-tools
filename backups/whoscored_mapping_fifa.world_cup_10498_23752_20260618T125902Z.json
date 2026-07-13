@@ -1,0 +1,33 @@
+{
+  "whoscored_competitions": [
+    {
+      "id": 77,
+      "provider": "whoscored",
+      "league_key_internal": "fifa.world_cup",
+      "country": null,
+      "region_id": 247,
+      "region_name": null,
+      "tournament_id": 36,
+      "tournament_name": "FIFA World Cup",
+      "tournament_slug": null,
+      "season_id": "10498",
+      "season_name": null,
+      "season_label": "2026",
+      "season_label_raw": null,
+      "season_key_canonical": "2026",
+      "competition_type": "world_cup",
+      "season_completeness": null,
+      "raw_url": "https://www.whoscored.com/regions/247/tournaments/36/seasons/10498/stages/23764/teamstatistics/international-fifa-world-cup-2026",
+      "raw_request_params": "{\"source\": \"input_or_url_parse\"}",
+      "raw_payload_excerpt": null,
+      "discovery_source": null,
+      "expected_matches_mode": null,
+      "fixture_count_status": null,
+      "scan_status": null,
+      "scan_error": null,
+      "status": "OK",
+      "discovered_at": "2026-06-18 12:51:09.995701",
+      "updated_at": "2026-06-18 12:58:25.415811"
+    }
+  ]
+}

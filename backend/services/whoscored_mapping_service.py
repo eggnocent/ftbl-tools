@@ -227,10 +227,20 @@ def collect_whoscored_mapping(db: Session, spec: WhoScoredCollectSpec) -> dict[s
 
     detailed_count = 0
     detailed_registry_count = 0
+    detailed_skip_reason = None
     if spec.include_detailed:
-        detailed = _collect_detailed(db, spec)
-        detailed_count = detailed["raw_rows"]
-        detailed_registry_count = detailed["registry_rows"]
+        try:
+            from backend.scraper.whoscored_http import WhoScoredChallengeError
+            detailed = _collect_detailed(db, spec)
+            detailed_count = detailed["raw_rows"]
+            detailed_registry_count = detailed["registry_rows"]
+        except WhoScoredChallengeError as exc:
+            detailed_skip_reason = str(exc)
+            import logging as _log
+            _log.getLogger(__name__).warning(
+                f"[WS-MAP] Detailed tab not available for {spec.league_key_internal} "
+                f"stage={spec.stage_id}: {exc}"
+            )
 
     canonical_records = adapter._transform(raw)
     canonical_count = _persist_canonical(db, spec, canonical_records)
@@ -250,6 +260,7 @@ def collect_whoscored_mapping(db: Session, spec: WhoScoredCollectSpec) -> dict[s
         "canonical_rows": canonical_count,
         "field_registry_rows": registry_count + detailed_registry_count,
         "include_detailed": spec.include_detailed,
+        "detailed_skip_reason": detailed_skip_reason,
         "audit": audit,
     }
 
@@ -339,9 +350,9 @@ def import_whoscored_detailed_cache(
                     "provider": _PROVIDER,
                     "cache_key": cache_key,
                     "team_id": tid,
-                    "rate_mode": rate_mode,
                     "raw_field_name": field,
                 }, {
+                    "rate_mode": rate_mode,
                     "league_key_internal": spec.league_key_internal,
                     "season_id": str(spec.season_id),
                     "stage_id": stage_id,
@@ -676,9 +687,9 @@ def _persist_basic_raw(db: Session, spec: WhoScoredCollectSpec, raw: dict[str, d
                         "provider": _PROVIDER,
                         "cache_key": cache_key,
                         "team_id": team_id,
-                        "rate_mode": "per_game",
                         "raw_field_name": field,
                     }, {
+                        "rate_mode": "per_game",
                         "league_key_internal": spec.league_key_internal,
                         "competition_key_internal": spec.league_key_internal,
                         "competition_type": spec.competition_type,
@@ -942,9 +953,9 @@ def _collect_detailed(db: Session, spec: WhoScoredCollectSpec) -> dict[str, int]
                     "provider": _PROVIDER,
                     "cache_key": cache_key,
                     "team_id": tid,
-                    "rate_mode": rate_mode,
                     "raw_field_name": field,
                 }, {
+                    "rate_mode": rate_mode,
                     "league_key_internal": spec.league_key_internal,
                     "competition_key_internal": spec.league_key_internal,
                     "competition_type": spec.competition_type,
@@ -1022,9 +1033,10 @@ def _canonical_detailed_metrics(
     pass_total = value("passes", "passTotal")
     short_acc = value("passes", "shortPassAccurate")
     short_inacc = value("passes", "shortPassInaccurate")
-    dribble_won = value("dribbles", "dribbleWon")
+    # Fallback NT field names (dribbleWonPerGame from offensive tab)
+    dribble_won = value("dribbles", "dribbleWon") or value("offensive", "dribbleWonPerGame")
     dribble_total = value("dribbles", "dribbleTotal")
-    aerial_won = value("aerial", "duelAerialWon")
+    aerial_won = value("aerial", "duelAerialWon") or value("summary", "aerialWonPerGame")
     aerial_total = value("aerial", "duelAerialTotal")
     key_passes = value("key-passes", "keyPassesTotal")
 
@@ -1149,7 +1161,8 @@ def _resolve_team_id(
 
 def _upsert(db: Session, model, identity: dict[str, Any], values: dict[str, Any]):
     row = db.query(model).filter_by(**identity).first()
-    if row is None:
+    is_new = row is None
+    if is_new:
         row = model(**identity)
         db.add(row)
     for key, value in values.items():
@@ -1157,6 +1170,15 @@ def _upsert(db: Session, model, identity: dict[str, Any], values: dict[str, Any]
             setattr(row, key, value)
     if hasattr(row, "updated_at"):
         setattr(row, "updated_at", datetime.utcnow())
+    if is_new:
+        # Session autoflush=False (database.py) → tanpa flush, dua panggilan _upsert
+        # ber-identity SAMA dalam satu batch (mis. payload upstream memuat entri tim
+        # duplikat) sama-sama tak ketemu row di query di atas → dua-duanya INSERT →
+        # UNIQUE constraint violation saat flush/commit nanti. Flush (SETELAH values
+        # di-set, agar kolom NOT NULL non-identity terisi) membuat baris baru langsung
+        # terlihat bagi query _upsert berikutnya dalam batch yang sama (masih dalam
+        # transaksi yang sama, belum commit).
+        db.flush()
     return row
 
 

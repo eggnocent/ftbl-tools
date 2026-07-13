@@ -56,6 +56,7 @@ def main():
             except Exception as e:
                 print(f"[{i}/{len(targets)}] ✗ {team}: {e}")
                 fail += 1
+                db.rollback()   # session poisoned oleh IntegrityError → wajib reset
             time.sleep(2.0)   # jeda antar-tim di atas jeda antar-pemain
         print(f"\nSelesai: ok={ok} fail={fail} skip={skip}")
         print("→ jalankan ulang: PYTHONPATH=. venv/bin/python -u pm_corpus.py")
