@@ -2,6 +2,7 @@ export interface Competition {
   name: string
   id: string
   is_cup: boolean
+  tier?: 'A' | 'B' | 'C'  // From backend, based on last season data
 }
 
 export interface CountryGroup {
@@ -109,7 +110,9 @@ export const useLeaguesByTier = () => {
       g.countries.flatMap(c =>
         c.competitions.map(comp => ({
           ...comp,
-          tier: getCompetitionTier(comp.name),
+          // Use tier from API (backend-computed from last season data)
+          // Fallback to getCompetitionTier if not provided (backward compat)
+          tier: (comp.tier ?? getCompetitionTier(comp.name)) as 'A' | 'B' | 'C',
         }))
       )
     )

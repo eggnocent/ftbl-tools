@@ -3132,9 +3132,53 @@ def health_ollama(model: str = _DEFAULT_MODEL):
     return check_ollama_connection(model=model)
 
 
+def _get_league_tier(league_slug: str, db: Session) -> str:
+    """
+    Determine league tier based on last complete season data availability.
+    - Tier A: Has xG + player stats
+    - Tier B: Has xG OR extensive Sofascore stats
+    - Tier C: Basic stats only
+    """
+    from backend.models.database import TeamStats, PlayerStats
+
+    # Get most recent season stats (which should be from last complete season if current is empty)
+    latest_stats = db.query(TeamStats).filter(
+        TeamStats.league == league_slug
+    ).order_by(TeamStats.season.desc()).first()
+
+    if not latest_stats:
+        return 'C'
+
+    # Check data availability in that season
+    has_xg = latest_stats.avg_xg is not None or latest_stats.avg_xga is not None
+    has_possession = latest_stats.avg_possession is not None
+
+    # Check for player stats in Sofascore data
+    has_sc_stats = (
+        latest_stats.sc_possession is not None or
+        latest_stats.sc_shots is not None or
+        latest_stats.sc_big_chances is not None
+    )
+
+    # Heuristic: if has good Sofascore data + xG = Tier A/B
+    # WhoScored leagues always get A due to player stats capability (even if current season empty)
+    if latest_stats.ws_xg is not None or latest_stats.ws_xga is not None:
+        return 'A'  # WhoScored coverage = Tier A
+
+    if has_xg and has_sc_stats:
+        return 'B'  # xG + Sofascore extended stats = Tier B
+
+    if has_xg:
+        return 'B'  # Just xG = Tier B
+
+    if has_sc_stats or has_possession:
+        return 'C'  # Basic Sofascore = Tier C
+
+    return 'C'  # No data = Tier C
+
 @router.get("/leagues")
-def get_leagues():
-    """Daftar liga tersedia, dikelompokkan per benua → negara → liga."""
+def get_leagues(db: Session = Depends(get_db)):
+    """Daftar liga tersedia, dikelompokkan per benua → negara → liga, dengan tier."""
     slug_map = ESPN_LEAGUES
     cup_set = ESPN_CUP_LEAGUES
     continent_labels = {
@@ -3158,10 +3202,12 @@ def get_leagues():
             if name in slug_map and name not in seen:
                 seen.add(name)
                 country = league_to_country.get(name, "Lainnya")
+                tier = _get_league_tier(slug_map[name], db)
                 country_map.setdefault(country, []).append({
                     "name": name,
                     "id": slug_map[name],
                     "is_cup": name in cup_set,
+                    "tier": tier,
                 })
         if country_map:
             countries = [
@@ -3178,8 +3224,9 @@ def get_leagues():
     for name, slug in slug_map.items():
         if name not in seen:
             country = league_to_country.get(name, "Lainnya")
+            tier = _get_league_tier(slug, db)
             others.setdefault(country, []).append({
-                "name": name, "id": slug, "is_cup": name in cup_set,
+                "name": name, "id": slug, "is_cup": name in cup_set, "tier": tier,
             })
     if others:
         result.append({
@@ -3189,7 +3236,7 @@ def get_leagues():
 
     # NT competitions sebagai benua "Internasional"
     nt_comps = [
-        {"name": name, "id": slug, "is_cup": True}
+        {"name": name, "id": slug, "is_cup": True, "tier": _get_league_tier(slug, db)}
         for name, slug in ESPN_NT_COMPETITIONS.items()
     ]
     if nt_comps:
