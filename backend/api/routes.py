@@ -1802,6 +1802,50 @@ def trigger_sofascore_team_stats(
     return {"message": f"Sofascore team stats scraping untuk {league} dimulai", "season": season}
 
 
+@router.post("/scrape/sofascore/full/{league}")
+def trigger_sofascore_full_flow(
+    league: str,
+    background_tasks: BackgroundTasks,
+    season: str | None = None,
+):
+    """Scrape ALL Sofascore data untuk satu liga: team stats, lineups, match stats, H2H.
+
+    Phases:
+    1. Team stats (season-level: possession, shots, rating)
+    2. Lineups (per match, Sofascore primary + FotMob fallback)
+    3. Match stats (finished matches: possession, shots, corners, cards)
+    4. H2H (recent head-to-head records)
+
+    Runs as background task. Returns immediately with task status.
+    """
+    from backend.scraper.sofascore import LEAGUES as SOFASCORE_LEAGUES
+
+    if league not in SOFASCORE_LEAGUES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"League '{league}' tidak tersedia di Sofascore. Pilihan: {list(SOFASCORE_LEAGUES.keys())}",
+        )
+
+    background_tasks.add_task(_run_sofascore_full_flow, league, season)
+    return {
+        "message": f"Sofascore full flow (team stats + lineups + match stats + H2H) untuk {league} dimulai",
+        "league": league,
+        "season": season,
+    }
+
+
+def _run_sofascore_full_flow(league: str, season: str | None):
+    """Internal: run full Sofascore flow, log results."""
+    from backend.scraper.sofascore_unified import scrape_sofascore_full_flow
+
+    logger.info(f"[API] Starting full Sofascore flow for {league} season {season}")
+    try:
+        results = scrape_sofascore_full_flow(league, season)
+        logger.info(f"[API] Full flow completed: {results}")
+    except Exception as e:
+        logger.error(f"[API] Full flow failed: {e}", exc_info=True)
+
+
 @router.post("/scrape/sofascore/compute-xg-all")
 def compute_xg_all_leagues(db: Session = Depends(get_db), season: str | None = None):
     """
