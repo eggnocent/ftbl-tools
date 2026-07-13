@@ -3135,11 +3135,11 @@ def health_ollama(model: str = _DEFAULT_MODEL):
 def _get_league_tier(league_slug: str, db: Session) -> str:
     """
     Determine league tier based on last complete season data availability.
-    - Tier A: Has xG + player stats
-    - Tier B: Has xG OR extensive Sofascore stats
-    - Tier C: Basic stats only
+    - Tier A: Has WhoScored xG + player stats
+    - Tier B: Has TSDL/Sofascore xG + extended stats
+    - Tier C: Basic Sofascore stats only
     """
-    from backend.models.database import TeamStats, PlayerStats
+    from backend.models.database import TeamStats
 
     # Get most recent season stats (which should be from last complete season if current is empty)
     latest_stats = db.query(TeamStats).filter(
@@ -3149,29 +3149,34 @@ def _get_league_tier(league_slug: str, db: Session) -> str:
     if not latest_stats:
         return 'C'
 
-    # Check data availability in that season
-    has_xg = latest_stats.avg_xg is not None or latest_stats.avg_xga is not None
-    has_possession = latest_stats.avg_possession is not None
+    # Check WhoScored coverage (best signal for Tier A)
+    has_ws_xg = latest_stats.ws_xg_per_match is not None or latest_stats.ws_xga_per_match is not None
 
-    # Check for player stats in Sofascore data
-    has_sc_stats = (
-        latest_stats.sc_possession is not None or
-        latest_stats.sc_shots is not None or
-        latest_stats.sc_big_chances is not None
+    # Check any xG coverage (TSDL or Sofascore)
+    has_any_xg = (
+        has_ws_xg or
+        latest_stats.xg_per_match is not None or
+        latest_stats.sc_xg_per_match is not None
     )
 
-    # Heuristic: if has good Sofascore data + xG = Tier A/B
-    # WhoScored leagues always get A due to player stats capability (even if current season empty)
-    if latest_stats.ws_xg is not None or latest_stats.ws_xga is not None:
-        return 'A'  # WhoScored coverage = Tier A
+    # Check extended Sofascore stats
+    has_sc_extended = (
+        latest_stats.sc_shots_off_target_pm is not None or
+        latest_stats.sc_blocked_shots_pm is not None or
+        latest_stats.sc_duels_won_pct is not None
+    )
 
-    if has_xg and has_sc_stats:
-        return 'B'  # xG + Sofascore extended stats = Tier B
+    # Tier logic
+    if has_ws_xg:
+        return 'A'  # WhoScored = Tier A (player stats + xG)
 
-    if has_xg:
-        return 'B'  # Just xG = Tier B
+    if has_any_xg and has_sc_extended:
+        return 'B'  # xG + extended Sofascore = Tier B
 
-    if has_sc_stats or has_possession:
+    if has_any_xg:
+        return 'B'  # Just xG (TSDL or Sofascore) = Tier B
+
+    if latest_stats.avg_possession is not None or has_sc_extended:
         return 'C'  # Basic Sofascore = Tier C
 
     return 'C'  # No data = Tier C
