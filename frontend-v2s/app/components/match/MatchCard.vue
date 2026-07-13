@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ShoppingCart, ArrowRight, TrendingUp } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
+import { getCompetitionTier } from '~/composables/useLeagues'
 
 interface Prediction {
   type: string
@@ -82,6 +83,21 @@ const preds = computed(() => {
   return [...props.match.predictions]
     .sort((a, b) => MARKET_ORDER.indexOf(a.type) - MARKET_ORDER.indexOf(b.type))
 })
+
+// Tier badge info
+const tierConfig: Record<'A' | 'B' | 'C', { icon: string; color: string; label: string }> = {
+  'A': { icon: '🟢', color: '#10b981', label: 'Premium' },
+  'B': { icon: '🟡', color: '#f59e0b', label: 'Standard' },
+  'C': { icon: '⚪', color: '#6b7280', label: 'Basic' },
+}
+
+const tierInfo = computed(() => {
+  const tier = getCompetitionTier(props.match.league)
+  return {
+    tier,
+    ...tierConfig[tier],
+  }
+})
 </script>
 
 <template>
@@ -92,12 +108,26 @@ const preds = computed(() => {
       cardAccentClass,
     ]"
   >
-    <!-- Row 1: league + date | status + cart -->
+    <!-- Row 1: league + tier badge + date | status + cart -->
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
-        <span class="inline-block px-2 py-0.5 rounded-md bg-muted text-[10px] font-bold uppercase tracking-wider text-muted-foreground truncate max-w-[130px]">
-          {{ match.league }}
-        </span>
+        <div class="flex items-center gap-1.5">
+          <span class="inline-block px-2 py-0.5 rounded-md bg-muted text-[10px] font-bold uppercase tracking-wider text-muted-foreground truncate max-w-[100px]">
+            {{ match.league }}
+          </span>
+          <span
+            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide shrink-0 whitespace-nowrap"
+            :style="{
+              backgroundColor: tierInfo.color + '20',
+              color: tierInfo.color,
+              border: `1px solid ${tierInfo.color}40`,
+            }"
+            :title="`Tier ${tierInfo.tier} - ${tierInfo.label}`"
+          >
+            <span>{{ tierInfo.icon }}</span>
+            <span>{{ tierInfo.tier }}</span>
+          </span>
+        </div>
         <p class="text-xs text-muted-foreground mt-1">{{ formatDate(match.match_date) }}</p>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">

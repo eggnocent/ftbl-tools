@@ -25,8 +25,8 @@ export interface TierGroup {
   competitions: TierCompetition[]
 }
 
-// Tier mapping — hardcoded league name → tier
-const TIER_MAPPING: Record<string, 'A' | 'B' | 'C'> = {
+// Tier mapping — hardcoded league name → tier (exported for reuse in components)
+export const TIER_MAPPING: Record<string, 'A' | 'B' | 'C'> = {
   // Tier A: WhoScored + xG + Player Stats (17 liga)
   'English Premier League': 'A',
   'La Liga': 'A',
@@ -87,7 +87,7 @@ const TIER_MAPPING: Record<string, 'A' | 'B' | 'C'> = {
   'Campeonato Chileno': 'C',
 }
 
-function getCompetitionTier(name: string): 'A' | 'B' | 'C' {
+export function getCompetitionTier(name: string): 'A' | 'B' | 'C' {
   return TIER_MAPPING[name] ?? 'C'
 }
 
