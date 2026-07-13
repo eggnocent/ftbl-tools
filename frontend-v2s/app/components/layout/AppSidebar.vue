@@ -12,10 +12,10 @@ import {
   Globe,
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
-import { useLeagues } from '~/composables/useLeagues'
+import { useLeaguesByTier } from '~/composables/useLeagues'
 
-// Fetch leagues — pakai composable yang sama agar key 'leagues' tidak conflict
-const { data: leaguesData } = useLeagues()
+// Fetch leagues by tier
+const { tierGroups } = useLeaguesByTier()
 
 // Router for league filter
 const router = useRouter()
@@ -46,64 +46,41 @@ const navItems = [
   { label: 'Manual Book', to: '/manual', icon: BookOpen },
 ]
 
-// Continent icons
-const continentIcons: Record<string, string> = {
-  'Eropa':         '🌍',
-  'Asia':          '🌏',
-  'Amerika':       '🌎',
-  'Afrika':        '🌍',
-  'Internasional': '🏳️',
-  'Lainnya':       '🌐',
+// Tier icons and colors
+const tierConfig: Record<'A' | 'B' | 'C', { icon: string; color: string; bgColor: string }> = {
+  'A': { icon: '🟢', color: '#10b981', bgColor: '#ecfdf5' },
+  'B': { icon: '🟡', color: '#f59e0b', bgColor: '#fffbeb' },
+  'C': { icon: '⚪', color: '#6b7280', bgColor: '#f9fafb' },
 }
 
-function getContinentIcon(name: string): string {
-  return continentIcons[name] ?? '🌐'
+function getTierIcon(tier: 'A' | 'B' | 'C'): string {
+  return tierConfig[tier].icon
 }
 
-// Collapsible state for continents
-const openContinents = ref<string[]>(['Eropa'])
+// Collapsible state for tiers
+const openTiers = ref<string[]>(['A', 'B'])
 
-function isContinentOpen(name: string) {
-  return openContinents.value.includes(name)
+function isTierOpen(tier: string) {
+  return openTiers.value.includes(tier)
 }
 
-function toggleContinent(name: string) {
-  if (isContinentOpen(name)) {
-    openContinents.value = openContinents.value.filter(c => c !== name)
+function toggleTier(tier: string) {
+  if (isTierOpen(tier)) {
+    openTiers.value = openTiers.value.filter(t => t !== tier)
   } else {
-    openContinents.value = [...openContinents.value, name]
+    openTiers.value = [...openTiers.value, tier]
   }
 }
 
-// Collapsible state for countries
-const openCountries = ref<string[]>(['England'])
-
-function isCountryOpen(name: string) {
-  return openCountries.value.includes(name)
-}
-
-function toggleCountry(name: string) {
-  if (isCountryOpen(name)) {
-    openCountries.value = openCountries.value.filter(c => c !== name)
-  } else {
-    openCountries.value = [...openCountries.value, name]
-  }
-}
-
-// Auto-open continent + country yang punya active league
-watch([activeLeague, leaguesData], ([id]) => {
-  if (!id || !leaguesData.value) return
-  for (const continent of leaguesData.value) {
-    for (const countryGroup of continent.countries) {
-      if (countryGroup.competitions.some(c => c.id === id)) {
-        if (!isContinentOpen(continent.continent)) {
-          openContinents.value = [...openContinents.value, continent.continent]
-        }
-        if (!isCountryOpen(countryGroup.country)) {
-          openCountries.value = [...openCountries.value, countryGroup.country]
-        }
-        return
+// Auto-open tier yang punya active league
+watch([activeLeague, tierGroups], ([id]) => {
+  if (!id || !tierGroups.value) return
+  for (const tierGroup of tierGroups.value) {
+    if (tierGroup.competitions.some(c => c.id === id)) {
+      if (!isTierOpen(tierGroup.tier)) {
+        openTiers.value = [...openTiers.value, tierGroup.tier]
       }
+      return
     }
   }
 }, { immediate: true })
@@ -151,103 +128,72 @@ watch([activeLeague, leaguesData], ([id]) => {
 
     <div class="mx-3 border-t border-border" />
 
-    <!-- Liga Filter: Benua → Negara → Liga -->
+    <!-- Liga Filter: Tier A → Tier B → Tier C -->
     <div data-tour="league-filter" class="flex flex-col flex-1 min-h-0 px-3 py-3">
       <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/60 mb-2 px-1">
         Liga
       </p>
 
-      <div class="overflow-y-auto flex-1 pr-0.5 space-y-0.5">
-        <div v-for="continent in leaguesData" :key="continent.continent">
+      <div class="overflow-y-auto flex-1 pr-0.5 space-y-1">
+        <div v-for="tierGroup in tierGroups" :key="tierGroup.tier">
 
-          <!-- Continent header -->
+          <!-- Tier header -->
           <button
-            class="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-muted/60 transition-colors group"
-            @click="toggleContinent(continent.continent)"
+            class="w-full flex items-center gap-2 px-2 py-2 rounded-lg hover:bg-muted/60 transition-colors group"
+            @click="toggleTier(tierGroup.tier)"
           >
-            <span class="text-sm leading-none">{{ getContinentIcon(continent.continent) }}</span>
-            <span class="flex-1 text-left text-xs font-bold uppercase tracking-wider text-muted-foreground/70 group-hover:text-foreground transition-colors">
-              {{ continent.continent }}
-            </span>
+            <span class="text-base leading-none">{{ getTierIcon(tierGroup.tier as 'A' | 'B' | 'C') }}</span>
+            <div class="flex-1 text-left">
+              <span class="block text-xs font-bold uppercase tracking-wider text-muted-foreground/70 group-hover:text-foreground transition-colors">
+                {{ tierGroup.label }}
+              </span>
+              <span class="block text-[10px] text-muted-foreground/50">
+                {{ tierGroup.competitions.length }} liga
+              </span>
+            </div>
             <ChevronDown
               :class="[
                 'w-3.5 h-3.5 text-muted-foreground/40 transition-transform duration-200 shrink-0',
-                isContinentOpen(continent.continent) ? 'rotate-180' : '',
+                isTierOpen(tierGroup.tier) ? 'rotate-180' : '',
               ]"
             />
           </button>
 
-          <!-- Countries list -->
+          <!-- Competitions list -->
           <Transition
             enter-active-class="transition-all duration-200 overflow-hidden"
             enter-from-class="opacity-0 max-h-0"
-            enter-to-class="opacity-100 max-h-[2000px]"
+            enter-to-class="opacity-100 max-h-[1500px]"
             leave-active-class="transition-all duration-200 overflow-hidden"
-            leave-from-class="opacity-100 max-h-[2000px]"
+            leave-from-class="opacity-100 max-h-[1500px]"
             leave-to-class="opacity-0 max-h-0"
           >
-            <div v-if="isContinentOpen(continent.continent)" class="ml-2 pl-2 border-l border-border space-y-0.5 mt-0.5 mb-1">
-
-              <div v-for="countryGroup in continent.countries" :key="countryGroup.country">
-
-                <!-- Country header -->
-                <button
-                  class="w-full flex items-center gap-2 px-2 py-1 rounded-md hover:bg-muted/40 transition-colors group"
-                  @click="toggleCountry(countryGroup.country)"
+            <div v-if="isTierOpen(tierGroup.tier)" class="ml-2 pl-2 border-l border-border space-y-0.5 mt-0.5 mb-2">
+              <button
+                v-for="comp in tierGroup.competitions"
+                :key="comp.id"
+                :class="[
+                  'w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-xs transition-colors text-left',
+                  activeLeague === comp.id
+                    ? 'bg-[#5478FF]/10 text-[#111FA2] font-semibold'
+                    : 'text-muted-foreground hover:bg-[#53CBF3]/10 hover:text-foreground',
+                ]"
+                @click="selectLeague(comp.id)"
+              >
+                <span class="flex-1 truncate">{{ comp.name }}</span>
+                <span
+                  v-if="comp.is_cup"
+                  class="shrink-0 text-[8px] font-bold uppercase tracking-wide px-1 py-0.5 rounded bg-[#53CBF3]/20 text-[#0a5f80] leading-none"
                 >
-                  <span class="flex-1 text-left text-[11px] font-semibold text-muted-foreground/60 group-hover:text-foreground transition-colors">
-                    {{ countryGroup.country }}
-                  </span>
-                  <span class="text-[10px] text-muted-foreground/40 mr-0.5">
-                    {{ countryGroup.competitions.length }}
-                  </span>
-                  <ChevronDown
-                    :class="[
-                      'w-3 h-3 text-muted-foreground/30 transition-transform duration-200 shrink-0',
-                      isCountryOpen(countryGroup.country) ? 'rotate-180' : '',
-                    ]"
-                  />
-                </button>
-
-                <!-- Competitions list -->
-                <Transition
-                  enter-active-class="transition-all duration-200 overflow-hidden"
-                  enter-from-class="opacity-0 max-h-0"
-                  enter-to-class="opacity-100 max-h-[500px]"
-                  leave-active-class="transition-all duration-200 overflow-hidden"
-                  leave-from-class="opacity-100 max-h-[500px]"
-                  leave-to-class="opacity-0 max-h-0"
-                >
-                  <div v-if="isCountryOpen(countryGroup.country)" class="ml-2 pl-2 border-l border-border/60 space-y-0.5 mt-0.5 mb-1">
-                    <button
-                      v-for="comp in countryGroup.competitions"
-                      :key="comp.id"
-                      :class="[
-                        'w-full flex items-center gap-2 px-2 py-1 rounded-md text-xs transition-colors text-left',
-                        activeLeague === comp.id
-                          ? 'bg-[#5478FF]/10 text-[#111FA2] font-semibold'
-                          : 'text-muted-foreground hover:bg-[#53CBF3]/10 hover:text-foreground',
-                      ]"
-                      @click="selectLeague(comp.id)"
-                    >
-                      <span class="flex-1 truncate">{{ comp.name }}</span>
-                      <span
-                        v-if="comp.is_cup"
-                        class="shrink-0 text-[8px] font-bold uppercase tracking-wide px-1 py-0.5 rounded bg-[#53CBF3]/20 text-[#0a5f80] leading-none"
-                      >
-                        Cup
-                      </span>
-                    </button>
-                  </div>
-                </Transition>
-
-              </div>
+                  Cup
+                </span>
+              </button>
             </div>
           </Transition>
 
         </div>
 
-        <p v-if="!leaguesData?.length" class="text-xs text-muted-foreground/50 px-1 py-2">
+        <p v-if="!tierGroups?.length" class="text-xs text-muted-foreground/50 px-1 py-2">
           Belum ada liga tersedia.
         </p>
       </div>
