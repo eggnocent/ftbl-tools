@@ -1783,15 +1783,23 @@ def trigger_sofascore_all_continents(background_tasks: BackgroundTasks):
 def trigger_sofascore_team_stats(
     league: str,
     background_tasks: BackgroundTasks,
+    season: str | None = None,
 ):
-    """Scrape statistik tim dari Sofascore untuk satu liga (background task)."""
+    """Scrape statistik tim dari Sofascore untuk satu liga (background task).
+
+    `season` opsional: override canonical_season() saat backfill snapshot
+    musim yang bukan musim berjalan (mis. dipanggil off-window rollover,
+    mis. 25/26 setelah canonical sudah geser ke 26/27) — tanpa ini row
+    existing tak ketemu → fuzzy-match query kosong → semua tim jatuh ke
+    jalur "create new row" (baris duplikat kosong, ws_xga/xG lama terpisah).
+    """
     if league not in SOFASCORE_LEAGUES:
         raise HTTPException(
             status_code=400,
             detail=f"League '{league}' tidak tersedia. Pilihan: {list(SOFASCORE_LEAGUES.keys())}",
         )
-    background_tasks.add_task(_save_sofascore_team_stats, league)
-    return {"message": f"Sofascore team stats scraping untuk {league} dimulai"}
+    background_tasks.add_task(_save_sofascore_team_stats, league, None, season)
+    return {"message": f"Sofascore team stats scraping untuk {league} dimulai", "season": season}
 
 
 @router.post("/scrape/sofascore/compute-xg-all")
@@ -5514,6 +5522,8 @@ _TEAM_NAME_MAP = {
     "Aris Thessaloniki":     "Aris",
     "GFS Panetolikos":       "Panetolikos",
     "Asteras Aktor":         "Asteras Tripoli",
+    "MGS Panserraikos":      "Panserraikos FC",
+    "AEL Novibet":           "Larissa FC",
     # Eredivisie (Sofascore + Understat + TSDL → ESPN)
     "Ajax":                  "Ajax Amsterdam",
     "Feyenoord":             "Feyenoord Rotterdam",
@@ -6183,15 +6193,16 @@ def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> st
     return best
 
 
-def _save_sofascore_team_stats(league: str, session=None):
+def _save_sofascore_team_stats(league: str, session=None, season: str | None = None):
     """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB.
 
     session: curl_cffi session yang bisa di-share antar liga (batch).
+    season: override canonical_season() (backfill snapshot musim non-berjalan).
     Raise SofascoreChallengeError bila API nge-flag — caller harus abort batch.
     """
     from difflib import SequenceMatcher
     from backend.models.database import SessionLocal
-    season = canonical_season(league)
+    season = season or canonical_season(league)
     # Scrape dulu (boleh raise SofascoreChallengeError) sebelum buka DB → no leak
     stats_list = sofascore_team_stats(league, session=session)
     db = SessionLocal()
