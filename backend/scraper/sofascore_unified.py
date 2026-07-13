@@ -99,24 +99,27 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
 
             db = SessionLocal()
             try:
-                matches = db.query(Match).filter(
-                    Match.league == league,
-                    Match.status != "scheduled"
-                ).all()
+                matches_data = [
+                    (m.id, m.home_team, m.away_team, m.match_date)
+                    for m in db.query(Match).filter(
+                        Match.league == league,
+                        Match.status != "scheduled"
+                    ).all()
+                ]
             finally:
                 db.close()
 
             sofascore_count = 0
             fotmob_count = 0
 
-            for match in matches:
-                if not match.home_team or not match.away_team or not match.match_date:
+            for match_id, home_team, away_team, match_date in matches_data:
+                if not home_team or not away_team or not match_date:
                     continue
 
                 db = SessionLocal()
                 try:
                     existing = db.query(MatchLineup).filter(
-                        MatchLineup.match_id == match.id
+                        MatchLineup.match_id == match_id
                     ).first()
                     if existing:
                         continue
@@ -124,14 +127,12 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
                     db.close()
 
                 try:
-                    event_id, data = sofascore.find_and_scrape(
-                        match.home_team, match.away_team, match.match_date
-                    )
+                    event_id, data = sofascore.find_and_scrape(home_team, away_team, match_date)
                     if event_id and data.get("lineups"):
                         lineups = data["lineups"]
                         db = SessionLocal()
                         try:
-                            lu = MatchLineup(match_id=match.id, sofascore_event_id=event_id)
+                            lu = MatchLineup(match_id=match_id, sofascore_event_id=event_id)
                             for side in ("home", "away"):
                                 side_data = lineups.get(side) or {}
                                 setattr(lu, f"{side}_formation", side_data.get("formation"))
@@ -149,14 +150,14 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
                             db.close()
                         continue
                 except Exception as e:
-                    logger.debug(f"Sofascore lineup fail {match.home_team} vs {match.away_team}: {e}")
+                    logger.debug(f"Sofascore lineup fail {home_team} vs {away_team}: {e}")
 
                 try:
-                    fm_lineup = fotmob.get_last_lineup(match.home_team, match.away_team)
+                    fm_lineup = fotmob.get_last_lineup(home_team, away_team)
                     if fm_lineup:
                         db = SessionLocal()
                         try:
-                            lu = MatchLineup(match_id=match.id)
+                            lu = MatchLineup(match_id=match_id)
                             for side in ("home", "away"):
                                 side_data = fm_lineup.get(side) or {}
                                 setattr(lu, f"{side}_formation", side_data.get("formation"))
@@ -169,13 +170,13 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
                         finally:
                             db.close()
                 except Exception as e:
-                    logger.debug(f"FotMob lineup fail {match.home_team} vs {match.away_team}: {e}")
+                    logger.debug(f"FotMob lineup fail {home_team} vs {away_team}: {e}")
 
             results["phases"]["lineups"] = {
-                "total_matches": len(matches),
+                "total_matches": len(matches_data),
                 "sofascore": sofascore_count,
                 "fotmob_fallback": fotmob_count,
-                "failed": len(matches) - sofascore_count - fotmob_count
+                "failed": len(matches_data) - sofascore_count - fotmob_count
             }
             logger.info(f"[Sofascore] Phase 2 OK: {sofascore_count} Sofascore, {fotmob_count} FotMob")
 
@@ -188,42 +189,34 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
         try:
             db = SessionLocal()
             try:
-                matches_with_lineup = db.query(Match).join(
-                    MatchLineup, Match.id == MatchLineup.match_id
-                ).filter(
-                    Match.league == league,
-                    Match.status == "finished",
-                    MatchLineup.sofascore_event_id.isnot(None)
-                ).all()
+                match_event_data = [
+                    (m.id, ml.sofascore_event_id)
+                    for m, ml in db.query(Match, MatchLineup).join(
+                        MatchLineup, Match.id == MatchLineup.match_id
+                    ).filter(
+                        Match.league == league,
+                        Match.status == "finished",
+                        MatchLineup.sofascore_event_id.isnot(None)
+                    ).all()
+                ]
             finally:
                 db.close()
 
             stats_count = 0
-            for match in matches_with_lineup:
-                db = SessionLocal()
+            for match_id, event_id in match_event_data:
                 try:
-                    lineup = db.query(MatchLineup).filter(
-                        MatchLineup.match_id == match.id
-                    ).first()
-                finally:
-                    db.close()
-
-                if not lineup or not lineup.sofascore_event_id:
-                    continue
-
-                try:
-                    stats = sofascore.scrape_match_stats(lineup.sofascore_event_id)
+                    stats = sofascore.scrape_match_stats(event_id)
                     if stats:
                         db = SessionLocal()
                         try:
                             existing = db.query(MatchStatistics).filter(
-                                MatchStatistics.match_id == match.id
+                                MatchStatistics.match_id == match_id
                             ).first()
                             if existing:
                                 for key, val in stats.items():
                                     setattr(existing, key, val)
                             else:
-                                stats["match_id"] = match.id
+                                stats["match_id"] = match_id
                                 db_stats = MatchStatistics(**stats)
                                 db.add(db_stats)
                             db.commit()
@@ -231,10 +224,10 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
                         finally:
                             db.close()
                 except Exception as e:
-                    logger.debug(f"Match stats fail event_id {lineup.sofascore_event_id}: {e}")
+                    logger.debug(f"Match stats fail event_id {event_id}: {e}")
 
             results["phases"]["match_stats"] = {
-                "total_finished": len(matches_with_lineup),
+                "total_finished": len(match_event_data),
                 "updated": stats_count
             }
             logger.info(f"[Sofascore] Phase 3 OK: {stats_count} match stats updated")
@@ -250,38 +243,37 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
 
             db = SessionLocal()
             try:
-                lineups_with_event = db.query(MatchLineup).filter(
-                    MatchLineup.sofascore_event_id.isnot(None)
-                ).all()
+                lineup_event_data = [
+                    (ml.id, ml.sofascore_event_id, m.home_team, m.away_team, m.match_date)
+                    for ml, m in db.query(MatchLineup, Match).join(
+                        Match, Match.id == MatchLineup.match_id
+                    ).filter(
+                        MatchLineup.sofascore_event_id.isnot(None)
+                    ).all()
+                ]
             finally:
                 db.close()
 
             h2h_success = 0
             h2h_fotmob_fallback = 0
 
-            for lineup in lineups_with_event:
-                db = SessionLocal()
-                try:
-                    match = db.query(Match).filter(Match.id == lineup.match_id).first()
-                finally:
-                    db.close()
-
-                if not match or not match.home_team or not match.away_team:
+            for lineup_id, event_id, home_team, away_team, match_date in lineup_event_data:
+                if not home_team or not away_team:
                     continue
 
                 try:
-                    logger.debug(f"[H2H] Scraping {match.home_team} vs {match.away_team} (event_id={lineup.sofascore_event_id})")
+                    logger.debug(f"[H2H] Scraping {home_team} vs {away_team} (event_id={event_id})")
                     h2h = sofascore.scrape_h2h(
-                        event_id=lineup.sofascore_event_id,
-                        home_team=match.home_team,
-                        away_team=match.away_team
+                        event_id=event_id,
+                        home_team=home_team,
+                        away_team=away_team
                     )
 
                     if not h2h.get("home_form") and not h2h.get("events"):
                         logger.debug(f"[H2H] Sofascore kosong → fallback FotMob...")
                         try:
                             from backend.scraper.fotmob_match import scrape_match_by_teams
-                            fm = scrape_match_by_teams(match.home_team, match.away_team, match.match_date)
+                            fm = scrape_match_by_teams(home_team, away_team, match_date)
                             fm_h2h = (fm or {}).get("h2h") or {}
                             if fm_h2h.get("home_form") or fm_h2h.get("away_form"):
                                 h2h = fm_h2h
@@ -293,7 +285,7 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
                     if h2h:
                         db = SessionLocal()
                         try:
-                            lu = db.query(MatchLineup).filter(MatchLineup.id == lineup.id).first()
+                            lu = db.query(MatchLineup).filter(MatchLineup.id == lineup_id).first()
                             if lu:
                                 lu.h2h_data = _json.dumps(h2h, ensure_ascii=False)
                                 if h2h.get("home_form"):
@@ -302,17 +294,17 @@ def scrape_sofascore_full_flow(league: str, season: str | None = None) -> dict:
                                     lu.away_form = _json.dumps(h2h["away_form"], ensure_ascii=False)
                                 db.commit()
                                 h2h_success += 1
-                                logger.debug(f"[H2H] Updated {match.home_team} vs {match.away_team}")
+                                logger.debug(f"[H2H] Updated {home_team} vs {away_team}")
                         finally:
                             db.close()
                 except Exception as e:
-                    logger.debug(f"[H2H] Error scraping {lineup.match_id}: {e}")
+                    logger.debug(f"[H2H] Error scraping {home_team} vs {away_team}: {e}")
 
             results["phases"]["h2h"] = {
-                "total_lineups_with_event": len(lineups_with_event),
+                "total_lineups_with_event": len(lineup_event_data),
                 "h2h_success": h2h_success,
                 "h2h_fotmob_fallback": h2h_fotmob_fallback,
-                "failed": len(lineups_with_event) - h2h_success
+                "failed": len(lineup_event_data) - h2h_success
             }
             logger.info(f"[Sofascore] Phase 4 OK: {h2h_success} H2H updated, {h2h_fotmob_fallback} FotMob fallback")
 
