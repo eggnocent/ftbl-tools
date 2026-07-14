@@ -731,9 +731,31 @@ WHOSCORED_TOURNAMENTS: dict[str, str] = {
     # France (region 74)
     "Ligue 1":        "/regions/74/tournaments/22/france-ligue-1",
     "Ligue 2":        "/regions/74/tournaments/37/france-ligue-2",
-    # Belgium / Greece (tournament id verified; extraction belum, jalur discovery generik)
+    # Belgium / Greece
     "Pro League":     "/regions/22/tournaments/18/belgium-jupiler-pro-league",
     "Super League":   "/regions/84/tournaments/65/greece-super-league",
+    # Tier A Domestics - Additional
+    "Eredivisie":              "/regions/224/tournaments/21/netherlands-eredivisie",
+    "Brasileirão Série A":     "/regions/7/tournaments/15/brazil-serie-a",
+    "Primeira Liga":           "/regions/167/tournaments/32/portugal-primeira-liga",
+    "Scottish Premiership":    "/regions/255/tournaments/59/scotland-premier-league",
+    "Süper Lig":               "/regions/243/tournaments/34/turkey-super-lig",
+    "Russian Premier League":  "/regions/185/tournaments/30/russia-premier-league",
+    "MLS":                     "/regions/267/tournaments/136/usa-mls",
+    # International - Major Tournaments
+    "FIFA World Cup":          "/regions/1/tournaments/10/world-fifa-world-cup",
+    "UEFA Nations League":     "/regions/0/tournaments/745/international-uefa-nations-league",
+    "Africa Cup of Nations":   "/regions/1/tournaments/62/international-africa-cup-of-nations",
+    "AFC Asian Cup":           "/regions/1/tournaments/46/international-afc-asian-cup",
+    "Copa America":            "/regions/1/tournaments/47/international-copa-america",
+    "CONCACAF Nations League": "/regions/1/tournaments/748/international-concacaf-nations-league",
+    "FIFA Friendlies":         "/regions/1/tournaments/12/international-friendly",
+    # WC Qualifiers
+    "UEFA WC Qualifiers":      "/regions/0/tournaments/40/international-uefa-world-cup-qualification",
+    "CONMEBOL WC Qualifiers":  "/regions/1/tournaments/49/international-conmebol-wc-qualification",
+    "AFC WC Qualifiers":       "/regions/1/tournaments/45/international-afc-wc-qualification",
+    "CAF WC Qualifiers":       "/regions/1/tournaments/50/international-caf-wc-qualification",
+    "CONCACAF WC Qualifiers":  "/regions/1/tournaments/48/international-concacaf-wc-qualification",
 }
 
 
