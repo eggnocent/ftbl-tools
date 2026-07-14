@@ -11,6 +11,7 @@ import {
   BookOpen,
   Globe,
   Zap,
+  Cloud,
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
 import { useLeaguesByTier } from '~/composables/useLeagues'
@@ -44,6 +45,7 @@ const navItems = [
   { label: 'Akurasi', to: '/accuracy', icon: BarChart2 },
   { label: 'Backtest', to: '/backtest', icon: FlaskConical },
   { label: 'Tier A', to: '/tier-a', icon: Zap },
+  { label: 'Tier B', to: '/tier-b', icon: Cloud },
   { label: 'Riwayat', to: '/history', icon: History },
   { label: 'Manual Book', to: '/manual', icon: BookOpen },
 ]
