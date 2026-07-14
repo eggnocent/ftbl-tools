@@ -10,6 +10,7 @@ import {
   TrendingUp,
   BookOpen,
   Globe,
+  Zap,
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
 import { useLeaguesByTier } from '~/composables/useLeagues'
@@ -42,6 +43,7 @@ const navItems = [
   { label: 'Standings', to: '/standings', icon: Trophy },
   { label: 'Akurasi', to: '/accuracy', icon: BarChart2 },
   { label: 'Backtest', to: '/backtest', icon: FlaskConical },
+  { label: 'Tier A', to: '/tier-a', icon: Zap },
   { label: 'Riwayat', to: '/history', icon: History },
   { label: 'Manual Book', to: '/manual', icon: BookOpen },
 ]
