@@ -507,6 +507,34 @@ class PredictionService:
         except Exception as _e:
             logger.warning(f"       DC-NT skipped (non-critical): {_e}")
 
+        # 3d. [AdjSkip-DC] Saat DC-ratings λ aktif, ganti NILAI adj_lambda (opponent-
+        # adjust NAIF: raw × xGA-lawan/avg, blend 65%, cap ±20%) dengan raw venue λ —
+        # dobel opponent-adjustment redundant & terbukti sumber ~52% bias supremacy
+        # away-favorite (ablation PIT paired 2026-07-17: deep-away margin-bias
+        # +0.609→+0.295 undiluted; DC MLE = versi benar dari koreksi yang sama).
+        # KEY dipertahankan (bukan del) — adj_lambda adalah carrier semua hook λ
+        # hilir (missing-player/rest/DVI/IBQ/player-module/lineup-blend) yang guard
+        # `"adj_lambda" in stats`; hanya faktor lawan yang dilepas. OffEff tetap
+        # ter-skip (konsisten perilaku sebelumnya — re-aktivasi = perubahan tak
+        # tervalidasi). Kill-switch: env ADJ_LAMBDA_SKIP_WITH_DC=false.
+        if (home_stats.get("dc_lambda") and home_stats.get("adj_lambda") is not None
+                and os.getenv("ADJ_LAMBDA_SKIP_WITH_DC", "true").lower() in ("1", "true", "yes")):
+            _raw_h = float(
+                home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
+                home_stats.get("xg_last5") or home_stats.get("xg_per_match") or 1.3
+            )
+            _raw_a = float(
+                away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
+                away_stats.get("xg_last5") or away_stats.get("xg_per_match") or 1.3
+            )
+            logger.info(
+                f"       [AdjSkip-DC] adj_λ {home_stats['adj_lambda']}/{away_stats['adj_lambda']} "
+                f"→ raw {_raw_h}/{_raw_a} (DC w={home_stats.get('dc_blend_w')} aktif — "
+                f"naive opponent-adjust dilepas, redundant dgn DC MLE)"
+            )
+            home_stats["adj_lambda"], away_stats["adj_lambda"] = _raw_h, _raw_a
+            home_stats["adj_skipped_dc"] = away_stats["adj_skipped_dc"] = True
+
         # 5. Ambil H2H
         logger.info(f"  [4/8] Loading H2H...")
         h2h = self._get_h2h(match.home_team, match.away_team)
