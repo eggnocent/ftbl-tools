@@ -1235,6 +1235,18 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
                 logger.info(f"[ESPN/All] ✓ NT {comp}")
             except Exception as e:
                 logger.warning(f"[ESPN/All] ✗ NT {comp}: {e}")
+        # Hook: backfill identitas kanonik tim — fixture baru lahir TANPA canonical
+        # id → graph/scrape-all mentok TEAM_MAPPING_REQUIRED sampai backfill jalan
+        # (dulu manual-only via backend/tools). Idempotent & murah (~detik).
+        try:
+            from backend.tools.backfill_team_identity_from_espn_matches import backfill as _identity_backfill
+            _bf = _identity_backfill(update_matches=True, db=db)
+            logger.info(
+                f"[ESPN/All] identity backfill: ready={_bf.get('matches_ready')} "
+                f"mapping_required={_bf.get('matches_team_mapping_required')}"
+            )
+        except Exception as e:
+            logger.error(f"[ESPN/All] identity backfill gagal: {e}")
         try:
             recompute_nt_stats(db)
         except Exception as e:
@@ -2014,6 +2026,37 @@ def trigger_sofascore_stats_all_tier_b(background_tasks: BackgroundTasks):
                 logger.warning(f"[TierB/Bulk] ✗ {lg}: {type(e).__name__}: {e}")
         logger.info(f"[TierB/Bulk] Selesai: {len(ok)} OK, {len(failed)} gagal"
                     + (f" — gagal: {', '.join(failed)}" if failed else ""))
+        # Hook freshness λ: match-stats backfill (finished match tanpa MatchStatistics,
+        # window 30 hari, cap 15/liga agar bulk bounded) + venue-xG recompute — utk
+        # liga yang barusan sukses di-scrape. batch-stats sudah recompute venue-xG
+        # di akhirnya; recompute terpisah hanya sebagai fallback bila batch gagal.
+        # skip_fotmob=True: hindari Playwright per-lineup di tengah bulk.
+        # Challenge Sofascore → ABORT sisa hook (jangan hajar IP yang ke-flag).
+        try:
+            from datetime import datetime as _dt, timedelta as _td
+            from backend.scraper.sofascore_http import SofascoreChallengeError as _SCE
+            _since = (_dt.utcnow() - _td(days=30)).strftime("%Y-%m-%d")
+            _db = SessionLocal()
+            try:
+                for lg in ok:
+                    try:
+                        r = scrape_batch_match_stats(lg, limit=15, since_date=_since,
+                                                     skip_fotmob=True, db=_db)
+                        logger.info(f"[TierB/Bulk] match-stats {lg}: pending={r.get('pending', 0)} "
+                                    f"saved={r.get('saved', 0)} teams_updated={r.get('teams_updated')}")
+                    except _SCE:
+                        logger.error(f"[TierB/Bulk] match-stats {lg}: Sofascore challenge — ABORT sisa hook")
+                        break
+                    except Exception as e:
+                        logger.warning(f"[TierB/Bulk] match-stats {lg} gagal: {e} — fallback recompute-only")
+                        try:
+                            _compute_venue_xg_from_stats(lg, _db)
+                        except Exception as e2:
+                            logger.warning(f"[TierB/Bulk] compute-xg {lg} gagal: {e2}")
+            finally:
+                _db.close()
+        except Exception as e:
+            logger.warning(f"[TierB/Bulk] freshness hook skipped: {e}")
 
     background_tasks.add_task(_run_bulk)
     return {"message": f"Bulk Sofascore team stats {len(TIER_B_LEAGUES)} liga Tier B dimulai"}
@@ -2059,6 +2102,17 @@ def _run_sofascore_full_flow(league: str, season: str | None):
     try:
         results = scrape_sofascore_full_flow(league, season)
         logger.info(f"[API] Full flow completed: {results}")
+        # Hook: Phase 3 full-flow menambah MatchStatistics → langsung refresh
+        # venue-xG agregat liga ini (input λ; dulu manual via compute-xg-all).
+        try:
+            _db = SessionLocal()
+            try:
+                _n = _compute_venue_xg_from_stats(league, _db)
+                logger.info(f"[API] Full flow venue-xG recompute {league}: {_n} tim ter-update")
+            finally:
+                _db.close()
+        except Exception as e:
+            logger.warning(f"[API] Full flow venue-xG recompute gagal ({league}): {e}")
     except Exception as e:
         logger.error(f"[API] Full flow failed: {e}", exc_info=True)
 
@@ -2820,6 +2874,37 @@ def scrape_match_all_data_job(
         if _autoresolve_fotmob_match_mapping(db, match_id):
             plan = planner.build_match_all_data_plan(match_id)
     if plan.get("status") != "READY":
+        # Tier-aware fallback (liga Tier B/C): planner graph butuh mapping provider
+        # FotMob/WhoScored per tim + per match — infrastruktur yang hanya ada utk
+        # Tier A/NT. Liga lain: jalankan flow Sofascore per-match (lineup + match
+        # stats + H2H via find_and_scrape, TANPA butuh mapping) + refresh odds
+        # 1xBet. Dulu: button diam dgn TEAM_MAPPING_REQUIRED walau data Sofascore
+        # tersedia penuh.
+        if plan.get("status") in ("TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED"):
+            match = db.query(Match).filter(Match.id == match_id).first()
+            if match:
+                background_tasks.add_task(_run_sofascore_scrape, match_id)
+
+                def _odds_bg():
+                    try:
+                        fetch_and_save_odds(match_id, db)
+                    except Exception as e:
+                        logger.warning(f"[ScrapeAll/Fallback] odds refresh gagal match {match_id}: {e}")
+
+                background_tasks.add_task(_odds_bg)
+                logger.info(
+                    f"[ScrapeAll/Fallback] match {match_id} ({match.league}): plan graph "
+                    f"{plan.get('status')} → flow Sofascore (lineup+stats+H2H) + odds 1xBet"
+                )
+                return {
+                    "status": "QUEUED",
+                    "mode": "SOFASCORE_FALLBACK",
+                    "match_id": str(match_id),
+                    "note": "Mapping provider graph tak tersedia untuk liga ini — "
+                            "menjalankan flow Sofascore: lineup + match stats + H2H + odds 1xBet",
+                    "plan_status": plan.get("status"),
+                    "missing": plan.get("missing", []),
+                }
         return plan
     job = _queue_planned_scrape_job(
         db,

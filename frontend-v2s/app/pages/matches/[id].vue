@@ -691,6 +691,7 @@ const graphPending = ref(false)
 const scrapeAllRunning = ref(false)
 const scrapeAllJob = ref<ScrapeJobStatus | null>(null)
 const scrapeAllError = ref<string | null>(null)
+const scrapeAllNote = ref<string | null>(null)
 let scrapeAllPoll: ReturnType<typeof setInterval> | null = null
 
 const terminalJobStatuses = new Set(['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'])
@@ -910,6 +911,19 @@ async function scrapeAllMatchData() {
     )
     scrapeAllJob.value = { id: queued.job_id, status: queued.status, result_json: queued }
     if (!queued.job_id) {
+      const q = queued as { mode?: string; note?: string; status: string; missing?: string[] }
+      if (q.mode === 'SOFASCORE_FALLBACK') {
+        // Liga Tier B/C: flow Sofascore jalan di background — beri feedback lalu
+        // refresh data setelah scrape sempat selesai (~20 dtk).
+        scrapeAllError.value = null
+        scrapeAllNote.value = q.note ?? 'Flow Sofascore (lineup + stats + H2H + odds) dijalankan di background.'
+        setTimeout(async () => {
+          await refreshGraphData()
+          scrapeAllNote.value = null
+        }, 20000)
+        scrapeAllRunning.value = false
+        return
+      }
       // Plan tidak READY (mis. MATCH_PROVIDER_MAPPING_REQUIRED) → tak ada job di-queue.
       // Surface alasannya alih-alih diam.
       if (queued.status && queued.status !== 'QUEUED') {
@@ -1963,6 +1977,7 @@ onUnmounted(() => {
                 </span>
                 <span v-if="scrapeAllJob?.id" class="text-muted-foreground">#{{ scrapeAllJob.id }}</span>
                 <span v-if="scrapeAllError" class="text-rose-600">{{ scrapeAllError }}</span>
+                <span v-else-if="scrapeAllNote" class="text-sky-700">{{ scrapeAllNote }}</span>
                 <span v-else-if="scrapeAllJob?.error_summary" class="text-rose-600">{{ scrapeAllJob.error_summary }}</span>
               </div>
               <div class="hidden lg:flex items-center gap-2 text-muted-foreground">
