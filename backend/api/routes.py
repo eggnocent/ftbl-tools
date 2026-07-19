@@ -1101,10 +1101,21 @@ def trigger_sofascore_fixtures(
 def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Scrape fixtures + past results + standings liga ber-tier (TIERED_LEAGUES) dari ESPN."""
     def _run_all():
+        # Guard per-liga (pola sama loop NT di bawah) — dulu satu liga error
+        # mematikan sisa loop diam-diam tanpa jejak liga mana yang gagal.
+        _failed: list[str] = []
         for league in ESPN_REFRESH_LEAGUES:
-            _save_espn_fixtures(league, db)
-            if league not in ESPN_CUP_LEAGUES:
-                _save_espn_standings(league, db)
+            try:
+                _save_espn_fixtures(league, db)
+                if league not in ESPN_CUP_LEAGUES:
+                    _save_espn_standings(league, db)
+            except Exception as e:
+                _failed.append(league)
+                logger.warning(f"[ESPN/All] ✗ {league}: {type(e).__name__}: {e}")
+        if _failed:
+            logger.error(f"[ESPN/All] {len(_failed)} liga GAGAL: {', '.join(_failed)}")
+        else:
+            logger.info(f"[ESPN/All] ✓ {len(ESPN_REFRESH_LEAGUES)} liga selesai tanpa error")
         # Scrape NT competitions + resolve placeholders + recompute NT stats
         for comp in ESPN_NT_COMPETITIONS:
             try:
@@ -1117,8 +1128,11 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
         except Exception as e:
             logger.error(f"[ESPN/All] recompute_nt_stats gagal: {e}")
         # Otomatis evaluasi akurasi setelah semua fixture diupdate
-        svc = PredictionService(db=db)
-        svc.check_accuracy()
+        try:
+            svc = PredictionService(db=db)
+            svc.check_accuracy()
+        except Exception as e:
+            logger.error(f"[ESPN/All] check_accuracy gagal: {e}")
     background_tasks.add_task(_run_all)
     return {"message": f"ESPN scraping {len(ESPN_REFRESH_LEAGUES)} liga (tier + cup) + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"}
 
