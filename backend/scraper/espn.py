@@ -241,6 +241,39 @@ LEAGUES = {
     "Conference League":"uefa.europa.conf",
 }
 
+# ── Whitelist refresh: liga ber-tier data + semua cup (takeout 2026-07-17) ────
+# Tier A = WhoScored xG (ws_*), Tier B = Sofascore stats (sc_*), Tier C = TSDL xG
+# (data-driven dari kolom TeamStats, sama dgn _get_league_tier di routes.py).
+# /scrape/espn/all & /scrape/espn/standings/all meng-iterate REFRESH_LEAGUES
+# (= TIERED_LEAGUES + semua cup) — yang di-takeout: divisi 2/3 tanpa data tier
+# dan 6 liga stats-tanpa-xG (Liga 1 idn, Malaysia, Singapura, I-League, Iran,
+# Primera Nacional). Cup DIPERTAHANKAN (revisi user): fixture cup dibutuhkan,
+# prediksi cup pakai stats liga induk by design. LEAGUES dict TETAP UTUH:
+# scrape manual per-liga, UI, dan data historis liga lain tidak terpengaruh.
+# Nama = nama kanonik yang dipakai TeamStats — alias dict lain utk slug sama
+# (mis. "Japanese J.League"→jpn.1) sengaja TIDAK ikut: dulu alias ganda bikin
+# 1 slug ke-scrape 2× per refresh dan fixture pecah ke dua label liga.
+TIERED_LEAGUES = [
+    # Tier A — WhoScored xG (17)
+    "Premier League", "Championship", "League One", "League Two",
+    "La Liga", "Serie A", "Bundesliga", "2. Bundesliga", "Ligue 1",
+    "Eredivisie", "Primeira Liga", "Pro League", "Süper Lig",
+    "Russian Premier League", "Scottish Premiership", "Brasileirão Série A",
+    "MLS",
+    # Tier B — Sofascore stats (33)
+    "Liga Profesional", "A-League Men", "Austrian Bundesliga",
+    "Brasileirão Série B", "Chilean Primera División", "Chinese Super League",
+    "Liga BetPlay", "HNL", "Fortuna Liga", "Danish Superliga",
+    "LigaPro Ecuador", "Egyptian Premier League", "La Liga 2", "Ligue 2",
+    "Super League", "ISL", "Israeli Premier League", "Serie B", "J1 League",
+    "K League 1", "Eerste Divisie", "Eliteserien", "Liga 1 Peru",
+    "Ekstraklasa", "Qatar Stars League", "Romanian Superliga",
+    "Saudi Pro League", "SuperLiga", "Swiss Super League", "Allsvenskan",
+    "Thai League 1", "Arabian Gulf League", "Venezuelan Primera División",
+    # Tier C — TSDL xG only (1)
+    "Uruguayan Primera",
+]
+
 # Kompetisi cup/knockout — tidak punya standings tradisional
 CUP_LEAGUES = {
     "FA Cup", "Carabao Cup",
@@ -270,6 +303,13 @@ CUP_LEAGUES = {
     # CONCACAF cups
     "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
 }
+
+# ── Daftar liga yang di-refresh /scrape/espn/all (lihat komentar TIERED_LEAGUES) ──
+# = liga ber-tier + SEMUA cup di LEAGUES. "U.S. Open Cup" di-skip (alias slug
+# usa.open — kanonik "US Open Cup", nama dgn match terbanyak di DB).
+REFRESH_LEAGUES = TIERED_LEAGUES + [
+    n for n in LEAGUES if n in CUP_LEAGUES and n != "U.S. Open Cup"
+]
 
 # Pengelompokan per negara (untuk UI)
 LEAGUES_BY_COUNTRY = {

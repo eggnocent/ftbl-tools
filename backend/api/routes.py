@@ -64,6 +64,7 @@ from backend.scraper.espn import (
     scrape_nt_team_stats as espn_scrape_nt_stats,
     canonical_season,
     LEAGUES as ESPN_LEAGUES,
+    REFRESH_LEAGUES as ESPN_REFRESH_LEAGUES,
     CUP_LEAGUES as ESPN_CUP_LEAGUES,
     NT_COMPETITIONS as ESPN_NT_COMPETITIONS,
     LEAGUES_BY_COUNTRY,
@@ -1067,8 +1068,8 @@ def trigger_espn_standings(
 
 @router.post("/scrape/espn/standings/all")
 def trigger_espn_standings_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """Scrape klasemen semua liga (bukan cup) dari ESPN secara sequential di background."""
-    leagues = [lg for lg in ESPN_LEAGUES if lg not in ESPN_CUP_LEAGUES]
+    """Scrape klasemen liga ber-tier (bukan cup) dari ESPN secara sequential di background."""
+    leagues = [lg for lg in ESPN_REFRESH_LEAGUES if lg not in ESPN_CUP_LEAGUES]
     def _run():
         for league in leagues:
             try:
@@ -1098,9 +1099,9 @@ def trigger_sofascore_fixtures(
 
 @router.post("/scrape/espn/all")
 def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    """Scrape fixtures + past results + standings semua liga dari ESPN."""
+    """Scrape fixtures + past results + standings liga ber-tier (TIERED_LEAGUES) dari ESPN."""
     def _run_all():
-        for league in ESPN_LEAGUES:
+        for league in ESPN_REFRESH_LEAGUES:
             _save_espn_fixtures(league, db)
             if league not in ESPN_CUP_LEAGUES:
                 _save_espn_standings(league, db)
@@ -1119,7 +1120,7 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
         svc = PredictionService(db=db)
         svc.check_accuracy()
     background_tasks.add_task(_run_all)
-    return {"message": f"ESPN scraping semua {len(ESPN_LEAGUES)} liga + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"}
+    return {"message": f"ESPN scraping {len(ESPN_REFRESH_LEAGUES)} liga (tier + cup) + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"}
 
 
 @router.post("/scrape/nt/fixtures")
