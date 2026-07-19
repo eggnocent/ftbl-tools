@@ -1,113 +1,88 @@
 <script setup lang="ts">
-import { AlertCircle, Loader2, CheckCircle2, BarChart2, Cloud } from 'lucide-vue-next'
+import { AlertCircle, Loader2, CheckCircle2, BarChart2, Cloud, Layers, RefreshCw, Zap } from 'lucide-vue-next'
 
 useHead({ title: 'Tier B — ftbl-tools' })
 
 const config = useRuntimeConfig()
 
-// Tier B leagues (Sofascore-based) - 38 liga
-const tierBLeagues = [
-  // Europe
-  { name: 'Allsvenskan', id: 'swe.1', region: 'Sweden' },
-  { name: 'Austrian Bundesliga', id: 'aut.1', region: 'Austria' },
-  { name: 'Belgian First Division A', id: 'bel.1', region: 'Belgium' },
-  { name: 'Danish Superliga', id: 'den.1', region: 'Denmark' },
-  { name: 'Eerste Divisie', id: 'ned.2', region: 'Netherlands' },
-  { name: 'Eliteserien', id: 'nor.1', region: 'Norway' },
-  { name: 'Ekstraklasa', id: 'pol.1', region: 'Poland' },
-  { name: 'Fortuna Liga', id: 'cze.1', region: 'Czech Republic' },
-  { name: 'Greek Super League', id: 'gre.1', region: 'Greece' },
-  { name: 'HNL', id: 'cro.1', region: 'Croatia' },
-  { name: 'Hungarian NB I', id: 'hun.1', region: 'Hungary' },
-  { name: 'La Liga 2', id: 'esp.2', region: 'Spain' },
-  { name: 'Ligue 2', id: 'fra.2', region: 'France' },
-  { name: 'Romanian Superliga', id: 'rou.1', region: 'Romania' },
-  { name: 'Serie B', id: 'ita.2', region: 'Italy' },
-  { name: '2. Bundesliga', id: 'ger.2', region: 'Germany' },
-  { name: 'Scottish Championship', id: 'sco.2', region: 'Scotland' },
-  { name: 'Super League', id: 'gre.1', region: 'Greece' },
-  { name: 'SuperLiga', id: 'srb.1', region: 'Serbia' },
-  { name: 'Swiss Super League', id: 'sui.1', region: 'Switzerland' },
+interface LeagueCoverage {
+  league: string
+  espn_slug: string | null
+  season: string | null
+  teams: number
+  sc_filled: number
+  sc_pct: number
+  xg_pct: number
+  last_scraped: string | null
+  match_stats: number
+  lineups: number
+}
 
-  // Asia
-  { name: 'A-League Men', id: 'aus.1', region: 'Australia' },
-  { name: 'Chinese Super League', id: 'chn.1', region: 'China' },
-  { name: 'J1 League', id: 'jpn.1', region: 'Japan' },
-  { name: 'K League 1', id: 'kor.1', region: 'South Korea' },
-  { name: 'Thai League 1', id: 'tha.1', region: 'Thailand' },
-  { name: 'Saudi Pro League', id: 'sau.1', region: 'Saudi Arabia' },
-  { name: 'Indian Super League', id: 'ind.1', region: 'India' },
-  { name: 'Malaysian Super League', id: 'mys.1', region: 'Malaysia' },
+// Coverage data-driven dari backend (TIER_B_LEAGUES + evaluasi DB) —
+// menggantikan list hardcoded lama yang stale (38 entri, ada duplikat & slug salah).
+const { data: coverage, pending, refresh } = useAsyncData<{ leagues: LeagueCoverage[]; total: number }>(
+  'tier-b-coverage',
+  () => $fetch('/tier-b/coverage', { baseURL: config.public.apiBase }),
+  { server: false, default: () => ({ leagues: [], total: 0 }) }
+)
 
-  // Americas
-  { name: 'Liga BetPlay', id: 'col.1', region: 'Colombia' },
-  { name: 'Liga Profesional', id: 'arg.1', region: 'Argentina' },
-  { name: 'Brasileirão Série B', id: 'bra.2', region: 'Brazil' },
-  { name: 'Chilean Primera División', id: 'chi.1', region: 'Chile' },
-  { name: 'Liga 1 Peru', id: 'per.1', region: 'Peru' },
-  { name: 'Uruguayan Primera', id: 'uru.1', region: 'Uruguay' },
-  { name: 'Venezuelan Primera División', id: 'ven.1', region: 'Venezuela' },
-  { name: 'LigaPro Ecuador', id: 'ecu.1', region: 'Ecuador' },
+type BtnStatus = 'idle' | 'loading' | 'success' | 'error'
+const scrapeStatus = ref<Record<string, { status: BtnStatus; message?: string }>>({})
+const bulkStatus = ref<{ status: BtnStatus; message?: string }>({ status: 'idle' })
 
-  // International
-  { name: 'UEFA Europa League', id: 'uefa.europa', region: 'Europe' },
-  { name: 'UEFA Conference League', id: 'uefa.europa.conf', region: 'Europe' },
-]
-
-// State per league
-const scrapeStatus = ref<Record<string, { status: 'idle' | 'loading' | 'success' | 'error', message?: string }>>({})
-
-async function handleScrapeSofascoreStats(leagueId: string, leagueName: string) {
-  if (!scrapeStatus.value[leagueId]) {
-    scrapeStatus.value[leagueId] = { status: 'idle' }
-  }
-
-  scrapeStatus.value[leagueId] = { status: 'loading' }
-
+// Endpoint riil: POST /scrape/sofascore/stats/{nama} & /scrape/sofascore/full/{nama}
+// (path param = NAMA display liga, bukan slug ESPN — endpoint lama
+// /scrape/sofascore/team-stats?league=<slug> tidak pernah ada → button lama 404).
+async function trigger(league: string, kind: 'stats' | 'full') {
+  const key = `${league}:${kind}`
+  scrapeStatus.value[key] = { status: 'loading' }
   try {
-    const response = await $fetch<{ data?: unknown; error?: string }>(
-      '/scrape/sofascore/team-stats',
-      {
-        baseURL: config.public.apiBase,
-        method: 'POST',
-        query: { league: leagueId, persist: 'true' },
-      }
-    )
-
-    if (response.error) {
-      scrapeStatus.value[leagueId] = {
-        status: 'error',
-        message: response.error,
-      }
-    } else {
-      scrapeStatus.value[leagueId] = {
-        status: 'success',
-        message: `${leagueName} team stats berhasil di-scrape`,
-      }
-      // Reset status setelah 3 detik
-      setTimeout(() => {
-        scrapeStatus.value[leagueId] = { status: 'idle' }
-      }, 3000)
+    const path = kind === 'stats'
+      ? `/scrape/sofascore/stats/${encodeURIComponent(league)}`
+      : `/scrape/sofascore/full/${encodeURIComponent(league)}`
+    await $fetch(path, { baseURL: config.public.apiBase, method: 'POST' })
+    scrapeStatus.value[key] = {
+      status: 'success',
+      message: kind === 'stats' ? 'Scrape team stats dimulai (background)' : 'Full flow dimulai (background)',
     }
+    setTimeout(() => { scrapeStatus.value[key] = { status: 'idle' } }, 4000)
   } catch (error) {
-    scrapeStatus.value[leagueId] = {
+    scrapeStatus.value[key] = {
       status: 'error',
-      message: error instanceof Error ? error.message : 'Scrape gagal',
+      message: error instanceof Error ? error.message : 'Gagal trigger scrape',
     }
   }
 }
 
-function getStatusColor(status: string) {
-  switch (status) {
-    case 'loading':
-      return 'text-blue-500'
-    case 'success':
-      return 'text-emerald-500'
-    case 'error':
-      return 'text-red-500'
-    default:
-      return 'text-muted-foreground'
+async function triggerBulk() {
+  bulkStatus.value = { status: 'loading' }
+  try {
+    const res = await $fetch<{ message: string }>('/scrape/sofascore/stats-all-tier-b', {
+      baseURL: config.public.apiBase, method: 'POST',
+    })
+    bulkStatus.value = { status: 'success', message: res.message }
+    setTimeout(() => { bulkStatus.value = { status: 'idle' } }, 6000)
+  } catch (error) {
+    bulkStatus.value = {
+      status: 'error',
+      message: error instanceof Error ? error.message : 'Gagal trigger bulk scrape',
+    }
   }
+}
+
+function scColor(pct: number) {
+  if (pct >= 90) return 'text-emerald-600 bg-emerald-500/10'
+  if (pct > 0) return 'text-amber-600 bg-amber-500/10'
+  return 'text-red-600 bg-red-500/10'
+}
+
+function fmtDate(s: string | null) {
+  if (!s) return 'belum pernah'
+  return s.slice(0, 16).replace('T', ' ')
+}
+
+function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
+  return scrapeStatus.value[`${league}:${kind}`]?.status ?? 'idle'
 }
 </script>
 
@@ -115,93 +90,140 @@ function getStatusColor(status: string) {
   <div class="min-h-screen bg-background p-6">
     <div class="max-w-6xl mx-auto">
       <!-- Header -->
-      <div class="mb-8">
-        <div class="flex items-center gap-3 mb-2">
-          <Cloud class="w-8 h-8 text-amber-500" />
-          <h1 class="text-3xl font-bold text-foreground">Tier B - Standard</h1>
+      <div class="mb-6 flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <div class="flex items-center gap-3 mb-2">
+            <Cloud class="w-8 h-8 text-amber-500" />
+            <h1 class="text-3xl font-bold text-foreground">Tier B — Sofascore</h1>
+          </div>
+          <p class="text-muted-foreground">
+            {{ coverage?.total ?? 0 }} liga · coverage evaluasi + scrape tools per liga
+          </p>
         </div>
-        <p class="text-muted-foreground">Sofascore team statistics (possession, shots, xG) per liga</p>
+        <div class="flex items-center gap-2">
+          <button
+            class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold border border-border hover:bg-muted/60 transition-colors"
+            :disabled="pending"
+            @click="refresh()"
+          >
+            <RefreshCw :class="['w-4 h-4', pending ? 'animate-spin' : '']" />
+            <span>Refresh Coverage</span>
+          </button>
+          <button
+            :disabled="bulkStatus.status === 'loading'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all',
+              bulkStatus.status === 'success' ? 'bg-emerald-500/20 text-emerald-600'
+                : bulkStatus.status === 'error' ? 'bg-red-500/20 text-red-600'
+                  : 'bg-amber-500 text-white hover:bg-amber-600',
+            ]"
+            @click="triggerBulk()"
+          >
+            <Loader2 v-if="bulkStatus.status === 'loading'" class="w-4 h-4 animate-spin" />
+            <Layers v-else class="w-4 h-4" />
+            <span>Scrape All Tier B</span>
+          </button>
+        </div>
       </div>
 
-      <!-- Description -->
+      <div v-if="bulkStatus.message" class="mb-4 text-sm"
+           :class="bulkStatus.status === 'error' ? 'text-red-600' : 'text-emerald-600'">
+        {{ bulkStatus.message }}
+      </div>
+
+      <!-- Info -->
       <div class="bg-card border border-border rounded-lg p-4 mb-6">
         <div class="flex gap-3">
           <AlertCircle class="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div class="text-sm text-muted-foreground">
-            <p class="font-semibold text-foreground mb-1">Tier B - Sofascore Coverage</p>
+            <p class="font-semibold text-foreground mb-1">Tools per liga</p>
             <p>
-              Scrape team statistics dari Sofascore untuk season saat ini: possession, shots, big
-              chances, dan xG/xGA (jika tersedia). Data akan disimpan ke kolom
-              <code class="text-xs bg-muted px-1 py-0.5 rounded">sc_*</code> di database.
+              <strong>Scrape Stats</strong> = team stats musiman Sofascore (kolom
+              <code class="text-xs bg-muted px-1 py-0.5 rounded">sc_*</code>).
+              <strong>Full Flow</strong> = team stats + lineups (FotMob fallback) + match stats + H2H
+              (lebih lama, ~beberapa menit/liga).
+              <strong>Scrape All</strong> = bulk team stats semua liga berurutan; otomatis abort
+              bila Sofascore nge-flag IP. Semua jalan di background — cek hasil via Refresh Coverage.
             </p>
           </div>
         </div>
       </div>
 
-      <!-- Leagues Grid -->
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div
-          v-for="league in tierBLeagues"
-          :key="league.id"
-          class="bg-card border border-border rounded-lg p-4 flex flex-col gap-3"
-        >
-          <!-- League Info -->
-          <div>
-            <h3 class="font-semibold text-foreground">{{ league.name }}</h3>
-            <p class="text-xs text-muted-foreground">{{ league.region }} • {{ league.id }}</p>
-          </div>
-
-          <!-- Scrape Button -->
-          <button
-            :disabled="scrapeStatus[league.id]?.status === 'loading'"
-            :class="[
-              'flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-all',
-              scrapeStatus[league.id]?.status === 'loading'
-                ? 'bg-blue-500/20 text-blue-500 cursor-not-allowed'
-                : scrapeStatus[league.id]?.status === 'success'
-                  ? 'bg-emerald-500/20 text-emerald-500'
-                  : scrapeStatus[league.id]?.status === 'error'
-                    ? 'bg-red-500/20 text-red-500'
-                    : 'bg-amber-500/10 text-amber-600 hover:bg-amber-500/20',
-            ]"
-            @click="handleScrapeSofascoreStats(league.id, league.name)"
-          >
-            <Loader2
-              v-if="scrapeStatus[league.id]?.status === 'loading'"
-              class="w-4 h-4 animate-spin"
-            />
-            <CheckCircle2
-              v-else-if="scrapeStatus[league.id]?.status === 'success'"
-              class="w-4 h-4"
-            />
-            <BarChart2 v-else class="w-4 h-4" />
-            <span>
-              {{
-                scrapeStatus[league.id]?.status === 'loading'
-                  ? 'Scraping...'
-                  : scrapeStatus[league.id]?.status === 'success'
-                    ? 'Success'
-                    : scrapeStatus[league.id]?.status === 'error'
-                      ? 'Error'
-                      : 'Scrape Stats'
-              }}
-            </span>
-          </button>
-
-          <!-- Status Message -->
-          <div v-if="scrapeStatus[league.id]?.message" class="text-xs text-muted-foreground">
-            {{ scrapeStatus[league.id]?.message }}
-          </div>
-        </div>
+      <!-- Loading -->
+      <div v-if="pending" class="flex items-center gap-2 text-muted-foreground py-10 justify-center">
+        <Loader2 class="w-5 h-5 animate-spin" /> Memuat coverage...
       </div>
 
-      <!-- Notes -->
-      <div class="mt-8 bg-muted/30 border border-border rounded-lg p-4">
-        <p class="text-xs text-muted-foreground">
-          <strong>Catatan:</strong> Setiap scrape memerlukan ~30-60 detik per liga tergantung
-          ukuran. Data possession, shots, dan xG (jika tersedia) akan disimpan. Scrape ketika season
-          sudah dimulai dan data tersedia di Sofascore.
-        </p>
+      <!-- Leagues Grid -->
+      <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div
+          v-for="lg in coverage?.leagues ?? []"
+          :key="lg.league"
+          class="bg-card border border-border rounded-lg p-4 flex flex-col gap-3"
+        >
+          <!-- League Info + coverage badges -->
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-semibold text-foreground truncate">{{ lg.league }}</h3>
+              <span :class="['shrink-0 text-[11px] font-bold px-1.5 py-0.5 rounded', scColor(lg.sc_pct)]">
+                sc {{ lg.sc_pct }}%
+              </span>
+            </div>
+            <p class="text-xs text-muted-foreground">
+              {{ lg.espn_slug ?? '—' }} · {{ lg.season ?? 'no season' }}
+            </p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span>Tim ber-stats: <b class="text-foreground">{{ lg.teams }}</b> ({{ lg.sc_filled }} sc)</span>
+            <span>xG TSDL: <b class="text-foreground">{{ lg.xg_pct }}%</b></span>
+            <span>Match stats: <b class="text-foreground">{{ lg.match_stats }}</b></span>
+            <span>Lineups: <b class="text-foreground">{{ lg.lineups }}</b></span>
+            <span class="col-span-2">Terakhir scrape: <b class="text-foreground">{{ fmtDate(lg.last_scraped) }}</b></span>
+          </div>
+
+          <!-- Buttons -->
+          <div class="flex gap-2">
+            <button
+              :disabled="btnState(lg.league, 'stats') === 'loading'"
+              :class="[
+                'flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-xs font-semibold transition-all',
+                btnState(lg.league, 'stats') === 'success' ? 'bg-emerald-500/20 text-emerald-600'
+                  : btnState(lg.league, 'stats') === 'error' ? 'bg-red-500/20 text-red-600'
+                    : 'bg-amber-500/10 text-amber-600 hover:bg-amber-500/20',
+              ]"
+              @click="trigger(lg.league, 'stats')"
+            >
+              <Loader2 v-if="btnState(lg.league, 'stats') === 'loading'" class="w-3.5 h-3.5 animate-spin" />
+              <CheckCircle2 v-else-if="btnState(lg.league, 'stats') === 'success'" class="w-3.5 h-3.5" />
+              <BarChart2 v-else class="w-3.5 h-3.5" />
+              <span>Scrape Stats</span>
+            </button>
+            <button
+              :disabled="btnState(lg.league, 'full') === 'loading'"
+              :class="[
+                'flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-xs font-semibold transition-all',
+                btnState(lg.league, 'full') === 'success' ? 'bg-emerald-500/20 text-emerald-600'
+                  : btnState(lg.league, 'full') === 'error' ? 'bg-red-500/20 text-red-600'
+                    : 'bg-[#5478FF]/10 text-[#5478FF] hover:bg-[#5478FF]/20',
+              ]"
+              @click="trigger(lg.league, 'full')"
+            >
+              <Loader2 v-if="btnState(lg.league, 'full') === 'loading'" class="w-3.5 h-3.5 animate-spin" />
+              <CheckCircle2 v-else-if="btnState(lg.league, 'full') === 'success'" class="w-3.5 h-3.5" />
+              <Zap v-else class="w-3.5 h-3.5" />
+              <span>Full Flow</span>
+            </button>
+          </div>
+
+          <!-- Status Message -->
+          <div
+            v-if="scrapeStatus[`${lg.league}:stats`]?.message || scrapeStatus[`${lg.league}:full`]?.message"
+            class="text-xs text-muted-foreground"
+          >
+            {{ scrapeStatus[`${lg.league}:stats`]?.message ?? scrapeStatus[`${lg.league}:full`]?.message }}
+          </div>
+        </div>
       </div>
     </div>
   </div>

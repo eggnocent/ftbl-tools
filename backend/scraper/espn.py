@@ -253,13 +253,15 @@ LEAGUES = {
 # Nama = nama kanonik yang dipakai TeamStats — alias dict lain utk slug sama
 # (mis. "Japanese J.League"→jpn.1) sengaja TIDAK ikut: dulu alias ganda bikin
 # 1 slug ke-scrape 2× per refresh dan fixture pecah ke dua label liga.
-TIERED_LEAGUES = [
+TIER_A_LEAGUES = [
     # Tier A — WhoScored xG (17)
     "Premier League", "Championship", "League One", "League Two",
     "La Liga", "Serie A", "Bundesliga", "2. Bundesliga", "Ligue 1",
     "Eredivisie", "Primeira Liga", "Pro League", "Süper Lig",
     "Russian Premier League", "Scottish Premiership", "Brasileirão Série A",
     "MLS",
+]
+TIER_B_LEAGUES = [
     # Tier B — Sofascore stats (33)
     "Liga Profesional", "A-League Men", "Austrian Bundesliga",
     "Brasileirão Série B", "Chilean Primera División", "Chinese Super League",
@@ -270,9 +272,12 @@ TIERED_LEAGUES = [
     "Ekstraklasa", "Qatar Stars League", "Romanian Superliga",
     "Saudi Pro League", "SuperLiga", "Swiss Super League", "Allsvenskan",
     "Thai League 1", "Arabian Gulf League", "Venezuelan Primera División",
+]
+TIER_C_LEAGUES = [
     # Tier C — TSDL xG only (1)
     "Uruguayan Primera",
 ]
+TIERED_LEAGUES = TIER_A_LEAGUES + TIER_B_LEAGUES + TIER_C_LEAGUES
 
 # Kompetisi cup/knockout — tidak punya standings tradisional
 CUP_LEAGUES = {

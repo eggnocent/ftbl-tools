@@ -759,6 +759,109 @@ def _build_all_fields_payload(
     }
 
 
+def _sofascore_stats_payload(row: TeamStats | None) -> dict:
+    """Payload stats dari TeamStats (Sofascore sc_* + TSDL xG) — bentuk key
+    IDENTIK dgn _ws_stats_payload agar tab Statistik frontend render tanpa ubahan."""
+    if row is None:
+        return {}
+    # xG: prefer WhoScored team-level (ws_*, Tier A) → TSDL/Understat (xg_per_match)
+    return {
+        "xg_for": row.ws_xg_per_match or row.xg_per_match,
+        "xg_against": row.ws_xga_per_match or row.xga_per_match,
+        "goals_for": row.avg_goals_for,
+        "goals_against": row.avg_goals_against,
+        "shots": row.avg_shots,
+        "shots_on_target": row.avg_shots_on_target,
+        "shots_against": None,
+        "possession": row.avg_possession,
+        "passes": row.accurate_passes_pm,
+        "pass_success": row.accurate_passes_pct,
+        "key_passes": row.key_passes_pm,
+        "chances_created": row.big_chances_created_pm or row.sc_big_chances_pm,
+        "dribbles": None,
+        "long_balls": row.sc_long_balls_pm,
+        "long_ball_share": row.sc_long_balls_pct,
+        "crosses": row.sc_crosses_pm,
+        "aerial_won": row.sc_aerial_duels_won_pct,
+        "tackles": row.tackles_pm,
+        "interceptions": row.interceptions_pm,
+        "clearances": row.clearances_pm,
+        "blocks": row.sc_blocked_shots_pm,
+        "saves": row.sc_saves_pm,
+        "fouls": row.fouls_pm,
+        "yellow_cards": row.avg_yellow_cards,
+        "red_cards": row.avg_red_cards,
+        "xg_home": row.xg_home_pm,
+        "xga_home": row.xga_home_pm,
+        "xg_away": row.xg_away_pm,
+        "xga_away": row.xga_away_pm,
+    }
+
+
+def _team_stats_row_for(db: Session, team_name: str, league: str) -> TeamStats | None:
+    """Baris TeamStats musim terbaru non-sentinel utk (team, league); exact → fuzzy ≥0.85."""
+    base = (
+        db.query(TeamStats)
+        .filter(TeamStats.league == league,
+                TeamStats.season.notin_(["PIT", "NT_PIT"]))
+    )
+    row = (base.filter(TeamStats.team_name == team_name)
+           .order_by(TeamStats.season.desc()).first())
+    if row:
+        return row
+    from difflib import SequenceMatcher
+    cands = base.all()
+    best, best_r = 0.0, None
+    for r in cands:
+        ratio = SequenceMatcher(None, team_name.lower(), r.team_name.lower()).ratio()
+        if ratio > best:
+            best, best_r = ratio, r
+    return best_r if best >= 0.85 else None
+
+
+def _sofascore_team_statistics_response(db: Session, match: Match, match_id: int) -> dict | None:
+    """Fallback tab Statistik utk liga non-WhoScored (Tier B/C): TeamStats Sofascore.
+    Return None bila kedua tim tak punya baris → caller lanjut ke NOT_AVAILABLE."""
+    home_row = _team_stats_row_for(db, match.home_team, match.league)
+    away_row = _team_stats_row_for(db, match.away_team, match.league)
+    if not home_row and not away_row:
+        return None
+
+    def _side(row, team_name, canonical_id):
+        return {
+            "team_name": team_name,
+            "canonical_team_id": canonical_id,
+            "whoscored_team_id": None,
+            "stage_name": row.league if row else None,
+            "apps": int(row.matches_played) if row and row.matches_played else None,
+            "provider_confidence": None,
+            "field_completeness": None,
+            "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
+            "stats": _sofascore_stats_payload(row),
+        }
+
+    return {
+        "match_id": str(match_id),
+        "status": "AVAILABLE" if home_row and away_row else "PARTIAL",
+        "source": "sofascore_team_stats",
+        "home": _side(home_row, match.home_team, match.home_canonical_team_id),
+        "away": _side(away_row, match.away_team, match.away_canonical_team_id),
+        "metadata": {
+            "stage_id": None,
+            "stage_name": match.league,
+            "competition": match.league,
+            "season_id": None,
+            "league_key_internal": None,
+            "competition_key_internal": None,
+            "scope": "overall",
+            "season": (home_row or away_row).season,
+            "updated_at": max([r.updated_at for r in (home_row, away_row) if r and r.updated_at], default=None),
+            "field_completeness": None,
+            "provider_confidence": None,
+        },
+    }
+
+
 @router.get("/matches/{match_id}/team-statistics")
 def read_match_team_statistics(
     match_id: int,
@@ -772,6 +875,12 @@ def read_match_team_statistics(
     home_ws_id = _approved_whoscored_team_id(db, match.home_canonical_team_id)
     away_ws_id = _approved_whoscored_team_id(db, match.away_canonical_team_id)
     if not home_ws_id or not away_ws_id:
+        # Tier B/C: liga tanpa mapping WhoScored → fallback stats Sofascore/TeamStats
+        # (dulu langsung NOT_AVAILABLE → tab Statistik match Tier B selalu kosong
+        # dgn error WHOSCORED_TEAM_MAPPING_REQUIRED walau data sc_* lengkap di DB).
+        _sc = _sofascore_team_statistics_response(db, match, match_id)
+        if _sc:
+            return _sc
         return {
             "match_id": str(match_id),
             "status": "NOT_AVAILABLE",
@@ -783,6 +892,9 @@ def read_match_team_statistics(
 
     home_row, away_row = _best_ws_team_stats_pair(db, home_ws_id, away_ws_id)
     if not home_row and not away_row:
+        _sc = _sofascore_team_statistics_response(db, match, match_id)
+        if _sc:
+            return _sc
         return {
             "match_id": str(match_id),
             "status": "NOT_AVAILABLE",
@@ -1815,6 +1927,96 @@ def trigger_sofascore_team_stats(
         )
     background_tasks.add_task(_save_sofascore_team_stats, league, None, season)
     return {"message": f"Sofascore team stats scraping untuk {league} dimulai", "season": season}
+
+
+@router.get("/tier-b/coverage")
+def get_tier_b_coverage(db: Session = Depends(get_db)):
+    """Evaluasi coverage data per liga Tier B (data-driven dari DB).
+
+    Per liga: jumlah tim ber-TeamStats, % kolom sc_* terisi, % xG TSDL,
+    kapan terakhir di-scrape, jumlah match ber-MatchStatistics, jumlah lineup.
+    Dipakai halaman /tier-b untuk menampilkan liga mana yang datanya bolong.
+    """
+    from backend.scraper.espn import TIER_B_LEAGUES, LEAGUES as _ESPN_L
+
+    out = []
+    for name in TIER_B_LEAGUES:
+        # Exclude season sentinel backtest (PIT/NT_PIT) — ASCII "PIT" > "2026"
+        # sehingga order desc memilihnya duluan (pola sama _query_team_stats;
+        # baris PIT bisa bocor ke DB bila run ablation/backtest ke-kill mid-run).
+        rows = (
+            db.query(TeamStats)
+            .filter(TeamStats.league == name,
+                    TeamStats.season.notin_(["PIT", "NT_PIT"]))
+            .order_by(TeamStats.season.desc())
+            .all()
+        )
+        # pakai musim terbaru saja (baris musim lama tak merepresentasikan coverage kini)
+        season = rows[0].season if rows else None
+        cur = [r for r in rows if r.season == season] if rows else []
+        n = len(cur)
+        sc = sum(1 for r in cur if r.sc_big_chances_pm is not None
+                 or r.sc_xg_per_match is not None or r.sc_shots_off_target_pm is not None)
+        xg = sum(1 for r in cur if r.xg_per_match is not None)
+        last = max((r.updated_at for r in cur if r.updated_at), default=None)
+        n_stats = (
+            db.query(MatchStatistics)
+            .join(Match, MatchStatistics.match_id == Match.id)
+            .filter(Match.league == name)
+            .count()
+        )
+        n_lineups = (
+            db.query(MatchLineup)
+            .join(Match, MatchLineup.match_id == Match.id)
+            .filter(Match.league == name)
+            .count()
+        )
+        out.append({
+            "league": name,
+            "espn_slug": _ESPN_L.get(name),
+            "season": season,
+            "teams": n,
+            "sc_filled": sc,
+            "sc_pct": round(sc / n * 100, 1) if n else 0.0,
+            "xg_pct": round(xg / n * 100, 1) if n else 0.0,
+            "last_scraped": str(last) if last else None,
+            "match_stats": n_stats,
+            "lineups": n_lineups,
+        })
+    return {"leagues": out, "total": len(out)}
+
+
+@router.post("/scrape/sofascore/stats-all-tier-b")
+def trigger_sofascore_stats_all_tier_b(background_tasks: BackgroundTasks):
+    """Bulk scrape Sofascore team stats untuk SEMUA liga Tier B (background).
+
+    Satu curl_cffi session di-share antar liga (throttle global sofascore_http).
+    Guard per-liga; SofascoreChallengeError → ABORT sisa batch (IP ke-flag,
+    lanjut menghajar cuma memperparah flag).
+    """
+    from backend.scraper.espn import TIER_B_LEAGUES
+
+    def _run_bulk():
+        from backend.scraper.sofascore_http import make_session, SofascoreChallengeError
+        session = make_session()
+        ok, failed = [], {}
+        for lg in TIER_B_LEAGUES:
+            try:
+                _save_sofascore_team_stats(lg, session)
+                ok.append(lg)
+                logger.info(f"[TierB/Bulk] ✓ {lg}")
+            except SofascoreChallengeError as e:
+                failed[lg] = f"CHALLENGE: {e}"
+                logger.error(f"[TierB/Bulk] ✗ {lg}: Sofascore challenge — ABORT sisa batch")
+                break
+            except Exception as e:
+                failed[lg] = f"{type(e).__name__}: {e}"
+                logger.warning(f"[TierB/Bulk] ✗ {lg}: {type(e).__name__}: {e}")
+        logger.info(f"[TierB/Bulk] Selesai: {len(ok)} OK, {len(failed)} gagal"
+                    + (f" — gagal: {', '.join(failed)}" if failed else ""))
+
+    background_tasks.add_task(_run_bulk)
+    return {"message": f"Bulk Sofascore team stats {len(TIER_B_LEAGUES)} liga Tier B dimulai"}
 
 
 @router.post("/scrape/sofascore/full/{league}")

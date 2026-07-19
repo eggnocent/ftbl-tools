@@ -22,6 +22,7 @@ import {
   XCircle,
   Users,
   BarChart2,
+  Cloud,
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
 import type { MatchParams } from '~/composables/useMatches'
@@ -308,6 +309,24 @@ async function handleScrapeNTAll() {
     scrapeMessage.value = 'Gagal scrape NT'
   } finally {
     scrapingNTAll.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
+  }
+}
+
+const scrapingTierB = ref(false)
+
+async function handleScrapeTierB() {
+  if (scrapingTierB.value) return
+  scrapingTierB.value = true
+  statsMenuOpen.value = false
+  scrapeMessage.value = 'Scraping Sofascore team stats semua liga Tier B...'
+  try {
+    await $fetch('/scrape/sofascore/stats-all-tier-b', { baseURL: config.public.apiBase, method: 'POST' })
+    scrapeMessage.value = 'Tier B bulk scrape di-queue (33 liga, background — cek coverage di halaman Tier B)'
+  } catch {
+    scrapeMessage.value = 'Gagal scrape Tier B'
+  } finally {
+    scrapingTierB.value = false
     scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
   }
 }
@@ -663,6 +682,14 @@ const activeFilterCount = computed(() => {
                 >
                   <Flag :class="['w-3.5 h-3.5 text-amber-500', scrapingNTAll ? 'animate-pulse' : '']" />
                   National
+                </button>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-sky-800 hover:bg-sky-50 transition-colors disabled:opacity-40"
+                  :disabled="scrapingTierB"
+                  @click="handleScrapeTierB"
+                >
+                  <Cloud :class="['w-3.5 h-3.5 text-sky-500', scrapingTierB ? 'animate-pulse' : '']" />
+                  Tier B (Sofascore)
                 </button>
               </div>
 
