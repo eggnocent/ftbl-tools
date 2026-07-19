@@ -2790,10 +2790,40 @@ def scrape_match_lineup_and_stats_job(
     """Refresh lineup + player season stats (FotMob profiles). Default force_refresh."""
     planner = ScrapePlannerService(db)
     lineup_plan = planner.build_match_lineup_plan(match_id)
+
+    def _sofascore_lineup_fallback(plan: dict):
+        # Tier B/C: mapping FotMob absen → flow lineup Sofascore per-match
+        # (find_and_scrape, tanpa mapping; FotMob fallback by-name di dalamnya).
+        # Pola sama fallback /scrape/match/{id}/all.
+        if plan.get("status") not in ("TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED"):
+            return None
+        match = db.query(Match).filter(Match.id == match_id).first()
+        if not match:
+            return None
+        background_tasks.add_task(_run_sofascore_scrape, match_id)
+        logger.info(
+            f"[LineupStats/Fallback] match {match_id} ({match.league}): plan "
+            f"{plan.get('status')} → flow lineup Sofascore"
+        )
+        return {
+            "status": "QUEUED",
+            "mode": "SOFASCORE_FALLBACK",
+            "match_id": str(match_id),
+            "note": "Mapping provider tak tersedia untuk liga ini — lineup di-scrape via Sofascore",
+            "plan_status": plan.get("status"),
+            "missing": plan.get("missing", []),
+        }
+
     if lineup_plan.get("status") != "READY":
+        fb = _sofascore_lineup_fallback(lineup_plan)
+        if fb:
+            return fb
         return lineup_plan
     player_plan = planner.build_match_player_stats_plan(match_id)
     if player_plan.get("status") != "READY":
+        fb = _sofascore_lineup_fallback(player_plan)
+        if fb:
+            return fb
         return player_plan
 
     # Merge steps: lineup first, then player stats (dedup lineup step jika sudah ada)

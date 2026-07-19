@@ -874,8 +874,42 @@ async function refreshGraphData() {
       fetchTeamStatistics(),
     ])
     mapGraphDataToLegacyLineup()
+    await applySofascoreLineupFallback()
   } finally {
     graphPending.value = false
+  }
+}
+
+// Tier B/C: graph lineup (FotMob) kosong — liga tanpa mapping provider — tapi
+// flow SOFASCORE_FALLBACK menyimpan lineup ke MatchLineup. Tanpa fallback baca
+// ini, lineup tersimpan di DB namun tab selamanya "Belum ada lineup".
+async function applySofascoreLineupFallback() {
+  if (lineup.value?.home_starting?.length) return
+  try {
+    const d = await $fetch<Record<string, unknown> & {
+      home_starting?: Array<{ name: string; position?: string; number?: number }>
+      away_starting?: Array<{ name: string; position?: string; number?: number }>
+    }>(`/scrape/sofascore/${matchId.value}`, { baseURL: config.public.apiBase })
+    if (!d?.home_starting?.length) return
+    const mapP = (p: { name: string; position?: string; number?: number }, i: number): LineupPlayer => ({
+      name: p.name,
+      position: p.position ?? undefined,
+      number: Number.isFinite(Number(p.number)) ? Number(p.number) : i + 1,
+      fotmob_player_id: null,
+    })
+    lineup.value = {
+      home_formation: (d.home_formation as string) ?? undefined,
+      away_formation: (d.away_formation as string) ?? undefined,
+      home_starting: d.home_starting.map(mapP),
+      away_starting: (d.away_starting ?? []).map(mapP),
+      home_missing: (d.home_missing as Lineup['home_missing']) ?? [],
+      away_missing: (d.away_missing as Lineup['away_missing']) ?? [],
+      home_manager: (d.home_manager as string) ?? undefined,
+      away_manager: (d.away_manager as string) ?? undefined,
+      h2h: (d.h2h as Lineup['h2h']) ?? lineup.value?.h2h,
+    } as Lineup
+  } catch {
+    // biarkan state graph apa adanya
   }
 }
 
@@ -1100,6 +1134,7 @@ async function fetchLineup() {
       fetchDataSummary(),
     ])
     mapGraphDataToLegacyLineup()
+    await applySofascoreLineupFallback()
   } catch {
     lineup.value = null
   } finally {
@@ -1132,11 +1167,22 @@ async function scrapeLineup() {
   lineupScraping.value = true
   lineupScrapeError.value = null
   try {
-    const queued = await $fetch<{ status: string; job_id?: number }>(
+    const queued = await $fetch<{ status: string; job_id?: number; mode?: string; note?: string }>(
       `/scrape/match/${matchId.value}/lineup-and-stats`,
       { method: 'POST', baseURL: config.public.apiBase }
     )
     if (!queued.job_id) {
+      if (queued.mode === 'SOFASCORE_FALLBACK') {
+        // Tier B/C: lineup di-scrape via Sofascore di background → tunggu lalu refresh.
+        lineupScrapeError.value = queued.note ?? 'Lineup di-scrape via Sofascore (background)…'
+        setTimeout(async () => {
+          await refreshGraphData()
+          await fetchLineup()
+          lineupScrapeError.value = null
+          lineupScraping.value = false
+        }, 20000)
+        return
+      }
       lineupScrapeError.value = queued.status || 'Gagal memulai refresh lineup.'
       lineupScraping.value = false
       return
@@ -3454,6 +3500,9 @@ onUnmounted(() => {
                 <Users v-else class="w-4 h-4" />
                 {{ lineupScraping ? 'Mengambil data…' : 'Scrape All Match Data' }}
               </button>
+              <p v-if="lineupScrapeError" class="text-xs text-sky-700 max-w-md">
+                {{ lineupScrapeError }}
+              </p>
             </div>
           </template>
 

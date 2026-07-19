@@ -311,10 +311,76 @@ def _resolve_event_id(
         )
         return best_id, best_event
 
+    # ── Fallback: team-search → team events (2026-07: endpoint
+    # /sport/football/scheduled-events/{date} DIHAPUS Sofascore — 404 JSON resmi
+    # di semua tanggal/host/versi, bukan flag; endpoint lain tetap 200).
+    # Jalur pengganti: /search/all?q={team} → /team/{id}/events/next|last/0,
+    # skor kandidat dgn _match_score + window tanggal ±2 hari.
+    eid, ev = _resolve_event_id_via_team_search(session, home_team, away_team, match_date)
+    if eid:
+        return eid, ev
+
     logger.warning(
         f"[Sofascore] Match tidak ditemukan untuk {home_team} vs {away_team} "
         f"(best_score={best_score:.2f})"
     )
+    return None, None
+
+
+def _resolve_event_id_via_team_search(
+    session,
+    home_team: str,
+    away_team: str,
+    match_date: datetime | None,
+) -> tuple[int | None, dict | None]:
+    """Cari event via search tim (pengganti scheduled-events yang di-retire)."""
+    from difflib import SequenceMatcher
+    from urllib.parse import quote
+
+    def _team_ids(query: str) -> list[int]:
+        try:
+            d = api_get(session, f"/search/all?q={quote(query)}")
+        except SofascoreChallengeError:
+            raise
+        except Exception:
+            return []
+        ids = []
+        for r in (d or {}).get("results", []):
+            if r.get("type") != "team":
+                continue
+            ent = r.get("entity", {})
+            name = ent.get("name", "")
+            if SequenceMatcher(None, query.lower(), name.lower()).ratio() >= 0.6:
+                ids.append(ent.get("id"))
+        return [i for i in ids if i][:2]
+
+    best_score, best_id, best_event = 0.0, None, None
+    for query in (home_team, away_team):
+        for tid in _team_ids(query):
+            for bucket in ("next", "last"):
+                try:
+                    d = api_get(session, f"/team/{tid}/events/{bucket}/0")
+                except SofascoreChallengeError:
+                    raise
+                except Exception:
+                    continue
+                for event in (d or {}).get("events", []):
+                    if match_date and event.get("startTimestamp"):
+                        ev_dt = datetime.utcfromtimestamp(event["startTimestamp"])
+                        if abs((ev_dt - match_date).total_seconds()) > 2 * 86400:
+                            continue
+                    score = _match_score(home_team, away_team, event)
+                    if score > best_score:
+                        best_score, best_id, best_event = score, event.get("id"), event
+        if best_score >= 0.65:
+            break
+
+    if best_score >= 0.65 and best_id:
+        logger.info(
+            f"[Sofascore] Match ditemukan via team-search (score={best_score:.2f}): "
+            f"event_id={best_id}"
+        )
+        return best_id, best_event
     return None, None
 
 
