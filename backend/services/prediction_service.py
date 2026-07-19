@@ -517,8 +517,13 @@ class PredictionService:
         # `"adj_lambda" in stats`; hanya faktor lawan yang dilepas. OffEff tetap
         # ter-skip (konsisten perilaku sebelumnya — re-aktivasi = perubahan tak
         # tervalidasi). Kill-switch: env ADJ_LAMBDA_SKIP_WITH_DC=false.
+        # ADJ_LAMBDA_SKIP_SIDES: "both" | "away" — varian asimetris "away" hanya
+        # melepas faktor di λ_away (kalibrasi menunjukkan boost λ_home justru sehat:
+        # deep-home mbias −0.03 DENGAN adj vs +0.08 tanpa; yang rusak spesifik boost
+        # λ_away — deep-away mbias +0.36 dengan vs +0.25 tanpa).
         if (home_stats.get("dc_lambda") and home_stats.get("adj_lambda") is not None
                 and os.getenv("ADJ_LAMBDA_SKIP_WITH_DC", "true").lower() in ("1", "true", "yes")):
+            _skip_sides = os.getenv("ADJ_LAMBDA_SKIP_SIDES", "both").lower()
             _raw_h = float(
                 home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
                 home_stats.get("xg_last5") or home_stats.get("xg_per_match") or 1.3
@@ -527,12 +532,17 @@ class PredictionService:
                 away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
                 away_stats.get("xg_last5") or away_stats.get("xg_per_match") or 1.3
             )
+            _pre_h, _pre_a = home_stats["adj_lambda"], away_stats["adj_lambda"]
+            if _skip_sides in ("both", "home"):
+                home_stats["adj_lambda"] = _raw_h
+            if _skip_sides in ("both", "away"):
+                away_stats["adj_lambda"] = _raw_a
             logger.info(
-                f"       [AdjSkip-DC] adj_λ {home_stats['adj_lambda']}/{away_stats['adj_lambda']} "
-                f"→ raw {_raw_h}/{_raw_a} (DC w={home_stats.get('dc_blend_w')} aktif — "
-                f"naive opponent-adjust dilepas, redundant dgn DC MLE)"
+                f"       [AdjSkip-DC:{_skip_sides}] adj_λ {_pre_h}/{_pre_a} → "
+                f"{home_stats['adj_lambda']}/{away_stats['adj_lambda']} "
+                f"(DC w={home_stats.get('dc_blend_w')} aktif — naive opponent-adjust "
+                f"dilepas, redundant dgn DC MLE)"
             )
-            home_stats["adj_lambda"], away_stats["adj_lambda"] = _raw_h, _raw_a
             home_stats["adj_skipped_dc"] = away_stats["adj_skipped_dc"] = True
 
         # 5. Ambil H2H
