@@ -677,6 +677,13 @@ const graphLineup = ref<GraphLineup | null>(null)
 const graphPlayerStats = ref<GraphPlayerStats | null>(null)
 const managerContext = ref<ManagerContext | null>(null)
 const teamStatistics = ref<MatchTeamStatistics | null>(null)
+
+// Label source dinamis — Tier A = WhoScored, Tier B/C fallback = Sofascore TeamStats
+const teamStatsSourceLabel = computed(() => {
+  const src = (teamStatistics.value as { source?: string } | null)?.source
+  if (src === 'sofascore_team_stats') return 'Sofascore TeamStats'
+  return 'WhoScored TeamStatistics'
+})
 const wsStatsMode = ref<'summary' | 'all_fields'>('summary')
 const allFieldsLoading = ref(false)
 const allFieldsError = ref<string | null>(null)
@@ -2381,7 +2388,7 @@ onUnmounted(() => {
                 <p class="font-semibold text-left text-[#53CBF3] truncate">{{ match.away_team }}</p>
               </div>
               <div class="px-5 py-2 flex items-center justify-between text-xs text-muted-foreground border-t border-border bg-muted/10">
-                <span>Team stats: WhoScored TeamStatistics</span>
+                <span>Team stats: {{ teamStatsSourceLabel }}</span>
                 <span class="text-muted-foreground/40">match graph</span>
                 <span>{{ teamStatistics?.status ?? '—' }}</span>
               </div>
@@ -2390,7 +2397,7 @@ onUnmounted(() => {
             <div class="bg-card rounded-2xl border border-border p-4">
               <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Source</p>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-muted-foreground">
-                <span>Team stats: WhoScored TeamStatistics</span>
+                <span>Team stats: {{ teamStatsSourceLabel }}</span>
                 <span>Recent form: WhoScored DOM</span>
                 <span>Player stats: FotMob pre-match profile</span>
                 <span>Odds: 1xBet</span>
