@@ -1941,18 +1941,30 @@ def trigger_sofascore_team_stats(
     return {"message": f"Sofascore team stats scraping untuk {league} dimulai", "season": season}
 
 
-@router.get("/tier-b/coverage")
-def get_tier_b_coverage(db: Session = Depends(get_db)):
-    """Evaluasi coverage data per liga Tier B (data-driven dari DB).
+def _tier_league_list(tier: str) -> list[str]:
+    """Daftar liga per tier (B/C). Tier C dilayani mekanisme SAMA dgn Tier B —
+    dua-duanya bersumber Sofascore; bedanya hanya ketersediaan kolom sc_*."""
+    from backend.scraper.espn import TIER_B_LEAGUES, TIER_C_LEAGUES
 
-    Per liga: jumlah tim ber-TeamStats, % kolom sc_* terisi, % xG TSDL,
-    kapan terakhir di-scrape, jumlah match ber-MatchStatistics, jumlah lineup.
-    Dipakai halaman /tier-b untuk menampilkan liga mana yang datanya bolong.
+    t = (tier or "").upper()
+    if t == "B":
+        return list(TIER_B_LEAGUES)
+    if t == "C":
+        return list(TIER_C_LEAGUES)
+    raise HTTPException(status_code=400, detail="tier harus 'B' atau 'C'")
+
+
+@router.get("/tiers/{tier}/coverage")
+def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
+    """Evaluasi coverage data per liga untuk satu tier (B/C), data-driven dari DB.
+
+    Per liga: jumlah tim ber-TeamStats, % kolom sc_* terisi, % xG, kapan terakhir
+    di-scrape, jumlah match ber-MatchStatistics, jumlah lineup.
     """
-    from backend.scraper.espn import TIER_B_LEAGUES, LEAGUES as _ESPN_L
+    from backend.scraper.espn import LEAGUES as _ESPN_L
 
     out = []
-    for name in TIER_B_LEAGUES:
+    for name in _tier_league_list(tier):
         # Exclude season sentinel backtest (PIT/NT_PIT) — ASCII "PIT" > "2026"
         # sehingga order desc memilihnya duluan (pola sama _query_team_stats;
         # baris PIT bisa bocor ke DB bila run ablation/backtest ke-kill mid-run).
@@ -1998,36 +2010,37 @@ def get_tier_b_coverage(db: Session = Depends(get_db)):
             "match_stats": n_stats,
             "lineups": n_lineups,
         })
-    return {"leagues": out, "total": len(out)}
+    return {"leagues": out, "total": len(out), "tier": tier.upper()}
 
 
-@router.post("/scrape/sofascore/stats-all-tier-b")
-def trigger_sofascore_stats_all_tier_b(background_tasks: BackgroundTasks):
-    """Bulk scrape Sofascore team stats untuk SEMUA liga Tier B (background).
+@router.post("/scrape/sofascore/stats-all/{tier}")
+def trigger_sofascore_stats_all_tier(tier: str, background_tasks: BackgroundTasks):
+    """Bulk scrape Sofascore team stats untuk SEMUA liga satu tier (B/C, background).
 
     Satu curl_cffi session di-share antar liga (throttle global sofascore_http).
     Guard per-liga; SofascoreChallengeError → ABORT sisa batch (IP ke-flag,
     lanjut menghajar cuma memperparah flag).
     """
-    from backend.scraper.espn import TIER_B_LEAGUES
+    _leagues = _tier_league_list(tier)   # validasi tier di helper
+    _tag = f"Tier{tier.upper()}/Bulk"
 
     def _run_bulk():
         from backend.scraper.sofascore_http import make_session, SofascoreChallengeError
         session = make_session()
         ok, failed = [], {}
-        for lg in TIER_B_LEAGUES:
+        for lg in _leagues:
             try:
                 _save_sofascore_team_stats(lg, session)
                 ok.append(lg)
-                logger.info(f"[TierB/Bulk] ✓ {lg}")
+                logger.info(f"{_tag} ✓ {lg}")
             except SofascoreChallengeError as e:
                 failed[lg] = f"CHALLENGE: {e}"
-                logger.error(f"[TierB/Bulk] ✗ {lg}: Sofascore challenge — ABORT sisa batch")
+                logger.error(f"{_tag} ✗ {lg}: Sofascore challenge — ABORT sisa batch")
                 break
             except Exception as e:
                 failed[lg] = f"{type(e).__name__}: {e}"
-                logger.warning(f"[TierB/Bulk] ✗ {lg}: {type(e).__name__}: {e}")
-        logger.info(f"[TierB/Bulk] Selesai: {len(ok)} OK, {len(failed)} gagal"
+                logger.warning(f"{_tag} ✗ {lg}: {type(e).__name__}: {e}")
+        logger.info(f"{_tag} Selesai: {len(ok)} OK, {len(failed)} gagal"
                     + (f" — gagal: {', '.join(failed)}" if failed else ""))
         # Hook freshness λ: match-stats backfill (finished match tanpa MatchStatistics,
         # window 30 hari, cap 15/liga agar bulk bounded) + venue-xG recompute — utk
@@ -2045,24 +2058,25 @@ def trigger_sofascore_stats_all_tier_b(background_tasks: BackgroundTasks):
                     try:
                         r = scrape_batch_match_stats(lg, limit=15, since_date=_since,
                                                      skip_fotmob=True, db=_db)
-                        logger.info(f"[TierB/Bulk] match-stats {lg}: pending={r.get('pending', 0)} "
+                        logger.info(f"{_tag} match-stats {lg}: pending={r.get('pending', 0)} "
                                     f"saved={r.get('saved', 0)} teams_updated={r.get('teams_updated')}")
                     except _SCE:
-                        logger.error(f"[TierB/Bulk] match-stats {lg}: Sofascore challenge — ABORT sisa hook")
+                        logger.error(f"{_tag} match-stats {lg}: Sofascore challenge — ABORT sisa hook")
                         break
                     except Exception as e:
-                        logger.warning(f"[TierB/Bulk] match-stats {lg} gagal: {e} — fallback recompute-only")
+                        logger.warning(f"{_tag} match-stats {lg} gagal: {e} — fallback recompute-only")
                         try:
                             _compute_venue_xg_from_stats(lg, _db)
                         except Exception as e2:
-                            logger.warning(f"[TierB/Bulk] compute-xg {lg} gagal: {e2}")
+                            logger.warning(f"{_tag} compute-xg {lg} gagal: {e2}")
             finally:
                 _db.close()
         except Exception as e:
-            logger.warning(f"[TierB/Bulk] freshness hook skipped: {e}")
+            logger.warning(f"{_tag} freshness hook skipped: {e}")
 
     background_tasks.add_task(_run_bulk)
-    return {"message": f"Bulk Sofascore team stats {len(TIER_B_LEAGUES)} liga Tier B dimulai"}
+    return {"message": f"Bulk Sofascore team stats {len(_leagues)} liga Tier {tier.upper()} dimulai",
+            "tier": tier.upper(), "leagues": len(_leagues)}
 
 
 @router.post("/scrape/sofascore/full/{league}")

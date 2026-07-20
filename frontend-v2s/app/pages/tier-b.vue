@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AlertCircle, Loader2, CheckCircle2, BarChart2, Cloud, Layers, RefreshCw, Zap } from 'lucide-vue-next'
 
-useHead({ title: 'Tier B — ftbl-tools' })
+useHead({ title: 'Tier B & C — ftbl-tools' })
 
 const config = useRuntimeConfig()
 
@@ -16,13 +16,24 @@ interface LeagueCoverage {
   last_scraped: string | null
   match_stats: number
   lineups: number
+  tier?: 'B' | 'C'
 }
 
 // Coverage data-driven dari backend (TIER_B_LEAGUES + evaluasi DB) —
 // menggantikan list hardcoded lama yang stale (38 entri, ada duplikat & slug salah).
+// Tier B & C dilayani mekanisme scrape yang SAMA (dua-duanya Sofascore) —
+// bedanya hanya ketersediaan kolom sc_* di season-stats liga bersangkutan.
 const { data: coverage, pending, refresh } = useAsyncData<{ leagues: LeagueCoverage[]; total: number }>(
-  'tier-b-coverage',
-  () => $fetch('/tier-b/coverage', { baseURL: config.public.apiBase }),
+  'tier-bc-coverage',
+  async () => {
+    const [b, c] = await Promise.all([
+      $fetch<{ leagues: LeagueCoverage[] }>('/tiers/B/coverage', { baseURL: config.public.apiBase }),
+      $fetch<{ leagues: LeagueCoverage[] }>('/tiers/C/coverage', { baseURL: config.public.apiBase }),
+    ])
+    const tag = (rows: LeagueCoverage[], t: 'B' | 'C') => rows.map(r => ({ ...r, tier: t }))
+    const leagues = [...tag(b.leagues ?? [], 'B'), ...tag(c.leagues ?? [], 'C')]
+    return { leagues, total: leagues.length }
+  },
   { server: false, default: () => ({ leagues: [], total: 0 }) }
 )
 
@@ -57,10 +68,15 @@ async function trigger(league: string, kind: 'stats' | 'full') {
 async function triggerBulk() {
   bulkStatus.value = { status: 'loading' }
   try {
-    const res = await $fetch<{ message: string }>('/scrape/sofascore/stats-all-tier-b', {
-      baseURL: config.public.apiBase, method: 'POST',
-    })
-    bulkStatus.value = { status: 'success', message: res.message }
+    const res = await Promise.all([
+      $fetch<{ message: string }>('/scrape/sofascore/stats-all/B', {
+        baseURL: config.public.apiBase, method: 'POST',
+      }),
+      $fetch<{ message: string }>('/scrape/sofascore/stats-all/C', {
+        baseURL: config.public.apiBase, method: 'POST',
+      }),
+    ])
+    bulkStatus.value = { status: 'success', message: res.map(r => r.message).join(' · ') }
     setTimeout(() => { bulkStatus.value = { status: 'idle' } }, 6000)
   } catch (error) {
     bulkStatus.value = {
@@ -94,7 +110,7 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
         <div>
           <div class="flex items-center gap-3 mb-2">
             <Cloud class="w-8 h-8 text-amber-500" />
-            <h1 class="text-3xl font-bold text-foreground">Tier B — Sofascore</h1>
+            <h1 class="text-3xl font-bold text-foreground">Tier B &amp; C — Sofascore</h1>
           </div>
           <p class="text-muted-foreground">
             {{ coverage?.total ?? 0 }} liga · coverage evaluasi + scrape tools per liga
@@ -121,7 +137,7 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
           >
             <Loader2 v-if="bulkStatus.status === 'loading'" class="w-4 h-4 animate-spin" />
             <Layers v-else class="w-4 h-4" />
-            <span>Scrape All Tier B</span>
+            <span>Scrape All (B + C)</span>
           </button>
         </div>
       </div>
@@ -165,8 +181,13 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
           <div>
             <div class="flex items-center justify-between gap-2">
               <h3 class="font-semibold text-foreground truncate">{{ lg.league }}</h3>
-              <span :class="['shrink-0 text-[11px] font-bold px-1.5 py-0.5 rounded', scColor(lg.sc_pct)]">
-                sc {{ lg.sc_pct }}%
+              <span class="shrink-0 flex items-center gap-1">
+                <span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                  {{ lg.tier ?? 'B' }}
+                </span>
+                <span :class="['text-[11px] font-bold px-1.5 py-0.5 rounded', scColor(lg.sc_pct)]">
+                  sc {{ lg.sc_pct }}%
+                </span>
               </span>
             </div>
             <p class="text-xs text-muted-foreground">
