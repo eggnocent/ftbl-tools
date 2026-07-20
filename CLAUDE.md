@@ -118,6 +118,51 @@ npm run generate # Static export
 | `thestatsdontlie.py` | thestatsdontlie.com | HTTP + BeautifulSoup | xG/xGA per team via embedded Google Sheets; no Playwright; `LEAGUE_URL_MAP` covers 50+ leagues; fallback for leagues not in Understat |
 | `fbref.py` | FBref | BeautifulSoup | **Deprecated** — 403 blocked |
 
+## League Tiers (A/B/C)
+
+Tier = **provider season-level apa yang meng-cover liga itu**, BUKAN cara kita scrape
+(mekanismenya identik) dan BUKAN larangan sumber lain. Definisi (per 2026-07-20):
+
+| Tier | Kriteria data (kolom `TeamStats`) | Sumber |
+|------|-----------------------------------|--------|
+| **A** | `ws_xg_per_match` / `ws_xga_per_match` > 0 | WhoScored (xG + player stats) |
+| **B** | `sc_*` **advanced** > 0 (`sc_big_chances_pm`, `sc_xg_per_match`, `sc_shots_off_target_pm`) | Sofascore season-stats lengkap |
+| **C** | tak memenuhi A/B — xG dari agregat match-stats Sofascore atau TSDL | residual |
+
+- **Daftar liga**: `TIER_A_LEAGUES` / `TIER_B_LEAGUES` / `TIER_C_LEAGUES` di `scraper/espn.py`;
+  `TIERED_LEAGUES` = gabungannya; `REFRESH_LEAGUES` = tiered + semua cup (dipakai
+  `/scrape/espn/all` & `/scrape/espn/standings/all`). Satu slug ESPN = SATU nama kanonik
+  (alias ganda dulu bikin liga ke-scrape 2× & fixture pecah dua label — lihat
+  `migrate_league_name_aliases.py`).
+- **Klasifikasi runtime**: `_get_league_tier()` di `routes.py` (dipakai `GET /leagues`),
+  data-driven dari DB. Syarat **> 0**, bukan `IS NOT NULL` — 0.0 itu sentinel "kolom sumber
+  kosong", bukan nilai (lihat guard xG-nol di bawah). Tier `C` juga jadi bucket fallback
+  untuk liga tanpa data sama sekali.
+- **Scraping B & C = SATU jalur kode**, tier hanya parameter:
+  `GET /tiers/{tier}/coverage` + `POST /scrape/sofascore/stats-all/{tier}` (B/C, 400 bila lain).
+  Endpoint per-liga (`/scrape/sofascore/stats/{league}`, `/full/{league}`,
+  `/batch-stats/{league}`) tier-agnostik. Hook freshness λ (backfill match-stats window 30
+  hari cap 15/liga + recompute venue-xG) ada di dalam fungsi bulk → berlaku untuk B & C.
+  UI: satu halaman `/tier-b` melayani keduanya.
+- **xG venue dari match-stats itu LINTAS-TIER.** `MatchStatistics.home_xg/away_xg` →
+  `_compute_venue_xg_from_stats` → `xg_home_pm`/`xg_away_pm` + `var_goals_*` (NB aktif).
+  Jalur ini dipakai liga Tier B maupun C; liga Tier C bisa punya xG riil tanpa TSDL
+  (contoh: Uruguayan Primera, 168 match-stats).
+- **Metrik coverage** (`/tiers/{tier}/coverage`): `xg_pct` = punya xG overall **ATAU** venue
+  (+ `xg_source`), `sc_pct` = sc_* advanced, `sc_basic_pct` = sc_* dasar (duel/umpan/
+  possession), `nb_pct` = `var_goals` terisi. Dulu `xg_pct` cuma menghitung overall dan
+  `sc_pct` cuma advanced → liga ber-xG-venue tampil 0% (Liga 1 sampai ke-takeout dari
+  refresh karena blind-spot ini).
+- **Guard xG-nol**: `scrape_xg_only` MENOLAK nilai `xg*`/`xga*` ≤ 0 (data lama tak ditimpa,
+  response `zero_xg_rejected`). Sebab: TSDL Uruguayan Primera mengembalikan nama+MP benar
+  tapi xG 0.0 untuk 16/16 tim → DB ke-nol-kan sekelas liga & ke-label Tier C palsu.
+  TSDL sendiri masih sehat untuk liga lain (Liga BetPlay xG 1.41) — ini data gap per-liga.
+- **Promosi tier** = ubah daftar di `espn.py` setelah data terbukti (contoh: Liga 1 naik ke
+  B pada 2026-07-20 — venue-xG 18/18, var_goals 18, 72 match-stats ber-xG). Kandidat
+  berikutnya butuh batch match-stats dulu: Primera Nacional (414 finished), Malaysian Super
+  League, Singaporean Premier League. Hungarian NB I memenuhi syarat B (sc advanced ada)
+  tapi tak punya slug ESPN → tak ada fixture.
+
 ## Utility Scripts
 
 - **`backtest_25.py`** — re-run predictions on finished matches in 3 confidence buckets (LOW ≥0.66, MEDIUM 0.62–0.65, HIGH <0.62); polls the predict API in parallel batches. Run with `python -u backtest_25.py`.
