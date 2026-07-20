@@ -697,10 +697,12 @@ _CALENDAR_YEAR_LEAGUES = {
     "Eliteserien", "Allsvenskan",
     # South America (semua pakai kalender tahun)
     "Argentine Liga Profesional de Fútbol", "Argentine Nacional B",
+    "Liga Profesional",        # nama kanonik arg.1 (dipakai TIERED_LEAGUES)
     "Brazilian Serie A", "Brazilian Serie B",
     "Brasileirão Série A", "Brasileirão Série B",   # nama display Sofascore
     "Copa Argentina",
     "Chilean Primera División", "Colombian Primera A", "Colombian Primera B",
+    "Liga BetPlay",            # nama kanonik col.1 (dipakai TIERED_LEAGUES)
     "Peruvian Liga 1", "Liga 1 Peru",
     "Liga AUF Uruguaya", "Uruguayan Primera",
     "Venezuelan Primera División", "LigaPro Ecuador",
