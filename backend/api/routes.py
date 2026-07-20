@@ -1967,9 +1967,12 @@ def get_tier_b_coverage(db: Session = Depends(get_db)):
         season = rows[0].season if rows else None
         cur = [r for r in rows if r.season == season] if rows else []
         n = len(cur)
-        sc = sum(1 for r in cur if r.sc_big_chances_pm is not None
-                 or r.sc_xg_per_match is not None or r.sc_shots_off_target_pm is not None)
-        xg = sum(1 for r in cur if r.xg_per_match is not None)
+        # > 0, bukan IS NOT NULL: 0.0 = kolom sumber kosong (lihat _get_league_tier)
+        def _pos(v) -> bool:
+            return v is not None and float(v) > 0
+        sc = sum(1 for r in cur if _pos(r.sc_big_chances_pm)
+                 or _pos(r.sc_xg_per_match) or _pos(r.sc_shots_off_target_pm))
+        xg = sum(1 for r in cur if _pos(r.xg_per_match))
         last = max((r.updated_at for r in cur if r.updated_at), default=None)
         n_stats = (
             db.query(MatchStatistics)
@@ -3476,18 +3479,25 @@ def _get_league_tier(league_name: str, db: Session) -> str:
     """
     from backend.models.database import TeamStats
 
-    # Get most recent season stats (fallback from current to last complete)
+    # Get most recent season stats (fallback from current to last complete);
+    # exclude sentinel backtest (ASCII "PIT" > "2026" → kepilih duluan di desc).
     latest_stats = db.query(TeamStats).filter(
-        TeamStats.league == league_name
+        TeamStats.league == league_name,
+        TeamStats.season.notin_(["PIT", "NT_PIT"]),
     ).order_by(TeamStats.season.desc()).first()
 
     if not latest_stats:
         return 'C'
 
-    # Check data sources
-    has_whoscored = latest_stats.ws_xg_per_match is not None or latest_stats.ws_xga_per_match is not None
-    has_sofascore = latest_stats.sc_xg_per_match is not None or latest_stats.sc_shots_off_target_pm is not None
-    has_tsdl = latest_stats.xg_per_match is not None
+    # Check data sources — nilai HARUS > 0: 0.0 itu sentinel "kolom sumber kosong",
+    # bukan data (TSDL pernah menulis xG 0.0 sekelas liga → Uruguayan Primera
+    # ke-label Tier C padahal xG-nya nihil). Lihat guard di scrape_xg_only.
+    def _pos(v) -> bool:
+        return v is not None and float(v) > 0
+
+    has_whoscored = _pos(latest_stats.ws_xg_per_match) or _pos(latest_stats.ws_xga_per_match)
+    has_sofascore = _pos(latest_stats.sc_xg_per_match) or _pos(latest_stats.sc_shots_off_target_pm)
+    has_tsdl = _pos(latest_stats.xg_per_match)
 
     # Tier classification (priority: WhoScored > Sofascore > TSDL)
     if has_whoscored:
@@ -7326,6 +7336,13 @@ def scrape_xg_only(league: str, db: Session = Depends(get_db)):
     fields = _XG_FIELDS | {"matches_played"} if source == "tsdl" else _XG_FIELDS
     season = canonical_season(league)
 
+    # Guard xG-nol (2026-07-19): xG/xGA = 0.0 untuk tim yang SUDAH main bukan nilai
+    # valid — itu sentinel "kolom sumber kosong" (TSDL Uruguayan Primera: nama+MP
+    # ter-parse benar, semua xG 0.0 → 16 baris DB ke-nol-kan diam-diam sejak 07-13).
+    # Nol ditolak (jangan timpa data lama); kolom non-xG (matches_played/ppda) bebas.
+    _XG_ONLY = {k for k in fields if k.startswith(("xg", "xga"))}
+    _zero_teams: list[str] = []
+
     updated, not_found = 0, []
     for s in xg_list:
         s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
@@ -7337,15 +7354,32 @@ def scrape_xg_only(league: str, db: Session = Depends(get_db)):
         if not existing:
             not_found.append(s["team_name"])
             continue
+        _core = s.get("xg_per_match")
+        if _core is not None and float(_core) <= 0:
+            _zero_teams.append(s["team_name"])
         for key in fields:
             val = s.get(key)
-            if val is not None:
-                setattr(existing, key, val)
+            if val is None:
+                continue
+            if key in _XG_ONLY and float(val) <= 0:
+                continue   # skip: missing, bukan 0
+            setattr(existing, key, val)
         updated += 1
 
     db.commit()
+    if _zero_teams:
+        logger.warning(
+            "scrape/xg: %s (%s) — %d/%d tim ber-xG 0.0 → DITOLAK (sumber kosong, "
+            "data lama dipertahankan). Cek URL/musim TSDL untuk liga ini.",
+            league, source, len(_zero_teams), len(xg_list),
+        )
     logger.info("scrape/xg: %s — %d updated, %d not found (%s)", league, updated, len(not_found), source)
-    return {"league": league, "source": source, "updated": updated, "not_found": not_found}
+    return {
+        "league": league, "source": source, "updated": updated, "not_found": not_found,
+        "zero_xg_rejected": len(_zero_teams),
+        **({"warning": f"{len(_zero_teams)}/{len(xg_list)} tim ber-xG 0.0 — sumber kosong, tidak ditulis"}
+           if _zero_teams else {}),
+    }
 
 
 @router.get("/gap/coefficients")
