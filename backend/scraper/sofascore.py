@@ -334,25 +334,65 @@ def _resolve_event_id_via_team_search(
     match_date: datetime | None,
 ) -> tuple[int | None, dict | None]:
     """Cari event via search tim (pengganti scheduled-events yang di-retire)."""
-    from difflib import SequenceMatcher
     from urllib.parse import quote
 
+    # Token generik klub — search Sofascore MENOLAK nama panjang lengkap
+    # (q="Central Español Fútbol Club" → 0 hasil; q="Central Español" → id 3232).
+    _GENERIC = ("futbol club", "fútbol club", "football club", "club atletico",
+                "club atlético", "clube", " fc", "fc ", " cf", "cf ", " ca ",
+                " sc", "sc ", " ac", "ac ", " cd", "cd ", " afc", " sad")
+
+    def _query_variants(name: str) -> list[str]:
+        out = [name]
+        low = name.lower()
+        stripped = low
+        for tok in _GENERIC:
+            stripped = stripped.replace(tok, " ")
+        stripped = " ".join(stripped.split())
+        if stripped and stripped != low:
+            out.append(stripped)
+        words = name.split()
+        if len(words) > 2:
+            out.append(" ".join(words[:2]))
+        seen, uniq = set(), []
+        for q in out:
+            k = q.lower()
+            if k and k not in seen:
+                seen.add(k)
+                uniq.append(q)
+        return uniq
+
     def _team_ids(query: str) -> list[int]:
-        try:
-            d = api_get(session, f"/search/all?q={quote(query)}")
-        except SofascoreChallengeError:
-            raise
-        except Exception:
-            return []
-        ids = []
-        for r in (d or {}).get("results", []):
-            if r.get("type") != "team":
+        """Kandidat tim; gate pakai _fuzzy (substring-aware) — SequenceMatcher
+        mentah menolak nama pendek vs panjang ("Juventud" vs "Juventud de Las
+        Piedras" = 0.53) sekaligus meloloskan klub beda negara ("Juventude").
+        Ambil ≤3 kandidat; _match_score (home+away) yang memutuskan."""
+        ids: list[int] = []
+        for q in _query_variants(query):
+            try:
+                d = api_get(session, f"/search/all?q={quote(q)}")
+            except SofascoreChallengeError:
+                raise
+            except Exception:
                 continue
-            ent = r.get("entity", {})
-            name = ent.get("name", "")
-            if SequenceMatcher(None, query.lower(), name.lower()).ratio() >= 0.6:
-                ids.append(ent.get("id"))
-        return [i for i in ids if i][:2]
+            scored = []
+            for r in (d or {}).get("results", []):
+                if r.get("type") != "team":
+                    continue
+                ent = r.get("entity", {})
+                name = ent.get("name", "")
+                tid = ent.get("id")
+                # buang tim reserve/junior — sering muncul & bikin false match
+                if tid and not any(k in name.lower() for k in ("reserve", "u19", "u20", "u21", "u23")):
+                    sc = _fuzzy(query, name)
+                    if sc >= 0.6:
+                        scored.append((sc, tid))
+            for _, tid in sorted(scored, reverse=True):
+                if tid not in ids:
+                    ids.append(tid)
+            if ids:
+                break   # varian query ini sudah menghasilkan kandidat
+        return ids[:3]
 
     best_score, best_id, best_event = 0.0, None, None
     for query in (home_team, away_team):
