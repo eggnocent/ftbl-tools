@@ -272,6 +272,11 @@ TIER_B_LEAGUES = [
     "Ekstraklasa", "Qatar Stars League", "Romanian Superliga",
     "Saudi Pro League", "SuperLiga", "Swiss Super League", "Allsvenskan",
     "Thai League 1", "Arabian Gulf League", "Venezuelan Primera División",
+    # Promosi 2026-07-20: venue-xG + var_goals lengkap dari agregat match-stats
+    # Sofascore (18/18 tim, 72 match-stats ber-xG). Sempat ke-takeout 07-17 karena
+    # klasifikasi saat itu memakai xg_per_match (TSDL/overall) yang NULL —
+    # blind-spot yang sama dgn Uruguayan Primera.
+    "Liga 1",
 ]
 TIER_C_LEAGUES = [
     # Tier C — TSDL xG only (1)
