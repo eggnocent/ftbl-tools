@@ -74,7 +74,14 @@ def build_prediction_readiness(
         reason_codes.append("PLAYER_POST_KICKOFF_BLOCKED")
 
     odds_status = _odds_status(audit)
-    if odds_status == "NOT_AVAILABLE" or "ODDS_1XBET_MISSING" in warnings:
+    # BACKTEST: audit hanya mengenali odds 1xBet, sedangkan korpus historis mayoritas
+    # menyimpan odds Sofascore/bet365 (1.072 match) atau The Odds API — itu tetap
+    # HARGA PASAR RIIL dan justru kontemporer dgn match-nya. Terima bila market yang
+    # dibutuhkan memang ADA di market_odds; bukan mengabaikan absennya odds (kalau
+    # kosong, kode ODDS_1XBET_MISSING tetap muncul). Produksi tak berubah.
+    _avail_now = _available_markets(odds)
+    _backtest_odds_ok = backtest and bool(_avail_now)
+    if (odds_status == "NOT_AVAILABLE" or "ODDS_1XBET_MISSING" in warnings) and not _backtest_odds_ok:
         reason_codes.append("ODDS_1XBET_MISSING")
     elif odds_status == "STALE" or "ODDS_1XBET_STALE" in warnings:
         # FIX (2026-07-11, backtest PL 25/26): staleness diukur relatif ke SEKARANG —
@@ -88,7 +95,7 @@ def build_prediction_readiness(
         reason_codes.append("ODDS_1XBET_INVALID")
 
     required = required_markets or _required_markets_from_result(model_result)
-    available_markets = _available_markets(odds)
+    available_markets = _avail_now   # sudah dihitung di blok odds_status di atas
     missing_markets = [
         market for market in required
         if market not in available_markets
@@ -117,11 +124,28 @@ def build_prediction_readiness(
         except ImportError:
             pass
 
+    # BACKTEST exemption (2026-07-20) — pelengkap fix ODDS_1XBET_STALE (2026-07-11).
+    # Match historis SELALU gagal graph audit karena artefak pre-match yang memang
+    # tak pernah ada/tak tersimpan untuk pertandingan lampau (WHOSCORED_MATCH_ID_
+    # MISSING, FOTMOB_LINEUP_MISSING, HISTORY_*_INCOMPLETE) — bukan korupsi data.
+    # Tanpa ini AUDIT_FAIL memblokir market selection → best_bet SELALU null di
+    # backtest → akurasi BB tak pernah bisa diukur (terverifikasi: 100 match PL
+    # ber-odds lengkap, BEST BET 0/0).
+    # Syarat ketat: (a) mode backtest, (b) probabilitas model ada, (c) TIDAK ada
+    # bloker fundamental, (d) odds tetap WAJIB — kode ODDS_/MARKET_* di bawah tetap
+    # menolak, jadi edge tetap dari harga pasar riil, bukan konstanta.
+    # Produksi (backtest=False) TIDAK berubah sama sekali.
+    _backtest_audit_exempt = (
+        backtest
+        and _model_probability_available(model_result)
+        and not any(rc in _nt_hard_blockers for rc in reason_codes)
+    )
+
     # For NT exempt matches: probability model gate passes if model probabilities exist
     # (regardless of graph audit result, which fails due to missing odds/lineup not data corruption)
     _eff_prob_ready = ready_for_probability_model or (
         _nt_odds_exempt and _model_probability_available(model_result)
-    )
+    ) or _backtest_audit_exempt
 
     ready_for_market_selection = (
         _eff_prob_ready
@@ -162,6 +186,11 @@ def build_prediction_readiness(
         "required_action_codes": required_action_codes,
         "required_actions": required_actions,
         "note": note,
+        # transparansi: gate mana yang dilewati via exemption (audit trail)
+        "exemptions": [n for n, on in
+                       (("nt_odds", _nt_odds_exempt), ("backtest_audit", _backtest_audit_exempt),
+                        ("backtest_odds_any_source", _backtest_odds_ok))
+                       if on],
     }
 
 
