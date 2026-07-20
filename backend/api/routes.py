@@ -298,23 +298,28 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
 # ─── Health ───────────────────────────────────────────────────────────────────
 
-@router.get("/health/ollama")
-def health_ollama():
-    """Cek apakah Ollama berjalan dan model tersedia."""
-    import requests as _req
+@router.get("/health/llm")
+def health_llm():
+    """Status provider LLM aktif. Produksi = OpenAI; Ollama legacy (opt-in)."""
     import os as _os
+    from backend.core.config import DEFAULT_MODEL as _DM
+    provider = _os.getenv("LLM_PROVIDER", "openai").lower()
+    out = {"provider": provider, "model": _DM}
+    if provider == "openai":
+        out["api_key_present"] = bool((_os.getenv("OPENAI_API_KEY") or "").strip())
+        out["ready"] = out["api_key_present"]
+        return out
+    # legacy: Ollama lokal — sudah tidak dipakai produksi sejak 2026-07-20
+    import requests as _req
     host = _os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    out["host"] = host
     try:
         r = _req.get(f"{host}/api/tags", timeout=3)
         models = [m["name"] for m in r.json().get("models", [])]
-        return {
-            "connected": True,
-            "host": host,
-            "models": models,
-            "model_available": any("deepseek-r1" in m or "mistral" in m for m in models),
-        }
+        out.update(connected=True, models=models, ready=any(_DM in m for m in models))
     except Exception:
-        return {"connected": False, "host": host, "models": [], "model_available": False}
+        out.update(connected=False, models=[], ready=False)
+    return out
 
 
 @router.get("/team-identity/match-dependencies/{match_id}")
@@ -3496,8 +3501,14 @@ def check_accuracy(db: Session = Depends(get_db)):
 
 
 @router.get("/health/ollama")
-def health_ollama(model: str = _DEFAULT_MODEL):
-    """Cek koneksi ke Ollama dan ketersediaan model."""
+def health_ollama_legacy(model: str = _DEFAULT_MODEL):
+    """LEGACY (Ollama lokal sudah tak dipakai sejak 2026-07-20) — pakai
+    `GET /health/llm`. Dipertahankan agar caller lama tak 404."""
+    import os as _os
+    if _os.getenv("LLM_PROVIDER", "openai").lower() != "ollama":
+        return {"deprecated": True, "use": "/health/llm",
+                "provider": _os.getenv("LLM_PROVIDER", "openai").lower(),
+                "note": "LLM lokal tidak dipakai; provider aktif bukan ollama"}
     return check_ollama_connection(model=model)
 
 

@@ -5,13 +5,17 @@ import logging
 logger = logging.getLogger(__name__)
 
 # Default model otomatis mengikuti LLM_PROVIDER:
-#   - LLM_PROVIDER=openai  → OPENAI_MODEL (default "gpt-4o-mini")
-#   - LLM_PROVIDER=ollama  → "qwen3.5:4b" (lokal)
-_LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").lower()
+#   - LLM_PROVIDER=openai  → OPENAI_MODEL (default "gpt-4o-mini")  ← DEFAULT & PRODUKSI
+#   - LLM_PROVIDER=ollama  → OLLAMA_MODEL (default "qwen3.5:4b")   ← legacy, tak dipakai lagi
+# Default provider = openai (2026-07-20): LLM lokal sudah TIDAK dipakai. Jalur
+# Ollama sengaja dipertahankan (opt-in via LLM_PROVIDER=ollama) untuk run offline,
+# tapi bukan lagi fallback diam-diam — dulu default "ollama" bikin caller yang lupa
+# set env menembak host lokal yang mati dan gagal total.
+_LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openai").lower()
 if _LLM_PROVIDER == "openai":
     DEFAULT_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 else:
-    DEFAULT_MODEL = "qwen3.5:4b"
+    DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:4b")
 
 # Jika OLLAMA_HOST diset di .env, pakai itu (misal: http://10.0.2.2:11434 untuk Windows host GPU)
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")

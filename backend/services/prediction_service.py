@@ -163,10 +163,15 @@ _ESPN_TO_TS: dict[str, str | None] = {
 
 
 class PredictionService:
-    def __init__(self, db: Session, model: str = "qwen3.5:4b", log_queue=None,
+    # model=None → ikut DEFAULT_MODEL (LLM_PROVIDER, default openai/gpt-4o-mini).
+    # Dulu default kelas di-hardcode "qwen3.5:4b" → caller yang tak pass model
+    # (skrip/harness) diam-diam menembak Ollama lokal yang sudah tak dipakai lagi
+    # dan gagal 404, walau .env sudah openai.
+    def __init__(self, db: Session, model: str | None = None, log_queue=None,
                  read_season: str | None = None):
+        from backend.core.config import DEFAULT_MODEL as _DM
         self.db = db
-        self.model = model
+        self.model = model or _DM
         self.log_queue = log_queue
         # Season untuk baca TeamStats. None = produksi (musim berjalan otomatis).
         # Di-set ke "2025-2026" dst. saat backtest musim lalu.
