@@ -12,7 +12,10 @@ interface LeagueCoverage {
   teams: number
   sc_filled: number
   sc_pct: number
+  sc_basic_pct: number
   xg_pct: number
+  xg_source: string
+  nb_pct: number
   last_scraped: string | null
   match_stats: number
   lineups: number
@@ -185,8 +188,8 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
                 <span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                   {{ lg.tier ?? 'B' }}
                 </span>
-                <span :class="['text-[11px] font-bold px-1.5 py-0.5 rounded', scColor(lg.sc_pct)]">
-                  sc {{ lg.sc_pct }}%
+                <span :class="['text-[11px] font-bold px-1.5 py-0.5 rounded', scColor(lg.xg_pct)]">
+                  xG {{ lg.xg_pct }}%
                 </span>
               </span>
             </div>
@@ -196,8 +199,12 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
           </div>
 
           <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span>Tim ber-stats: <b class="text-foreground">{{ lg.teams }}</b> ({{ lg.sc_filled }} sc)</span>
-            <span>xG TSDL: <b class="text-foreground">{{ lg.xg_pct }}%</b></span>
+            <span>Tim: <b class="text-foreground">{{ lg.teams }}</b></span>
+            <span>NB siap: <b class="text-foreground">{{ lg.nb_pct }}%</b></span>
+            <span>sc lanjutan: <b class="text-foreground">{{ lg.sc_pct }}%</b></span>
+            <span>sc dasar: <b class="text-foreground">{{ lg.sc_basic_pct }}%</b></span>
+            <span class="col-span-2">xG: <b class="text-foreground">{{ lg.xg_pct }}%</b>
+              <span class="text-muted-foreground/70">({{ lg.xg_source }})</span></span>
             <span>Match stats: <b class="text-foreground">{{ lg.match_stats }}</b></span>
             <span>Lineups: <b class="text-foreground">{{ lg.lineups }}</b></span>
             <span class="col-span-2">Terakhir scrape: <b class="text-foreground">{{ fmtDate(lg.last_scraped) }}</b></span>

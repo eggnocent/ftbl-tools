@@ -1982,9 +1982,26 @@ def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
         # > 0, bukan IS NOT NULL: 0.0 = kolom sumber kosong (lihat _get_league_tier)
         def _pos(v) -> bool:
             return v is not None and float(v) > 0
+        # sc_* dibelah dua: ADVANCED (big chances/xG/shots — penanda tier B) vs
+        # BASIC (duel/umpan/possession — ada juga di liga profil rendah).
+        # Dulu hanya advanced yang dihitung → liga ber-sc dasar tampil 0% (mis.
+        # Liga 1 & Uruguayan Primera) seolah tanpa data sama sekali.
         sc = sum(1 for r in cur if _pos(r.sc_big_chances_pm)
                  or _pos(r.sc_xg_per_match) or _pos(r.sc_shots_off_target_pm))
-        xg = sum(1 for r in cur if _pos(r.xg_per_match))
+        sc_basic = sum(1 for r in cur if _pos(r.sc_duels_won_pct)
+                       or _pos(r.avg_possession) or _pos(r.accurate_passes_pm))
+        # xG yang RIIL dipakai λ: overall (TSDL/Understat) ATAU venue-split
+        # (agregat match-stats Sofascore). Dulu cuma overall → liga yang xG-nya
+        # dari match-stats tampil 0% padahal λ-nya sudah pakai xG.
+        xg_overall = sum(1 for r in cur if _pos(r.xg_per_match))
+        xg_venue = sum(1 for r in cur if _pos(r.xg_home_pm) or _pos(r.xg_away_pm))
+        xg = sum(1 for r in cur if _pos(r.xg_per_match)
+                 or _pos(r.xg_home_pm) or _pos(r.xg_away_pm))
+        xg_src = ("overall+venue" if xg_overall and xg_venue else
+                  "venue (match-stats)" if xg_venue else
+                  "overall (tsdl/understat)" if xg_overall else "none")
+        # kesiapan Negative Binomial (butuh variance)
+        nb_ready = sum(1 for r in cur if r.var_goals_overall is not None)
         last = max((r.updated_at for r in cur if r.updated_at), default=None)
         n_stats = (
             db.query(MatchStatistics)
@@ -2004,8 +2021,11 @@ def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
             "season": season,
             "teams": n,
             "sc_filled": sc,
-            "sc_pct": round(sc / n * 100, 1) if n else 0.0,
-            "xg_pct": round(xg / n * 100, 1) if n else 0.0,
+            "sc_pct": round(sc / n * 100, 1) if n else 0.0,             # sc_* advanced
+            "sc_basic_pct": round(sc_basic / n * 100, 1) if n else 0.0,  # sc_* dasar
+            "xg_pct": round(xg / n * 100, 1) if n else 0.0,              # overall ATAU venue
+            "xg_source": xg_src,
+            "nb_pct": round(nb_ready / n * 100, 1) if n else 0.0,        # var_goals → NB
             "last_scraped": str(last) if last else None,
             "match_stats": n_stats,
             "lineups": n_lineups,
