@@ -1,3 +1,4 @@
+import re
 import requests
 import time
 import logging
@@ -742,6 +743,45 @@ def canonical_season(league_name: str = "") -> str:
     pecah jadi baris ganda. Format: liga Eropa "YYYY-YYYY", liga kalender "YYYY".
     """
     return _current_season(league_name)
+
+
+def _parse_season_start_year(season_name: str) -> int | None:
+    """Tahun-MULAI dari nama season sumber (mis. Sofascore).
+
+    "25/26" / "Serie B 25/26" → 2025 ; "2026" / "Eliteserien 2026" → 2026.
+    None bila tak ter-parse.
+    """
+    if not season_name:
+        return None
+    m = re.search(r"\b(\d{2})/(\d{2})\b", season_name)
+    if m:
+        y = int(m.group(1))
+        return (2000 + y) if y <= 50 else (1900 + y)
+    m = re.search(r"\b(20\d{2}|19\d{2})\b", season_name)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def canonical_season_from_name(league_name: str, season_name: str) -> str | None:
+    """Konversi nama season SUMBER → format canonical DB, hormati kalender/Eropa.
+
+    Beda dari canonical_season() yang selalu musim BERJALAN (dari tanggal hari
+    ini): fungsi ini memetakan season DATA yang sebenarnya di-scrape. Perlu
+    karena season-detect scraper bisa memilih musim LALU saat musim berjalan
+    belum kickoff (mis. Serie B 25/26 saat 26/27 belum mulai) — blind-stamp
+    canonical_season() akan melabeli data musim-lalu itu sebagai musim berjalan
+    → baris ganda "bohong" (mp musim penuh di label musim yg 0 game).
+
+    Format identik canonical_season (Eropa "YYYY-YYYY", kalender "YYYY") supaya
+    tetap merge dgn sumber lain (Understat/TSDL). None bila nama tak ter-parse.
+    """
+    y = _parse_season_start_year(season_name)
+    if y is None:
+        return None
+    if league_name in _CALENDAR_YEAR_LEAGUES:
+        return str(y)
+    return f"{y}-{y + 1}"
 
 
 def season_date_bounds(season: str) -> tuple[datetime, datetime]:

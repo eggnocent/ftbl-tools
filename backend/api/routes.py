@@ -6714,9 +6714,24 @@ def _save_sofascore_team_stats(league: str, session=None, season: str | None = N
     """
     from difflib import SequenceMatcher
     from backend.models.database import SessionLocal
-    season = season or canonical_season(league)
+    from backend.scraper.espn import canonical_season_from_name
+    _season_override = season   # None = derive dari season DATA yang di-scrape
     # Scrape dulu (boleh raise SofascoreChallengeError) sebelum buka DB → no leak
     stats_list = sofascore_team_stats(league, session=session, season_id=sofa_season_id)
+    # Season LABEL = musim yang DATA-nya SEBENARNYA di-scrape (bukan musim
+    # berjalan buta). Season-detect scraper bisa memilih musim lalu saat musim
+    # berjalan belum kickoff (Serie B 25/26 saat 26/27 kosong) — blind-stamp
+    # canonical_season() dulu bikin dup baris musim-berjalan berisi data musim
+    # lalu (mp=38 "bohong" → gate thin-sample mati). Override eksplisit menang.
+    if _season_override is not None:
+        season = _season_override
+    else:
+        _scraped_name = next(
+            (s.get("season_name") for s in stats_list if s.get("season_name")), None
+        )
+        season = canonical_season_from_name(league, _scraped_name) or canonical_season(league)
+        if _scraped_name:
+            logger.info(f"[SofaStats] {league}: season DATA '{_scraped_name}' → label '{season}'")
     db = SessionLocal()
     # Batasi ke musim berjalan — jangan fuzzy-match ke baris musim lalu
     existing_rows = db.query(TeamStats).filter(
