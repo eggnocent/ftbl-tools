@@ -3205,6 +3205,8 @@ def read_match_lineup(match_id: int, db: Session = Depends(get_db)):
     team_by_side = {row.side: row for row in teams}
 
     def _player_payload(row: FotMobMatchLineupPlayer) -> dict:
+        # reason/expected_return utk pemain missing (injured/suspended) dari raw_json.
+        _rj = row.raw_json if isinstance(row.raw_json, dict) else {}
         return {
             "fotmob_player_id": row.fotmob_player_id,
             "player_name": row.player_name,
@@ -3214,6 +3216,8 @@ def read_match_lineup(match_id: int, db: Session = Depends(get_db)):
             "lineup_role": row.lineup_role,
             "rating": row.rating,
             "minutes_played": row.minutes_played,
+            "reason": _rj.get("reason") or None,
+            "expected_return": _rj.get("expected_return") or None,
         }
 
     def _side_payload(side: str, fallback_name: str) -> dict:

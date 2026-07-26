@@ -56,7 +56,11 @@ def parse_fotmob_lineup(raw: dict[str, Any], match_context: dict[str, Any]) -> P
             **_manager_payload(payload),
         })
 
-        for role, key in (("starter", "starting"), ("substitute", "bench"), ("missing", "missing")):
+        # 'missing' (injured/suspended) diproses DULU → menang dedup atas
+        # starter/substitute: lineup pre-match sering "lastStarting11" (XI match
+        # LALU) yang masih memuat pemain yg kini suspended/injured → harus tampil
+        # di seksi injured, bukan jadi starter basi. Lineup CONFIRMED tak overlap.
+        for role, key in (("missing", "missing"), ("starter", "starting"), ("substitute", "bench")):
             for raw_player in payload.get(key) or []:
                 parsed = _parse_player(raw_player, role)
                 if not parsed.get("fotmob_player_id"):

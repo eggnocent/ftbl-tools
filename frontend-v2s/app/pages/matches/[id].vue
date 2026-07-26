@@ -393,6 +393,8 @@ interface GraphLineupPlayer {
   lineup_role?: string
   rating?: number | null
   minutes_played?: number | null
+  reason?: string | null            // injured/suspended: 'injury' | 'suspension'
+  expected_return?: string | null   // mis. 'Early August 2026'
 }
 
 interface GraphLineupSide {
@@ -401,6 +403,7 @@ interface GraphLineupSide {
   manager_name?: string | null
   starters?: GraphLineupPlayer[]
   substitutes?: GraphLineupPlayer[]
+  missing?: GraphLineupPlayer[]
 }
 
 interface GraphLineup {
@@ -802,6 +805,15 @@ function mapGraphPlayer(player: GraphLineupPlayer, index: number): LineupPlayer 
   }
 }
 
+function mapGraphMissing(player: GraphLineupPlayer): MissingPlayer {
+  // reason (graph) = 'injury' | 'suspension' → type; expected_return → reason (teks kembali)
+  return {
+    name: player.player_name,
+    type: player.reason ?? undefined,
+    reason: player.expected_return ?? undefined,
+  }
+}
+
 function mapHistoryFormRow(row: HistoryFormRow, side: 'home' | 'away'): H2HEvent {
   const teamName = side === 'home' ? match.value?.home_team ?? '' : match.value?.away_team ?? ''
   return {
@@ -847,8 +859,8 @@ function mapGraphDataToLegacyLineup() {
     away_formation: graphLineup.value?.away?.formation ?? undefined,
     home_starting: graphLineup.value?.home?.starters?.map(mapGraphPlayer) ?? [],
     away_starting: graphLineup.value?.away?.starters?.map(mapGraphPlayer) ?? [],
-    home_missing: [],
-    away_missing: [],
+    home_missing: graphLineup.value?.home?.missing?.map(mapGraphMissing) ?? [],
+    away_missing: graphLineup.value?.away?.missing?.map(mapGraphMissing) ?? [],
     home_manager: graphLineup.value?.home?.manager_name ?? managerContext.value?.home?.manager_name,
     away_manager: graphLineup.value?.away?.manager_name ?? managerContext.value?.away?.manager_name,
     h2h: {

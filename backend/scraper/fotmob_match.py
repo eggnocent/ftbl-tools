@@ -104,7 +104,13 @@ def _parse_lineup(lu: dict, swapped: bool) -> dict:
             "formation": team.get("formation"),
             "starting": [_player(p) for p in (team.get("starters") or [])],
             "bench": [_player(p) for p in (team.get("subs") or team.get("bench") or [])],
-            "missing": [{"name": p.get("name", ""), "reason": p.get("reason", "")}
+            # Injured/suspended: bawa player_id (p['id']) — tanpa itu ke-skip di
+            # parse_fotmob_lineup (butuh fotmob_player_id). reason/expected dari
+            # p['unavailability'] (type=injury/suspension). Dulu cuma name+reason
+            # (field 'reason' tak ada di sumber → missing selalu 0).
+            "missing": [{**_player(p),
+                         "reason": (p.get("unavailability") or {}).get("type") or "",
+                         "expected_return": (p.get("unavailability") or {}).get("expectedReturn")}
                         for p in (team.get("unavailable") or [])],
             "coach": team.get("coach"),
         }
