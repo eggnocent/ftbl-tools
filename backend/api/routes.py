@@ -5960,6 +5960,30 @@ def _save_espn_standings(league: str, db: Session):
 
 # Mapping nama tim Understat → ESPN (untuk mencocokkan dengan data matches)
 _TEAM_NAME_MAP = {
+    # ── TSDL xG (nama singkat thestatsdontlie → TeamStats) 2026-07 ──
+    # Venezuela (Liga FUTVE) — wiring xG TSDL
+    "Dep. Tachira":          "Deportivo Táchira",
+    "Estudiantes M.":        "Estudiantes de Mérida",
+    "Puerto Cabello":        "Academia Puerto Cabello",
+    "Caracas":               "Caracas FC",
+    "La Guaira":             "Deportivo La Guaira",
+    "Metropolitanos":        "Metropolitanos FC",
+    "Anzoategui FC":         "Academia Anzoátegui",
+    "Monagas":               "Monagas SC",
+    "Rayo Zuliano":          "Deportivo Rayo Zuliano",
+    # Israel (Ligat ha'Al) — prefix M.=Maccabi H.=Hapoel B.=Beitar
+    "Ashdod":                "Moadon Sport Ashdod",
+    "M. Tel Aviv":           "Maccabi Tel-Aviv",
+    "Netanya":               "Maccabi Netanya",
+    "Sakhnin":               "Bnei Sakhnin",
+    "Maccabi Bnei Raina":    "Maccabi Raina",
+    "H. Beer Sheva":         "Hapoel Be'er",
+    "Kiryat Shmona":         "Hapoel Kiryat Shmona",
+    "B. Jerusalem":          "Beitar Jerusalem",
+    "M. Haifa":              "Maccabi Haifa",
+    "H. Petah Tikva":        "Maccabi Petah-Tikva",  # TSDL 'H.' tapi liga-atas = Maccabi (1 klub Petah Tikva)
+    "H. Tel Aviv":           "Hapoel Tel Aviv",
+    "H. Haifa":              "Hapoel Haifa",
     # Premier League
     "Bournemouth":           "AFC Bournemouth",
     # League Two

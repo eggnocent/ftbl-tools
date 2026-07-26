@@ -91,6 +91,9 @@ LEAGUE_URL_MAP: dict[str, tuple[str, str, str]] = {
     "Norwegian 1st Division":   ("europe", "norway", "obos-ligaen"),
     # ── Ukraine ───────────────────────────────────────────────────────────────
     "Ukrainian Premier League": ("europe", "ukraine", "premier-league"),
+    # ── Israel ────────────────────────────────────────────────────────────────
+    # xG per tim tervalidasi 2026-07 (14/14 tim, 0.91-2.19). TSDL taruh di europe.
+    "Israeli Premier League":   ("europe", "israel", "ligat-haal"),
     # ── Brazil ────────────────────────────────────────────────────────────────
     "Brasileirão Série A":      ("n-s-america", "brazil", "serie-a"),
     "Brasileirão Série B":      ("n-s-america", "brazil", "serie-b"),
@@ -111,6 +114,10 @@ LEAGUE_URL_MAP: dict[str, tuple[str, str, str]] = {
     "Liga 1 Peru":              ("n-s-america", "peru", "liga-1"),
     # ── Ecuador ───────────────────────────────────────────────────────────────
     "LigaPro Ecuador":          ("n-s-america", "ecuador", "serie-a"),
+    # ── Venezuela ─────────────────────────────────────────────────────────────
+    # xG per tim tervalidasi 2026-07 (14/14 tim, 0.83-1.49). Sistem punya fixture
+    # (Tier B) tapi xG kosong dari Sofascore → TSDL isi.
+    "Venezuelan Primera División": ("n-s-america", "venezuela", "liga-futve"),
     # ── Saudi Arabia ──────────────────────────────────────────────────────────
     "Saudi Pro League":         ("rest-of-the-world", "saudi-arabia", "pro-league"),
     # ── Japan ─────────────────────────────────────────────────────────────────
@@ -130,6 +137,8 @@ LEAGUE_URL_MAP: dict[str, tuple[str, str, str]] = {
     "Thai League 1":            ("rest-of-the-world", "thailand", "thai-league-1"),
     # ── Malaysia ──────────────────────────────────────────────────────────────
     # Malaysian Super League: halaman ada tapi tanpa tab xG per tim
+    # ── Singapore ─────────────────────────────────────────────────────────────
+    # Singaporean Premier League: halaman ada tapi tanpa tab xG per tim (validasi 2026-07)
     # ── Egypt ─────────────────────────────────────────────────────────────────
     "Egyptian Premier League":  ("rest-of-the-world", "egypt", "premier-league"),
     # ── Morocco ───────────────────────────────────────────────────────────────
