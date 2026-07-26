@@ -1622,6 +1622,20 @@ function findGraphPlayerStats(name: string, team: string, fotmobPlayerId?: strin
   ) ?? null
 }
 
+// Stats per-match (FotMobMatchPlayerStats) utk pemain lineup — lookup by-id
+// (semua row per-match ada di lineup). Dipakai badge rating inline di lineup card.
+function pmStat(fotmobPlayerId?: string | null): GraphPlayerStat | null {
+  return fotmobPlayerId != null ? (playerStatsByFotmobId.value.get(String(fotmobPlayerId)) ?? null) : null
+}
+
+function ratingBadgeCls(r?: number | null): string {
+  if (r == null) return ''
+  if (r >= 7.5) return 'bg-emerald-100 text-emerald-700'
+  if (r >= 6.8) return 'bg-[#5478FF]/10 text-[#5478FF]'
+  if (r >= 6.0) return 'bg-amber-100 text-amber-700'
+  return 'bg-rose-100 text-rose-600'
+}
+
 function openPlayerDetail(name: string, team: string, fotmobPlayerId?: string | null) {
   if (!name) return
   playerDetailName.value = name
@@ -3563,6 +3577,13 @@ onUnmounted(() => {
                     </span>
                     <!-- Nama -->
                     <span class="text-sm font-medium flex-1 truncate">{{ player.name }}</span>
+                    <!-- Gol match -->
+                    <span v-if="(pmStat(player.fotmob_player_id)?.goals ?? 0) > 0" class="text-[11px] shrink-0" title="Gol">⚽{{ pmStat(player.fotmob_player_id)?.goals }}</span>
+                    <!-- Rating match (FotMob per-match) -->
+                    <span
+                      v-if="pmStat(player.fotmob_player_id)?.rating != null"
+                      :class="['text-[11px] font-bold px-1.5 py-0.5 rounded shrink-0 tabular-nums', ratingBadgeCls(pmStat(player.fotmob_player_id)?.rating)]"
+                    >{{ pmStat(player.fotmob_player_id)?.rating?.toFixed(1) }}</span>
                     <!-- Posisi -->
                     <span
                       v-if="player.position"
@@ -3634,6 +3655,11 @@ onUnmounted(() => {
                       {{ player.number ?? (i + 1) }}
                     </span>
                     <span class="text-sm font-medium flex-1 truncate">{{ player.name }}</span>
+                    <span v-if="(pmStat(player.fotmob_player_id)?.goals ?? 0) > 0" class="text-[11px] shrink-0" title="Gol">⚽{{ pmStat(player.fotmob_player_id)?.goals }}</span>
+                    <span
+                      v-if="pmStat(player.fotmob_player_id)?.rating != null"
+                      :class="['text-[11px] font-bold px-1.5 py-0.5 rounded shrink-0 tabular-nums', ratingBadgeCls(pmStat(player.fotmob_player_id)?.rating)]"
+                    >{{ pmStat(player.fotmob_player_id)?.rating?.toFixed(1) }}</span>
                     <span
                       v-if="player.position"
                       :class="[
