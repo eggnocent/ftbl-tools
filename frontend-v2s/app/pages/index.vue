@@ -321,8 +321,8 @@ async function handleScrapeTierB() {
   statsMenuOpen.value = false
   scrapeMessage.value = 'Scraping Sofascore team stats semua liga Tier B...'
   try {
-    await $fetch('/scrape/sofascore/stats-all-tier-b', { baseURL: config.public.apiBase, method: 'POST' })
-    scrapeMessage.value = 'Tier B bulk scrape di-queue (33 liga, background — cek coverage di halaman Tier B)'
+    await $fetch('/scrape/sofascore/stats-all/B', { baseURL: config.public.apiBase, method: 'POST' })
+    scrapeMessage.value = 'Tier B bulk scrape di-queue (34 liga, background — cek coverage di halaman Tier B)'
   } catch {
     scrapeMessage.value = 'Gagal scrape Tier B'
   } finally {
