@@ -307,6 +307,24 @@ def _execute_whoscored_match_context_auto_discover(db, step: dict[str, Any], job
     if not match:
         return {**base, "status": "FAILED", "error": "match_not_found"}
 
+    # GATE TIER A: step ini di-plan tanpa cek liga, dan executor memperlakukan
+    # status "SKIPPED_NOT_AVAILABLE" sbg PEMICU discovery Playwright → liga Tier
+    # B/C ikut bayar ~100s per job (kasus 23287 Danish Superliga: 108s dari 175s,
+    # lalu FAILED HOME_AWAY_TEAM_MISMATCH). WhoScored adalah provider Tier A;
+    # H2H + recent form untuk semua tier sudah dari FotMob (save_form_h2h).
+    # Match yang SUDAH punya whoscored_url tak lewat sini (plan langsung READY).
+    from backend.scraper.espn import TIER_A_LEAGUES
+    if match.league not in TIER_A_LEAGUES:
+        logger.info(f"[WS-Discover] SKIP match {match_id}: liga '{match.league}' bukan Tier A "
+                    f"(H2H/form sudah dari FotMob)")
+        return {
+            **base,
+            "status": "SKIPPED_NOT_AVAILABLE",
+            "reason": "league_not_tier_a",
+            "league": match.league,
+            "missing": ["whoscored_match_id"],
+        }
+
     logger.info(f"[WS-Discover] Auto-discover WhoScored URL untuk match {match_id} "
                 f"({match.home_team} vs {match.away_team} @ {match.match_date})")
 
