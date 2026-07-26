@@ -189,6 +189,64 @@ async def _fetch_content_playwright(match_id: int | str) -> dict:
             await b.close()
 
 
+def fetch_team_fixtures(team_id: int | str) -> list[dict]:
+    """Fixtures satu tim FotMob via Playwright __NEXT_DATA__ (SSR).
+
+    `/api/teams?id=X` HTTP sudah 404 (FotMob matikan API publik) → pakai SSR page.
+    Dipakai discovery match by-TEAM-ID (deterministik) sebagai fallback saat
+    suggest by-NAMA gagal (0 hasil / tim wanita membayangi / nama non-Inggris).
+    Return list: {id, home_id, away_id, home_name, away_name, utc, tournament, league_id}.
+    """
+    try:
+        return asyncio.run(_fetch_team_fixtures_playwright(team_id))
+    except Exception as e:
+        logger.warning(f"[FotMob] fetch_team_fixtures {team_id} gagal: {e}")
+        return []
+
+
+async def _fetch_team_fixtures_playwright(team_id: int | str) -> list[dict]:
+    from playwright.async_api import async_playwright
+    url = f"https://www.fotmob.com/teams/{team_id}/fixtures"
+    async with async_playwright() as p:
+        b = await p.firefox.launch(headless=True)
+        ctx = await b.new_context(user_agent=_UA, locale="en-US")
+        pg = await ctx.new_page()
+        try:
+            await pg.goto(url, wait_until="domcontentloaded", timeout=40000)
+            html = await pg.content()
+        finally:
+            await b.close()
+    m = _NEXT_RE.search(html)
+    if not m:
+        logger.warning(f"[FotMob] __NEXT_DATA__ tak ditemukan (team {team_id})")
+        return []
+    fb = json.loads(m.group(1)).get("props", {}).get("pageProps", {}).get("fallback", {}) or {}
+    node = fb.get(f"team-{team_id}") or {}
+    fxs = ((((node.get("fixtures") or {}).get("allFixtures") or {}).get("fixtures"))
+           or ((node.get("overview") or {}).get("overviewFixtures")) or [])
+
+    def _sid(v):
+        return str(v) if v is not None else None
+
+    out = []
+    for f in fxs:
+        if not isinstance(f, dict) or f.get("id") is None:
+            continue
+        home, away = f.get("home") or {}, f.get("away") or {}
+        tour = f.get("tournament") or {}
+        out.append({
+            "id": str(f["id"]),
+            "home_id": _sid(home.get("id")),
+            "away_id": _sid(away.get("id")),
+            "home_name": home.get("name"),
+            "away_name": away.get("name"),
+            "utc": (f.get("status") or {}).get("utcTime"),
+            "tournament": tour.get("name"),
+            "league_id": tour.get("leagueId"),
+        })
+    return out
+
+
 def scrape_match(match_id: int, swapped: bool = False) -> dict:
     """Return {lineups, h2h, lineup_type} atau {} bila gagal."""
     try:

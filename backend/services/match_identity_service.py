@@ -243,11 +243,65 @@ class MatchIdentityService:
                 self.score_fotmob_match_candidate(match, candidate, home_fotmob, away_fotmob)
                 for candidate in discovered
             ]
+            # Fallback team-ID (Playwright team-fixtures): suggest by-NAMA sering
+            # miss (tim wanita membayangi "Hammarby", nama non-Inggris "Brommapojkarna"
+            # 0-hasil). Bila tak ada AUTO_VERIFIED, cari deterministik via fixtures
+            # tim (kita punya fotmob team-ID) — cocokkan opponent-id + tanggal.
+            if not any(c.get("status") == "AUTO_VERIFIED" for c in scored):
+                tf = self.discover_fotmob_match_via_team_fixtures(match, home_fotmob, away_fotmob)
+                scored.extend(
+                    self.score_fotmob_match_candidate(match, candidate, home_fotmob, away_fotmob)
+                    for candidate in tf
+                )
             candidates.extend(sorted(
                 scored,
                 key=lambda c: (-float(c.get("confidence") or 0), str(c.get("provider_match_id") or "")),
             ))
         return candidates
+
+    def discover_fotmob_match_via_team_fixtures(
+        self,
+        match: Match,
+        home_fotmob_team_id: str | int,
+        away_fotmob_team_id: str | int,
+    ) -> list[dict[str, Any]]:
+        """Fallback discovery by team-ID: ambil fixtures tim (Playwright __NEXT_DATA__)
+        lalu cocokkan pertandingan dua tim ini + tanggal → fotmob_match_id deterministik.
+
+        Dipakai saat suggest by-nama gagal (searchapi/suggest tak surface match pria).
+        """
+        from backend.scraper.fotmob_match import fetch_team_fixtures
+
+        home_id, away_id = str(home_fotmob_team_id), str(away_fotmob_team_id)
+        fixtures = fetch_team_fixtures(home_id) or fetch_team_fixtures(away_id)
+        if not fixtures:
+            return []
+        want_ids = {home_id, away_id}
+        out: list[dict[str, Any]] = []
+        for f in fixtures:
+            if {f.get("home_id"), f.get("away_id")} != want_ids:
+                continue  # bukan pertandingan dua tim ini
+            dinfo = _date_distance(match.match_date, f.get("utc"))
+            if dinfo["hours"] is None or dinfo["hours"] > 168:
+                continue  # tanggal terlalu jauh (fixture lain / musim beda)
+            out.append({
+                "provider": "fotmob",
+                "provider_match_id": f.get("id"),
+                "provider_match_name": f"{f.get('home_name')} v {f.get('away_name')}",
+                "match_date": f.get("utc"),
+                "league_id": f.get("league_id"),
+                "league": f.get("tournament"),
+                "home_fotmob_team_id": f.get("home_id"),
+                "away_fotmob_team_id": f.get("away_id"),
+                "home_name": f.get("home_name"),
+                "away_name": f.get("away_name"),
+                "home_score": None,
+                "away_score": None,
+                "status_id": None,
+                "source": "fotmob_team_fixtures",
+                "search_team_ids": {"home": home_id, "away": away_id},
+            })
+        return out
 
     def discover_fotmob_match_candidates(
         self,
