@@ -306,6 +306,11 @@ def save_player_record(rec: dict, db) -> bool:
         return False
     cols = {c.name for c in PlayerStats.__table__.columns}
     payload = {k: v for k, v in rec.items() if k in cols and k != "id"}
+    # source=fotmob → player_id ADALAH FotMob id. Isi juga fotmob_player_id (str)
+    # agar join by-id match FotMobMatchLineupPlayer.fotmob_player_id (predict +
+    # detail sheet). Tanpa ini korpus fotmob 0 by-id → name-fallback lambat.
+    if "fotmob_player_id" in cols and rec.get("player_id") is not None:
+        payload["fotmob_player_id"] = str(rec["player_id"])
     row = (db.query(PlayerStats)
            .filter(PlayerStats.player_id == rec["player_id"],
                    PlayerStats.league == rec.get("league"),
