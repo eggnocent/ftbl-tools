@@ -3028,6 +3028,82 @@ def read_match_history_context(match_id: int, db: Session = Depends(get_db)):
     return get_match_history_context(db, match_id)
 
 
+def _sofa_form_to_payload(raw_json: str | None, team_name: str) -> list[dict]:
+    """MatchLineup.home_form/away_form (Sofascore, list match) → shape _form_payload.
+
+    Fallback tab H2H untuk liga Tier B/C: form Sofascore disimpan di MatchLineup
+    (via _run_sofascore_scrape), tapi /h2h dulu cuma baca MatchRecentForm (graph
+    WhoScored, Tier-A-only) → recent_form kosong walau data ada.
+    """
+    import json as _j
+    if not raw_json:
+        return []
+    try:
+        entries = _j.loads(raw_json)
+    except Exception:
+        return []
+    out = []
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict):
+            continue
+        is_home = e.get("home_team") == team_name
+        ts = e.get("home_score") if is_home else e.get("away_score")
+        os_ = e.get("away_score") if is_home else e.get("home_score")
+        result = None
+        if ts is not None and os_ is not None:
+            result = "W" if ts > os_ else ("L" if ts < os_ else "D")
+        out.append({
+            "order": i,
+            "date": e.get("match_date"),
+            "competition": e.get("competition"),
+            "opponent_name": (e.get("away_team") if is_home else e.get("home_team")),
+            "venue_side": "home" if is_home else "away",
+            "team_score": ts,
+            "opponent_score": os_,
+            "result": result,
+        })
+    return out
+
+
+def _sofa_lineup_side_payload(starting, bench, missing, formation, manager, fallback_name) -> dict:
+    """Side payload dari MatchLineup (Sofascore) → shape read_match_lineup._side_payload.
+
+    Fallback tab Lineup untuk liga Tier B/C: lineup Sofascore di MatchLineup,
+    tapi /lineup dulu cuma baca FotMobMatchLineup (graph, Tier-A-only).
+    """
+    import json as _j
+
+    def _players(raw, role):
+        if not raw:
+            return []
+        try:
+            lst = _j.loads(raw)
+        except Exception:
+            return []
+        return [{
+            "fotmob_player_id": None,
+            "player_name": p.get("name"),
+            "shirt_number": p.get("number"),
+            "position": p.get("position"),
+            "position_label": p.get("position"),
+            "lineup_role": role,
+            "rating": p.get("rating"),
+            "minutes_played": None,
+        } for p in lst if isinstance(p, dict)]
+
+    return {
+        "canonical_team_id": None,
+        "fotmob_team_id": None,
+        "team_name": fallback_name,
+        "formation": formation,
+        "manager_name": manager,
+        "fotmob_manager_id": None,
+        "starters": _players(starting, "starter"),
+        "substitutes": _players(bench, "substitute"),
+        "missing": _players(missing, "missing"),
+    }
+
+
 @router.get("/matches/{match_id}/h2h")
 def read_match_h2h(match_id: int, db: Session = Depends(get_db)):
     """H2H tab: recent form + previous meetings, semua source (fotmob + whoscored)."""
@@ -3048,6 +3124,15 @@ def read_match_h2h(match_id: int, db: Session = Depends(get_db)):
     home_form = [_form_payload(r) for r in forms if r.context_side == "home"]
     away_form = [_form_payload(r) for r in forms if r.context_side == "away"]
     form_source = forms[0].source if forms else None
+
+    # Fallback recent_form: MatchLineup.home_form/away_form (Sofascore, Tier B/C).
+    if not home_form and not away_form:
+        _lu = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+        if _lu:
+            home_form = _sofa_form_to_payload(_lu.home_form, match.home_team)
+            away_form = _sofa_form_to_payload(_lu.away_form, match.away_team)
+            if home_form or away_form:
+                form_source = "sofascore"
 
     # previous meetings: dari MatchPreviousMeeting (WhoScored)
     meetings = (
@@ -3128,6 +3213,34 @@ def read_match_lineup(match_id: int, db: Session = Depends(get_db)):
         FotMobMatchLineupPlayer.id,
     ).all()
     if not teams and not players:
+        # Fallback: MatchLineup (Sofascore, Tier B/C — di-scrape via
+        # _run_sofascore_scrape). /lineup dulu cuma baca FotMobMatchLineup (graph,
+        # Tier-A-only) → tab kosong utk liga non-graph walau lineup sudah ada.
+        _lu = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+        if _lu and (_lu.home_starting or _lu.away_starting):
+            _home = _sofa_lineup_side_payload(_lu.home_starting, _lu.home_bench, _lu.home_missing,
+                                              _lu.home_formation, _lu.home_manager, match.home_team)
+            _away = _sofa_lineup_side_payload(_lu.away_starting, _lu.away_bench, _lu.away_missing,
+                                              _lu.away_formation, _lu.away_manager, match.away_team)
+            _all = (_home["starters"] + _home["substitutes"] + _home["missing"]
+                    + _away["starters"] + _away["substitutes"] + _away["missing"])
+            return {
+                "match_id": str(match_id),
+                "status": "AVAILABLE",
+                "source": "sofascore",
+                "fotmob_match_id": None,
+                "home_team": match.home_team,
+                "away_team": match.away_team,
+                "counts": {
+                    "total_players": len(_all),
+                    "starters": len(_home["starters"]) + len(_away["starters"]),
+                    "substitutes": len(_home["substitutes"]) + len(_away["substitutes"]),
+                    "home_players": len(_home["starters"]) + len(_home["substitutes"]) + len(_home["missing"]),
+                    "away_players": len(_away["starters"]) + len(_away["substitutes"]) + len(_away["missing"]),
+                },
+                "home": _home,
+                "away": _away,
+            }
         return {
             "match_id": str(match_id),
             "status": "NOT_AVAILABLE",
