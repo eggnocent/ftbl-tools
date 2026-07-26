@@ -311,6 +311,11 @@ def save_player_record(rec: dict, db) -> bool:
     # detail sheet). Tanpa ini korpus fotmob 0 by-id → name-fallback lambat.
     if "fotmob_player_id" in cols and rec.get("player_id") is not None:
         payload["fotmob_player_id"] = str(rec["player_id"])
+    # Stamp waktu scrape → dipakai freshness-skip (hindari re-fetch profil yang baru
+    # di-refresh; season stats nyaris tak berubah antar match).
+    if "scraped_at" in cols:
+        from datetime import datetime as _dt
+        payload["scraped_at"] = _dt.utcnow()
     row = (db.query(PlayerStats)
            .filter(PlayerStats.player_id == rec["player_id"],
                    PlayerStats.league == rec.get("league"),

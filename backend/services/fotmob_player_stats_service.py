@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func
@@ -15,6 +15,7 @@ from backend.models.database import (
     FotMobMatchPlayerStats,
     FotMobMatchPlayerStatsRaw,
     Match,
+    PlayerStats,
 )
 from backend.services.match_identity_service import MatchIdentityService
 
@@ -260,7 +261,6 @@ def scrape_player_stats_from_profiles_for_match(
     ``season_only``: hanya tulis season PlayerStats; lewati write FotMobMatchPlayerStats
     (dipakai saat match-page path sudah isi FotMobMatchPlayerStats utk match ter-main).
     """
-    import time
     from backend.scraper.fotmob_player import fetch_player_stats as _fetch_profile
     from backend.scraper.fotmob_player import save_player_record as _save_season
 
@@ -291,27 +291,75 @@ def scrape_player_stats_from_profiles_for_match(
     inserted = updated = skipped = 0
     warnings: list[str] = []
 
-    for i, lp in enumerate(lineup_rows):
+    # ── Phase 1: tentukan siapa yang perlu di-fetch ──────────────────────────
+    # Skip fetch mubazir: (a) FMPS sudah ada (missing_only, jalur non-season_only);
+    # (b) season PlayerStats baru di-refresh (FOTMOB_PLAYER_FRESH_DAYS) — season
+    # stats nyaris tak berubah antar match → tak perlu re-fetch profil.
+    import os as _os
+    _fresh_days = float(_os.getenv("FOTMOB_PLAYER_FRESH_DAYS", "3"))
+    _fresh_cut = (now - timedelta(days=_fresh_days)) if _fresh_days > 0 else None
+    _pids = [str(lp.fotmob_player_id) for lp in lineup_rows if lp.fotmob_player_id]
+    # Batch lookup (satu query masing-masing) → hindari N full-scan per pemain.
+    _fmps_by_pid: dict[str, Any] = {}
+    if not season_only and _pids:
+        for r in db.query(FotMobMatchPlayerStats).filter(
+            FotMobMatchPlayerStats.match_id == str(match_id),
+            FotMobMatchPlayerStats.fotmob_player_id.in_(_pids),
+        ).all():
+            _fmps_by_pid[str(r.fotmob_player_id)] = r
+    _fresh_pids: set[str] = set()
+    if also_season_stats and _fresh_cut is not None and mode != "force_refresh" and _pids:
+        _fresh_pids = {
+            str(x[0]) for x in db.query(PlayerStats.fotmob_player_id).filter(
+                PlayerStats.source == "fotmob",
+                PlayerStats.fotmob_player_id.in_(_pids),
+                PlayerStats.scraped_at >= _fresh_cut,
+            ).all()
+        }
+    to_fetch: list[tuple[Any, str, Any]] = []  # (lp, pid, existing_fmps)
+    for lp in lineup_rows:
         if not lp.fotmob_player_id:
             warnings.append(f"NO_PLAYER_ID:{lp.player_name or '?'}")
             continue
-
         pid = str(lp.fotmob_player_id)
+        existing = None if season_only else _fmps_by_pid.get(pid)
+        fmps_cached = existing is not None and mode == "missing_only" and not season_only
+        season_cached = pid in _fresh_pids
+        if season_only:
+            # tujuan tunggal = season save → skip bila season sudah fresh
+            if season_cached:
+                skipped += 1
+                continue
+        else:
+            # skip hanya bila FMPS cached DAN (season tak diminta ATAU season fresh)
+            if fmps_cached and (not also_season_stats or season_cached):
+                skipped += 1
+                continue
+        to_fetch.append((lp, pid, existing))
 
-        existing = db.query(FotMobMatchPlayerStats).filter(
-            FotMobMatchPlayerStats.match_id == str(match_id),
-            FotMobMatchPlayerStats.fotmob_player_id == pid,
-        ).first()
-        # season_only: FotMobMatchPlayerStats sudah diisi match-page path → jangan skip
-        # (kita butuh profile utk season save), tapi tetap hormati missing_only utk
-        # jalur profiles biasa (hindari refetch bila row match-stats sudah ada).
-        if existing and mode == "missing_only" and not season_only:
-            skipped += 1
-            continue
+    # ── Phase 2: fetch profil PARALEL (I/O-bound; FotMob player page HTTP tanpa
+    # token → aman di-thread). Session DB TIDAK disentuh di sini. ──────────────
+    _workers = max(1, int(_os.getenv("FOTMOB_PLAYER_WORKERS", "5")))
+    fetched: dict[str, dict] = {}
+    if to_fetch:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        with ThreadPoolExecutor(max_workers=_workers) as _ex:
+            _futs = {_ex.submit(_fetch_profile, int(pid)): pid for (_lp, pid, _e) in to_fetch}
+            for _fut in as_completed(_futs):
+                _pid = _futs[_fut]
+                try:
+                    _prof = _fut.result()
+                except Exception as _e:
+                    _prof = None
+                if _prof:
+                    fetched[_pid] = _prof
+                else:
+                    warnings.append(f"PROFILE_FETCH_FAILED:{_pid}")
 
-        profile = _fetch_profile(int(pid))
+    # ── Phase 3: tulis DB SEKUENSIAL (SQLAlchemy session tak thread-safe) ─────
+    for lp, pid, existing in to_fetch:
+        profile = fetched.get(pid)
         if not profile:
-            warnings.append(f"PROFILE_FETCH_FAILED:{pid}")
             continue
 
         # Season PlayerStats (source='fotmob') dari profile yang sama — satu fetch.
@@ -325,8 +373,6 @@ def scrape_player_stats_from_profiles_for_match(
                 warnings.append(f"SEASON_SAVE_FAILED:{pid}:{_e}")
 
         if season_only:
-            if i < len(lineup_rows) - 1 and delay_seconds:
-                time.sleep(delay_seconds)
             continue
 
         payload: dict[str, Any] = {
@@ -394,9 +440,6 @@ def scrape_player_stats_from_profiles_for_match(
         row.updated_at = now
         inserted += 1 if is_insert else 0
         updated += 0 if is_insert else 1
-
-        if i < len(lineup_rows) - 1 and delay_seconds:
-            time.sleep(delay_seconds)
 
     db.flush()
     db.commit()
