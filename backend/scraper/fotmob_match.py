@@ -35,6 +35,52 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100
 _UA = _HEADERS["User-Agent"]
 
 
+def resolve_fotmob_team_id(name: str, league_hint: str | None = None) -> dict | None:
+    """Resolve FotMob team-id dari NAMA via search suggest (`teamSuggest`, HTTP no-sign).
+
+    Dipakai auto-heal TEAM_MAPPING_REQUIRED agar match-detail tetap FotMob-only
+    (tanpa fallback Sofascore). Return {team_id, name, league, score} atau None.
+    Coba nama asli + varian ascii-fold + first-word (buang suffix 'Fodbold'/'FC').
+    """
+    import unicodedata
+    folded = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))
+    _fw = lambda s: (s or "").replace("-", " ").split()[0] if (s or "").strip() else ""  # noqa: E731
+    terms, seen_terms = [], set()
+    for t in (name, folded, _fw(name), _fw(folded)):
+        t = (t or "").strip()
+        if t and t.lower() not in seen_terms:
+            seen_terms.add(t.lower())
+            terms.append(t)
+    best = None  # (score, team_id, matched_name, league)
+    seen_ids: set[str] = set()
+    for term in terms:
+        try:
+            r = requests.get(_SUGGEST, params={"term": term, "lang": "en"},
+                             headers=_HEADERS, timeout=15)
+            if r.status_code != 200:
+                continue
+            for grp in r.json().get("teamSuggest", []):
+                for o in grp.get("options", []):
+                    pl = o.get("payload", {}) or {}
+                    tid = pl.get("id")
+                    if not tid or str(tid) in seen_ids:
+                        continue
+                    seen_ids.add(str(tid))
+                    tname = (o.get("text", "").split("|")[0]).strip()
+                    sc = team_fuzzy(name, tname)
+                    if best is None or sc > best[0]:
+                        best = (sc, str(tid), tname, pl.get("leagueName"))
+        except Exception:
+            continue
+    if best and best[0] >= 0.6:
+        logger.info(f"[FotMob] resolve team '{name}' → id={best[1]} '{best[2]}' "
+                    f"({best[3]}, score={best[0]:.2f})")
+        return {"team_id": best[1], "name": best[2], "league": best[3], "score": best[0]}
+    logger.info(f"[FotMob] team tak ketemu utk '{name}' (best={best[0]:.2f})" if best
+                else f"[FotMob] team tak ketemu utk '{name}' (0 teamSuggest)")
+    return None
+
+
 def resolve_match_id(home: str, away: str, match_date: datetime | None = None) -> tuple[int | None, bool]:
     """Cari FotMob matchId via search suggest (HTTP, no signing).
     Return (match_id, swapped) — swapped=True bila orientasi FotMob kebalik vs kita."""

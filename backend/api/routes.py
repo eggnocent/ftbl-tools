@@ -2920,6 +2920,94 @@ def scrape_match_lineup_and_stats_job(
     return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id), "mode": mode}
 
 
+def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
+    """Self-heal `TEAM_MAPPING_REQUIRED`: resolve `fotmob_team_id` per tim dari NAMA
+    via FotMob suggest (`teamSuggest`) lalu persist (TeamProviderId AUTO_VERIFIED).
+
+    Tujuan: match-detail TETAP FotMob-only (tak jatuh ke Sofascore) untuk liga yang
+    tim-nya belum ter-mapping (mis. Danish Superliga — Sønderjyske tanpa fotmob id).
+    Skip sisi yang sudah punya baris fotmob (jangan timpa keputusan manual). Return
+    True bila ada mapping baru dipersist."""
+    from backend.scraper.fotmob_match import resolve_fotmob_team_id
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        return False
+    tsvc = TeamIdentityService(db)
+    changed = False
+    for side, cid, tname in (
+        ("home", match.home_canonical_team_id, match.home_team),
+        ("away", match.away_canonical_team_id, match.away_team),
+    ):
+        if not cid:
+            continue
+        existing = db.query(TeamProviderId).filter(
+            TeamProviderId.canonical_team_id == int(cid),
+            TeamProviderId.provider == "fotmob",
+        ).first()
+        if existing:
+            continue
+        try:
+            res = resolve_fotmob_team_id(tname, league_hint=match.league)
+        except Exception as e:
+            logger.warning(f"[scrape-all] resolve fotmob team-id gagal {side}={tname} match={match_id}: {e}")
+            continue
+        if not res:
+            continue
+        # Konflik canonical-duplikat: fotmob id ini bisa sudah ter-mapping ke canonical
+        # LAIN (mis. 'Sønderjyske' id-1529 hasil impor FotMob vs 'Sønderjyske Fodbold'
+        # id-1655 yang dipakai fixture ESPN). Bila canonical pemegang itu ORPHAN (0
+        # match) → relink baris ke canonical kita (merge aman). Bila dia dipakai match
+        # → JANGAN curi diam-diam; log + skip (loud-miss, butuh review manual).
+        owner = db.query(TeamProviderId).filter(
+            TeamProviderId.provider == "fotmob",
+            TeamProviderId.provider_team_id == str(res["team_id"]),
+        ).first()
+        if owner is not None and int(owner.canonical_team_id) != int(cid):
+            owner_matches = db.query(Match).filter(
+                (Match.home_canonical_team_id == owner.canonical_team_id)
+                | (Match.away_canonical_team_id == owner.canonical_team_id)
+            ).count()
+            if owner_matches > 0:
+                logger.warning(
+                    f"[scrape-all] fotmob_team_id={res['team_id']} sudah dipakai canonical "
+                    f"{owner.canonical_team_id} ({owner_matches} match) — SKIP relink "
+                    f"{side}={tname} match={match_id} (butuh review manual)"
+                )
+                continue
+            _old_cid = int(owner.canonical_team_id)
+            try:
+                owner.canonical_team_id = int(cid)
+                owner.provider_team_name = res.get("name") or tname
+                owner.status = "AUTO_VERIFIED"
+                owner.source = "fotmob_suggest_team_relink"
+                db.commit()
+                changed = True
+                logger.info(f"[scrape-all] relink fotmob_team_id={res['team_id']} dari canonical "
+                            f"orphan {_old_cid} → {cid} ({side}={tname}) match={match_id}")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scrape-all] relink fotmob team-id gagal {side}={tname} match={match_id}: {e}")
+            continue
+        try:
+            tsvc.upsert_provider_mapping(
+                canonical_team_id=int(cid),
+                provider="fotmob",
+                provider_team_id=str(res["team_id"]),
+                provider_team_name=res.get("name") or tname,
+                confidence=float(res.get("score") or 0.9),
+                status="AUTO_VERIFIED",
+                source="fotmob_suggest_team",
+            )
+            db.commit()
+            changed = True
+            logger.info(f"[scrape-all] auto-resolved fotmob_team_id={res['team_id']} "
+                        f"({side}={tname} → '{res.get('name')}') match={match_id}")
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"[scrape-all] persist fotmob team-id gagal {side}={tname} match={match_id}: {e}")
+    return changed
+
+
 def _autoresolve_fotmob_match_mapping(db: Session, match_id: int) -> str | None:
     """Self-heal `fotmob_match_id`: resolve + persist bila ada kandidat AUTO_VERIFIED
     (exact team-ids + tanggal dekat). Dipakai endpoint scrape-all agar button tak 'diam'
@@ -2960,9 +3048,11 @@ def _autoresolve_fotmob_match_mapping(db: Session, match_id: int) -> str | None:
 
 
 def _run_match_all_data(job_id: int, match_id: int):
-    """Background: build plan → autoresolve FotMob (suggest + team-fixtures
-    Playwright) → eksekusi graph (run_job) ATAU fallback Sofascore — semua di
-    luar request handler agar tombol tak nge-hang. Update job utk polling.
+    """Background: build plan → autoresolve FotMob (team-id by-nama + match-id via
+    suggest/team-fixtures) → eksekusi graph (run_job) — semua di luar request handler
+    agar tombol tak nge-hang. Update job utk polling.
+
+    FOTMOB-ONLY: tak ada fallback Sofascore; mapping gagal = job FAILED bersuara.
     """
     from backend.models.database import SessionLocal
     db = SessionLocal()
@@ -2970,11 +3060,13 @@ def _run_match_all_data(job_id: int, match_id: int):
     try:
         planner = ScrapePlannerService(db)
         plan = planner.build_match_all_data_plan(match_id)
-        # Self-heal: fotmob_match_id belum ter-verifikasi → autoresolve (kandidat
-        # AUTO_VERIFIED via suggest ATAU team-fixtures by-ID) → rebuild.
+        # Self-heal (FotMob-only, tanpa Sofascore): (1) resolve fotmob_team_id per tim
+        # by-nama (TEAM_MAPPING_REQUIRED) DULU — discovery match butuh team-id; lalu
+        # (2) resolve fotmob_match_id (suggest / team-fixtures) → rebuild.
         if plan.get("status") != "READY":
-            if _autoresolve_fotmob_match_mapping(db, match_id):
-                plan = planner.build_match_all_data_plan(match_id)
+            _autoresolve_fotmob_team_mapping(db, match_id)
+            _autoresolve_fotmob_match_mapping(db, match_id)
+            plan = planner.build_match_all_data_plan(match_id)
 
         if plan.get("status") == "READY":
             # Attach plan ke job (payload) lalu jalankan worker graph — run_job
@@ -2988,30 +3080,30 @@ def _run_match_all_data(job_id: int, match_id: int):
             run_job(job_id)
             return
 
-        # Tier B/C: graph butuh mapping provider (Tier A/NT-only) → fallback
-        # Sofascore per-match (lineup+stats+H2H via find_and_scrape) + odds 1xBet.
-        if plan.get("status") in ("TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED"):
-            match = db.query(Match).filter(Match.id == match_id).first()
-            if match:
-                svc.mark_scrape_job_running(job_id)
-                logger.info(f"[ScrapeAll/Fallback] match {match_id} ({match.league}): plan graph "
-                            f"{plan.get('status')} → flow Sofascore (lineup+stats+H2H) + odds 1xBet")
-                _run_sofascore_scrape(match_id)
-                try:
-                    fetch_and_save_odds(match_id, db)
-                except Exception as e:
-                    logger.warning(f"[ScrapeAll/Fallback] odds refresh gagal match {match_id}: {e}")
-                svc.mark_scrape_job_success(job_id, result={
-                    "mode": "SOFASCORE_FALLBACK",
-                    "note": "Flow Sofascore (lineup + match stats + H2H) + odds 1xBet",
-                    "plan_status": plan.get("status"),
-                    "missing": plan.get("missing", []),
-                })
-                return
-
-        # Plan terblok (mis. butuh mapping tim) & bukan Tier B/C fallback-able.
-        svc.mark_scrape_job_failed(job_id, result=plan,
-                                   error_summary=f"plan {plan.get('status')}")
+        # FOTMOB-ONLY (keputusan user): TIDAK ada lagi fallback Sofascore untuk
+        # match-detail. Bila mapping tetap tak resolve setelah self-heal di atas,
+        # job GAGAL dengan alasan eksplisit (loud-miss) — odds 1xBet tetap
+        # di-refresh karena jalur odds independen dari Sofascore.
+        match = db.query(Match).filter(Match.id == match_id).first()
+        svc.mark_scrape_job_running(job_id)
+        odds_note = None
+        try:
+            fetch_and_save_odds(match_id, db)
+            odds_note = "odds 1xBet di-refresh"
+        except Exception as e:
+            odds_note = f"odds refresh gagal: {e}"
+            logger.warning(f"[ScrapeAll] odds refresh gagal match {match_id}: {e}")
+        logger.warning(
+            f"[ScrapeAll] match {match_id} ({getattr(match, 'league', '?')}): plan graph "
+            f"{plan.get('status')} missing={plan.get('missing', [])} → FotMob-only, "
+            f"TIDAK fallback Sofascore ({odds_note})"
+        )
+        svc.mark_scrape_job_failed(
+            job_id,
+            result={**plan, "odds": odds_note, "mode": "FOTMOB_ONLY"},
+            error_summary=f"plan {plan.get('status')}: {plan.get('missing', [])} "
+                          f"(FotMob-only — tak ada fallback Sofascore)",
+        )
     except Exception as e:
         logger.error(f"[ScrapeAll] match {match_id} job {job_id} gagal: {e}")
         try:
