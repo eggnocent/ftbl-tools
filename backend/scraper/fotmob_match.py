@@ -35,6 +35,20 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100
 _UA = _HEADERS["User-Agent"]
 
 
+def _fold(s: str) -> str:
+    """Buang diakritik: 'Peñarol' → 'Penarol'."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c))
+
+
+def _ffuzzy(a: str, b: str) -> float:
+    """team_fuzzy yang tahan-aksen. FotMob sering menulis nama TANPA diakritik
+    ('Club Atletico Penarol') sementara ESPN pakai aksen ('Peñarol') → substring
+    boost tak kena dan skor anjlok 0.92→0.43 (fixture Peñarol–Cerro Largo total
+    1.43, meleset dari ambang 1.5 padahal fixture-nya BENAR)."""
+    return max(team_fuzzy(a, b), team_fuzzy(_fold(a), _fold(b)))
+
+
 def resolve_fotmob_team_ids_via_fixture(
     home: str, away: str, match_date: datetime | None = None
 ) -> dict | None:
@@ -64,31 +78,39 @@ def resolve_fotmob_team_ids_via_fixture(
                         opts.append(pl)
         except Exception:
             continue
-    best = None  # (score, payload, swapped)
+    # Tanggal TIDAK memfilter kandidat: untuk mengambil TEAM-ID, pertandingan mana pun
+    # antara dua tim ini memberi id yang sama (leg kandang/tandang sama saja). Tanggal
+    # hanya menentukan apakah MATCH-ID boleh dipakai — dikembalikan sbg `date_ok`.
+    # Dulu date-mismatch mem-`continue` → fixture BENAR ikut terbuang saat tanggal DB
+    # kita placeholder (mis. Albion–Danubio: DB 2026-07-27 01:00 vs FotMob 2026-08-01).
+    best = None  # (rank, score, payload, swapped, date_ok)
     for pl in opts:
         h, a = pl.get("homeName", ""), pl.get("awayName", "")
         if not (pl.get("homeTeamId") and pl.get("awayTeamId")):
             continue
+        date_ok = False
         if match_date and pl.get("matchDate"):
             try:
                 md = datetime.fromisoformat(pl["matchDate"].replace("Z", "+00:00")).replace(tzinfo=None)
-                if abs((md - match_date).days) > 2:
-                    continue
+                date_ok = abs((md - match_date).days) <= 2
             except Exception:
-                pass
-        normal = team_fuzzy(home, h) + team_fuzzy(away, a)
-        swap = team_fuzzy(home, a) + team_fuzzy(away, h)
+                date_ok = False
+        normal = _ffuzzy(home, h) + _ffuzzy(away, a)
+        swap = _ffuzzy(home, a) + _ffuzzy(away, h)
         sc, sw = (swap, True) if swap > normal else (normal, False)
-        if best is None or sc > best[0]:
-            best = (sc, pl, sw)
-    # Ambang 1.5 = rata-rata 0.75/sisi; DUA nama harus cocok + tanggal sudah tervalidasi.
-    if best and best[0] >= 1.5:
-        sc, pl, sw = best
+        rank = sc + (0.5 if date_ok else 0.0)  # fixture bertanggal cocok selalu menang
+        if best is None or rank > best[0]:
+            best = (rank, sc, pl, sw, date_ok)
+    # Ambang 1.5 = rata-rata 0.75/sisi; DUA nama harus cocok.
+    if best and best[1] >= 1.5:
+        _, sc, pl, sw, date_ok = best
         hid = str(pl["awayTeamId"] if sw else pl["homeTeamId"])
         aid = str(pl["homeTeamId"] if sw else pl["awayTeamId"])
         logger.info(f"[FotMob] resolve team-ids via fixture '{home} vs {away}' → "
-                    f"home={hid} away={aid} (match={pl.get('id')}, score={sc:.2f}, swap={sw})")
-        return {"home_team_id": hid, "away_team_id": aid, "match_id": str(pl.get("id")),
+                    f"home={hid} away={aid} (match={pl.get('id')}, score={sc:.2f}, "
+                    f"swap={sw}, date_ok={date_ok})")
+        return {"home_team_id": hid, "away_team_id": aid,
+                "match_id": str(pl.get("id")), "date_ok": date_ok,
                 "league": pl.get("leagueName"), "score": sc, "swapped": sw}
     return None
 
@@ -163,7 +185,7 @@ def resolve_fotmob_team_id(name: str, league_hint: str | None = None) -> dict | 
                     if _variant_kind(tname) != want_variant:
                         rejected_variants.append(tname)
                         continue
-                    sc = team_fuzzy(name, tname)
+                    sc = _ffuzzy(name, tname)
                     lname = pl.get("leagueName") or ""
                     # Tiebreaker liga: token overlap ("Scottish Championship" vs
                     # "Championship") → +0.05, tak pernah menyelamatkan skor rendah.

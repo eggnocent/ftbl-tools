@@ -2920,7 +2920,7 @@ def scrape_match_lineup_and_stats_job(
     return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id), "mode": mode}
 
 
-def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
+def _autoresolve_fotmob_team_mapping(db: Session, match_id: int, pair: dict | None = None) -> bool:
     """Self-heal `TEAM_MAPPING_REQUIRED`: resolve `fotmob_team_id` per tim lalu
     persist (TeamProviderId AUTO_VERIFIED).
 
@@ -2949,8 +2949,9 @@ def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
         ).first() is not None
 
     # Jalur 1: sekali panggil untuk kedua sisi (hemat + deterministik).
-    pair = None
-    if any(cid and not _has_fotmob(cid)
+    # `pair` boleh di-inject caller (batch backfill me-resolve paralel di luar,
+    # lalu persist lewat fungsi ini agar logika relink/konflik tak terduplikasi).
+    if pair is None and any(cid and not _has_fotmob(cid)
            for cid in (match.home_canonical_team_id, match.away_canonical_team_id)):
         try:
             pair = resolve_fotmob_team_ids_via_fixture(
@@ -3040,6 +3041,36 @@ def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
         except Exception as e:
             db.rollback()
             logger.warning(f"[scrape-all] persist fotmob team-id gagal {side}={tname} match={match_id}: {e}")
+
+    # Bonus dari jalur fixture-pair: payload matchSuggest SUDAH memuat id match-nya
+    # (fixture yang sama yang dipakai memvalidasi kedua team-id via lawan+tanggal).
+    # Persist sekalian — tanpa ini plan tetap MATCH_PROVIDER_MAPPING_REQUIRED dan
+    # `_autoresolve_fotmob_match_mapping` harus mengulang pencarian yang sama.
+    # `date_ok=False` → fixture yang ketemu antara dua tim ini BUKAN pertandingan yang
+    # kita maksud (tanggal beda >2 hari, mis. tanggal DB placeholder). Team-id tetap
+    # sahih (leg mana pun sama), tapi match-id JANGAN dipersist — biarkan
+    # `_autoresolve_fotmob_match_mapping` yang mencari kandidat dgn tanggal benar.
+    if pair and pair.get("match_id") and pair.get("date_ok"):
+        from backend.services.match_identity_service import MatchIdentityService
+        msvc = MatchIdentityService(db)
+        if not msvc.resolve_match_provider_id(match_id, "fotmob"):
+            try:
+                msvc.upsert_match_provider_id(
+                    match_id=match_id,
+                    provider="fotmob",
+                    provider_match_id=str(pair["match_id"]),
+                    provider_match_name=f"{match.home_team} vs {match.away_team}",
+                    confidence=float(pair.get("score") or 1.5) / 2.0,
+                    status="AUTO_VERIFIED",
+                    source="fotmob_fixture_pair",
+                )
+                db.commit()
+                changed = True
+                logger.info(f"[scrape-all] auto-resolved fotmob_match_id={pair['match_id']} "
+                            f"via fixture-pair match={match_id}")
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"[scrape-all] persist fotmob match-id gagal match={match_id}: {e}")
     return changed
 
 
