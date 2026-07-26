@@ -11,6 +11,7 @@ Flow:
 """
 
 import logging
+import os
 import re
 from difflib import SequenceMatcher
 
@@ -73,31 +74,51 @@ def _season_year(s: dict) -> tuple:
     return (0, s["id"])
 
 
-def _season_started(session, tournament_id: int, season_id: int) -> bool:
-    """True bila season sudah punya ≥1 event finished/in-progress.
+# Ambang kematangan musim (jumlah event finished/in-progress di page-0, jenuh
+# ~30). Musim baru diadopsi hanya bila ≥ ambang ini; di bawahnya (thin, 1-2
+# game) tetap pakai musim sebelumnya yang matang — cegah asimetri intra-liga +
+# xG/NB kosong demi 1-2 pertandingan. ~20 ev ≈ 2-3 game/tim (varies ukuran
+# liga). Observasi: Romania 26/27=12ev / Danish=2ev (thin → fallback) vs semua
+# musim matang jenuh di 30. Env-tunable.
+_MIN_MATURE_EVENTS = int(os.environ.get("SOFA_SEASON_MIN_EVENTS", "20"))
 
-    Sinyal 1-call: /season/{sid}/events/last/0 (SEASON-scoped — tournament-level
-    events/last bisa 404 di off-season). Musim belum-mulai balikin 0 event
-    (mis. Eerste Divisie 26/27 = 0 ev, Romania 26/27 = 11 ev). Dipakai guard
-    fallback: cegah pemilihan musim yang belum kickoff (0 tim berstats).
+
+def _season_event_count(session, tournament_id: int, season_id: int) -> int:
+    """Jumlah event finished/in-progress di season (page-0, jenuh di ~30).
+
+    Sinyal 1-call SEASON-scoped: /season/{sid}/events/last/0 (tournament-level
+    events/last sering 404 di off-season). 0 = belum kickoff; kecil = thin;
+    ~30 (page penuh) = matang. Dipakai untuk gate kematangan pemilihan musim.
     """
     d = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/events/last/0")
-    return bool(d and d.get("events"))
+    return len((d or {}).get("events", []))
 
 
-def _pick_newest_started_season(session, tournament_id: int) -> tuple[int | None, str | None]:
-    """Season tahun-tertinggi yang SUDAH mulai (via _season_started).
+def _pick_reporting_season(session, tournament_id: int) -> tuple[int | None, str | None]:
+    """Pilih season untuk scrape, sadar-kematangan (newest → oldest by year):
 
-    Last-resort bila TIDAK ADA yang started (semua off / API aneh): newest by
-    year — jangan return kosong (lebih baik musim terbaru daripada gagal total).
+    1. Musim tahun-TERTINGGI yang MATANG (≥ _MIN_MATURE_EVENTS event) → pakai.
+    2. Musim terbaru sudah mulai tapi THIN (1..MIN-1) → INGAT, tapi terus cek
+       musim lebih tua; bila ada yang MATANG → pakai yang matang (jangan buang
+       data lengkap demi 1-2 game). Ini gate kematangan.
+    3. Tak ada yang matang → musim thin terbaru (lebih baik dari kosong).
+    4. Tak ada yang started sama sekali → newest by year (last-resort, jangan
+       return kosong).
     """
     d = api_get(session, f"/unique-tournament/{tournament_id}/seasons")
     seasons = (d or {}).get("seasons", [])
     if not seasons:
         return None, None
+    thin = None   # (id, name) musim started-tapi-thin TERBARU
     for s in sorted(seasons, key=_season_year, reverse=True):
-        if _season_started(session, tournament_id, s["id"]):
-            return s["id"], s.get("name", str(s["id"]))
+        ec = _season_event_count(session, tournament_id, s["id"])
+        if ec >= _MIN_MATURE_EVENTS:
+            return s["id"], s.get("name", str(s["id"]))        # newest matang
+        if ec >= 1 and thin is None:
+            thin = (s["id"], s.get("name", str(s["id"])))      # thin terbaru
+        # ec == 0 (belum kickoff) → lewati, cek musim lebih tua
+    if thin:
+        return thin
     s = max(seasons, key=_season_year)
     return s["id"], s.get("name", str(s["id"]))
 
@@ -111,70 +132,27 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
 
     `season_id`: override auto-detect. Perlu saat close-season gap (musim lama
     kelar, musim baru belum ada event). Override DIHORMATI apa adanya (tak
-    di-guard).
+    di-gate kematangan).
 
-    Guard fallback (2026-07): auto-detect Cara 1b/2 bisa memilih musim yg BELUM
-    MULAI (0 tim berstats, false-negative "no coverage"; mis. Eerste Divisie
-    26/27 kepilih padahal yg dimaksud 25/26). Musim dari Cara 1b (event
-    BERIKUTNYA = masa depan) divalidasi via _season_started; bila belum mulai →
-    step-back ke musim tahun-tertinggi yang SUDAH mulai. Cara 1a (event TERAKHIR
-    = finished) per definisi sudah mulai → tak divalidasi. Musim yg sudah mulai
-    tapi TIPIS (mis. Romania 26/27 baru 1-2 game) TETAP diterima (kebijakan
-    "pakai musim berjalan"); guard hanya menolak musim 0-game.
+    Season-detect maturity-aware (2026-07, `_pick_reporting_season`): pilih
+    musim tahun-tertinggi yang MATANG (≥ _MIN_MATURE_EVENTS event finished);
+    musim baru yang sudah mulai tapi THIN (1-2 game) → tetap pakai musim lama
+    yang matang (cegah asimetri intra-liga + xG/NB kosong). Musim 0-game
+    (belum kickoff) dilewati. Menggantikan auto-detect events/last-tournament
+    lama (sering 404 off-season) + guard started sebelumnya.
     """
     results: list[dict] = []
     season_name = None
-    _manual = season_id is not None       # override eksplisit → jangan guard
-    _started_ok = _manual                 # True = tak perlu validasi started
 
     if season_id is not None:
+        # Override eksplisit (backfill snapshot) — dihormati apa adanya.
         logger.info(f"[SofaStats] Tournament {tournament_id} → season (override): id={season_id}")
-
-    # Cara 1a: ambil season dari event TERAKHIR (finished → per definisi started)
-    if season_id is None:
-        events_data = api_get(session, f"/unique-tournament/{tournament_id}/events/last/0")
-        if events_data:
-            events = events_data.get("events", [])
-            if events:
-                s = events[0].get("season", {})
-                if s.get("id"):
-                    season_id   = s["id"]
-                    season_name = s.get("name", str(season_id))
-                    _started_ok = True
-                    logger.info(f"[SofaStats] Tournament {tournament_id} → season (from last event): {season_name} (id={season_id})")
-
-    # Cara 1b: ambil dari event BERIKUTNYA (masa depan → belum tentu started)
-    if not season_id:
-        events_data = api_get(session, f"/unique-tournament/{tournament_id}/events/next/0")
-        if events_data:
-            events = events_data.get("events", [])
-            if events:
-                s = events[0].get("season", {})
-                if s.get("id"):
-                    season_id   = s["id"]
-                    season_name = s.get("name", str(season_id))
-                    # _started_ok tetap False → divalidasi guard di bawah
-                    logger.info(f"[SofaStats] Tournament {tournament_id} → season (from next event): {season_name} (id={season_id})")
-
-    # Cara 2: fallback started-aware — musim tahun-tertinggi yang SUDAH mulai
-    if not season_id:
-        season_id, season_name = _pick_newest_started_season(session, tournament_id)
+    else:
+        season_id, season_name = _pick_reporting_season(session, tournament_id)
         if not season_id:
             logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
             return []
-        _started_ok = True   # _pick_newest_started_season menjamin started (atau last-resort)
-        logger.info(f"[SofaStats] Tournament {tournament_id} → season (fallback started-aware): {season_name} (id={season_id})")
-
-    # Guard: musim dari Cara 1b bisa nyasar ke musim belum-kickoff → step-back
-    if not _started_ok and not _season_started(session, tournament_id, season_id):
-        new_id, new_name = _pick_newest_started_season(session, tournament_id)
-        if new_id and new_id != season_id:
-            logger.warning(
-                f"[SofaStats] Tournament {tournament_id} → season {season_name} "
-                f"(id={season_id}) BELUM mulai (0 event) → step-back ke "
-                f"{new_name} (id={new_id})"
-            )
-            season_id, season_name = new_id, new_name
+        logger.info(f"[SofaStats] Tournament {tournament_id} → season (maturity-aware): {season_name} (id={season_id})")
 
     # 2. Daftar tim dalam liga ini
     teams_data = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")
