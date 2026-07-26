@@ -3047,43 +3047,6 @@ def read_match_history_context(match_id: int, db: Session = Depends(get_db)):
     return get_match_history_context(db, match_id)
 
 
-def _sofa_form_to_payload(raw_json: str | None, team_name: str) -> list[dict]:
-    """MatchLineup.home_form/away_form (Sofascore, list match) → shape _form_payload.
-
-    Fallback tab H2H untuk liga Tier B/C: form Sofascore disimpan di MatchLineup
-    (via _run_sofascore_scrape), tapi /h2h dulu cuma baca MatchRecentForm (graph
-    WhoScored, Tier-A-only) → recent_form kosong walau data ada.
-    """
-    import json as _j
-    if not raw_json:
-        return []
-    try:
-        entries = _j.loads(raw_json)
-    except Exception:
-        return []
-    out = []
-    for i, e in enumerate(entries):
-        if not isinstance(e, dict):
-            continue
-        is_home = e.get("home_team") == team_name
-        ts = e.get("home_score") if is_home else e.get("away_score")
-        os_ = e.get("away_score") if is_home else e.get("home_score")
-        result = None
-        if ts is not None and os_ is not None:
-            result = "W" if ts > os_ else ("L" if ts < os_ else "D")
-        out.append({
-            "order": i,
-            "date": e.get("match_date"),
-            "competition": e.get("competition"),
-            "opponent_name": (e.get("away_team") if is_home else e.get("home_team")),
-            "venue_side": "home" if is_home else "away",
-            "team_score": ts,
-            "opponent_score": os_,
-            "result": result,
-        })
-    return out
-
-
 @router.get("/matches/{match_id}/h2h")
 def read_match_h2h(match_id: int, db: Session = Depends(get_db)):
     """H2H tab: recent form + previous meetings, semua source (fotmob + whoscored)."""
@@ -3104,15 +3067,6 @@ def read_match_h2h(match_id: int, db: Session = Depends(get_db)):
     home_form = [_form_payload(r) for r in forms if r.context_side == "home"]
     away_form = [_form_payload(r) for r in forms if r.context_side == "away"]
     form_source = forms[0].source if forms else None
-
-    # Fallback recent_form: MatchLineup.home_form/away_form (Sofascore, Tier B/C).
-    if not home_form and not away_form:
-        _lu = db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-        if _lu:
-            home_form = _sofa_form_to_payload(_lu.home_form, match.home_team)
-            away_form = _sofa_form_to_payload(_lu.away_form, match.away_team)
-            if home_form or away_form:
-                form_source = "sofascore"
 
     # previous meetings: dari MatchPreviousMeeting (WhoScored)
     meetings = (

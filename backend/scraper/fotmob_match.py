@@ -118,20 +118,45 @@ def _parse_lineup(lu: dict, swapped: bool) -> dict:
     return {"home": a, "away": h} if swapped else {"home": h, "away": a}
 
 
+def _featured_team(entries: list) -> str | None:
+    """Tim FEATURED = yg muncul di SEMUA entry form (home/away team dari list itu).
+    Lawan berubah tiap laga; tim ybs konstan → paling sering muncul."""
+    from collections import Counter
+    c: Counter = Counter()
+    for e in entries or []:
+        tt = e.get("tooltipText", {}) or {}
+        for t in (tt.get("homeTeam"), tt.get("awayTeam")):
+            if t:
+                c[t] += 1
+    return c.most_common(1)[0][0] if c else None
+
+
 def _parse_teamform(tf, our_home: str, swapped: bool) -> dict:
     """matchFacts.teamForm (list[home_form, away_form]) → {home_form, away_form, events}.
-    Tiap entry FotMob punya tooltipText{homeTeam,homeScore,awayTeam,awayScore,utcTime}."""
-    def _conv(entry: dict) -> dict:
+
+    tooltipText pakai venue ASLI tiap laga → NORMALISASI: tim featured selalu jadi
+    home_team (save_form_h2h asumsi featured=home; tanpa ini result kebalik +
+    opponent jadi diri sendiri saat tim main tandang).
+    """
+    def _conv(entry: dict, featured: str | None) -> dict:
         tt = entry.get("tooltipText", {}) or {}
         ut = (tt.get("utcTime") or (entry.get("date") or {}).get("utcTime") or "")
+        h, a = tt.get("homeTeam", ""), tt.get("awayTeam", "")
+        hs, as_ = _int(tt.get("homeScore")), _int(tt.get("awayScore"))
+        if featured and a == featured and h != featured:
+            # featured main TANDANG → swap agar featured jadi home_team
+            h, a, hs, as_ = a, h, as_, hs
         return {
-            "home_team": tt.get("homeTeam", ""), "away_team": tt.get("awayTeam", ""),
-            "home_score": _int(tt.get("homeScore")), "away_score": _int(tt.get("awayScore")),
+            "home_team": h, "away_team": a,
+            "home_score": hs, "away_score": as_,
             "match_date": ut[:10] if ut else None, "competition": "",
         }
     forms = tf if isinstance(tf, list) else []
-    home_form = [_conv(e) for e in (forms[0] if len(forms) > 0 else [])][:5]
-    away_form = [_conv(e) for e in (forms[1] if len(forms) > 1 else [])][:5]
+    _hf_raw = forms[0] if len(forms) > 0 else []
+    _af_raw = forms[1] if len(forms) > 1 else []
+    _hf_feat, _af_feat = _featured_team(_hf_raw), _featured_team(_af_raw)
+    home_form = [_conv(e, _hf_feat) for e in _hf_raw][:5]
+    away_form = [_conv(e, _af_feat) for e in _af_raw][:5]
     if swapped:
         home_form, away_form = away_form, home_form
     return {"home_wins": 0, "away_wins": 0, "draws": 0, "events": [],
@@ -253,6 +278,47 @@ async def _fetch_team_fixtures_playwright(team_id: int | str) -> list[dict]:
     return out
 
 
+def _split_scorestr(s) -> tuple[int | None, int | None]:
+    """'1 - 4' → (1, 4). None bila tak ter-parse."""
+    if not s:
+        return (None, None)
+    parts = str(s).replace("–", "-").split("-")
+    if len(parts) != 2:
+        return (None, None)
+    try:
+        return (int(parts[0].strip()), int(parts[1].strip()))
+    except (ValueError, TypeError):
+        return (None, None)
+
+
+def _parse_h2h_meetings(h2h_content: dict) -> list[dict]:
+    """content.h2h.matches → previous meetings (hanya finished, ber-skor).
+
+    Format cocok _execute_save_form_h2h (events → HeadToHead → tab H2H). Skor di
+    status.scoreStr ('1 - 4'); flag top-level 'finished' TAK reliable, pakai
+    status.finished. Nama tim absolut (tak perlu swap).
+    """
+    out = []
+    for m in (h2h_content or {}).get("matches", []):
+        st = m.get("status") or {}
+        if not st.get("finished"):
+            continue
+        hs, as_ = _split_scorestr(st.get("scoreStr"))
+        if hs is None:
+            continue
+        home = (m.get("home") or {}).get("name", "")
+        away = (m.get("away") or {}).get("name", "")
+        if not home or not away:
+            continue
+        out.append({
+            "home_team": home, "away_team": away,
+            "home_score": hs, "away_score": as_,
+            "match_date": ((m.get("time") or {}).get("utcTime") or "")[:10],
+            "competition": (m.get("league") or {}).get("name", ""),
+        })
+    return out
+
+
 def scrape_match(match_id: int, swapped: bool = False) -> dict:
     """Return {lineups, h2h, lineup_type} atau {} bila gagal."""
     try:
@@ -262,10 +328,16 @@ def scrape_match(match_id: int, swapped: bool = False) -> dict:
         lineups = _parse_lineup(cont.get("lineup") or {}, swapped)
         h2h = _parse_teamform((cont.get("matchFacts") or {}).get("teamForm"),
                               "", swapped)
+        # Previous meetings dari content.h2h.matches — _parse_teamform cuma isi
+        # recent form (events=[]). Tanpa ini tab H2H tak punya previous_meetings.
+        meetings = _parse_h2h_meetings(cont.get("h2h"))
+        if meetings:
+            h2h["events"] = meetings
         lu_type = (cont.get("lineup") or {}).get("lineupType", "?")
         logger.info(f"[FotMob] match {match_id}: lineup={lu_type} "
                     f"(home XI {len(lineups['home']['starting'])}, away XI {len(lineups['away']['starting'])}), "
-                    f"form home {len(h2h['home_form'])}/away {len(h2h['away_form'])}")
+                    f"form home {len(h2h['home_form'])}/away {len(h2h['away_form'])}, "
+                    f"h2h meetings {len(h2h.get('events') or [])}")
         return {"lineups": lineups, "h2h": h2h, "lineup_type": lu_type}
     except Exception as e:
         logger.warning(f"[FotMob] scrape_match {match_id} gagal: {e}")

@@ -20,6 +20,7 @@ from backend.models.database import (
     HeadToHead,
     Match,
     MatchLineup,
+    MatchPreviousMeeting,
     MatchRecentForm,
     ScrapeJob,
     WhoScoredCompetition,
@@ -443,8 +444,17 @@ def _execute_save_form_h2h(db, step: dict[str, Any], job: ScrapeJob) -> dict[str
     if lineup:
         lineup.h2h_data = _json.dumps(h2h, ensure_ascii=False)
 
-    # ── 2. HeadToHead table ──
+    # ── 2. HeadToHead + MatchPreviousMeeting (keyed by match_id) ──
+    # MatchPreviousMeeting dibaca /h2h by match_id → tak butuh name-match yg GAGAL
+    # utk nama FotMob ('Brommapojkarna') vs ESPN ('IF Brommapojkarna'). HeadToHead
+    # (global, name-keyed) tetap diisi utk prediction_service. Idempotent: hapus
+    # baris fotmob lama match ini dulu.
+    db.query(MatchPreviousMeeting).filter(
+        MatchPreviousMeeting.match_id == str(match_id),
+        MatchPreviousMeeting.source == "fotmob",
+    ).delete()
     h2h_inserted = 0
+    pm_inserted = 0
     for ev in events:
         home_t = ev.get("home_team", "")
         away_t = ev.get("away_team", "")
@@ -471,6 +481,14 @@ def _execute_save_form_h2h(db, step: dict[str, Any], job: ScrapeJob) -> dict[str
                 competition=ev.get("competition"),
             ))
             h2h_inserted += 1
+        db.add(MatchPreviousMeeting(
+            match_id=str(match_id), source="fotmob", meeting_order=pm_inserted,
+            meeting_date=match_date_val, competition_name=ev.get("competition"),
+            home_team_name=home_t, away_team_name=away_t,
+            home_score=ev.get("home_score"), away_score=ev.get("away_score"),
+            raw_json=ev,
+        ))
+        pm_inserted += 1
 
     # ── 3. MatchRecentForm per tim ──
     home_canonical_id = step.get("home_canonical_team_id")
@@ -551,7 +569,8 @@ def _execute_save_form_h2h(db, step: dict[str, Any], job: ScrapeJob) -> dict[str
         "away_form_count": len(away_form),
         "h2h_events_count": len(events),
         "recent_form_rows_inserted": form_inserted,
-        "previous_meetings_rows_inserted": h2h_inserted,
+        "previous_meetings_rows_inserted": pm_inserted,
+        "headtohead_rows_inserted": h2h_inserted,
         "home_recent_form_count": len(home_form),
         "away_recent_form_count": len(away_form),
     }
