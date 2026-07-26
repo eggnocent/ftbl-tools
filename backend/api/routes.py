@@ -2959,67 +2959,86 @@ def _autoresolve_fotmob_match_mapping(db: Session, match_id: int) -> str | None:
         return None
 
 
+def _run_match_all_data(job_id: int, match_id: int):
+    """Background: build plan → autoresolve FotMob (suggest + team-fixtures
+    Playwright) → eksekusi graph (run_job) ATAU fallback Sofascore — semua di
+    luar request handler agar tombol tak nge-hang. Update job utk polling.
+    """
+    from backend.models.database import SessionLocal
+    db = SessionLocal()
+    svc = ScrapeJobService(db)
+    try:
+        planner = ScrapePlannerService(db)
+        plan = planner.build_match_all_data_plan(match_id)
+        # Self-heal: fotmob_match_id belum ter-verifikasi → autoresolve (kandidat
+        # AUTO_VERIFIED via suggest ATAU team-fixtures by-ID) → rebuild.
+        if plan.get("status") != "READY":
+            if _autoresolve_fotmob_match_mapping(db, match_id):
+                plan = planner.build_match_all_data_plan(match_id)
+
+        if plan.get("status") == "READY":
+            # Attach plan ke job (payload) lalu jalankan worker graph — run_job
+            # meng-claim QUEUED→RUNNING + eksekusi + finish (SUCCESS/PARTIAL/FAILED).
+            job = svc.get_scrape_job(job_id)
+            if job:
+                job.payload_json = {"plan": plan}
+                job.total_items = plan.get("estimated_items", 0)
+                db.commit()
+            from backend.tools.scrape_job_worker import run_job
+            run_job(job_id)
+            return
+
+        # Tier B/C: graph butuh mapping provider (Tier A/NT-only) → fallback
+        # Sofascore per-match (lineup+stats+H2H via find_and_scrape) + odds 1xBet.
+        if plan.get("status") in ("TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED"):
+            match = db.query(Match).filter(Match.id == match_id).first()
+            if match:
+                svc.mark_scrape_job_running(job_id)
+                logger.info(f"[ScrapeAll/Fallback] match {match_id} ({match.league}): plan graph "
+                            f"{plan.get('status')} → flow Sofascore (lineup+stats+H2H) + odds 1xBet")
+                _run_sofascore_scrape(match_id)
+                try:
+                    fetch_and_save_odds(match_id, db)
+                except Exception as e:
+                    logger.warning(f"[ScrapeAll/Fallback] odds refresh gagal match {match_id}: {e}")
+                svc.mark_scrape_job_success(job_id, result={
+                    "mode": "SOFASCORE_FALLBACK",
+                    "note": "Flow Sofascore (lineup + match stats + H2H) + odds 1xBet",
+                    "plan_status": plan.get("status"),
+                    "missing": plan.get("missing", []),
+                })
+                return
+
+        # Plan terblok (mis. butuh mapping tim) & bukan Tier B/C fallback-able.
+        svc.mark_scrape_job_failed(job_id, result=plan,
+                                   error_summary=f"plan {plan.get('status')}")
+    except Exception as e:
+        logger.error(f"[ScrapeAll] match {match_id} job {job_id} gagal: {e}")
+        try:
+            svc.mark_scrape_job_failed(job_id, error_summary=str(e))
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
 @router.post("/scrape/match/{match_id}/all")
 def scrape_match_all_data_job(
     match_id: int,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    planner = ScrapePlannerService(db)
-    plan = planner.build_match_all_data_plan(match_id)
-    # Self-heal: plan terblok krn fotmob_match_id belum ter-verifikasi → coba auto-resolve
-    # kandidat AUTO_VERIFIED, lalu rebuild. Mencegah button "diam" untuk match knockout.
-    if plan.get("status") != "READY":
-        if _autoresolve_fotmob_match_mapping(db, match_id):
-            plan = planner.build_match_all_data_plan(match_id)
-    if plan.get("status") != "READY":
-        # Tier-aware fallback (liga Tier B/C): planner graph butuh mapping provider
-        # FotMob/WhoScored per tim + per match — infrastruktur yang hanya ada utk
-        # Tier A/NT. Liga lain: jalankan flow Sofascore per-match (lineup + match
-        # stats + H2H via find_and_scrape, TANPA butuh mapping) + refresh odds
-        # 1xBet. Dulu: button diam dgn TEAM_MAPPING_REQUIRED walau data Sofascore
-        # tersedia penuh.
-        if plan.get("status") in ("TEAM_MAPPING_REQUIRED", "MATCH_PROVIDER_MAPPING_REQUIRED"):
-            match = db.query(Match).filter(Match.id == match_id).first()
-            if match:
-                background_tasks.add_task(_run_sofascore_scrape, match_id)
-
-                def _odds_bg():
-                    try:
-                        fetch_and_save_odds(match_id, db)
-                    except Exception as e:
-                        logger.warning(f"[ScrapeAll/Fallback] odds refresh gagal match {match_id}: {e}")
-
-                background_tasks.add_task(_odds_bg)
-                logger.info(
-                    f"[ScrapeAll/Fallback] match {match_id} ({match.league}): plan graph "
-                    f"{plan.get('status')} → flow Sofascore (lineup+stats+H2H) + odds 1xBet"
-                )
-                return {
-                    "status": "QUEUED",
-                    "mode": "SOFASCORE_FALLBACK",
-                    "match_id": str(match_id),
-                    "note": "Mapping provider graph tak tersedia untuk liga ini — "
-                            "menjalankan flow Sofascore: lineup + match stats + H2H + odds 1xBet",
-                    "plan_status": plan.get("status"),
-                    "missing": plan.get("missing", []),
-                }
-        return plan
-    job = _queue_planned_scrape_job(
-        db,
-        job_type="MATCH_ALL_DATA",
-        scope_type="match",
-        scope_key=match_id,
-        mode="missing_only",
-        plan=plan,
+    # Fix hang (2026-07): build_match_all_data_plan + _autoresolve_fotmob (kini juga
+    # discovery team-fixtures Playwright ~20s) dulu jalan SINKRON di request handler
+    # → tombol nge-hang 30-40s → $fetch frontend timeout. Sekarang: buat job SEGERA
+    # (insert DB cepat), return job_id, SEMUA kerja berat (plan+autoresolve+eksekusi
+    # graph ATAU fallback Sofascore) di background _run_match_all_data → frontend
+    # poll /scrape/jobs/{id} spt biasa (respons selalu {QUEUED, job_id}).
+    job = ScrapeJobService(db).create_scrape_job(
+        "MATCH_ALL_DATA", "match", match_id, "missing_only", {"phase": "resolving"},
     )
     job_id = job.id
-
-    def _run():
-        from backend.tools.scrape_job_worker import run_job
-        run_job(job_id)
-
-    background_tasks.add_task(_run)
+    background_tasks.add_task(_run_match_all_data, job_id, match_id)
     return {"status": "QUEUED", "job_id": job_id, "match_id": str(match_id)}
 
 
