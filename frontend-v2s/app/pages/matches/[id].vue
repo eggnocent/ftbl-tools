@@ -886,42 +886,8 @@ async function refreshGraphData() {
       fetchTeamStatistics(),
     ])
     mapGraphDataToLegacyLineup()
-    await applySofascoreLineupFallback()
   } finally {
     graphPending.value = false
-  }
-}
-
-// Tier B/C: graph lineup (FotMob) kosong — liga tanpa mapping provider — tapi
-// flow SOFASCORE_FALLBACK menyimpan lineup ke MatchLineup. Tanpa fallback baca
-// ini, lineup tersimpan di DB namun tab selamanya "Belum ada lineup".
-async function applySofascoreLineupFallback() {
-  if (lineup.value?.home_starting?.length) return
-  try {
-    const d = await $fetch<Record<string, unknown> & {
-      home_starting?: Array<{ name: string; position?: string; number?: number }>
-      away_starting?: Array<{ name: string; position?: string; number?: number }>
-    }>(`/scrape/sofascore/${matchId.value}`, { baseURL: config.public.apiBase })
-    if (!d?.home_starting?.length) return
-    const mapP = (p: { name: string; position?: string; number?: number }, i: number): LineupPlayer => ({
-      name: p.name,
-      position: p.position ?? undefined,
-      number: Number.isFinite(Number(p.number)) ? Number(p.number) : i + 1,
-      fotmob_player_id: null,
-    })
-    lineup.value = {
-      home_formation: (d.home_formation as string) ?? undefined,
-      away_formation: (d.away_formation as string) ?? undefined,
-      home_starting: d.home_starting.map(mapP),
-      away_starting: (d.away_starting ?? []).map(mapP),
-      home_missing: (d.home_missing as Lineup['home_missing']) ?? [],
-      away_missing: (d.away_missing as Lineup['away_missing']) ?? [],
-      home_manager: (d.home_manager as string) ?? undefined,
-      away_manager: (d.away_manager as string) ?? undefined,
-      h2h: (d.h2h as Lineup['h2h']) ?? lineup.value?.h2h,
-    } as Lineup
-  } catch {
-    // biarkan state graph apa adanya
   }
 }
 
@@ -1146,7 +1112,6 @@ async function fetchLineup() {
       fetchDataSummary(),
     ])
     mapGraphDataToLegacyLineup()
-    await applySofascoreLineupFallback()
   } catch {
     lineup.value = null
   } finally {
@@ -1179,8 +1144,11 @@ async function scrapeLineup() {
   lineupScraping.value = true
   lineupScrapeError.value = null
   try {
+    // Tombol "Scrape All Match Data" → jalur /all (FotMob-first: autoresolve
+    // team-ID + graph lineup/H2H/form). Dulu /lineup-and-stats → fallback
+    // Sofascore (Portland Timbers 23221 nyasar ke Sofascore walau MLS/FotMob ada).
     const queued = await $fetch<{ status: string; job_id?: number; mode?: string; note?: string }>(
-      `/scrape/match/${matchId.value}/lineup-and-stats`,
+      `/scrape/match/${matchId.value}/all`,
       { method: 'POST', baseURL: config.public.apiBase }
     )
     if (!queued.job_id) {
