@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 VALUE_BET_THRESHOLD = 0.07   # edge minimum 7% untuk dianggap value bet
 ODDS_BOOKMAKER = "1xBet"
 ODDS_STALE_AFTER_HOURS = 24
+# Lebar window yang dianggap "satu generasi fetch". fetched_at ditulis per-BARIS
+# (datetime.now() dipanggil di dalam loop insert) sehingga satu fetch menghasilkan
+# timestamp yang beda mikrodetik — window ini mengelompokkannya kembali.
+ODDS_SNAPSHOT_WINDOW_MIN = 5
 
 
 def _similarity(a: str, b: str) -> float:
@@ -221,6 +225,38 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
     by_market: dict[str, list[MatchOdds]] = {}
     for o in odds:
         by_market.setdefault(o.market, []).append(o)
+
+    # --- Ambil hanya generasi fetch TERBARU, per (market, garis) ---
+    # FIX (audit kelas-1 #3): fungsi ini me-_avg SEMUA baris MatchOdds sebuah match.
+    # `fetch_and_save_odds` delete-then-insert (satu generasi saja) sehingga aman, TAPI
+    # `fetch_closing_odds` APPEND baris baru tanpa menghapus yang lama → tanpa filter ini
+    # satu market bisa mencampur kuotasi open & close dalam satu rata-rata.
+    #
+    # Granularitasnya per-GARIS, bukan per-market: bandar lazim memangkas garis pinggir
+    # menjelang kickoff, jadi filter per-market akan MENGHAPUS garis yang hanya ada di
+    # generasi lama → ladder terpotong. Itu jauh lebih merusak daripada masalah yang mau
+    # diperbaiki: `spreads` = `spreads_lines[0]` (garis terdalam) ikut pindah, dan semua
+    # interpolasi hilir (`_build_spreads_implied` neighbor-averaging, `_ah_implied_at`,
+    # `_ah_line_implied` anchor EU, `_ou_implied_pct`, `market_implied_lambdas`)
+    # mengasumsikan ladder utuh. Per-garis: tiap garis memakai kuotasi TERBARU miliknya
+    # sendiri, garis yang tak diquote ulang tetap hidup dengan harga terakhirnya.
+    #
+    # Window 5 menit mengelompokkan satu generasi: `fetched_at` ditulis per-BARIS
+    # (`datetime.now()` di dalam loop konstruksi) sehingga satu fetch menghasilkan
+    # timestamp beda mikrodetik — terukur di korpus: rentang tulis terlama dalam satu
+    # generasi ≈ 0,03 detik, ~10.000× di bawah window.
+    _by_line: dict[tuple, list[MatchOdds]] = {}
+    for _o in odds:
+        _by_line.setdefault((_o.market, _o.over_under_line, _o.handicap_line), []).append(_o)
+    _keep: set[int] = set()
+    for _rows in _by_line.values():
+        if any(r.fetched_at is None for r in _rows):
+            _keep.update(id(r) for r in _rows)   # tak bisa dipisah → perilaku lama
+            continue
+        _floor = max(r.fetched_at for r in _rows) - timedelta(minutes=ODDS_SNAPSHOT_WINDOW_MIN)
+        _keep.update(id(r) for r in _rows if r.fetched_at >= _floor)
+    for _mkt, _rows in by_market.items():
+        by_market[_mkt] = [r for r in _rows if id(r) in _keep]
 
     result = {}
     fetched_at = max((o.fetched_at for o in odds), default=None)
@@ -431,18 +467,44 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
 
 def _parse_model_prob(pred) -> float | None:
     """
-    Ekstrak model probability dari reasoning string.
-    Format: 'model=X.X%' — nilai ini adalah P(pick) yang dihitung PySelect,
-    bukan confidence (calibrated score).
-    Untuk BTTS No: reasoning berisi p_btts_yes, di-invert ke p_btts_no.
+    Ekstrak model probability P(pick) dari reasoning string. Format: 'model=X.X%'.
+    Nilai ini P(pick) hasil PySelect — BUKAN confidence (calibrated score).
+
+    Diambil kemunculan TERAKHIR. Jalur cross-market (BTTS Yes→No, O/U Under→Over)
+    menulis ulang model/implied/edge pasca-flip di ekor reasoning, jadi token terakhir
+    milik pick final; `re.search` lama mengambil token PERTAMA (nilai pra-flip).
+
+    FIX (audit kelas-1 #2): dulu fungsi ini SELALU meng-invert nilai untuk pick BTTS
+    "No" — warisan era ketika reasoning menyimpan p_btts_yes. Sejak market_service
+    menulis model_pct PER-PICK (`market_service.py:1323`), inversi itu membandingkan
+    P(Yes) vs implied_no → edge BTTS No meleset 2×|P(No)−50| pp, cukup untuk mem-flag
+    bet kalah sebagai value bet.
+
+    Inversi kini dipertahankan HANYA untuk baris LEGACY, yaitu baris yang ditulis
+    sebelum jalur flip menulis ulang `model=`: tag cross ada TAPI tak ada token `model=`
+    sesudahnya → token satu-satunya masih milik pick PRA-flip, jadi komplemennya yang
+    benar. Berlaku simetris untuk BTTS `[cross→No` (53 baris korpus) dan O/U
+    `[cross→Over` (4 baris pra-rewrite 2026-07-03; 2 baris format baru tak kena).
     """
-    m = re.search(r'model=(\d+\.?\d*)%', pred.reasoning or '')
-    if not m:
+    reasoning = pred.reasoning or ''
+    matches = list(re.finditer(r'model=(\d+\.?\d*)%', reasoning))
+    if not matches:
         return None
-    prob = float(m.group(1)) / 100.0
-    # BTTS: model_pct dalam reasoning = p_btts_yes; jika pick=No, invert
-    if pred.prediction_type == "btts" and "no" in (pred.prediction_value or "").lower():
-        prob = 1.0 - prob
+    last = matches[-1]
+    prob = float(last.group(1)) / 100.0
+
+    _pv = (pred.prediction_value or "").lower()
+    _legacy_flips = (
+        ("[cross→No",   pred.prediction_type == "btts" and "no" in _pv),
+        ("[cross→Over", pred.prediction_type == "over_under" and "over" in _pv),
+    )
+    for _tag, _applies in _legacy_flips:
+        if not _applies:
+            continue
+        _pos = reasoning.find(_tag)
+        if _pos != -1 and last.start() < _pos:
+            prob = 1.0 - prob
+            break
     return prob
 
 
@@ -1108,10 +1170,21 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
             fetched_at=datetime.now(timezone.utc),
         ))
 
+    # WAJIB commit dulu: `SessionLocal` dibuat dengan `autoflush=False`
+    # (`models/database.py`), jadi `get_odds_summary` — yang query lewat DB — TIDAK
+    # akan melihat baris closing yang baru di-`add()` di atas. Tanpa ini snapshot
+    # "closing" sebenarnya berisi generasi OPEN (terbukti: satu-satunya match ber-
+    # `odds_at_close` di korpus punya 5/5 baris identik byte-per-byte dengan
+    # `odds_at_prediction`, padahal harga 1xBet-nya memang bergerak) → CLV ≡ 0.
+    # Pakai commit(), BUKAN flush(): `expire_on_commit` default True me-reload
+    # `fetched_at` sebagai naive, sedangkan objek pasca-flush menyimpan nilai aware
+    # (`datetime.now(timezone.utc)`) sementara baris DB naive → perbandingan
+    # `max(fetched_at)` di `get_odds_summary` melempar TypeError.
+    db.commit()
+
     # Build closing snapshot (sama format dengan odds_at_prediction)
     close_summary = get_odds_summary(match_id, db)
     if not close_summary:
-        db.commit()
         return 0
 
     _close_snap = {}
@@ -1124,7 +1197,9 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
                     _snap[k] = v
             if _snap:
                 _close_snap[_mkt_key] = _snap
-    _close_snap["fetched_at"] = datetime.now(timezone.utc).isoformat()
+    # Stempel dari snapshot yang BENAR-BENAR dibaca, bukan jam sekarang — kalau tidak,
+    # payload basi ikut tampak segar dan kebasian tak terdeteksi dari JSON tersimpan.
+    _close_snap["fetched_at"] = close_summary.get("fetched_at") or datetime.now(timezone.utc).isoformat()
     _close_json = _json.dumps(_close_snap, ensure_ascii=False)
 
     updated = db.query(Prediction).filter(

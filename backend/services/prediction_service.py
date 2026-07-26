@@ -225,7 +225,12 @@ class PredictionService:
         """
         Full pipeline: ambil data → hitung form → call Ollama → simpan prediksi.
         backtest=True: izinkan predict finished match, langsung evaluate vs hasil aktual.
-        persist: tulis hasil ke Prediction/AccuracyLog/CLV-snapshot. Default = not backtest
+        persist: tulis hasil ke Prediction/AccuracyLog/CLV-snapshot/Match.best_bet.
+                 Default = not backtest. CATATAN: mode no-persist memanggil
+                 db.rollback() di akhir → perubahan session yang BELUM di-commit
+                 (termasuk milik caller, mis. baris sentinel harness) akan hilang;
+                 commit dulu sebelum memanggil. Odds (`fetch_and_save_odds`) TIDAK
+                 ikut di-gate persist — hanya di-skip saat backtest=True.
                  (isolasi: backtest/eksperimen TIDAK menimpa state produksi — dulu setiap
                  run backtest menghapus prediksi+AccuracyLog lama match tsb → meracuni
                  korpus kalibrasi/Platt/prior). Regenerasi korpus yang DISENGAJA
@@ -1134,16 +1139,35 @@ class PredictionService:
             except Exception as e:
                 logger.warning(f"       CLV snapshot failed (non-critical): {e}")
 
-        # 10. Simpan best_bet ke kolom Match
+        # 10. Simpan best_bet ke kolom Match — HANYA bila persist=True.
         # BB selection is now handled by score system in market_service.py.
         # prediction_service only saves the result — no redundant gate logic.
+        #
+        # FIX isolasi backtest (audit kelas-1 #1): blok ini dulu di LUAR guard persist
+        # → setiap run backtest/eksperimen menimpa Match.best_bet produksi (kolom yang
+        # dibaca UI), termasuk MENGHAPUSNYA (best_bet=None) saat run itu tak menghasilkan
+        # BB. Guard `if not persist` di langkah 9 hanya melindungi Prediction/AccuracyLog.
+        # Cakupan jujur: ini menutup kebocoran di kolom Match, BUKAN menjadikan no-persist
+        # bebas-tulis sepenuhnya — `fetch_and_save_odds` (langkah 5) masih delete-then-
+        # insert `match_odds` + commit sendiri pada kombinasi `persist=False,
+        # backtest=False` (jalur `POST /predict?persist=false`, `debug_match.py` untuk
+        # match upcoming).
         import json as _json
         best_bet = result.get("best_bet")
-        if best_bet and isinstance(best_bet, dict):
-            match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
+        if persist:
+            if best_bet and isinstance(best_bet, dict):
+                match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
+            else:
+                match.best_bet = None
+            self.db.commit()
         else:
-            match.best_bet = None
-        self.db.commit()
+            # Jaring pengaman, bukan bagian dari perbaikan: pada run nyata session selalu
+            # bersih di titik ini (writer lain commit sendiri). Yang benar-benar menutup
+            # bug adalah guard `if persist:` di atas.
+            # KONTRAK: rollback ini membuang SEMUA perubahan belum-commit di session —
+            # termasuk milik caller. Caller yang menyiapkan baris sentinel wajib commit
+            # dulu sebelum memanggil predict dengan persist=False.
+            self.db.rollback()
 
         best_bet_str = ""
         if best_bet and isinstance(best_bet, dict):

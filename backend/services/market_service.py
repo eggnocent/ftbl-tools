@@ -943,6 +943,15 @@ def _python_select_markets(
     # Null-kan xGA jika league tidak di-cover Understat.
     # Tim yang baru turun kelas (mis. Almere di Eerste Divisie) masih punya xGA dari liga lama
     # di DB — data stale itu bisa bikin gate salah asumsikan "ada xGA coverage".
+    # Tier 3 (NT) diturunkan dari sumber kanonik `_NT_COMPETITIONS`, tidak lagi
+    # didaftar manual. FIX (audit kelas-1 #4): daftar hardcoded lama memuat 3 nama
+    # yang TIDAK PERNAH cocok dengan nama liga di DB — "Asian Cup", "UEFA European
+    # Championship", "International Friendlies" (kanonik: "AFC Asian Cup", "EURO",
+    # "FIFA Friendlies") — plus "CONCACAF Gold Cup" yang tak dikenal sistem,
+    # "CONMEBOL WC Qualifiers" dobel, dan "CONCACAF Nations League" yang hilang.
+    # Akibatnya xGA di-null diam-diam untuk kompetisi tersebut → seluruh gate xGA
+    # BTTS mati, persis kebalikan dari maksud komentar Tier 3 di bawah.
+    from backend.core.config import _NT_COMPETITIONS as _NT_XGA_COMP
     _XGA_LEAGUES = {
         # Tier 1: Understat native (high quality xG tracking)
         "Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1",
@@ -953,14 +962,9 @@ def _python_select_markets(
         "Süper Lig", "Scottish Premiership",               # Full coverage leagues
         "Primeira Liga", "Ekstraklasa",                    # Iberian + Polish
         "Eerste Divisie", "Pro League",                    # Dutch/Belgian
-        # Tier 3: NT competitions — xGA dari synthetic Sofascore stats (sc_xg_per_match)
-        # atau xg_per_match aggregate; tidak ada Understat tapi xGA riil tersedia via nt_service
-        "FIFA World Cup", "UEFA Nations League", "Copa America", "Africa Cup of Nations",
-        "Asian Cup", "UEFA WC Qualifiers", "CONMEBOL WC Qualifiers", "AFC WC Qualifiers",
-        "CAF WC Qualifiers", "CONCACAF WC Qualifiers", "CONMEBOL WC Qualifiers",
-        "UEFA European Championship", "CONCACAF Gold Cup",
-        "International Friendlies",
-    }
+    } | _NT_XGA_COMP
+    # Tier 3: NT competitions — xGA dari synthetic Sofascore stats (sc_xg_per_match)
+    # atau xg_per_match aggregate; tidak ada Understat tapi xGA riil tersedia via nt_service.
     if match_league and match_league not in _XGA_LEAGUES:
         h_xga = 0.0
         a_xga = 0.0
@@ -1375,6 +1379,12 @@ def _python_select_markets(
 
     result_btts = {
         "prediction": pick_btts, "confidence": conf_btts,
+        # model_pct/edge eksplisit, paritas dgn result_ou. Observabilitas saja untuk
+        # sekarang: `_build_prediction_rows` menyalin field per-nama sehingga keduanya
+        # TIDAK ikut ke tabel Prediction, dan `detect_value_bets` (yang membaca baris ORM)
+        # tetap regex-parse `reasoning`. Berguna kalau nanti angka ini dipersist.
+        "model_pct": round(model_pct_btts, 1),
+        "edge": edge_btts,
         "reasoning": (
             f"Ensemble BTTS={p_btts_yes:.1f}%{_btts_xga_blend_note}; home xGA={h_xga:.2f} away xGA={a_xga:.2f}; "
             f"pick={pick_btts} model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}%"
@@ -1987,7 +1997,18 @@ def _python_select_markets(
                 result_btts.update({
                     "prediction": "No",
                     "confidence": conf_btts,
-                    "reasoning": result_btts["reasoning"] + f" [cross→No: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%]",
+                    "model_pct": model_pct_btts,
+                    "edge": edge_btts,
+                    # Tulis ULANG model/implied/edge pasca-flip. Dulu hanya tag yang
+                    # di-append sehingga `model=` tetap P(Yes) pra-flip — itu tak jadi
+                    # masalah selama `_parse_model_prob` meng-invert BUTA setiap pick
+                    # BTTS No. Begitu inversi buta itu dihapus (audit kelas-1 #2),
+                    # jalur ini WAJIB menulis P(No)-nya sendiri.
+                    "reasoning": result_btts["reasoning"] + (
+                        f" [cross→No: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%; "
+                        f"model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}% "
+                        f"→ edge={edge_btts:+.1f}%]"
+                    ),
                 })
                 logger.info(
                     f"[Cross-market] BTTS Yes→No (edge_btts={edge_btts:+.1f}% ≤ edge_ou={edge_ou:+.1f}%,"
