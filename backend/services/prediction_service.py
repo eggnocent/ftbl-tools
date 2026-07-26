@@ -1873,25 +1873,82 @@ class PredictionService:
             logger.info(f"       [PlayerJoin/name-fallback] {team_name} {side}: {n} matched")
         return result, report
 
+    def _ensure_fotmob_cache(self):
+        """Cache PlayerStats(fotmob) sekali per predict: list (row, norm_name) +
+        inverted index token→kandidat (prune fuzzy global dari ~20k → puluhan)."""
+        if getattr(self, "_fotmob_cand", None) is not None:
+            return
+        _norm = lambda s: (s or "").lower().strip()
+        rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+        self._fotmob_cand = [(r, _norm(r.player_name)) for r in rows]
+        idx: dict = {}
+        for r, rn in self._fotmob_cand:
+            for tok in set(rn.split()):
+                if len(tok) >= 3:
+                    idx.setdefault(tok, []).append((r, rn))
+        self._fotmob_token_idx = idx
+
+    def _fotmob_token_pool(self, nn: str) -> list:
+        """Kandidat global yg berbagi ≥1 token (≥3 char) dgn nn. Pemain yg genuine
+        tak ada di PlayerStats → pool kecil/kosong → fuzzy global tak lagi O(20k)."""
+        idx = getattr(self, "_fotmob_token_idx", None) or {}
+        seen, pool = set(), []
+        for tok in set(nn.split()):
+            if len(tok) >= 3:
+                for r, rn in idx.get(tok, ()):
+                    if id(r) not in seen:
+                        seen.add(id(r))
+                        pool.append((r, rn))
+        return pool
+
     def _join_single_player_by_name(self, name: str, team_name: str) -> "dict | None":
-        """Single-player name-based lookup (used as fallback within id-first join)."""
+        """Single-player name-based lookup (fallback dalam id-first join).
+
+        PERF: pakai cache `_fotmob_cand` (sama dgn _join_lineup_player_stats) +
+        team-pool-first + substring-floor/ratio-cutoff. Dulu query SELURUH tabel
+        PlayerStats(fotmob) + SequenceMatcher penuh TIAP pemain (id-first 0-by-id
+        → ~2s/pemain × 23 = 45s/tim, predict "stuck"; MLS 23221).
+        """
         from difflib import SequenceMatcher
         if not name:
             return None
-        nn = (name or "").lower().strip()
-        tn = (team_name or "").lower().strip()
-        rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
-        bn, br = None, 0.0
-        for r in rows:
-            rn = (r.player_name or "").lower().strip()
-            sc = SequenceMatcher(None, nn, rn).ratio()
-            if nn and (nn in rn or rn in nn):
-                sc = max(sc, 0.9)
-            rt = (r.team_name or "").lower().strip()
-            if sc >= 0.8 and rt and tn and (rt == tn or tn in rt or rt in tn):
-                sc += 0.05
-            if sc > br:
-                bn, br = r, sc
+        _norm = lambda s: (s or "").lower().strip()
+        nn, tn = _norm(name), _norm(team_name)
+        self._ensure_fotmob_cache()
+        cand = self._fotmob_cand
+        if not cand:
+            return None
+
+        def _team_aligned(rt):
+            r = _norm(rt)
+            return bool(r and tn and (r == tn or tn in r or r in tn))
+
+        _ln = len(nn)
+        def _best(pool, team_bonus):
+            bn, br = None, 0.0
+            for r, rn in pool:
+                if nn and (nn in rn or rn in nn):
+                    sc = 0.9
+                else:
+                    # length pre-filter: ratio>=0.86 mustahil bila max/min panjang
+                    # >1.35 (ratio<=2·min/(min+max)) → skip SequenceMatcher mahal.
+                    _l = len(rn)
+                    _hi, _lo = (_l, _ln) if _l >= _ln else (_ln, _l)
+                    if _lo == 0 or _hi / _lo > 1.35:
+                        continue
+                    sc = SequenceMatcher(None, nn, rn).ratio()
+                    if sc < 0.6:
+                        continue
+                if team_bonus and sc >= 0.8:
+                    sc += 0.05
+                if sc > br:
+                    bn, br = r, sc
+            return bn, br
+
+        aligned = [(r, rn) for (r, rn) in cand if _team_aligned(r.team_name)]
+        bn, br = _best(aligned, team_bonus=True)          # pool tim dulu (~25 baris)
+        if not (bn and br >= 0.86):
+            bn, br = _best(self._fotmob_token_pool(nn), team_bonus=False)  # global PRUNED
         if bn and br >= 0.86:
             return {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
         return None
@@ -1922,9 +1979,7 @@ class PredictionService:
         # Cache baris fotmob + nama ter-normalisasi sekali per service instance
         # (dulu di-query + _norm ulang 20k× per predict → 83% wall-time). Precompute
         # (row, norm_name) sekali; partisi ke pool tim vs global.
-        if getattr(self, "_fotmob_cand", None) is None:
-            _rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
-            self._fotmob_cand = [(r, _norm(r.player_name)) for r in _rows]
+        self._ensure_fotmob_cache()
         cand = self._fotmob_cand
         if not cand:
             return None
@@ -1932,12 +1987,18 @@ class PredictionService:
 
         def _best(nn, pool, team_bonus):
             """Best (row, score) untuk nama nn di pool. Substring → floor 0.9 (skip
-            difflib); ratio<0.6 di-cutoff (tak akan capai 0.86)."""
+            difflib); length pre-filter (max/min>1.35 → ratio<0.86 mustahil) +
+            ratio<0.6 di-cutoff (tak akan capai 0.86)."""
             bn, br = None, 0.0
+            _ln = len(nn)
             for r, rn in pool:
                 if nn and (nn in rn or rn in nn):
                     sc = 0.9
                 else:
+                    _l = len(rn)
+                    _hi, _lo = (_l, _ln) if _l >= _ln else (_ln, _l)
+                    if _lo == 0 or _hi / _lo > 1.35:
+                        continue
                     sc = SequenceMatcher(None, nn, rn).ratio()
                     if sc < 0.6:
                         continue
@@ -1953,7 +2014,7 @@ class PredictionService:
             # Pool tim dulu (murah ~25 baris); global hanya bila tim gagal capai ambang.
             bn, br = _best(nn, aligned, team_bonus=True)
             if not (bn and br >= 0.86):
-                bn, br = _best(nn, cand, team_bonus=False)
+                bn, br = _best(nn, self._fotmob_token_pool(nn), team_bonus=False)
             if bn and br >= 0.86:   # nama match (diakritik/typo lolos; agak ketat krn global)
                 d = {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
                 d["is_starting"] = is_start
