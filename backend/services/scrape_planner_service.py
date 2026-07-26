@@ -231,7 +231,16 @@ class ScrapePlannerService:
     def build_match_all_data_plan(self, match_id: int) -> dict[str, Any]:
         deps = self.identity.prepare_match_scrape_dependencies(match_id)
         if deps.get("status") != "READY":
-            return self._match_mapping_required(match_id, deps)
+            # `prepare_match_scrape_dependencies` mensyaratkan espn+fotmob+whoscored.
+            # Tapi match-detail (lineup/H2H/form/player) 100% FotMob untuk SEMUA tier;
+            # WhoScored cuma provider Tier A dan step-nya di plan ini memang sudah
+            # SKIPPED_NOT_AVAILABLE. Mapping whoscored yang absen TIDAK boleh memblokir
+            # seluruh plan — dulu liga Tier B/C ber-fotmob lengkap tetap mentok
+            # TEAM_MAPPING_REQUIRED gara-gara 'home.whoscored_team_id' (mis. 22874
+            # BK Häcken–AIK) lalu jatuh ke Sofascore.
+            blocking = [m for m in deps.get("missing", []) if not m.endswith(".whoscored_team_id")]
+            if blocking:
+                return self._match_mapping_required(match_id, deps)
         lineup_plan = self.build_match_lineup_plan(match_id)
         if lineup_plan.get("status") != "READY":
             return lineup_plan

@@ -35,24 +35,116 @@ _HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100
 _UA = _HEADERS["User-Agent"]
 
 
+def resolve_fotmob_team_ids_via_fixture(
+    home: str, away: str, match_date: datetime | None = None
+) -> dict | None:
+    """Resolve KEDUA fotmob team-id dari satu fixture via `matchSuggest`.
+
+    Jalur DETERMINISTIK dan lebih kuat dari tebak-nama: payload matchSuggest berisi
+    homeTeamId+awayTeamId+matchDate, jadi kita validasi pakai LAWAN + TANGGAL yang
+    sudah kita tahu dari fixture sendiri — bukan cuma kemiripan nama. Ini juga lolos
+    kasus di mana teamSuggest cuma memunculkan tim wanita (mis. 'BK Häcken' → hanya
+    (W); 'Häcken AIK' di matchSuggest → Häcken(8428) v AIK(8349)).
+
+    Return {home_team_id, away_team_id, match_id, league, score, swapped} atau None.
+    """
+    opts, seen = [], set()
+    for term in search_terms(home, away):
+        try:
+            r = requests.get(_SUGGEST, params={"term": term, "lang": "en"},
+                             headers=_HEADERS, timeout=15)
+            if r.status_code != 200:
+                continue
+            for grp in r.json().get("matchSuggest", []):
+                for o in grp.get("options", []):
+                    pl = o.get("payload", {}) or {}
+                    oid = pl.get("id")
+                    if oid and oid not in seen:
+                        seen.add(oid)
+                        opts.append(pl)
+        except Exception:
+            continue
+    best = None  # (score, payload, swapped)
+    for pl in opts:
+        h, a = pl.get("homeName", ""), pl.get("awayName", "")
+        if not (pl.get("homeTeamId") and pl.get("awayTeamId")):
+            continue
+        if match_date and pl.get("matchDate"):
+            try:
+                md = datetime.fromisoformat(pl["matchDate"].replace("Z", "+00:00")).replace(tzinfo=None)
+                if abs((md - match_date).days) > 2:
+                    continue
+            except Exception:
+                pass
+        normal = team_fuzzy(home, h) + team_fuzzy(away, a)
+        swap = team_fuzzy(home, a) + team_fuzzy(away, h)
+        sc, sw = (swap, True) if swap > normal else (normal, False)
+        if best is None or sc > best[0]:
+            best = (sc, pl, sw)
+    # Ambang 1.5 = rata-rata 0.75/sisi; DUA nama harus cocok + tanggal sudah tervalidasi.
+    if best and best[0] >= 1.5:
+        sc, pl, sw = best
+        hid = str(pl["awayTeamId"] if sw else pl["homeTeamId"])
+        aid = str(pl["homeTeamId"] if sw else pl["awayTeamId"])
+        logger.info(f"[FotMob] resolve team-ids via fixture '{home} vs {away}' → "
+                    f"home={hid} away={aid} (match={pl.get('id')}, score={sc:.2f}, swap={sw})")
+        return {"home_team_id": hid, "away_team_id": aid, "match_id": str(pl.get("id")),
+                "league": pl.get("leagueName"), "score": sc, "swapped": sw}
+    return None
+
+
 def resolve_fotmob_team_id(name: str, league_hint: str | None = None) -> dict | None:
     """Resolve FotMob team-id dari NAMA via search suggest (`teamSuggest`, HTTP no-sign).
 
     Dipakai auto-heal TEAM_MAPPING_REQUIRED agar match-detail tetap FotMob-only
     (tanpa fallback Sofascore). Return {team_id, name, league, score} atau None.
     Coba nama asli + varian ascii-fold + first-word (buang suffix 'Fodbold'/'FC').
+
+    PENTING — filter varian tim: FotMob menyimpan tim WANITA/YOUTH/RESERVE dengan
+    nama nyaris identik ("BK Häcken (W)" skor 0.92 vs "BK Häcken"). Tanpa filter,
+    mapping salah ter-persist AUTO_VERIFIED → discovery match SELAMANYA gagal
+    (fixtures tim wanita tak pernah cocok). Kandidat varian dibuang kecuali nama
+    kita sendiri memang varian. `league_hint` dipakai sebagai TIEBREAKER (nama liga
+    beda antar-provider — "Danish Superliga" vs "Superligaen" — jadi bukan syarat).
     """
     import unicodedata
+
+    def _variant_kind(s: str) -> str | None:
+        """Deteksi penanda tim non-senior-putra: wanita / youth / reserve."""
+        t = f" {(s or '').lower().replace('.', ' ')} "
+        if "(w)" in t or " w " in t or "women" in t or "feminin" in t or "damen" in t:
+            return "women"
+        for u in ("u15", "u16", "u17", "u18", "u19", "u20", "u21", "u23"):
+            if f" {u} " in t or f"-{u} " in t:
+                return "youth"
+        if " ii " in t or t.rstrip().endswith(" ii") or " reserves " in t or " b team " in t:
+            return "reserve"
+        return None
+
     folded = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))
-    _fw = lambda s: (s or "").replace("-", " ").split()[0] if (s or "").strip() else ""  # noqa: E731
+
+    def _variants(s: str) -> list[str]:
+        """Varian struktural — TANPA daftar token klub hardcoded.
+        'BK Häcken' → 'Häcken' (drop-first; FotMob simpan tim putra sbg 'Häcken'
+        sementara 'BK Häcken' cuma cocok ke tim wanita), 'Sønderjyske Fodbold' →
+        'Sønderjyske' (drop-last). Kata terpanjang sbg jaring terakhir."""
+        w = (s or "").replace("-", " ").split()
+        out = [s]
+        if len(w) > 1:
+            out += [" ".join(w[1:]), " ".join(w[:-1]), max(w, key=len)]
+        return out
+
     terms, seen_terms = [], set()
-    for t in (name, folded, _fw(name), _fw(folded)):
+    for t in _variants(name) + _variants(folded):
         t = (t or "").strip()
         if t and t.lower() not in seen_terms:
             seen_terms.add(t.lower())
             terms.append(t)
-    best = None  # (score, team_id, matched_name, league)
+    want_variant = _variant_kind(name)
+    hint_tokens = {w for w in (league_hint or "").lower().replace("-", " ").split() if len(w) > 3}
+    best = None  # (rank_score, raw_score, team_id, matched_name, league)
     seen_ids: set[str] = set()
+    rejected_variants: list[str] = []
     for term in terms:
         try:
             r = requests.get(_SUGGEST, params={"term": term, "lang": "en"},
@@ -67,16 +159,29 @@ def resolve_fotmob_team_id(name: str, league_hint: str | None = None) -> dict | 
                         continue
                     seen_ids.add(str(tid))
                     tname = (o.get("text", "").split("|")[0]).strip()
+                    # Buang varian (wanita/youth/reserve) bila nama kita bukan varian
+                    if _variant_kind(tname) != want_variant:
+                        rejected_variants.append(tname)
+                        continue
                     sc = team_fuzzy(name, tname)
-                    if best is None or sc > best[0]:
-                        best = (sc, str(tid), tname, pl.get("leagueName"))
+                    lname = pl.get("leagueName") or ""
+                    # Tiebreaker liga: token overlap ("Scottish Championship" vs
+                    # "Championship") → +0.05, tak pernah menyelamatkan skor rendah.
+                    lg_bonus = 0.05 if (hint_tokens and hint_tokens & {
+                        w for w in lname.lower().replace("-", " ").split() if len(w) > 3}) else 0.0
+                    rank = sc + lg_bonus
+                    if best is None or rank > best[0]:
+                        best = (rank, sc, str(tid), tname, lname)
         except Exception:
             continue
-    if best and best[0] >= 0.6:
-        logger.info(f"[FotMob] resolve team '{name}' → id={best[1]} '{best[2]}' "
-                    f"({best[3]}, score={best[0]:.2f})")
-        return {"team_id": best[1], "name": best[2], "league": best[3], "score": best[0]}
-    logger.info(f"[FotMob] team tak ketemu utk '{name}' (best={best[0]:.2f})" if best
+    if best and best[1] >= 0.6:
+        logger.info(f"[FotMob] resolve team '{name}' → id={best[2]} '{best[3]}' "
+                    f"({best[4]}, score={best[1]:.2f})")
+        return {"team_id": best[2], "name": best[3], "league": best[4], "score": best[1]}
+    if rejected_variants and not best:
+        logger.info(f"[FotMob] team '{name}': hanya varian yang cocok, ditolak "
+                    f"{rejected_variants[:3]} → tak di-map (cegah mapping salah)")
+    logger.info(f"[FotMob] team tak ketemu utk '{name}' (best={best[1]:.2f})" if best
                 else f"[FotMob] team tak ketemu utk '{name}' (0 teamSuggest)")
     return None
 

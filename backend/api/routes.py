@@ -2921,19 +2921,44 @@ def scrape_match_lineup_and_stats_job(
 
 
 def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
-    """Self-heal `TEAM_MAPPING_REQUIRED`: resolve `fotmob_team_id` per tim dari NAMA
-    via FotMob suggest (`teamSuggest`) lalu persist (TeamProviderId AUTO_VERIFIED).
+    """Self-heal `TEAM_MAPPING_REQUIRED`: resolve `fotmob_team_id` per tim lalu
+    persist (TeamProviderId AUTO_VERIFIED).
 
     Tujuan: match-detail TETAP FotMob-only (tak jatuh ke Sofascore) untuk liga yang
     tim-nya belum ter-mapping (mis. Danish Superliga — Sønderjyske tanpa fotmob id).
-    Skip sisi yang sudah punya baris fotmob (jangan timpa keputusan manual). Return
-    True bila ada mapping baru dipersist."""
-    from backend.scraper.fotmob_match import resolve_fotmob_team_id
+
+    DUA jalur, deterministik dulu:
+    (1) FIXTURE-PAIR (`matchSuggest`) — payload memuat homeTeamId+awayTeamId+tanggal
+        → divalidasi pakai LAWAN + TANGGAL yang kita sudah tahu, bukan sekadar
+        kemiripan nama. Juga lolos kasus teamSuggest cuma memunculkan tim wanita
+        (BK Häcken: teamSuggest → hanya (W); fixture-pair → 8428 putra).
+    (2) NAMA (`teamSuggest`) — fallback bila fixture tak ter-resolve.
+    Sisi yang sudah punya baris fotmob dilewati (jangan timpa keputusan manual).
+    Return True bila ada mapping baru dipersist."""
+    from backend.scraper.fotmob_match import resolve_fotmob_team_id, resolve_fotmob_team_ids_via_fixture
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         return False
     tsvc = TeamIdentityService(db)
     changed = False
+
+    def _has_fotmob(cid) -> bool:
+        return db.query(TeamProviderId).filter(
+            TeamProviderId.canonical_team_id == int(cid),
+            TeamProviderId.provider == "fotmob",
+        ).first() is not None
+
+    # Jalur 1: sekali panggil untuk kedua sisi (hemat + deterministik).
+    pair = None
+    if any(cid and not _has_fotmob(cid)
+           for cid in (match.home_canonical_team_id, match.away_canonical_team_id)):
+        try:
+            pair = resolve_fotmob_team_ids_via_fixture(
+                match.home_team, match.away_team, match.match_date
+            )
+        except Exception as e:
+            logger.warning(f"[scrape-all] resolve team-ids via fixture gagal match={match_id}: {e}")
+
     for side, cid, tname in (
         ("home", match.home_canonical_team_id, match.home_team),
         ("away", match.away_canonical_team_id, match.away_team),
@@ -2946,11 +2971,21 @@ def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
         ).first()
         if existing:
             continue
-        try:
-            res = resolve_fotmob_team_id(tname, league_hint=match.league)
-        except Exception as e:
-            logger.warning(f"[scrape-all] resolve fotmob team-id gagal {side}={tname} match={match_id}: {e}")
-            continue
+        res = None
+        if pair:
+            res = {
+                "team_id": pair["home_team_id"] if side == "home" else pair["away_team_id"],
+                "name": tname,
+                "league": pair.get("league"),
+                "score": 1.0,  # tervalidasi lawan+tanggal, bukan tebak nama
+                "via": "fixture_pair",
+            }
+        else:
+            try:
+                res = resolve_fotmob_team_id(tname, league_hint=match.league)
+            except Exception as e:
+                logger.warning(f"[scrape-all] resolve fotmob team-id gagal {side}={tname} match={match_id}: {e}")
+                continue
         if not res:
             continue
         # Konflik canonical-duplikat: fotmob id ini bisa sudah ter-mapping ke canonical
@@ -2996,7 +3031,7 @@ def _autoresolve_fotmob_team_mapping(db: Session, match_id: int) -> bool:
                 provider_team_name=res.get("name") or tname,
                 confidence=float(res.get("score") or 0.9),
                 status="AUTO_VERIFIED",
-                source="fotmob_suggest_team",
+                source=f"fotmob_{res.get('via') or 'suggest_team'}",
             )
             db.commit()
             changed = True
