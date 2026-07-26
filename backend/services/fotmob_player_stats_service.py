@@ -245,6 +245,8 @@ def scrape_player_stats_from_profiles_for_match(
     match_id: str | int,
     mode: str = "missing_only",
     delay_seconds: float = 1.0,
+    also_season_stats: bool = False,
+    season_only: bool = False,
 ) -> dict[str, Any]:
     """Scrape season stats from FotMob player profile pages for every lineup player.
 
@@ -252,13 +254,25 @@ def scrape_player_stats_from_profiles_for_match(
     Stores to FotMobMatchPlayerStats with source='fotmob_player_profile'; all numeric
     fields are season totals (not match-specific). Skips players that already have a row
     unless mode='force_refresh'.
+
+    ``also_season_stats``: dari profile yang sama (satu fetch), UPSERT juga ke tabel
+    season ``PlayerStats`` (source='fotmob') — dibaca detail sheet + predict player-join.
+    ``season_only``: hanya tulis season PlayerStats; lewati write FotMobMatchPlayerStats
+    (dipakai saat match-page path sudah isi FotMobMatchPlayerStats utk match ter-main).
     """
     import time
     from backend.scraper.fotmob_player import fetch_player_stats as _fetch_profile
+    from backend.scraper.fotmob_player import save_player_record as _save_season
 
     lineup_rows = db.query(FotMobMatchLineupPlayer).filter(
         FotMobMatchLineupPlayer.match_id == str(match_id)
     ).all()
+    _match = db.query(Match).filter(Match.id == int(match_id)).first() if also_season_stats else None
+    _side_team = {
+        "home": getattr(_match, "home_team", None),
+        "away": getattr(_match, "away_team", None),
+    }
+    season_saved = 0
     if not lineup_rows:
         return {
             "status": "MATCH_LINEUP_REQUIRED",
@@ -288,13 +302,31 @@ def scrape_player_stats_from_profiles_for_match(
             FotMobMatchPlayerStats.match_id == str(match_id),
             FotMobMatchPlayerStats.fotmob_player_id == pid,
         ).first()
-        if existing and mode == "missing_only":
+        # season_only: FotMobMatchPlayerStats sudah diisi match-page path → jangan skip
+        # (kita butuh profile utk season save), tapi tetap hormati missing_only utk
+        # jalur profiles biasa (hindari refetch bila row match-stats sudah ada).
+        if existing and mode == "missing_only" and not season_only:
             skipped += 1
             continue
 
         profile = _fetch_profile(int(pid))
         if not profile:
             warnings.append(f"PROFILE_FETCH_FAILED:{pid}")
+            continue
+
+        # Season PlayerStats (source='fotmob') dari profile yang sama — satu fetch.
+        if also_season_stats:
+            _srec = dict(profile)
+            _srec["team_name"] = _side_team.get(lp.side) or profile.get("team_name")
+            try:
+                if _save_season(_srec, db):
+                    season_saved += 1
+            except Exception as _e:  # season save best-effort — jangan gagalkan step
+                warnings.append(f"SEASON_SAVE_FAILED:{pid}:{_e}")
+
+        if season_only:
+            if i < len(lineup_rows) - 1 and delay_seconds:
+                time.sleep(delay_seconds)
             continue
 
         payload: dict[str, Any] = {
@@ -370,8 +402,9 @@ def scrape_player_stats_from_profiles_for_match(
     db.commit()
 
     total = inserted + updated
+    _ok = total > 0 or (season_only and season_saved > 0)
     return {
-        "status": "SUCCESS" if total > 0 else ("SKIPPED" if skipped == len(lineup_rows) else "FAILED"),
+        "status": "SUCCESS" if _ok else ("SKIPPED" if skipped == len(lineup_rows) else "FAILED"),
         "provider": "fotmob",
         "action": "scrape_player_stats_from_profiles",
         "match_id": str(match_id),
@@ -383,6 +416,7 @@ def scrape_player_stats_from_profiles_for_match(
         "players_found": total,
         "players_with_rating": inserted + updated,
         "players_with_minutes": 0,
+        "season_playerstats_saved": season_saved,
         "warnings": warnings,
     }
 

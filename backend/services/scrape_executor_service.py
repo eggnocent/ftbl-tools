@@ -352,9 +352,24 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
         result = scrape_player_stats_for_match(db, match_id, mode=job.mode)
         # Match belum dimainkan → playerStats belum ada di halaman match FotMob.
         # Fallback: scrape season stats dari halaman profil masing-masing pemain di lineup.
+        # also_season_stats=True → satu fetch profil sekalian UPSERT season PlayerStats
+        # (source='fotmob') → detail sheet + predict player-join dapat data (bukan cuma
+        # FotMobMatchPlayerStats untuk badge inline).
         if result.get("error") == "player_stats_missing_in_provider_payload":
-            result = scrape_player_stats_from_profiles_for_match(db, match_id, mode=job.mode)
+            result = scrape_player_stats_from_profiles_for_match(
+                db, match_id, mode=job.mode, also_season_stats=True,
+            )
             result["fallback_from"] = "match_player_stats"
+        else:
+            # Match-page path sudah isi FotMobMatchPlayerStats — tetap refresh season
+            # PlayerStats dari profil (season_only → tak nulis ulang match-stats).
+            try:
+                _season = scrape_player_stats_from_profiles_for_match(
+                    db, match_id, mode=job.mode, also_season_stats=True, season_only=True,
+                )
+                result["season_playerstats_saved"] = _season.get("season_playerstats_saved", 0)
+            except Exception as _e:
+                result["season_playerstats_error"] = str(_e)
         return result
     if step.get("provider") == "fotmob" and step.get("action") == "scrape_manager_context":
         if step.get("execution_status"):
