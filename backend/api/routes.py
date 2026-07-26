@@ -1980,8 +1980,15 @@ def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
             .order_by(TeamStats.season.desc())
             .all()
         )
-        # pakai musim terbaru saja (baris musim lama tak merepresentasikan coverage kini)
-        season = rows[0].season if rows else None
+        # Season laporan = yang read-path PAKAI: canonical musim berjalan bila
+        # baris-nya ADA (predictions resolve ke situ), else musim terbaru yang
+        # tersedia (mirror _query_team_stats fallback baris-absen). Dulu lexical
+        # rows[0] bisa memilih cangkang musim-baru thin walau canonical absen →
+        # under-report; sekarang cermin persis apa yang dibaca prediksi.
+        _present = {r.season for r in rows}
+        _current = canonical_season(name)
+        season = (_current if _current in _present
+                  else (rows[0].season if rows else None))
         cur = [r for r in rows if r.season == season] if rows else []
         n = len(cur)
         # > 0, bukan IS NOT NULL: 0.0 = kolom sumber kosong (lihat _get_league_tier)
@@ -2008,6 +2015,25 @@ def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
         # kesiapan Negative Binomial (butuh variance)
         nb_ready = sum(1 for r in cur if r.var_goals_overall is not None)
         last = max((r.updated_at for r in cur if r.updated_at), default=None)
+        _xg_pct = round(xg / n * 100, 1) if n else 0.0
+        # Hint fallback: bila musim terlapor sparse-xG (mis. 26/27 baru kickoff,
+        # thin), cari musim LAIN yg jauh lebih kaya (25/26 lengkap). Ops perlu
+        # tahu data ADA — cuma di musim sebelumnya; read-path fallback ke situ
+        # hanya bila baris musim berjalan ABSEN (_query_team_stats). Bukan bug,
+        # tapi konteks: cegah alarm palsu "no coverage" saat rollover.
+        richer = None
+        if _xg_pct < 50.0:
+            _by_season: dict = {}
+            for r in rows:
+                _by_season.setdefault(r.season, []).append(r)
+            for s, rr in _by_season.items():
+                if s == season or not rr:
+                    continue
+                _axg = sum(1 for r in rr if _pos(r.xg_per_match)
+                           or _pos(r.xg_home_pm) or _pos(r.xg_away_pm))
+                _apct = round(_axg / len(rr) * 100, 1)
+                if _apct >= _xg_pct + 30 and (richer is None or _apct > richer["xg_pct"]):
+                    richer = {"season": s, "xg_pct": _apct, "teams": len(rr)}
         n_stats = (
             db.query(MatchStatistics)
             .join(Match, MatchStatistics.match_id == Match.id)
@@ -2028,9 +2054,10 @@ def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
             "sc_filled": sc,
             "sc_pct": round(sc / n * 100, 1) if n else 0.0,             # sc_* advanced
             "sc_basic_pct": round(sc_basic / n * 100, 1) if n else 0.0,  # sc_* dasar
-            "xg_pct": round(xg / n * 100, 1) if n else 0.0,              # overall ATAU venue
+            "xg_pct": _xg_pct,                                          # overall ATAU venue
             "xg_source": xg_src,
             "nb_pct": round(nb_ready / n * 100, 1) if n else 0.0,        # var_goals → NB
+            "richer_season": richer,   # musim lain jauh lebih kaya xG (None bila tak ada)
             "last_scraped": str(last) if last else None,
             "match_stats": n_stats,
             "lineups": n_lineups,
