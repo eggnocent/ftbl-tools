@@ -1229,10 +1229,13 @@ interface AiSuggestion {
   market: string; label: string; selection: string
   rationale: string; caveat: string; edge_pp: number | null; confidence_pct: number
   odds?: number | null
+  // "pasar" = edge vs kuotasi bandar; "baseline" = vs baseline tim (BTTS); null = tak diketahui
+  edge_source?: 'pasar' | 'baseline' | null
 }
 interface AiConsensus {
   sources: Record<string, string>
   agreement: { direction: string; team: string; count: number; total: number; unanimous: boolean } | null
+  n_dir_sources?: number; insufficient_sources?: boolean
 }
 interface AiAnalysis {
   analysis: string; suggestion: AiSuggestion | null
@@ -2310,14 +2313,19 @@ onUnmounted(() => {
                   {{ aiAnalysis.analysis }}
                 </p>
 
-                <!-- Konsensus arah (sumber independen) -->
-                <div v-if="aiAnalysis.consensus?.agreement" class="flex items-center gap-2 flex-wrap text-xs">
+                <!-- Konsensus arah — badge HANYA bila ≥2 sumber arah (lihat FIX #2
+                     di ai_analysis_service: dulu 1 sumber pun dilabeli "unanimous") -->
+                <div v-if="aiAnalysis.consensus?.sources" class="flex items-center gap-2 flex-wrap text-xs">
                   <span class="text-muted-foreground">Konsensus arah:</span>
                   <span
+                    v-if="aiAnalysis.consensus.agreement"
                     class="px-2 py-0.5 rounded-md font-semibold"
                     :class="aiAnalysis.consensus.agreement.unanimous ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'"
                   >
                     {{ aiAnalysis.consensus.agreement.count }}/{{ aiAnalysis.consensus.agreement.total }} → {{ aiAnalysis.consensus.agreement.team }}
+                  </span>
+                  <span v-else class="px-2 py-0.5 rounded-md font-medium bg-muted text-muted-foreground">
+                    tak tersedia · {{ aiAnalysis.consensus.n_dir_sources ?? 0 }} sumber arah
                   </span>
                   <span class="text-muted-foreground">({{ Object.entries(aiAnalysis.consensus.sources).map(([k,v]) => `${k}: ${v}`).join(' · ') }})</span>
                 </div>
@@ -2343,7 +2351,7 @@ onUnmounted(() => {
                       @ {{ aiAnalysis.suggestion.odds.toFixed(2) }}
                     </span>
                     <span class="text-xs text-muted-foreground tabular-nums">
-                      conf {{ aiAnalysis.suggestion.confidence_pct }}%<template v-if="aiAnalysis.suggestion.edge_pp != null"> · edge {{ aiAnalysis.suggestion.edge_pp > 0 ? '+' : '' }}{{ aiAnalysis.suggestion.edge_pp }}pp</template>
+                      conf {{ aiAnalysis.suggestion.confidence_pct }}%<template v-if="aiAnalysis.suggestion.edge_pp != null"> · edge {{ aiAnalysis.suggestion.edge_pp > 0 ? '+' : '' }}{{ aiAnalysis.suggestion.edge_pp }}pp {{ aiAnalysis.suggestion.edge_source === 'baseline' ? 'vs baseline' : 'vs pasar' }}</template><template v-else> · edge tak diketahui</template>
                     </span>
                   </div>
                   <p v-if="aiAnalysis.suggestion.rationale" class="text-xs text-foreground">

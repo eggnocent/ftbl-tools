@@ -9,6 +9,15 @@ edge vs pasar, status gated/value) → tidak menghitung ulang / berhalusinasi. U
 saran, market yang `gated` dilarang; prioritas edge positif / value-bet; boleh bilang
 "tidak ada yang layak" bila semua lemah.
 
+Dua kebijakan yang WAJIB dijaga sinkron dengan pipeline (lihat FIX #1 & #2 di bawah):
+  * `_policy_excluded()` = pick yang tak boleh disarankan, paritas dengan
+    `_bb_scores` di `market_service.py` (1x2 + EU garis 0 = 1x2 relabel). Kalau
+    pool best-bet di sana berubah, ubah di sini juga — dua komponen menilai
+    market yang sama, dan exclusion harus soal BET-nya, bukan labelnya.
+  * edge hanya boleh diklaim "vs pasar" bila `implied=` di reasoning benar-benar
+    kuotasi bandar. Tag no-odds/anchor-konstanta (audit kelas-2) → edge None
+    (TAK DIKETAHUI), bukan angka positif.
+
 Cache di Match.ai_analysis (JSON) dengan signature = hash dari prediksi saat ini →
 re-generate prediksi otomatis meng-invalidate (signature beda). `force=True` paksa.
 """
@@ -35,6 +44,65 @@ _MKT_ORDER = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "dou
 
 # Saran AI WAJIB odds > ambang ini (keputusan user: jangan rekomendasi odds rendah).
 _AI_MIN_ODDS = 1.40
+
+# FIX #1 (2026-07-27): PARITAS KEBIJAKAN dengan best_bet pipeline.
+# `_bb_scores` di market_service.py hanya menilai {over_under, asian_handicap,
+# btts, double_chance} (+eu_handicap via jalur rescue) → 1x2 secara STRUKTURAL
+# tak pernah bisa jadi best bet (korpus: 1 dari 3.886 best_bet). Panel ini dulu
+# boleh menyarankan 1x2 TANPA gate apa pun (tak gated by design, h2h odds
+# hampir selalu ada → eligible 67/92 = 73% di korpus ber-odds) sehingga dua
+# komponen di sistem yang sama memberi penilaian BERLAWANAN atas market yang sama.
+# Alasan 1x2 tak layak jadi rekomendasi taruhan:
+#   - pick = argmax(ph, pd, pa) → Draw hanya 6,8% dari pick (base rate riil
+#     26,2%); pd jadi argmax cuma 1,2% padahal mean 23,6% → "argmax collapse"
+#     (persis alasan Hvattum & Arntzen 2010 mengevaluasi 1x2 dengan RPS, bukan
+#     hit-rate: argmax membuang informasi distribusi)
+#   - akurasi korpus 49,6% (n=3.644) = TERENDAH dari 6 market; pick Away 41,4%
+#   - pasar efisien soal arah (audit NT: 1x2 −EV) → edge arah jarang riil
+# 1x2 TETAP dikirim ke prompt sebagai KONTEKS arah, hanya tak boleh dipilih.
+_AI_MARKET_EXCLUDED = frozenset({"1x2"})
+
+# ...dan exclusion itu harus soal BET-nya, bukan LABEL-nya: EU handicap GARIS 0 di
+# sistem ini adalah bet 1x2 yang dilabeli ulang — `model_pct`-nya P(menang outright)
+# yang IDENTIK dengan 1x2 (terverifikasi 1.771/1.973 = 89,8% baris EU-0 di korpus)
+# dan `_pick_odds` mengambil harganya dari `h2h`. Verifikasi E2E match 316 (Bali
+# United vs Persijap): begitu 1x2 di-exclude, saran langsung pindah ke
+# "eu_handicap Away 0" @4.50 dengan edge +17,4pp yang SAMA PERSIS → tanpa guard ini
+# fix #1 hanya kosmetik. Garis ±1/±2 = bet yang genuinely beda → tetap boleh.
+_AI_EU_LINE_EXCLUDED = (0.0,)
+
+
+def _eu_line(pvalue: str | None) -> float | None:
+    """Garis dari prediction_value EU ("Home 0", "Away +1", "Home -1") → float."""
+    parts = (pvalue or "").split()
+    if len(parts) < 2:
+        return None
+    try:
+        return float(parts[1])
+    except ValueError:
+        return None
+
+
+def _policy_excluded(ptype: str, pvalue: str | None) -> bool:
+    """True bila pick ini dilarang jadi saran AI oleh KEBIJAKAN (bukan gate data)."""
+    if ptype in _AI_MARKET_EXCLUDED:
+        return True
+    if ptype == "eu_handicap" and _eu_line(pvalue) in _AI_EU_LINE_EXCLUDED:
+        return True
+    return False
+
+# Tag yang menandai `implied=` di reasoning BUKAN kuotasi pasar (audit kelas-2
+# 2026-07-27). Tanpa guard ini panel menyodorkan phantom edge: 104/104 baris
+# ber-tag [AH-no-odds] terparse +edge (s/d +41,6pp) padahal konsumen pipeline
+# sudah melihat edge=0. Ini pola bug AH #4 / kelas-2 yang terulang di layer ke-3.
+_NONREAL_EDGE_TAGS = ("[AH-no-odds", "[EU-no-odds", "[OU-no-odds",
+                      "[OU-line-no-quote", "[1x2-no-odds")
+# EU: anchor real = {dc, 1x2, 1x2c, ah±x}; {const, base} = konstanta (kelas-2).
+_EU_NONREAL_ANCHOR = ("[const]", "[base]")
+# BTTS sengaja TETAP ber-edge vs baseline sqrt-team (kelas-2: KEEP-FLAGGED —
+# baseline itu genuinely informatif, kalibrasi monoton) tapi HARUS dilabeli
+# baseline, bukan pasar, supaya tak dibandingkan numerik lawan edge pasar.
+_BTTS_BASELINE_TAG = "[league]"
 
 
 def _interp_odds(lines: list[dict] | None, target: float, key: str) -> float | None:
@@ -139,29 +207,43 @@ _NT_BB_TIER = {"asian_handicap": 0, "over_under": 1, "btts": 1,
 
 
 def _nt_better_tier_exists(rows: list[dict], sug_type: str) -> bool:
-    """True bila ada market eligible +edge dgn tier LEBIH BAIK dari sug_type (NT only)."""
+    """True bila ada market eligible ber-edge PASAR positif dgn tier LEBIH BAIK dari
+    sug_type (NT only). Syarat edge-riil ditambahkan di FIX #1: dulu phantom edge
+    (implied konstanta) bisa memicu penolakan pick yang sebenarnya lebih andal."""
     st = _NT_BB_TIER.get(sug_type, 9)
-    return any(r["ai_eligible"] and (r["edge_pp"] or -99) > 0
+    return any(r["ai_eligible"] and _pos_real(r)
                and _NT_BB_TIER.get(r["type"], 9) < st for r in rows)
 
 
 def _select_eligible(rows: list[dict], is_nt: bool) -> tuple[dict | None, bool]:
-    """Pick deterministik dari eligible. +edge dulu; NT → tier reliabilitas (AH > OU/BTTS
-    > EU/1x2 > DC) lalu edge tertinggi DALAM tier; non-NT → edge tertinggi. Bila semua
-    eligible −edge → least-negative (no_value=True). Return (row|None, no_value)."""
+    """Pick deterministik dari eligible. Return (row|None, no_value).
+
+    Urutan (FIX #1 — edge PASAR dan edge BASELINE tak boleh diperingkat dalam satu
+    skala; itu mixed-anchor bias yang persis ditutup audit kelas-2 untuk EU):
+      1. ada edge PASAR positif → peringkat numerik edge (NT: tier reliabilitas dulu)
+      2. tak ada, tapi ada edge BASELINE positif (BTTS) → peringkat CONFIDENCE
+      3. tak ada sama sekali → least-negative edge pasar, lalu confidence (no_value)
+    Catatan: tie-break tahap 3 dulu `(edge, odds, conf)` → saat banyak edge tak
+    diketahui ia memilih odds TERPANJANG (longshot) padahal justru sedang no-value;
+    sekarang confidence didahulukan atas odds.
+    """
     el = [r for r in rows if r["ai_eligible"]]
     if not el:
         return None, False
-    pos = [r for r in el if (r["edge_pp"] or -99) > 0]
-    if not pos:
-        best = max(el, key=lambda r: (r["edge_pp"] if r["edge_pp"] is not None else -999.0,
-                                      r["odds"] or 0, r["confidence_pct"]))
-        return best, True
-    if is_nt:
-        best = min(pos, key=lambda r: (_NT_BB_TIER.get(r["type"], 9), -(r["edge_pp"] or -999.0)))
-    else:
-        best = max(pos, key=lambda r: (r["edge_pp"], r["odds"] or 0, r["confidence_pct"]))
-    return best, False
+    real = [r for r in el if _pos_real(r)]
+    if real:
+        if is_nt:
+            best = min(real, key=lambda r: (_NT_BB_TIER.get(r["type"], 9), -(r["edge_pp"] or -999.0)))
+        else:
+            best = max(real, key=lambda r: (r["edge_pp"], r["odds"] or 0, r["confidence_pct"]))
+        return best, False
+    base = [r for r in el if _pos_base(r)]
+    if base:
+        best = max(base, key=lambda r: (r["confidence_pct"], r["odds"] or 0))
+        return best, False
+    best = max(el, key=lambda r: (r["edge_pp"] if r["edge_pp"] is not None else -999.0,
+                                  r["confidence_pct"], r["odds"] or 0))
+    return best, True
 
 
 def _favorite_from_h2h(summary: dict | None) -> str | None:
@@ -197,8 +279,17 @@ def _directional_consensus(db, match: Match, rows: list[dict], summary: dict | N
     if is_nt:
         sources["FIFA"] = fifa_fav
     dirs = [v for v in sources.values() if v in ("Home", "Away")]
+    # FIX #2 (2026-07-27): `unanimous` dulu True walau HANYA ADA 1 sumber arah.
+    # Saat odds absen → market_fav=None → dirs=["Home"] → count=1/total=1 →
+    # unanimous=True → prompt mencetak "ROBUST — semua sumber sepakat" dan UI
+    # memberi badge hijau, padahal itu model sepakat dengan DIRINYA SENDIRI.
+    # Terjadi 8/44 analisis tersimpan; digabung SYSTEM rule (7) lama ("konsensus
+    # kuat → insight utama, sebut tim favoritnya") jadi mesin narasi "tim X
+    # menang" tanpa dasar (77% teks ber-framing arah-tim-menang, termasuk saat
+    # market pilihannya O/U atau BTTS). Konsensus menuntut ≥2 sumber arah.
     agreement = None
-    if dirs:
+    _insufficient = len(dirs) < 2
+    if not _insufficient:
         from collections import Counter
         top, cnt = Counter(dirs).most_common(1)[0]
         agreement = {"direction": top,
@@ -207,7 +298,9 @@ def _directional_consensus(db, match: Match, rows: list[dict], summary: dict | N
 
     def _name(v):
         return {"Home": match.home_team, "Away": match.away_team, "Draw": "Seri"}.get(v, "?")
-    return {"sources": {k: _name(v) for k, v in sources.items()}, "agreement": agreement}
+    return {"sources": {k: _name(v) for k, v in sources.items()}, "agreement": agreement,
+            # dipakai prompt + UI: bedakan "tidak ada konsensus" dari "belum dihitung"
+            "n_dir_sources": len(dirs), "insufficient_sources": _insufficient}
 
 
 _SCHEMA = {
@@ -225,11 +318,45 @@ _SCHEMA = {
 }
 
 
-def _edge_from_reasoning(reasoning: str | None) -> float | None:
+def _edge_from_reasoning(reasoning: str | None, ptype: str = "") -> tuple[float | None, str | None]:
+    """(edge_pp, sumber_implied) dari reasoning. Sumber ∈ {"pasar", "baseline"}.
+
+    Return (None, None) bila `implied=` bukan kuotasi bandar → edge TAK DIKETAHUI,
+    dan JANGAN disodorkan sebagai "edge vs pasar" (lihat _NONREAL_EDGE_TAGS).
+    BTTS ber-tag [league] tetap mengembalikan nilainya tapi dilabeli "baseline".
+
+    Token `model=` diambil yang TERAKHIR: jalur cross-market menulis ulang nilai
+    pasca-flip di ekor reasoning, sedangkan `re.search` (token PERTAMA) membaca
+    nilai basi — paritas dengan fix kelas-1 di `odds_service._parse_model_prob`.
+    """
     if not reasoning:
-        return None
-    m = _EDGE_RE.search(reasoning)
-    return round(float(m.group(1)) - float(m.group(2)), 1) if m else None
+        return None, None
+    ms = _EDGE_RE.findall(reasoning)
+    if not ms:
+        return None, None
+    if any(t in reasoning for t in _NONREAL_EDGE_TAGS):
+        return None, None
+    if ptype == "eu_handicap" and any(t in reasoning for t in _EU_NONREAL_ANCHOR):
+        return None, None
+    _model, _implied = ms[-1]
+    _edge = round(float(_model) - float(_implied), 1)
+    if ptype == "btts" and _BTTS_BASELINE_TAG in reasoning:
+        return _edge, "baseline"
+    return _edge, "pasar"
+
+
+def _pos_real(r: dict) -> bool:
+    """Edge POSITIF vs kuotasi pasar riil — satu-satunya yang boleh diperingkat numerik."""
+    return r.get("edge_source") == "pasar" and (r.get("edge_pp") or 0) > 0
+
+
+def _pos_base(r: dict) -> bool:
+    """Edge positif vs baseline (BTTS) — informatif, tapi yardstick beda dari pasar."""
+    return r.get("edge_source") == "baseline" and (r.get("edge_pp") or 0) > 0
+
+
+def _pos_any(r: dict) -> bool:
+    return _pos_real(r) or _pos_base(r)
 
 
 def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None]:
@@ -246,17 +373,23 @@ def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None]:
         if not p:
             continue
         _odds = _pick_odds(t, p.prediction_value, _summary)
+        _edge, _edge_src = _edge_from_reasoning(p.reasoning, t)
         rows.append({
             "type": t,
             "label": _MKT_LABEL.get(t, t),
             "pick": p.prediction_value,
             "confidence_pct": round((p.confidence or 0) * 100),
-            "edge_pp": _edge_from_reasoning(p.reasoning),
+            "edge_pp": _edge,
+            "edge_source": _edge_src,          # "pasar" | "baseline" | None (tak diketahui)
             "gated": bool(p.is_gated),
             "value_bet": bool(p.is_value_bet),
             "odds": round(_odds, 2) if isinstance(_odds, (int, float)) else None,
-            # eligible jadi saran AI: tidak gated + odds DIKETAHUI & > ambang
-            "ai_eligible": (not bool(p.is_gated)) and isinstance(_odds, (int, float)) and _odds > _AI_MIN_ODDS,
+            # eligible jadi saran AI: pick tak di-exclude kebijakan (paritas
+            # _bb_scores + guard EU-0) + tidak gated + odds DIKETAHUI & > ambang
+            "policy_excluded": _policy_excluded(t, p.prediction_value),
+            "ai_eligible": (not _policy_excluded(t, p.prediction_value))
+                           and (not bool(p.is_gated))
+                           and isinstance(_odds, (int, float)) and _odds > _AI_MIN_ODDS,
         })
     best_bet = None
     if match.best_bet:
@@ -269,7 +402,8 @@ def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None]:
 
 def _signature(rows: list[dict], best_bet: dict | None) -> str:
     payload = json.dumps(
-        {"rows": [(r["type"], r["pick"], r["confidence_pct"], r["gated"], r["edge_pp"]) for r in rows],
+        {"rows": [(r["type"], r["pick"], r["confidence_pct"], r["gated"],
+                   r["edge_pp"], r.get("edge_source")) for r in rows],
          "bb": best_bet},
         sort_keys=True, ensure_ascii=False, default=str,
     )
@@ -285,28 +419,48 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
     ]
     for r in rows:
         tags = []
+        if r.get("policy_excluded"):
+            tags.append("KONTEKS SAJA — TAK BOLEH DISARANKAN (kebijakan)")
         if r["gated"]:
             tags.append("GATED/dikecualikan")
         if r["value_bet"]:
             tags.append("VALUE-BET")
         if r["odds"] is not None and r["odds"] <= _AI_MIN_ODDS:
             tags.append(f"ODDS RENDAH ≤{_AI_MIN_ODDS} (tak boleh disarankan)")
-        edge = f"{r['edge_pp']:+.1f}pp" if r["edge_pp"] is not None else "n/a"
         odds = f"{r['odds']:.2f}" if r["odds"] is not None else "n/a"
+        # Label edge HARUS menyebut yardstick-nya: edge vs kuotasi pasar tidak
+        # sebanding dengan edge vs baseline, dan "tak diketahui" bukan "nol/negatif".
+        if r["edge_pp"] is None:
+            edge = "TAK DIKETAHUI (implied bukan kuotasi pasar — jangan klaim value)"
+        elif r.get("edge_source") == "baseline":
+            edge = f"{r['edge_pp']:+.1f}pp vs BASELINE tim (bukan harga pasar)"
+        else:
+            edge = f"{r['edge_pp']:+.1f}pp vs pasar"
         lines.append(
             f"- {r['label']}: pilih '{r['pick']}' | odds {odds} | confidence {r['confidence_pct']}% | "
-            f"edge vs pasar {edge}{' | ' + ', '.join(tags) if tags else ''}"
+            f"edge {edge}{' | ' + ', '.join(tags) if tags else ''}"
         )
     lines.append("")
 
-    # Konsensus arah (sumber independen) — insight paling robust kalau sepakat.
+    # Konsensus arah — KONTEKS pendukung, bukan headline (lihat FIX #2 di
+    # _directional_consensus + SYSTEM rule (7)). Hanya dicetak bila ≥2 sumber arah.
     _ag = (consensus or {}).get("agreement")
     if _ag:
         _src = ", ".join(f"{k}:{v}" for k, v in (consensus.get("sources") or {}).items())
-        _rob = "ROBUST — semua sumber sepakat" if _ag["unanimous"] else f"{_ag['count']}/{_ag['total']} sepakat"
+        _rob = "semua sumber sepakat" if _ag["unanimous"] else f"{_ag['count']}/{_ag['total']} sepakat"
         lines.append(
-            f"KONSENSUS ARAH (sumber independen): {_src} → {_ag['count']}/{_ag['total']} ke "
+            f"KONSENSUS ARAH ({_ag['total']} sumber): {_src} → {_ag['count']}/{_ag['total']} ke "
             f"{_ag['team']} ({_rob}).")
+        lines.append(
+            "  CATATAN INDEPENDENSI: Model & Pasar BUKAN sumber independen penuh — keduanya "
+            "estimator atas kekuatan tim yang SAMA (korelasi tinggi), jadi kesepakatan mereka "
+            "bukan bukti sekuat dua pengamatan independen. Konsensus arah = KONTEKS, BUKAN "
+            "alasan memilih market direksional dan BUKAN headline analisis.")
+    elif (consensus or {}).get("insufficient_sources"):
+        lines.append(
+            f"KONSENSUS ARAH: TIDAK TERSEDIA — hanya {(consensus or {}).get('n_dir_sources', 0)} "
+            "sumber arah (odds pasar absen) → DILARANG menyebut ada konsensus / 'robust' / "
+            "'sumber sepakat' / 'didukung konsensus'.")
 
     # Reliabilitas market NT (meta-knowledge audit) — supaya AI tak mengendorse market noise.
     if is_nt:
@@ -333,24 +487,38 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
                 f"Best bet PIPELINE = {_bb_mkt} {best_bet.get('selection')} — boleh kamu dukung sebagai "
                 f"pilihanmu BILA memang terbaik di antara eligible. ")
     # WAJIB selalu pilih 1 best bet (keputusan user) — TAPI edge jadi gate utama
-    # supaya tak merekomendasi −EV padahal +EV tersedia.
-    _pos = [r for r in _eligible if (r["edge_pp"] or -99) > 0]
-    _pos_names = ", ".join(r["type"] for r in _pos) or "(tidak ada)"
+    # supaya tak merekomendasi −EV padahal +EV tersedia. FIX #1: hanya edge vs PASAR
+    # yang boleh diperingkat numerik; edge baseline (BTTS) dipisah, edge tak diketahui
+    # bukan bukti value.
+    _pos_names = ", ".join(r["type"] for r in _eligible if _pos_real(r)) or "(tidak ada)"
+    _base_names = ", ".join(r["type"] for r in _eligible if _pos_base(r)) or "(tidak ada)"
+    _excl_names = ", ".join(sorted(r["type"] + (f" garis {r['pick'].split()[1]}"
+                                                if r["type"] == "eu_handicap" and len(r["pick"].split()) > 1
+                                                else "")
+                                   for r in rows if r.get("policy_excluded"))) or "(tidak ada)"
     lines.append(
         f"TUGAS — WAJIB pilih TEPAT 1 market sebagai BEST BET versi analis dari DAFTAR ELIGIBLE: "
-        f"[{_elig_names}] (odds > {_AI_MIN_ODDS} & non-gated). {_bb_note}"
+        f"[{_elig_names}] (odds > {_AI_MIN_ODDS} & non-gated). Market DI LUAR daftar itu DILARANG, "
+        f"termasuk [{_excl_names}] yang dikecualikan oleh KEBIJAKAN (paritas best_bet pipeline: "
+        f"pick 1x2 = argmax 3-arah sehingga hampir tak pernah memilih Seri dan akurasinya terendah "
+        f"dari 6 market; EU handicap garis 0 = bet 1x2 yang dilabeli ulang, harga & probabilitasnya "
+        f"sama) — boleh dikutip sebagai konteks arah, tak boleh jadi pilihan. "
+        f"{_bb_note}"
         f"ATURAN EDGE: JANGAN pilih market ber-edge NEGATIF selama ada eligible ber-edge POSITIF "
-        f"(edge negatif = kalah harga pasar). Eligible ber-edge POSITIF: [{_pos_names}]. "
+        f"(edge negatif = kalah harga pasar). Eligible ber-edge POSITIF vs PASAR: [{_pos_names}]. "
+        f"Eligible ber-edge positif vs BASELINE saja (yardstick beda — jangan dibandingkan angka-"
+        f"per-angka dgn edge pasar): [{_base_names}]. Market ber-edge TAK DIKETAHUI bukan bukti "
+        f"value: boleh dipilih HANYA bila tak ada yang ber-edge positif, dan wajib di-caveat. "
         + (
             "ATURAN TIER NT (PENTING — edge market NOISE sering PHANTOM, jangan dikejar): "
             "urutan prioritas reliabilitas = asian_handicap (terbaik) > over_under & btts > "
-            "eu_handicap & 1x2 > double_chance. WAJIB pilih dari TIER TERBAIK yang punya edge "
+            "eu_handicap > double_chance. WAJIB pilih dari TIER TERBAIK yang punya edge "
             "positif; JANGAN pilih market tier lebih rendah hanya karena edge-nya lebih tinggi "
             "(mis. jangan ambil EU +10% kalau O/U/AH +edge tersedia). Di DALAM tier, baru ambil "
             "edge tertinggi. "
             if is_nt else
-            "Cara pilih: di antara edge POSITIF, utamakan reliabilitas & searah KONSENSUS, lalu "
-            "edge tertinggi. "
+            "Cara pilih: di antara edge POSITIF vs pasar, utamakan reliabilitas & searah KONSENSUS, "
+            "lalu edge tertinggi. "
         )
         + f"Isi suggested_market_type + "
         f"suggested_selection + suggested_rationale + suggested_caveat. Pilihan WAJIB ADA: bila SEMUA "
@@ -368,8 +536,13 @@ _SYSTEM = (
     "jangan dijual bagus; (4) confidence tinggi + edge ~0 = sesuai harga pasar, bukan value; "
     "(5) jujur kalau tak ada yang layak; (6) HORMATI blok RELIABILITAS MARKET NT — jangan "
     "mengendorse market ber-label NOISE/PRICED walau itu best_bet pipeline; beri caveat dan "
-    "arahkan ke sinyal robust; (7) bila KONSENSUS ARAH kuat (sumber sepakat), itu insight utama — "
-    "angkat & sebut tim favoritnya. Analisis 2-4 kalimat. Output JSON sesuai schema."
+    "arahkan ke sinyal robust; (7) KONSENSUS ARAH hanya boleh disebut bila bloknya BENAR-BENAR "
+    "ADA di input (butuh ≥2 sumber arah), dan statusnya KONTEKS pendukung — BUKAN headline. "
+    "HEADLINE analisis = market yang kamu pilih beserta harga & edge-nya. JANGAN menarasikan "
+    "'tim X menang/favorit' bila market pilihanmu bukan market direksional (mis. Over/Under, "
+    "BTTS) — narasikan sesuai market itu (jumlah gol / kedua tim cetak). JANGAN pernah mengarang "
+    "klaim 'sumber sepakat'/'robust'/'didukung konsensus' bila blok konsensus tak ada. "
+    "Analisis 2-4 kalimat. Output JSON sesuai schema."
 )
 
 
@@ -412,15 +585,16 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     # tergantung ada/tidaknya best_bet pipeline) — keputusan user: analyst harus selalu
     # punya best bet, walau pilihan sulit.
     # Ada eligible ber-edge positif? → pick edge-negatif harus DITOLAK (anti-ngawur −EV).
-    _has_pos_edge = any(r["ai_eligible"] and (r["edge_pp"] or -99) > 0 for r in rows)
+    _has_pos_edge = any(r["ai_eligible"] and _pos_any(r) for r in rows)
     sug_type = (data.get("suggested_market_type") or "").strip()
     suggestion = None
     if sug_type:
         _row = next((r for r in rows if r["type"] == sug_type), None)
-        # Enforce server-side: non-gated + odds DIKETAHUI & > ambang (ai_eligible)
-        # + bila ada opsi edge-positif, jangan terima pick edge-negatif
-        # + NT: tolak pick tier-rendah bila ada tier-lebih-baik +edge (anti phantom-edge).
-        _row_neg = _row and (_row["edge_pp"] or -99) <= 0
+        # Enforce server-side: market tak di-exclude kebijakan + non-gated + odds
+        # DIKETAHUI & > ambang (ai_eligible) + bila ada opsi edge-positif, jangan
+        # terima pick edge-negatif/tak-diketahui + NT: tolak pick tier-rendah bila
+        # ada tier-lebih-baik ber-edge PASAR positif (anti phantom-edge).
+        _row_neg = _row is not None and not _pos_any(_row)
         _worse_tier = bool(_row and is_nt and _nt_better_tier_exists(rows, sug_type))
         if _row and _row["ai_eligible"] and not (_has_pos_edge and _row_neg) and not _worse_tier:
             suggestion = {
@@ -430,21 +604,35 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
                 "rationale": (data.get("suggested_rationale") or "").strip(),
                 "caveat": (data.get("suggested_caveat") or "").strip(),
                 "edge_pp": _row["edge_pp"],
+                "edge_source": _row.get("edge_source"),
                 "confidence_pct": _row["confidence_pct"],
                 "odds": _row["odds"],
             }
         else:
-            _why = ("gated/tak ada" if not _row or _row["gated"]
-                    else "tier NT lebih rendah (ada AH/OU +edge)" if _worse_tier
-                    else f"edge {_row['edge_pp']} negatif padahal ada eligible +edge" if (_row and _row["ai_eligible"] and _has_pos_edge)
+            _why = ("dikecualikan kebijakan (paritas best_bet pipeline / EU-0 = 1x2 relabel)"
+                    if _row is not None and _row.get("policy_excluded")
+                    else "gated/tak ada" if not _row or _row["gated"]
+                    else "tier NT lebih rendah (ada AH/OU +edge pasar)" if _worse_tier
+                    else f"edge {_row['edge_pp']} ({_row.get('edge_source') or 'tak diketahui'}) "
+                         f"bukan +edge padahal ada eligible +edge"
+                    if (_row and _row["ai_eligible"] and _has_pos_edge)
                     else f"odds {_row['odds']} ≤ {_AI_MIN_ODDS} / tak diketahui")
             logger.info(f"[AI-Analysis] saran '{sug_type}' ditolak ({_why}) → fallback")
 
     # Fallback deterministik: AI gagal/ditolak TAPI ada market eligible → server pilih sendiri.
-    # Tier-aware (NT: AH>OU/BTTS>EU/1x2>DC; +edge dulu). Anti phantom-edge EU.
+    # Tier-aware (NT: AH>OU/BTTS>EU>DC; edge PASAR dulu). Anti phantom-edge EU.
     if suggestion is None:
         _best, _no_value = _select_eligible(rows, is_nt)
         if _best:
+            # Caveat harus membedakan "semua kalah harga" dari "edge tak diketahui" —
+            # yang kedua bukan pernyataan tentang value, tapi tentang ketiadaan kuotasi.
+            if _no_value:
+                _caveat = ("Edge tidak diketahui (implied bukan kuotasi pasar) — bukan value "
+                           "terverifikasi, stake minimal." if _best["edge_pp"] is None else
+                           "Tidak ada value (semua edge negatif) — hindari / stake minimal.")
+            else:
+                _caveat = (data.get("suggested_caveat") or
+                           "Edge tipis — pertimbangkan stake kecil.")
             suggestion = {
                 "market": _best["type"],
                 "label": _MKT_LABEL.get(_best["type"], _best["type"]),
@@ -452,16 +640,16 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
                 "rationale": (data.get("suggested_rationale") or
                               "Pilihan eligible dengan edge terbaik (odds > "
                               f"{_AI_MIN_ODDS}).").strip(),
-                "caveat": (("Tidak ada value (semua edge negatif) — hindari / stake minimal."
-                            if _no_value else (data.get("suggested_caveat") or
-                                               "Edge tipis — pertimbangkan stake kecil."))).strip(),
+                "caveat": _caveat.strip(),
                 "edge_pp": _best["edge_pp"],
+                "edge_source": _best.get("edge_source"),
                 "confidence_pct": _best["confidence_pct"],
                 "odds": _best["odds"],
                 "auto_selected": True,
             }
             logger.info(f"[AI-Analysis] fallback pilih: {_best['type']} {_best['pick']} "
-                        f"@ {_best['odds']} edge={_best['edge_pp']} (no_value={_no_value})")
+                        f"@ {_best['odds']} edge={_best['edge_pp']}"
+                        f"[{_best.get('edge_source') or 'unknown'}] (no_value={_no_value})")
 
     result = {
         "analysis": (data.get("analysis") or "").strip(),
