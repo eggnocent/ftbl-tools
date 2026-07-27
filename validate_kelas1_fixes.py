@@ -279,21 +279,43 @@ from backend.services.prediction_service import PredictionService
 
 SENTINEL = '{"market":"SENTINEL"}'
 db = SessionLocal()
-m = (db.query(Match).filter(Match.status == "finished", Match.best_bet.isnot(None))
-       .order_by(Match.id.desc()).first())
-mid = m.id
-m.best_bet = SENTINEL
-db.commit()
-svc = PredictionService(db, model=None)
-out = svc.predict_by_match_id(mid, backtest=True, use_llm_turn1=False, persist=PERSIST)
-db.expire_all()
-after = db.query(Match).filter(Match.id == mid).first().best_bet
-print("RESULT " + json.dumps({
-    "match_id": mid,
-    "sentinel_intact": after == SENTINEL,
-    "produced_bb": bool((out or {}).get("best_bet")),
-    "after_is_sentinel_or_null": after == SENTINEL or after is None,
-}))
+# Iterasi kandidat sampai run benar-benar MENGHASILKAN best_bet — tanpa BB, tes
+# no-persist lolos palsu (kode buggy menulis None, "sentinel berubah" tak teruji).
+# Dulu hard-pick match terbaru → rapuh: match itu bisa saja BB-nya lahir dari jalur
+# yang belakangan ditutup (kasus nyata: 22818, BB EU rescue rezim no-odds yang mati
+# oleh fix kelas-2 — audit critic CELAH #1).
+cands = (db.query(Match)
+           .filter(Match.status == "finished", Match.best_bet.isnot(None))
+           .order_by(Match.id.desc()).limit(12).all())
+picked = None
+for m in cands:
+    mid = m.id
+    orig = m.best_bet
+    m.best_bet = SENTINEL
+    db.commit()
+    svc = PredictionService(db, model=None)
+    try:
+        out = svc.predict_by_match_id(mid, backtest=True, use_llm_turn1=False, persist=PERSIST)
+    except Exception:
+        out = {}
+    db.expire_all()
+    after = db.query(Match).filter(Match.id == mid).first().best_bet
+    if (out or {}).get("best_bet"):
+        picked = {
+            "match_id": mid,
+            "sentinel_intact": after == SENTINEL,
+            "produced_bb": True,
+            "after_is_sentinel_or_null": after == SENTINEL or after is None,
+        }
+        break
+    # Run tanpa BB → kembalikan best_bet asli (di salinan DB) & coba kandidat lain.
+    m2 = db.query(Match).filter(Match.id == mid).first()
+    m2.best_bet = orig
+    db.commit()
+if picked is None:
+    picked = {"match_id": None, "sentinel_intact": False, "produced_bb": False,
+              "after_is_sentinel_or_null": False}
+print("RESULT " + json.dumps(picked))
 db.close()
 '''
 

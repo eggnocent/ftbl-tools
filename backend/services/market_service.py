@@ -309,6 +309,16 @@ def _apply_unreliable_league_policy(
 #   Default 1.5 — hanya berlaku jika ada real odds. Set 0 untuk disable.
 _OU_EDGE_FLOOR_CFG = float(os.environ.get("OU_EDGE_FLOOR", "1.5"))
 
+# Audit kelas-2 (2026-07-27): kebijakan edge di rezim no-odds. Default (0) = edge
+# yang implied-nya konstanta (bukan kuotasi pasar) di-NOL-kan — pola AH fix #4
+# digeneralisasi ke EU + O/U, plus guard BB BTTS. Set 1 untuk kembali ke perilaku
+# lama (phantom edge vs konstanta). Killswitch ini KOMPONEN INTI eksperimen, bukan
+# pelengkap: keputusan kebijakan (kritik metodologi W5) tidak dibawa penuh oleh
+# data historis (korpus retro ber-look-ahead) → wajib forward-eval A/B.
+# Catatan scope: perbaikan ANCHOR (h2h-complement EU+1, implied_eu_base=50,
+# interpolasi ladder O/U) adalah bug fix dan berlaku di KEDUA arm.
+_EDGE_NOODDS_LEGACY = os.environ.get("EDGE_NOODDS_LEGACY", "0") == "1"
+
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 
@@ -757,6 +767,7 @@ def _python_select_markets(
 
     # [5] Bookmaker odds untuk edge calculation + edge-flip jika negative edge besar
     h2h_odds = (market_odds or {}).get("h2h", {})
+    _1x2_noodds_tag = ""
     if h2h_odds:
         implied_home = float(h2h_odds.get("implied_home", _bl_1x2["Home"] / 100)) * 100
         implied_draw = float(h2h_odds.get("implied_draw", _bl_1x2["Draw"] / 100)) * 100
@@ -833,6 +844,11 @@ def _python_select_markets(
                 implied_1x2 = implied_home if _best_ha == "Home" else implied_away
     else:
         implied_1x2 = _bl_1x2.get(pick_1x2, 46.0)
+        # Audit kelas-2: tag-only (KEEP-FLAGGED). edge_1x2 vs baseline liga tetap
+        # dihitung — konsumennya kosmetik: conf final 1x2 di-override P(pick), 1x2
+        # BB-hard-excluded, odds-flip di dalam `if h2h_odds`, VB skip tanpa odds.
+        # Uji sinyal: edge-vs-baseline tak menambah info di atas model% (LRT negatif).
+        _1x2_noodds_tag = " [1x2-no-odds: implied=baseline liga]"
 
     edge_1x2 = round(model_pct_1x2 - implied_1x2, 1)
 
@@ -929,7 +945,7 @@ def _python_select_markets(
             f"Poisson: H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%; "
             f"λ_gap={lam_gap:.2f}; "
             f"model={model_pct_1x2:.1f}% vs implied={implied_1x2:.1f}% → edge={edge_1x2:+.1f}%"
-            + _shadow_tag + _fdis_tag
+            + _1x2_noodds_tag + _shadow_tag + _fdis_tag
         ),
     }
 
@@ -1327,6 +1343,13 @@ def _python_select_markets(
     # edge No salah (bandingin P(No) model vs P(Yes) baseline, meleset bila
     # baseline≠50) → fallback No kini komplemen 100−baseline.
     _btts_real = (market_odds or {}).get("btts") or {}
+    # Audit kelas-2: BTTS = KEEP-FLAGGED. Baseline sqrt-team terbukti genuinely
+    # informatif (kalibrasi monoton vs outcome riil; ortogonal terhadap model,
+    # corr −0.03) → edge-vs-baseline TIDAK di-nol-kan (beda dari EU/O-U). Flag ini
+    # hanya mem-guard konsumen yang rationale-nya menuntut PASAR riil (BB
+    # edge-fallback, BB-MinConv) — mekanisme conviction by-design (|edge|<5→0.57,
+    # No-skeptic, No-eligibility, EdgeCap-sbg-divergence-cap) tetap pakai baseline.
+    _btts_has_real_odds = _btts_real.get("implied_yes") is not None
 
     def _btts_implied(pk: str) -> float:
         _k = "implied_yes" if pk == "Yes" else "implied_no"
@@ -1701,6 +1724,25 @@ def _python_select_markets(
                 continue
         if totals_odds and totals_line_float and abs(lv - totals_line_float) < 0.01:
             return float(totals_odds.get(key, 0.5)) * 100, True
+        # (2.5) Interpolasi linear DI DALAM rentang ladder (audit kelas-2): garis
+        # pilihan tak diquote persis tapi diapit ≥2 garis ter-quote → implied riil
+        # ter-derive (pola _ah_line_implied; ladder totals monotonik di line).
+        # TANPA ekstrapolasi di luar rentang — di luar itu tetap non-real.
+        _pts = []
+        for _t in _totals_lines:
+            try:
+                if _t.get(key) is not None:
+                    _pts.append((float(_t["line"]), float(_t[key])))
+            except (TypeError, ValueError):
+                continue
+        _pts.sort()
+        if len(_pts) >= 2 and _pts[0][0] < lv < _pts[-1][0]:
+            for _i in range(len(_pts) - 1):
+                _x0, _y0 = _pts[_i]
+                _x1, _y1 = _pts[_i + 1]
+                if _x0 <= lv <= _x1 and _x1 > _x0:
+                    _tf = (lv - _x0) / (_x1 - _x0)
+                    return round((_y0 + _tf * (_y1 - _y0)) * 100, 1), True
         base_over = _TYPICAL_IMPLIED_OVER.get(lv, 50.0)
         return (base_over if direction == "Over" else 100.0 - base_over), False
 
@@ -1778,6 +1820,19 @@ def _python_select_markets(
     # _ou_has_any_odds: bookmaker punya O/U odds (main ATAU ladder) → edge floor aktif
     _ou_has_any_odds = bool((totals_odds and totals_line_float) or _totals_lines)
     edge_ou = round(best_ou_model_pct - implied_ou, 1)
+    # Audit kelas-2: implied garis pilihan BUKAN kuotasi riil (hardcoded league-avg)
+    # → edge di-NOL-kan (unknown), pola AH fix #4. Uji sinyal korpus: edge-vs-
+    # konstanta O/U nol informasi setelah kontrol garis+arah (LRT p=0.60) DAN
+    # bias komposisi struktural (Under 3.5 tak pernah bisa edge positif vs
+    # konstanta 73-78 → pick terkalibrasi terbaik ter-hard-exclude dari BB).
+    _ou_noodds_tag = ""
+    if not _ou_has_real_odds and not _EDGE_NOODDS_LEGACY:
+        _ou_noodds_tag = (
+            " [OU-line-no-quote: garis pilihan di luar rentang ladder, edge di-nol-kan]"
+            if _ou_has_any_odds else
+            " [OU-no-odds: implied konstanta, edge di-nol-kan]"
+        )
+        edge_ou = 0.0
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")
 
     # ── LLM O/U lean modulation (Framework B-style, conservative) ──────────────
@@ -1890,7 +1945,16 @@ def _python_select_markets(
     # - Tanpa odds sama sekali: floor = 0.0% (fallback toleran)
     # Di bawah floor → conf dikunci ke 0.52 + _ou_edge_floored=True.
     # BB section menggunakan flag ini untuk hard-exclude O/U dari kompetisi best_bet.
-    _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
+    # Audit kelas-2: floor hanya bermakna bila edge diukur vs kuotasi RIIL di garis
+    # pilihan. Dulu `any_odds` cukup → phantom NEGATIF (model vs hardcoded 73-78 di
+    # Under 3.5) men-floor + BB-exclude pick yang model justru paling yakin. Kini
+    # edge non-real sudah 0 → floor dilewati (sentinel −999); edge negatif RIIL
+    # tetap floored. Catatan jujur (kritik W3): un-floor kelas phantom = penghapusan
+    # mekanisme eksklusi arbitrer, BUKAN "value pulih" — efek netto dipantau forward.
+    if _EDGE_NOODDS_LEGACY:
+        _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
+    else:
+        _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_real_odds else -999.0
     _ou_edge_floored = False
     if edge_ou < _ou_edge_floor:
         conf_ou = 0.52
@@ -1971,7 +2035,7 @@ def _python_select_markets(
         "reasoning": (
             f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}{_dci_note}; "
             f"{ou_dir} {best_ou_line} model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% → edge={edge_ou:+.1f}%"
-            + (" [FLOORED]" if _ou_edge_floored else "") + _ou_disagree_note + _llm_ou_tag
+            + (" [FLOORED]" if _ou_edge_floored else "") + _ou_noodds_tag + _ou_disagree_note + _llm_ou_tag
         ),
     }
 
@@ -1986,8 +2050,17 @@ def _python_select_markets(
         )
         logger.info(f"[Cross-market] BTTS Yes + Under 2.5 detected, P(1-1)={_p_1_1:.1f}%")
         if _p_1_1 < 8.0:
-            # Flip weaker-edge pick to resolve conflict
-            if abs(edge_btts) <= abs(edge_ou):
+            # Flip weaker pick to resolve conflict.
+            # Audit kelas-2: perbandingan |edge| hanya sah bila KEDUA edge diukur vs
+            # pasar riil; campur riil-vs-baseline (atau salah satu 0 pasca-zeroing)
+            # = degenerate. Fallback: flip pick ber-conviction (model%) lebih lemah
+            # — deterministik & edge-free.
+            _cmp_edge_valid = (_btts_has_real_odds and _ou_has_real_odds) or _EDGE_NOODDS_LEGACY
+            _btts_weaker = (
+                abs(edge_btts) <= abs(edge_ou) if _cmp_edge_valid
+                else model_pct_btts <= best_ou_model_pct
+            )
+            if _btts_weaker:
                 # BTTS edge lebih lemah → flip BTTS Yes → No
                 pick_btts = "No"
                 model_pct_btts = round(100.0 - _p_btts_yes, 1)
@@ -2027,6 +2100,14 @@ def _python_select_markets(
                 implied_ou, _ou_implied_real = _ou_implied_pct(float(best_ou_line), "Over")
                 _ou_has_real_odds = _ou_implied_real
                 edge_ou = round(best_ou_model_pct - implied_ou, 1)
+                # Audit kelas-2: aturan zeroing + floor yang sama dgn jalur utama —
+                # realness bisa berubah pasca-flip (key implied_over vs implied_under).
+                if not _ou_has_real_odds and not _EDGE_NOODDS_LEGACY:
+                    edge_ou = 0.0
+                if _EDGE_NOODDS_LEGACY:
+                    _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
+                else:
+                    _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_real_odds else -999.0
                 if edge_ou < _ou_edge_floor and not _ou_edge_floored:
                     _ou_edge_floored = True
                     logger.info(
@@ -2703,17 +2784,15 @@ def _python_select_markets(
     # sesuai desain yang memang didokumentasikan di komentar atas (EU SELALU sisi
     # favorit statistik) — bukan behavior change, cuma menghapus cabang mati.
     eu_side = poisson_fav
-    # Baseline implied generik (fallback terakhir bila pasar padanan absen)
-    if spreads_odds:
-        implied_eu_base = float(
-            spreads_odds.get("implied_home" if eu_side == "Home" else "implied_away", 0.5)
-        ) * 100
-    elif h2h_odds:
-        implied_eu_base = float(
-            h2h_odds.get("implied_home" if eu_side == "Home" else "implied_away", 0.5)
-        ) * 100
-    else:
-        implied_eu_base = 50.0
+    # Baseline implied generik — SELALU 50 dan berstatus NON-REAL (audit kelas-2).
+    # Dua cabang lama dihapus (kedua-duanya, bukan salah satu):
+    #  - `spreads_odds` = spreads_lines[0] = garis TERDALAM ladder → replika persis
+    #    bug AH pra-fix-2026-06-13: home fav → implied ~21% → EU 0 edge +49 phantom
+    #    (terverifikasi eksekusi di riset kelas-2, state spreads-only).
+    #  - `h2h` = implied menang-OUTRIGHT → salah arah utk garis −1/−2 (butuh
+    #    P(menang ≥2/≥3), bukan P(menang)); utk garis 0 jalur [1x2] di
+    #    _eu_implied_fn sudah menangani h2h dgn benar.
+    implied_eu_base = 50.0
 
     # ── Market-anchored implied per garis EU (fix: edge fiktif vs konstanta) ──
     # Padanan pasar riil per garis (semua sudah diparse dari Sofascore):
@@ -2767,11 +2846,22 @@ def _python_select_markets(
         return None
 
     def _eu_implied_fn(side: str, n: int) -> tuple[float, str]:
-        """(implied%, sumber) untuk garis EU level n — market-anchored, fallback berjenjang."""
+        """(implied%, sumber) untuk garis EU level n — market-anchored, fallback berjenjang.
+        Sumber real = kuotasi pasar ({dc, 1x2, 1x2c, ah±x}); non-real = {const, base}."""
         if n == -1:  # EU +1
             v = _dc_implied(side)
             if v:
                 return v, "dc"
+            # Komplemen 3-way eksak dari h2h (audit kelas-2): P(side tidak kalah)
+            # = 1 − P(lawan menang outright). Anchor riil yang selama ini derivable
+            # tapi tak dipakai — state h2h-only dulu jatuh ke konstanta 58/63
+            # (edge overstated s/d +26.5pp di kasus away-fav teruji).
+            if h2h_odds:
+                _opp = float(
+                    h2h_odds.get("implied_away" if side == "Home" else "implied_home", 0)
+                )
+                if _opp:
+                    return round((1.0 - _opp) * 100, 1), "1x2c"
             return _EU_PLUS1_FALLBACK.get(side, 60.0), "const"
         if n == 0:   # EU 0 = menang outright → anchor 1X2 (bukan AH main line)
             if h2h_odds:
@@ -2832,6 +2922,7 @@ def _python_select_markets(
     else:
         eu_candidates = [0, 1, 2]
 
+    _eu_cands: list[tuple[int, float, float, str, bool]] = []  # (n, pct, implied, src, real)
     for n in eu_candidates:
         pct_n = _eu_pct_fn(eu_side, n)
         if pct_n is None:
@@ -2854,12 +2945,36 @@ def _python_select_markets(
                 )
                 continue
         implied_n, _imp_src = _eu_implied_fn(eu_side, n)
-        edge_n = pct_n - implied_n
-        logger.debug(f"[PySelect] EU n={n}: pct={pct_n:.1f}% implied={implied_n:.1f}%({_imp_src}) edge={edge_n:+.1f}%")
-        if edge_n > best_eu_edge_val:
-            best_eu_edge_val = edge_n
-            best_eu_n = n
-            best_eu_pct_val = pct_n
+        _real_n = _imp_src not in ("const", "base")
+        logger.debug(
+            f"[PySelect] EU n={n}: pct={pct_n:.1f}% implied={implied_n:.1f}%({_imp_src}) "
+            f"edge={pct_n - implied_n:+.1f}%{'' if _real_n else ' [non-real]'}"
+        )
+        _eu_cands.append((n, pct_n, implied_n, _imp_src, _real_n))
+
+    # Audit kelas-2 — seleksi garis dua rezim:
+    #  (1) Ada kandidat ber-anchor RIIL → EDGE-MAX hanya di antara kandidat riil.
+    #      Menutup mixed-anchor bias: dulu garis ber-implied konstanta (edge fiktif
+    #      +20..+49) bisa MENGALAHKAN garis ber-anchor pasar riil di loop yang sama.
+    #  (2) Nol kandidat riil (no-odds) → pct-target argmin|pct−62| (paritas
+    #      L*-target AH yang by-design edge-independent). Menghapus bias struktural
+    #      "+1 selalu menang vs konstanta 63/58".
+    #  Legacy arm (EDGE_NOODDS_LEGACY=1): edge-max campur seperti dulu.
+    if _eu_cands:
+        _eu_real_cands = [c for c in _eu_cands if c[4]]
+        if _EDGE_NOODDS_LEGACY or _eu_real_cands == _eu_cands:
+            _eu_pick = max(_eu_cands, key=lambda c: c[1] - c[2])
+        elif _eu_real_cands:
+            _eu_pick = max(_eu_real_cands, key=lambda c: c[1] - c[2])
+        else:
+            _eu_pick = min(_eu_cands, key=lambda c: abs(c[1] - 62.0))
+            logger.info(
+                f"[PySelect] EU no-real-anchor → pct-target: n={_eu_pick[0]} "
+                f"pct={_eu_pick[1]:.1f}% (|pct−62| min di antara {len(_eu_cands)} kandidat)"
+            )
+        best_eu_n = _eu_pick[0]
+        best_eu_pct_val = _eu_pick[1]
+        best_eu_edge_val = _eu_pick[1] - _eu_pick[2]
 
     # Fallback: nothing passed gates
     # Favorit: coba -1 dulu, tapi hanya jika P(win by 2+) >= 35%.
@@ -2896,6 +3011,16 @@ def _python_select_markets(
         best_eu_line_fmt = f"-{best_eu_n}"
 
     implied_eu, _eu_imp_src = _eu_implied_fn(eu_side, best_eu_n)
+    # Audit kelas-2: paritas AH fix #4 — implied konstanta bukan kuotasi pasar →
+    # edge = 0 (unknown). Konsekuensi disengaja: SEMUA pintu BB EU (rescue edge≥3/5)
+    # mati struktural di no-odds — EU tak punya prior conf×prior, dan uji sinyal
+    # menunjukkan edge-vs-konstanta = transformasi affine dari pct (corr +1.0 per
+    # side/line, LRT chi²=0) alias pct-threshold terselubung asimetris 66/61/53.
+    _eu_has_real_anchor = _eu_imp_src not in ("const", "base")
+    _eu_noodds_tag = ""
+    if not _eu_has_real_anchor and not _EDGE_NOODDS_LEGACY:
+        _eu_noodds_tag = " [EU-no-odds: implied konstanta, edge di-nol-kan]"
+        best_eu_edge_val = 0.0
     edge_eu    = round(best_eu_edge_val, 1)
     conf_eu    = _calibrate_confidence(best_eu_pct_val, edge=edge_eu, market="eu_handicap")
     if edge_eu < 0:
@@ -2956,7 +3081,7 @@ def _python_select_markets(
         "reasoning": (
             f"EU line {best_eu_line_fmt} model={best_eu_pct_val:.1f}% "
             f"vs implied={implied_eu:.1f}%[{_eu_imp_src}] → edge={edge_eu:+.1f}%"
-            f"{_eu_push_trap_note}"
+            f"{_eu_noodds_tag}{_eu_push_trap_note}"
         ),
     }
 
@@ -3180,6 +3305,7 @@ def _python_select_markets(
     # operasi pada variabel conf_* SEBELUM market_confs snapshot) → BB scoring &
     # best_bet konsisten dgn confidence yang dilaporkan sejak awal.
     _EDGE_OVERCONF_THRESHOLD = 20.0
+    _eu_edge_capped = False   # audit kelas-2: dipakai guard rescue EU (loophole 0.55)
     for _mkt, _edge in [
         ("over_under",     edge_ou),
         ("btts",           edge_btts),
@@ -3196,11 +3322,16 @@ def _python_select_markets(
             if _mkt == "over_under":
                 conf_ou = 0.55; result_ou["confidence"] = conf_ou
             elif _mkt == "btts":
+                # Catatan audit kelas-2: utk BTTS cap ini SENGAJA tetap fire pada
+                # baseline-edge — reinterpretasi: divergence-cap vs prior sqrt-team
+                # yang terkalibrasi (|edge| tinggi = model menyimpang dari prior yang
+                # lebih baik → hit turun; beta −0.055, p<1e-16 di uji sinyal).
                 conf_btts = 0.55; result_btts["confidence"] = conf_btts
             elif _mkt == "asian_handicap":
                 conf_ah = 0.55; result_ah["confidence"] = conf_ah
             elif _mkt == "eu_handicap":
                 conf_eu = 0.55; result_eu["confidence"] = conf_eu
+                _eu_edge_capped = True
 
     # [E] Cup: confidence cap per market berdasarkan historical accuracy
     # 1x2=38%, AH=67%, O/U=62%, BTTS=62%, EU=50% → cap sesuai ceiling masing-masing
@@ -3636,6 +3767,11 @@ def _python_select_markets(
     if best_mkt is not None:
         _bb_conf  = market_confs.get(best_mkt, 0)
         _bb_edge  = market_edges.get(best_mkt, 0)
+        # Audit kelas-2: syarat "edge ≥ 5 menyelamatkan dari null" menuntut edge vs
+        # PASAR riil. BTTS adalah satu-satunya market yang edge-nya sengaja tetap
+        # vs baseline (KEEP-FLAGGED) → utk cek ini edge efektifnya 0.
+        if best_mkt == "btts" and not _btts_has_real_odds and not _EDGE_NOODDS_LEGACY:
+            _bb_edge = 0.0
         if _bb_conf <= 0.52 and _bb_edge < 5.0:
             logger.info(
                 f"[BB-MinConv] {best_mkt} conf={_bb_conf:.2f}≤0.52 + edge={_bb_edge:+.1f}%<5% "
@@ -3658,6 +3794,11 @@ def _python_select_markets(
         for _mk in ("asian_handicap", "over_under", "btts"):
             if _mk in _BB_HARD_EXCLUDED:
                 continue
+            # Audit kelas-2: fallback ini berlabel "edge-based" → edge-nya wajib vs
+            # pasar riil. AH/O-U otomatis (edge no-odds sudah 0 < threshold); BTTS
+            # edge-nya sengaja tetap vs baseline (KEEP-FLAGGED) → guard eksplisit.
+            if _mk == "btts" and not _btts_has_real_odds and not _EDGE_NOODDS_LEGACY:
+                continue
             _c = market_confs.get(_mk, 0)
             _e = market_edges.get(_mk, 0)
             if _mk == "asian_handicap":
@@ -3678,13 +3819,18 @@ def _python_select_markets(
                 f"(candidates={[(c[0], round(c[1],1)) for c in _fallback_candidates]})"
             )
 
-    # ── EU HDP fallback rescue untuk BB-None (Fix 1 dari ceiling analysis) ──
-    # Empirical evidence (logs/backtest_sprint4 + OOS100 combined, 279 matches):
-    #   EU HDP market overall acc = 197/279 = 71%  (highest single market)
-    #   EU HDP in BB-None cases:   33/46 = 72% rescue potential
-    #   Hypothetical BB with EU-fallback: 68% (+4pp vs 64% without)
-    # EU HDP legacy-excluded karena asumsi push-heavy. Data menunjukkan asumsi salah.
-    # Syarat: EU pct ≥ 60% AND edge ≥ 3% (genuine signal, not fallback noise).
+    # ── EU HDP fallback rescue untuk BB-None ──
+    # Revalidasi 2026-07-27 (audit kelas-2, korpus 3.643 prediksi EU + 114 BB EU):
+    #   - "69-72% hit di garis +1" TEREPLIKASI (BB-None +1: 336/465 = 72.3%) TAPI
+    #     itu properti struktural garis safety (menang∪seri favorit), BUKAN bukti
+    #     +EV — di harga riil +1 (implied 61-85%) hit segitu ≈ break-even; korelasi
+    #     edge↔menang r=−0.12. Klaim lama "EU overall 71% highest market" RUNTUH
+    #     di korpus penuh (61.2%; garis −1 cuma 31.9%).
+    #   - 105/114 BB EU historis lahir dari edge-vs-KONSTANTA (rezim no-odds).
+    # Pasca kelas-2: edge_eu = 0 bila anchor non-real → rescue ini mati struktural
+    # di no-odds (by design, EU tak punya prior conf×prior); hanya fire pada edge
+    # RIIL. Guard `_eu_edge_capped`: EdgeCap men-set conf 0.55 == ambang ≥0.55
+    # (inklusif) → tanpa guard, edge ekstrem justru lolos rescue.
     if best_mkt is None:
         _eu_pct = best_eu_pct_val
         _eu_edge = edge_eu
@@ -3692,13 +3838,30 @@ def _python_select_markets(
         # Flip picks: threshold diturunkan ke 45% (market-structure correction, bukan direction bet)
         _eu_pct_threshold = 45.0 if _eu_flip_applied else 60.0
         _eu_edge_threshold = 5.0 if _eu_flip_applied else 3.0  # ketat sedikit utk flip
-        if _eu_pct >= _eu_pct_threshold and _eu_edge >= _eu_edge_threshold and _eu_conf >= 0.55:
+        if (_eu_pct >= _eu_pct_threshold and _eu_edge >= _eu_edge_threshold
+                and _eu_conf >= 0.55 and not _eu_edge_capped):
             best_mkt = "eu_handicap"
             logger.info(
                 f"[BB-Fallback] EU HDP rescue: {market_selections['eu_handicap']} "
                 f"pct={_eu_pct:.1f}% edge={_eu_edge:+.1f}% conf={_eu_conf:.2f} "
-                f"({'flip-pick threshold 45%' if _eu_flip_applied else 'data: EU 72% hit rate in BB-None sample'})"
+                f"({'flip-pick threshold 45%' if _eu_flip_applied else 'real-edge only sejak 2026-07-27'})"
             )
+
+    # Audit kelas-2: BB yang lolos via conf×prior di rezim no-odds bukan "value bet"
+    # — tak ada kuotasi pasar, edge-nya 0/vs-baseline. Frasa "Best edge: +0.0%"
+    # menyesatkan → dilabeli jujur sebagai conviction pick. Peta realness per market
+    # (BTTS sengaja KEEP-FLAGGED: edge-nya vs baseline, tetap bukan pasar).
+    _bb_edge_is_real = {
+        "over_under":     _ou_has_real_odds,
+        "asian_handicap": _ah_has_real_odds,
+        "btts":           _btts_has_real_odds,
+        "eu_handicap":    _eu_has_real_anchor,
+        "double_chance":  bool(_dc_odds),
+        "1x2":            bool(h2h_odds),
+    }
+
+    def _bb_label(mkt: str) -> str:
+        return "Best edge" if _bb_edge_is_real.get(mkt, True) else "Conviction pick (tanpa kuotasi pasar)"
 
     if best_mkt is None:
         best_bet = None
@@ -3709,7 +3872,7 @@ def _python_select_markets(
             "confidence": market_confs[best_mkt],
             "edge":       market_edges[best_mkt],
             "reasoning":  (
-                f"Best edge: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
+                f"{_bb_label(best_mkt)}: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
                 f"(conf={market_confs[best_mkt]:.2f})"
             ),
         }
@@ -3852,7 +4015,7 @@ def _python_select_markets(
                 "confidence": market_confs[best_mkt],
                 "edge":       market_edges[best_mkt],
                 "reasoning":  (
-                    f"Best edge: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
+                    f"{_bb_label(best_mkt)}: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
                     f"(conf={market_confs[best_mkt]:.2f}) "
                     f"[MinOdds-reselect: {_old_bb_mkt} pick odds <{_MIN_PICK_ODDS:.2f}]"
                 ),
@@ -4167,13 +4330,18 @@ def _python_select_markets(
                             _nbe = market_edges.get(_new_best_mkt, 0)
                             if _nbc <= 0.52 and _nbe < 5.0:
                                 _new_best_mkt = None
-                        # Jika masih None, coba EU rescue (edge ≥ 3%, pct ≥ 60%)
+                        # Jika masih None, coba EU rescue (edge RIIL ≥ 3%, pct ≥ 60%;
+                        # audit kelas-2: edge_eu kini 0 di no-odds → mati struktural
+                        # di rezim konstanta; guard _eu_edge_capped = paritas rescue utama)
+                        _nt_div_eu_rescued = False
                         if _new_best_mkt is None:
                             _eu_pct_r = best_eu_pct_val
                             _eu_edge_r = edge_eu
                             _eu_conf_r = market_confs.get("eu_handicap", 0)
-                            if _eu_pct_r >= 60.0 and _eu_edge_r >= 3.0 and _eu_conf_r >= 0.55:
+                            if (_eu_pct_r >= 60.0 and _eu_edge_r >= 3.0
+                                    and _eu_conf_r >= 0.55 and not _eu_edge_capped):
                                 _new_best_mkt = "eu_handicap"
+                                _nt_div_eu_rescued = True
                         if _new_best_mkt is not None:
                             best_mkt = _new_best_mkt
                             best_bet = {
@@ -4181,9 +4349,13 @@ def _python_select_markets(
                                 "selection":  market_selections[best_mkt],
                                 "confidence": market_confs[best_mkt],
                                 "edge":       market_edges[best_mkt],
+                                # Tag pembeda [NT-λ-DIV-EU]: jalur rescue ini dulu tak
+                                # terbedakan dari rescue utama di storage (reasoning
+                                # identik) → atribusi per-jalur mustahil saat audit.
                                 "reasoning":  (
-                                    f"Best edge: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
+                                    f"{_bb_label(best_mkt)}: {market_selections[best_mkt]} → {market_edges[best_mkt]:+.1f}% "
                                     f"(conf={market_confs[best_mkt]:.2f})"
+                                    + (" [NT-λ-DIV-EU]" if _nt_div_eu_rescued else " [NT-λ-DIV-RESELECT]")
                                 ),
                             }
                             logger.info(
@@ -4268,7 +4440,7 @@ def _python_select_markets(
             f"({ph:.0f}%/{pd_:.0f}%/{pa:.0f}%). {ou_dir} {best_ou_line} expected (λ={lam_sum:.2f})."
         ),
         "key_insight": (
-            f"Best edge: {best_bet['market']} {best_bet['selection']} ({best_bet['edge']:+.1f}%)"
+            f"{_bb_label(best_bet['market'])}: {best_bet['market']} {best_bet['selection']} ({best_bet['edge']:+.1f}%)"
             if best_bet else "No eligible best bet — all markets excluded"
         ),
     }

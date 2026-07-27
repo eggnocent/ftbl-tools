@@ -191,7 +191,12 @@ _bb = res_h.get("best_bet"); _ki = res_h["summary"]["key_insight"]
 print(f"  best_bet={_bb.get('market') if _bb else None} key_insight={_ki!r}")
 if _bb is None and _ki != "No eligible best bet — all markets excluded":
     fails.append("J: key_insight stale saat BB None")
-if _bb is not None and _ki != f"Best edge: {_bb['market']} {_bb['selection']} ({_bb['edge']:+.1f}%)":
+_ki_ok = _bb is None or _ki in {
+    f"Best edge: {_bb['market']} {_bb['selection']} ({_bb['edge']:+.1f}%)",
+    # Audit kelas-2: BB conviction di rezim no-odds dilabeli jujur (bukan "Best edge +0.0%")
+    f"Conviction pick (tanpa kuotasi pasar): {_bb['market']} {_bb['selection']} ({_bb['edge']:+.1f}%)",
+}
+if not _ki_ok:
     fails.append("J: key_insight != best_bet")
 
 print("\n" + "=" * 70)
