@@ -163,6 +163,39 @@ _ESPN_TO_TS: dict[str, str | None] = {
 }
 
 
+# Kolom keluarga xG di TeamStats LEGACY memakai 0.0 sebagai sentinel "kolom
+# sumber kosong", bukan nilai terobservasi (doktrin sama dengan guard xG-nol di
+# scrape_xg_only dan _pos() di klasifikasi tier — xG 0.0 semusim tidak ada di
+# dunia nyata). Sejak λ-selection pindah ke _first_not_none (nol = data), 0.0
+# sentinel bisa lolos jadi λ_raw → wajib dinormalisasi ke None di boundary baca
+# legacy ini. Jalur snapshot canonical TIDAK lewat sini (swap arbitration
+# terjadi setelahnya) — di sana nol memang valid by design.
+_LEGACY_ZERO_SENTINEL_XG_KEYS = (
+    "xg", "xga", "xg_per_match", "xga_per_match",
+    "xg_last5", "xga_last5",
+    "xg_home_pm", "xga_home_pm", "xg_away_pm", "xga_away_pm",
+    "xg_home_last5", "xga_home_last5", "xg_away_last5", "xga_away_last5",
+    "sc_xg_per_match", "sc_xga_per_match",
+    "ws_xg_per_match", "ws_xga_per_match",
+)
+
+
+def _drop_zero_xg_sentinels(d: dict) -> list[str]:
+    """Set kolom xG legacy bernilai ≤0 ke None; return daftar key yang di-drop."""
+    dropped = []
+    for key in _LEGACY_ZERO_SENTINEL_XG_KEYS:
+        value = d.get(key)
+        if isinstance(value, (int, float)) and value <= 0.0:
+            d[key] = None
+            dropped.append(key)
+    return dropped
+
+
+def _xg_or_none(value):
+    """Nilai xG legacy valid hanya bila > 0 (0.0 = sentinel kosong)."""
+    return value if value is not None and value > 0 else None
+
+
 class PredictionService:
     # model=None → ikut DEFAULT_MODEL (LLM_PROVIDER, default openai/gpt-4o-mini).
     # Dulu default kelas di-hardcode "qwen3.5:4b" → caller yang tak pass model
@@ -1948,8 +1981,10 @@ class PredictionService:
         blended_fields = {
             "avg_goals_for":      (d.get("avg_goals_for"),      euro_stats.avg_goals_for),
             "avg_goals_against":  (d.get("avg_goals_against"),  euro_stats.avg_goals_against),
-            "xg_per_match":       (d.get("xg_per_match"),       euro_stats.xg_per_match),
-            "xga_per_match":      (d.get("xga_per_match"),      euro_stats.xga_per_match),
+            # Sisi euro dibaca langsung dari ORM → guard sentinel 0.0 juga di sini
+            # (baris domestik sudah disanitasi di _get_enriched_stats).
+            "xg_per_match":       (d.get("xg_per_match"),       _xg_or_none(euro_stats.xg_per_match)),
+            "xga_per_match":      (d.get("xga_per_match"),      _xg_or_none(euro_stats.xga_per_match)),
             "goals_for_last5":    (d.get("goals_for_last5"),    euro_stats.goals_for_last5),
             "goals_against_last5":(d.get("goals_against_last5"),euro_stats.goals_against_last5),
         }
@@ -2408,6 +2443,17 @@ class PredictionService:
             "sc_offsides_pm":             getattr(stats, "sc_offsides_pm",             None),
         }
 
+        # Normalisasi sentinel 0.0 → None SEBELUM euro blend & fallback chain:
+        # dengan ini _blend_euro_stats tidak merata-ratakan sentinel dengan nilai
+        # riil, dan fallback ms-xG / goals-proxy (yang cek `is None`) aktif
+        # sebagaimana didesain alih-alih λ jatuh ke default 1.3.
+        _dropped_xg = _drop_zero_xg_sentinels(d)
+        if _dropped_xg:
+            logger.info(
+                f"       [ZeroSentinel] {team_name} [{stats.league}]: "
+                f"xG sentinel 0.0 di-drop → None: {', '.join(_dropped_xg)}"
+            )
+
         # Blend dengan European competition stats jika match adalah UEFA/continental
         d = self._blend_euro_stats(d, team_name, league)
 
@@ -2447,21 +2493,28 @@ class PredictionService:
         if d.get("xga_per_match") is None:
             d["xga_per_match"] = ga
 
-        # venue split — pakai gf_home_pm / ga_home_pm jika ada
-        if d.get("xg_home_pm") is None and d.get("gf_home_pm") is not None:
+        # venue split — pakai gf_home_pm / ga_home_pm jika ada.
+        # Syarat > 0, bukan sekadar not-None: bucket venue 0.0 di TeamStats
+        # terbukti artefak windowing/bobot NT, bukan observasi (Peru gf_away_pm
+        # tersimpan 0.0 padahal match log riil 10 away @0.5 gpg) — 0.0 di sini
+        # akan jadi λ_raw=0.0 via _first_not_none.
+        if d.get("xg_home_pm") is None and _xg_or_none(d.get("gf_home_pm")) is not None:
             d["xg_home_pm"]  = d["gf_home_pm"]
-            d["xga_home_pm"] = d.get("ga_home_pm")
-        if d.get("xg_away_pm") is None and d.get("gf_away_pm") is not None:
+            d["xga_home_pm"] = _xg_or_none(d.get("ga_home_pm"))
+        if d.get("xg_away_pm") is None and _xg_or_none(d.get("gf_away_pm")) is not None:
             d["xg_away_pm"]  = d["gf_away_pm"]
-            d["xga_away_pm"] = d.get("ga_away_pm")
+            d["xga_away_pm"] = _xg_or_none(d.get("ga_away_pm"))
 
-        # Jika venue split juga kosong, spread overall ke home/away
+        # Jika venue split juga kosong, spread estimasi OVERALL TERBAIK ke
+        # home/away — xg_per_match/xga_per_match di titik ini sudah berisi xG
+        # riil atau goals-proxy. Dulu spread pakai raw gf/ga → goals-proxy bisa
+        # menyalip xG riil di λ chain (venue key dibaca lebih dulu).
         if d.get("xg_home_pm") is None:
-            d["xg_home_pm"]  = gf
-            d["xga_home_pm"] = ga
+            d["xg_home_pm"]  = d.get("xg_per_match")
+            d["xga_home_pm"] = d.get("xga_per_match")
         if d.get("xg_away_pm") is None:
-            d["xg_away_pm"]  = gf
-            d["xga_away_pm"] = ga
+            d["xg_away_pm"]  = d.get("xg_per_match")
+            d["xga_away_pm"] = d.get("xga_per_match")
 
         return d
 

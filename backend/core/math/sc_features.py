@@ -162,12 +162,16 @@ def spt_btts_boost(spt: float | None, opp_aerial_def: float | None = None) -> fl
     return min(0.02, (spt - 1.5) * 0.01)  # base +2pp
 
 
-# CAI: typical 0.1-0.5. >0.7 = strong counter team.
-# Returns AH underdog conviction boost (added to conf_ah for underdog side)
+# CAI per-match empiris (n=1330 baris team_stats, 2026-07): median 0.10,
+# p75 0.16, p90 0.24, p95 0.31, p99 0.50. Threshold lama 0.5 dikalibrasi di era
+# implementasi season-total (median 2.03 — fire 78.5% tim, max-boost 62.2% =
+# boost nyaris universal, bukan sinyal); pada skala per-match 0.5 ≈ p99 → boost
+# mati struktural. Rekalibrasi ke intent "strong counter teams": fire ≥ p75,
+# max +4pp di ≈ p95.
 def cai_ah_underdog_boost(cai: float | None) -> float:
-    if cai is None or cai < 0.5:
+    if cai is None or cai < 0.15:
         return 0.0
-    return min(0.04, (cai - 0.5) * 0.05)  # max +4pp conf for strong counter teams
+    return min(0.04, (cai - 0.15) * 0.25)  # max +4pp tercapai di CAI ≈ 0.31 (p95)
 
 
 # TCI: typical -10 to +20. >15 = dominant team.

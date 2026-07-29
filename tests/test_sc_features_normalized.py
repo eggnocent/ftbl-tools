@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from backend.core.math.sc_features import compute_sc_features
+from backend.core.math.sc_features import cai_ah_underdog_boost, compute_sc_features
 
 
 def test_dvi_normalizes_season_totals_by_matches_played():
@@ -83,3 +83,26 @@ def test_total_based_features_require_positive_matches_played(matches_played):
 
 def test_feature_output_contract_is_unchanged():
     assert set(compute_sc_features({})) == {"dvi", "spt", "cai", "ibq", "tci"}
+
+
+# ── cai_ah_underdog_boost: rekalibrasi ke skala per-match ────────────────────
+# Distribusi CAI per-match (n=1330, 2026-07): median 0.10, p75 0.16, p95 0.31.
+# Threshold lama 0.5 (era season-total) = p99 skala baru → boost mati struktural.
+
+
+def test_cai_boost_silent_below_p75_threshold():
+    assert cai_ah_underdog_boost(None) == 0.0
+    assert cai_ah_underdog_boost(0.10) == 0.0   # median — tim biasa, tak boleh fire
+    assert cai_ah_underdog_boost(0.149) == 0.0
+
+
+def test_cai_boost_fires_above_threshold_and_caps_at_p95():
+    assert cai_ah_underdog_boost(0.20) == pytest.approx(0.0125)
+    assert cai_ah_underdog_boost(0.31) == pytest.approx(0.04)   # p95 → cap
+    assert cai_ah_underdog_boost(1.5) == 0.04                   # cap tak terlampaui
+
+
+def test_cai_boost_monotonic_in_firing_range():
+    values = [cai_ah_underdog_boost(c) for c in (0.15, 0.18, 0.22, 0.26, 0.31)]
+    assert values == sorted(values)
+    assert values[0] == 0.0 and values[-1] == pytest.approx(0.04)
