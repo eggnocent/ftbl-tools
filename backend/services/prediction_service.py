@@ -930,7 +930,11 @@ class PredictionService:
                     PlayerStats.source == "fotmob", PlayerStats.team_name == match.away_team).all()
                 player_module = compute_player_module(
                     match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq,
-                    home_bench_players=home_bench_players, away_bench_players=away_bench_players)
+                    home_bench_players=home_bench_players, away_bench_players=away_bench_players,
+                    # cutoff = kickoff → fitur match-log FotMob (expected-minutes &
+                    # form) hanya melihat laga SEBELUM match ini. Tanpa argumen ini
+                    # seluruh jalur match-log mati (fail-closed, bukan log penuh).
+                    cutoff=match.match_date, match_league=match.league)
                 # base λ (post-DC, PRE player-module) → snapshot self-contained utk harness #9
                 player_module["base_lambda"] = {
                     "home": home_stats.get("adj_lambda"), "away": away_stats.get("adj_lambda")}

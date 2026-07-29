@@ -19,6 +19,8 @@ Konstanta v1 — TUNABLE (belum dikalibrasi; validasi forward via harness_player
 """
 import json
 import math
+import os
+from datetime import datetime, timezone
 
 # ── shrinkage / skala ────────────────────────────────────────────────────────
 _W_MIN_DENOM = 900.0
@@ -42,6 +44,26 @@ _LOW_COVERAGE, _OPP_MIN_COV = 0.50, 0.50
 # kompetisi NT (utk pisahkan club vs NT form dari match-log)
 _NT_LEAGUE_HINTS = ("world cup", "friendl", "nations league", "qualific", "euro",
                     "copa", "cup of nations", "asian cup", "confederations", "gold cup")
+
+# ── match-log FotMob (`recent_matches_json`) ─────────────────────────────────
+# Aset: 234.108 entry / 6.800 pemain, 100% ber-`matchDate` → PIT-able. Field per
+# entry: minutesPlayed, onBench, goals, assists, ratingProps.rating, leagueName.
+# TIDAK ADA xG per-match → form di sini berbasis rating/menit, BUKAN xG; karena
+# itu dipakai sebagai modifier kecil ber-shrink, bukan pengganti npxG musim.
+_LOG_WINDOW = 6               # jumlah laga terakhir (pra-cutoff) untuk menit & form
+_LOG_MIN_FOR_MINUTES = 3      # di bawah ini → jatuh ke proxy musim (lama)
+_LOG_MIN_FOR_FORM = 4         # form butuh sampel lebih tebal daripada menit
+# Skala form DIUKUR dari korpus, bukan ditebak: SD dari (rata-rata rating jendela
+# 6 laga − rata-rata musim) = 0.329 di 5.228 pemain / 151.399 entry ber-rating
+# (p5/p95 = −0.54/+0.51). Jadi z di sini benar-benar z-score, bukan angka arbitrer.
+# SD rating antar-laga mentah 0.71 — yang relevan untuk form adalah SD RATA-RATA
+# jendela, jauh lebih kecil karena rata-rata meredam noise per-laga.
+_SCALE_RATING = 0.329
+_FORM_PER_SD = 0.06           # penyesuaian att_impact per 1 SD form (pra-shrink)
+_FORM_MAX_ADJ = 0.10          # pengaman keras ±10%; dgn slope di atas praktis tak binding
+_FORM_SHRINK_N = 6.0          # shrink form ke 0 saat sampel tipis: n/(n+k)
+# Kill-switch: 0 = matikan seluruh jalur match-log (kembali ke perilaku pra-2026-07-29).
+_LOG_FEATURES_ON = os.environ.get("PLAYER_MODULE_MATCHLOG", "1") != "0"
 
 # ── #1 league strength / competition tier (schema-ready; default 1.0) ─────────
 # CATATAN: nilai SENGAJA default 1.0 — belum ada koefisien tervalidasi. Mengisi
@@ -111,9 +133,139 @@ def _val(ss, key):
     return s.get("value") if isinstance(s, dict) else None
 
 
-def player_features(p: dict) -> dict:
+# ── match-log: parse + guard point-in-time ───────────────────────────────────
+
+def _as_utc(value) -> datetime | None:
+    """Normalisasi ke datetime aware UTC. Naive di-asumsikan UTC (konvensi DB)."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        text = str(value).strip().replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _parse_match_log(p: dict) -> list[dict]:
+    """Entry match-log yang ber-tanggal valid, diurut TERBARU dulu.
+
+    FotMob mengirim urutan desc, tapi kita urutkan ulang sendiri — mengandalkan
+    urutan provider untuk logika PIT itu asumsi yang tak terverifikasi per-baris.
+    """
+    try:
+        log = json.loads(p.get("recent_matches_json") or "[]")
+    except Exception:
+        return []
+    if not isinstance(log, list):
+        return []
+    out = []
+    for entry in log:
+        if not isinstance(entry, dict):
+            continue
+        when = _as_utc((entry.get("matchDate") or {}).get("utcTime"))
+        if when is None:
+            continue                      # tanpa tanggal → tak bisa dijamin PIT → buang
+        out.append({**entry, "_dt": when})
+    out.sort(key=lambda e: e["_dt"], reverse=True)
+    return out
+
+
+def _log_before(log: list[dict], cutoff: datetime | None, want_nt: bool | None) -> list[dict]:
+    """Entry SEBELUM cutoff (leak-free), opsional disaring kompetisi NT vs klub.
+
+    cutoff None = tak ada konteks tanggal → kembalikan kosong, JANGAN pakai log
+    apa adanya: itu persis jalur yang membuat form NT lama bocor look-ahead.
+    """
+    if not log or cutoff is None:
+        return []
+    picked = []
+    for entry in log:
+        if entry["_dt"] >= cutoff:
+            continue                      # laga di hari-H/sesudahnya = look-ahead
+        if want_nt is not None:
+            is_nt = any(h in (entry.get("leagueName") or "").lower()
+                        for h in _NT_LEAGUE_HINTS)
+            if is_nt is not want_nt:
+                continue
+        picked.append(entry)
+    return picked
+
+
+def _entry_rating(entry: dict) -> float | None:
+    """Rating laga; 0/None = TIDAK DINILAI (mis. pemain cadangan), bukan nilai nol."""
+    rating = (entry.get("ratingProps") or {}).get("rating")
+    try:
+        value = float(rating)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _expected_minutes_from_log(entries: list[dict]) -> tuple[float, int] | None:
+    """E[menit] = rata-rata menit N laga terakhir (entry bangku = 0 → rotasi ikut terhitung).
+
+    CAVEAT: pemain yang absen total (cedera/suspensi) TIDAK muncul sebagai entry
+    0-menit — ketidaktersediaan tak terlihat di log. Tidak dikoreksi di sini karena
+    estimator ini hanya dipakai untuk pemain yang SUDAH ada di lineup hari ini.
+    """
+    window = entries[:_LOG_WINDOW]
+    if len(window) < _LOG_MIN_FOR_MINUTES:
+        return None
+    total = 0.0
+    for entry in window:
+        try:
+            total += max(0.0, min(120.0, float(entry.get("minutesPlayed") or 0)))
+        except (TypeError, ValueError):
+            pass
+    return round(min(90.0, total / len(window)), 1), len(window)
+
+
+def _form_adjustment(entries: list[dict], season_avg_rating) -> dict:
+    """Penyesuaian att_impact dari form rating terakhir vs rata-rata musim.
+
+    Sengaja berbasis RATING, bukan gol: log tak memuat xG per-laga, dan gol mentah
+    = noise finishing (modul ini justru meng-shrink goals−xG dengan `_FINISH_SHRINK`).
+    Di-shrink n/(n+k) lalu di-clamp ±`_FORM_MAX_ADJ` — form pemain itu mean-reverting,
+    jadi bobotnya kecil dan auditable, bukan pengganti baseline musim.
+
+    Kalibrasi: z = deviasi / 0.329 (1 SD empiris jendela-6), lalu `_FORM_PER_SD`
+    6% per SD. Pemain p95 (dev +0.51 → z 1.55, shrink 0.5) ≈ +4.7% impact.
+    """
+    blank = {"form_factor": 1.0, "form_z": None, "form_n": 0, "form_avg_rating": None}
+    try:
+        baseline = float(season_avg_rating)
+    except (TypeError, ValueError):
+        return blank
+    if baseline <= 0:
+        return blank
+    ratings = [r for r in (_entry_rating(e) for e in entries[:_LOG_WINDOW]) if r is not None]
+    if len(ratings) < _LOG_MIN_FOR_FORM:
+        return blank
+    recent = sum(ratings) / len(ratings)
+    z = (recent - baseline) / _SCALE_RATING
+    shrunk = z * (len(ratings) / (len(ratings) + _FORM_SHRINK_N))
+    factor = 1.0 + max(-_FORM_MAX_ADJ, min(_FORM_MAX_ADJ, shrunk * _FORM_PER_SD))
+    return {
+        "form_factor": round(factor, 4),
+        "form_z": round(z, 3),
+        "form_n": len(ratings),
+        "form_avg_rating": round(recent, 2),
+    }
+
+
+def player_features(p: dict, cutoff: datetime | None = None,
+                    is_nt_match: bool = False) -> dict:
     """Feature vector lengkap per pemain (availability + attacking + role-aware + NT form +
-    league-strength/source-confidence)."""
+    league-strength/source-confidence).
+
+    `cutoff` = kickoff match target. Semua fitur match-log HANYA memakai laga
+    sebelum cutoff; tanpa cutoff jalur match-log dimatikan (bukan di-fallback ke
+    log penuh) supaya tak ada jalan diam-diam menuju look-ahead.
+    """
     ss = _season(p)
     has_deep = bool(ss)
     mins = float(p.get("minutes") or 0)
@@ -141,8 +293,17 @@ def player_features(p: dict) -> dict:
     gc_on  = _val(ss, "goals_conceded")
     goals_prevented = round((xga_on - gc_on), 2) if (xga_on is not None and gc_on is not None) else None
 
-    # NT recent form dari match-log (pisahkan dari club; leak-free saat di-filter caller)
-    nt = _nt_recent(p)
+    # match-log FotMob, di-guard point-in-time (kosong bila cutoff None / killswitch off)
+    log = _parse_match_log(p) if (_LOG_FEATURES_ON and cutoff is not None) else []
+    # menit & form diambil dari kompetisi SEJENIS: rotasi klub tak diprediksi oleh
+    # menit di turnamen NT, dan sebaliknya.
+    log_same_comp = _log_before(log, cutoff, want_nt=is_nt_match)
+    exp_min_log = _expected_minutes_from_log(log_same_comp)
+    form = _form_adjustment(log_same_comp, p.get("avg_rating"))
+
+    # NT recent form dari match-log — PIT-filtered (dulu memakai log PENUH termasuk
+    # laga setelah match target = look-ahead; lihat catatan leak di CLAUDE.md).
+    nt = _nt_recent(_log_before(log, cutoff, want_nt=True))
 
     # role-aware ATTACKING impact (untuk λ-for) — di-shrink ke baseline posisi
     wn, wa, wt = _ATT_ROLE.get(grp, (0.5, 0.5, 0.0))
@@ -151,8 +312,10 @@ def player_features(p: dict) -> dict:
     att_impact = round(rel * raw_att + (1 - rel) * base, 4)
 
     # #1 league-strength rescale (default 1.0) — delta pakai adjusted, bukan raw
+    # #2 form match-log (rating last-N vs musim) — modifier kecil ber-shrink, di
+    # ATAS impact musim; season tetap tulang punggung.
     lsf = _league_strength(league)
-    adj_impact = round(att_impact * lsf, 4)
+    adj_impact = round(att_impact * lsf * form["form_factor"], 4)
 
     return {
         "name": p.get("player_name"), "pos": grp,
@@ -168,31 +331,36 @@ def player_features(p: dict) -> dict:
         "def_actions90": round(da90, 2), "recoveries90": round(rec90, 2),
         "aerials90": round(aer90, 2), "goals_prevented": goals_prevented,
         "att_impact": att_impact,                 # raw role impact
-        "adjusted_player_impact": adj_impact,     # × league_strength_factor (dipakai delta)
+        "adjusted_player_impact": adj_impact,     # × league_strength × form (dipakai delta)
         "nt_recent": nt,                          # club vs NT separation (WC)
+        # match-log (PIT) — auditable, dan dipakai forward-eval memisah efek form
+        "form_factor": form["form_factor"], "form_z": form["form_z"],
+        "form_n": form["form_n"], "form_avg_rating": form["form_avg_rating"],
+        "log_exp_minutes": exp_min_log[0] if exp_min_log else None,
+        "log_exp_minutes_n": exp_min_log[1] if exp_min_log else 0,
+        "impact_before_form": round(att_impact * lsf, 4),
     }
 
 
-def _nt_recent(p: dict, max_matches: int = 12) -> dict:
-    """Form NT terakhir dari match-log (kompetisi NT saja). Terpisah dari club stats."""
-    try:
-        log = json.loads(p.get("recent_matches_json") or "[]")
-    except Exception:
-        return {"nt_matches": 0}
+def _nt_recent(nt_entries: list[dict], max_matches: int = 12) -> dict:
+    """Form NT terakhir dari match-log NT yang SUDAH di-filter PIT oleh pemanggil.
+
+    Dulu fungsi ini mem-parse `recent_matches_json` sendiri tanpa batas tanggal —
+    docstring-nya mengklaim "leak-free saat di-filter caller" padahal tak ada satu
+    pun pemanggil yang memfilter → form NT memuat laga SESUDAH match target.
+    Sekarang input wajib berupa entry pra-cutoff.
+    """
     g = mins = apps = 0
     rts = []
-    for m in log:
-        lg = (m.get("leagueName") or "").lower()
-        if not any(h in lg for h in _NT_LEAGUE_HINTS):
-            continue
+    for m in nt_entries:
         if m.get("onBench"):
             continue
         g += m.get("goals") or 0
         mins += m.get("minutesPlayed") or 0
         apps += 1
-        rt = (m.get("ratingProps") or {}).get("rating")
+        rt = _entry_rating(m)
         if rt:
-            rts.append(float(rt))
+            rts.append(rt)
         if apps >= max_matches:
             break
     return {
@@ -205,29 +373,44 @@ def _nt_recent(p: dict, max_matches: int = 12) -> dict:
 def _expected_minutes(f: dict, is_confirmed: bool) -> tuple[float, str]:
     """#4 leak-safe expected minutes.
 
-    Default (lineup BELUM confirmed = predicted XI): pakai HISTORICAL role
-    (season minutes/match, leak-free) — JANGAN asumsikan 90 buta & JANGAN pakai
-    menit aktual match ini. Confirmed XI (info sah pra-kickoff): starter → 90.
+    Default (lineup BELUM confirmed = predicted XI): pakai HISTORICAL role — JANGAN
+    asumsikan 90 buta & JANGAN pakai menit aktual match ini. Confirmed XI (info sah
+    pra-kickoff): starter → 90.
+
+    Sumber historis, berurutan:
+      1. match-log FotMob N laga terakhir PRA-CUTOFF (rata-rata menit; entry bangku
+         = 0 menit, jadi rotasi ikut terhitung) — mengenali pemain yang BARU turun
+         peringkat/naik peran, yang tak terlihat di rata-rata semusim;
+      2. proxy musim `minutes/matches` (perilaku lama) bila log tipis (<3 laga).
     """
-    hist = min(90.0, f["minutes"] / f["matches"]) if f["matches"] else 0.0
+    log_min = f.get("log_exp_minutes")
+    if log_min is not None:
+        hist, source = float(log_min), "match_log"
+    else:
+        hist = min(90.0, f["minutes"] / f["matches"]) if f["matches"] else 0.0
+        source = "season_proxy"
     if is_confirmed:
         # XI dikonfirmasi sebelum KO → dia start; ekspektasi ≈90 (floor historis)
-        return round(max(hist, 70.0) if hist > 0 else 90.0, 1), "confirmed_xi"
+        return round(max(hist, 70.0) if hist > 0 else 90.0, 1), f"confirmed_xi:{source}"
     # predicted XI → historical role (rotasi tercermin di hist < 90)
-    return round(hist if hist > 0 else 45.0, 1), "historical_role"
+    return round(hist if hist > 0 else 45.0, 1), f"historical_role:{source}"
 
 
 def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
-                 lineup_confirmed: bool = False, bench_players: list | None = None) -> dict:
+                 lineup_confirmed: bool = False, bench_players: list | None = None,
+                 cutoff: datetime | None = None, is_nt_match: bool = False) -> dict:
     starters = [p for p in lineup_players if p.get("is_starting")]
     missing = [p for p in lineup_players if not p.get("is_starting")]
 
-    feats = [player_features(p) for p in starters]
+    def _feat(p):
+        return player_features(p, cutoff=cutoff, is_nt_match=is_nt_match)
+
+    feats = [_feat(p) for p in starters]
     feats = [f for f in feats if f]
 
     # bench (pengganti hari ini) → replacement-level per posisi (pemain absen/ditarik
     # diganti dari bangku, bukan rata-rata skuad). Best att-impact bench per posisi.
-    bench_feats = [player_features(p) for p in (bench_players or [])]
+    bench_feats = [_feat(p) for p in (bench_players or [])]
     bench_feats = [f for f in bench_feats if f]
     bench_by_pos: dict[str, float] = {}
     for bf in bench_feats:
@@ -238,13 +421,16 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
         if bench_feats else None
 
     # baseline per-posisi dari skuad (replacement baseline) — pakai adjusted_player_impact
-    squad_feats = [player_features({
+    squad_feats = [_feat({
         "player_name": getattr(r, "player_name", None), "position": getattr(r, "position", None),
         "league": getattr(r, "league", None),
         "minutes": getattr(r, "minutes", None), "appearances": getattr(r, "appearances", None),
         "season_stats_json": getattr(r, "season_stats_json", None),
         "recent_matches_json": getattr(r, "recent_matches_json", None),
         "xg_pg": getattr(r, "xg_pg", None), "xa_pg": getattr(r, "xa_pg", None),
+        # baseline skuad harus dinilai dengan aturan form yang SAMA seperti XI —
+        # kalau tidak, delta = (impact ber-form) − (baseline tanpa form) = bias.
+        "avg_rating": getattr(r, "avg_rating", None),
     }) for r in squad_rows]
     pos_baseline = {}
     for grp in ("FWD", "MID", "DEF", "GK"):
@@ -261,7 +447,9 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
         contribs.append({"name": f["name"], "pos": f["pos"], "delta": round(delta, 4),
                          "exp_min": round(exp_min), "exp_min_source": exp_src,
                          "contribution": contrib, "npxg90": f["npxg90"], "xa90": f["xa90"],
-                         "reliability": f["reliability"]})
+                         "reliability": f["reliability"],
+                         "form_factor": f.get("form_factor"), "form_z": f.get("form_z"),
+                         "form_n": f.get("form_n"), "log_minutes_n": f.get("log_exp_minutes_n")})
     lineup_att_delta = round(sum(c["contribution"] for c in contribs), 3) if contribs else None
     att_delta_z = round(lineup_att_delta / _SCALE_ATT_DELTA, 3) if lineup_att_delta is not None else None
 
@@ -270,7 +458,7 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
     gk_absence = 0
     miss_names = []
     for p in missing:
-        mf = player_features(p)
+        mf = _feat(p)
         grp = mf["pos"]; rel = mf["reliability"]
         base = pos_baseline.get(grp, _POS_BASELINE[grp])
         # pengganti = bench di posisi sama bila ada (lebih akurat); else baseline×0.5 (kasar)
@@ -317,6 +505,20 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
         "top_positive": contribs_sorted[:3],
         "top_negative": contribs_sorted[-3:][::-1] if len(contribs_sorted) >= 1 else [],
         "features": feats,
+        # observabilitas match-log — dipakai forward-eval memisahkan efek form/menit
+        "matchlog": {
+            "enabled": bool(_LOG_FEATURES_ON and cutoff is not None),
+            "cutoff": cutoff.isoformat() if cutoff else None,
+            "starters_with_log_minutes": sum(1 for f in feats if f.get("log_exp_minutes") is not None),
+            "starters_with_form": sum(1 for f in feats if (f.get("form_n") or 0) >= _LOG_MIN_FOR_FORM),
+            "mean_form_factor": round(
+                sum(f.get("form_factor") or 1.0 for f in feats) / len(feats), 4) if feats else None,
+            # delta versi TANPA form → shadow untuk A/B tanpa re-run pipeline
+            "lineup_att_delta_no_form": round(sum(
+                (f["impact_before_form"] - pos_baseline.get(f["pos"], _POS_BASELINE[f["pos"]]))
+                * _expected_minutes(f, lineup_confirmed)[0] / 90.0
+                for f in feats), 3) if feats else None,
+        },
     }
 
 
@@ -331,10 +533,14 @@ def _variant_mults(own, opp):
     opp_ok = (opp.get("coverage_score") or 0.0) >= _OPP_MIN_COV
     z_od = (opp.get("missing_def_z") or 0.0) if opp_ok else 0.0
     gk = (opp.get("gk_absence_flag") or 0) if opp_ok else 0
+    # varian tanpa form (match-log OFF) — pembanding A/B di snapshot, tidak dipakai produksi
+    _delta_nf = (own.get("matchlog") or {}).get("lineup_att_delta_no_form")
+    z_att_nf = max(-1.0, min(1.0, (_delta_nf / _SCALE_ATT_DELTA) if _delta_nf is not None else z_att))
     return {
         "team_only": 1.0,
         "missing_only": _clamp(math.exp(-_BETA_MISS_ATT * z_ma + _BETA_OPP_DEF * z_od + _BETA_GK * gk)),
         "lineup_delta": _clamp(math.exp(_BETA_ATT * z_att)),
+        "lineup_delta_no_form": _clamp(math.exp(_BETA_ATT * z_att_nf)),
         "full_player_module": _clamp(math.exp(
             _BETA_ATT * z_att - _BETA_MISS_ATT * z_ma + _BETA_OPP_DEF * z_od + _BETA_GK * gk)),
     }
@@ -349,11 +555,17 @@ def compute_player_module(home_team, away_team, home_players, away_players,
                           home_lineup_confirmed: bool = False,
                           away_lineup_confirmed: bool = False,
                           home_bench_players: list | None = None,
-                          away_bench_players: list | None = None) -> dict:
+                          away_bench_players: list | None = None,
+                          cutoff: "datetime | str | None" = None,
+                          match_league: str | None = None) -> dict:
+    """`cutoff` = kickoff match target; TANPA itu semua fitur match-log dimatikan
+    (fail-closed terhadap look-ahead, bukan diam-diam memakai log penuh)."""
+    cutoff_dt = _as_utc(cutoff)
+    is_nt = any(h in (match_league or "").lower() for h in _NT_LEAGUE_HINTS)
     h = _team_report(home_team, home_players or [], home_squad_rows or [], home_lineup_confirmed,
-                     bench_players=home_bench_players)
+                     bench_players=home_bench_players, cutoff=cutoff_dt, is_nt_match=is_nt)
     a = _team_report(away_team, away_players or [], away_squad_rows or [], away_lineup_confirmed,
-                     bench_players=away_bench_players)
+                     bench_players=away_bench_players, cutoff=cutoff_dt, is_nt_match=is_nt)
     h_var, a_var = _variant_mults(h, a), _variant_mults(a, h)
     h_mult, a_mult = h_var["full_player_module"], a_var["full_player_module"]
     h["player_lambda_multiplier"], a["player_lambda_multiplier"] = h_mult, a_mult
@@ -404,6 +616,7 @@ def compute_player_module(home_team, away_team, home_players, away_players,
         "gk_absence_flag": {"home": h["gk_absence_flag"], "away": a["gk_absence_flag"]},
         # #3 shadow variants top-level (siap di-snapshot + dievaluasi harness)
         "shadow_variants": {"home": h_var, "away": a_var},
+        "matchlog": {"home": h["matchlog"], "away": a["matchlog"]},
         "player_module_reasons": reasons,
         "home": h, "away": a,
         "debug": {"home": _dbg(h, h_mult), "away": _dbg(a, a_mult), "reasons": reasons},

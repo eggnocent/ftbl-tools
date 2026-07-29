@@ -156,11 +156,13 @@ f_reg = player_features(mk("REG", "FWD", 2700, 30, 0.5))     # 90 min/match hist
 f_rot = player_features(mk("ROT", "FWD", 900, 20, 0.5))      # 45 min/match (rotasi)
 em_reg_pred, src_reg = _expected_minutes(f_reg, is_confirmed=False)
 em_rot_pred, src_rot = _expected_minutes(f_rot, is_confirmed=False)
-check("predicted XI → source=historical_role", src_reg == "historical_role", src_reg)
+# sumber kini ber-sufiks asal estimasi menit ("historical_role:match_log" /
+# ":season_proxy") — cek prefix, sufiksnya observabilitas match-log FotMob.
+check("predicted XI → source=historical_role", src_reg.startswith("historical_role"), src_reg)
 check("regular: exp_min≈90 dari historis", abs(em_reg_pred - 90.0) < 1e-6, em_reg_pred)
 check("rotasi: exp_min≈45 (tercermin, bukan 90 buta)", abs(em_rot_pred - 45.0) < 1e-6, em_rot_pred)
 em_reg_conf, src_conf = _expected_minutes(f_reg, is_confirmed=True)
-check("confirmed XI → source=confirmed_xi", src_conf == "confirmed_xi", src_conf)
+check("confirmed XI → source=confirmed_xi", src_conf.startswith("confirmed_xi"), src_conf)
 check("exp_min ∈ [0,90] selalu (tak ada nilai > 90)", 0 <= em_rot_pred <= 90 and 0 <= em_reg_conf <= 90)
 # leak-safe: tak ada field yg mengintip menit match yg diprediksi (hanya season agg + log NT historis)
 
