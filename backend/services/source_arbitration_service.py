@@ -266,8 +266,18 @@ def _filter_stage_candidates(
         if rejected_ids:
             reasons.append("STAGE_TARGET_MISMATCH_CANDIDATES_EXCLUDED")
     else:
+        # Ambiguitas ditentukan HANYA dari kandidat yang secara struktural masih
+        # mungkin terpilih. Baris backfill legacy sengaja ditulis
+        # `coverage_end_at=NULL` supaya tak pernah lolos guard point-in-time —
+        # tapi tanpa penyaringan ini ia tetap ikut "menyuarakan" stage-nya
+        # (string kosong) dan berbenturan dengan stage riil dari dual-write live
+        # (mis. Brasileirão: '' vs '25039') → seluruh kandidat provider itu
+        # ke-reject AMBIGUOUS_STAGE_CONTEXT, termasuk yang sah. Backfill yang
+        # dirancang inert ternyata menjatuhkan data yang valid.
         stages_by_group: dict[tuple[str, str, str, str], set[str]] = {}
         for candidate in stage_scoped:
+            if candidate.coverage_end_at is None:
+                continue        # tak akan pernah lolos PIT → tak boleh jadi sumber ambiguitas
             stages_by_group.setdefault(_stage_group_key(candidate), set()).add(
                 str(candidate.stage or "").strip().casefold()
             )

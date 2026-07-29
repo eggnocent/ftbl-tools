@@ -640,3 +640,47 @@ def test_ambiguous_stage_scoped_snapshots_fail_closed_until_target_is_known(
     assert explicit.away_candidate_count == 2
     assert explicit.resolved_home_stats["xg_per_match"] == pytest.approx(1.4)
     assert explicit.resolved_away_stats["xg_per_match"] == pytest.approx(1.1)
+
+
+def test_coverage_less_backfill_does_not_poison_stage_ambiguity(db) -> None:
+    """Baris backfill legacy tak boleh menjatuhkan snapshot live yang sah.
+
+    Backfill sengaja ditulis `coverage_end_at=NULL` supaya inert terhadap guard
+    point-in-time. Tapi dulu ia tetap ikut menentukan AMBIGUITAS stage: stage-nya
+    (string kosong) berbenturan dengan stage riil dari dual-write live — persis
+    yang terjadi di Brasileirão ('' vs '25039') — sehingga SELURUH kandidat
+    WhoScored ke-reject dan resolver kehilangan provider keduanya.
+    """
+    home, away = _teams(db)
+    kickoff = datetime.utcnow() + timedelta(hours=1)
+    coverage = kickoff - timedelta(days=1)
+
+    for team, (xg, xga) in ((home, (1.4, 1.0)), (away, (1.1, 1.3))):
+        # live dual-write: stage riil + coverage terisi (bisa terpilih)
+        for metric_key, value in (("xg_for_pm", xg), ("xga_pm", xga)):
+            _persist_metric_snapshot(
+                db, team=team, kickoff=kickoff, metric_key=metric_key,
+                value=value, coverage_end_at=coverage, stage_key="25039",
+            )
+        # backfill legacy: stage kosong + TANPA coverage (tak akan pernah lolos PIT)
+        for metric_key, value in (("xg_for_pm", xg + 0.5), ("xga_pm", xga + 0.5)):
+            _persist_metric_snapshot(
+                db, team=team, kickoff=kickoff, metric_key=metric_key,
+                value=value, coverage_end_at=None, stage_key="",
+            )
+
+    context = prepare_match_source_arbitration(
+        db,
+        _target(home.id, away.id, kickoff),
+        {"season": SEASON},
+        {"season": SEASON},
+        mode="full",
+        backtest=True,
+    )
+
+    assert not any(
+        reason.startswith("AMBIGUOUS_STAGE_CONTEXT")
+        for reason in context.stage_guard_reasons
+    )
+    assert context.home_candidate_count > 0
+    assert context.away_candidate_count > 0
