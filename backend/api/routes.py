@@ -2,6 +2,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -130,6 +131,33 @@ _ws_ctx_tasks: dict[str, dict] = {}
 # ─── WhoScored per-league scrape task store ────────────────────────────────────
 
 _ws_league_tasks: dict[str, dict] = {}
+_sofascore_tier_job_lock = threading.Lock()
+_sofascore_provider_bulk_lock = threading.Lock()
+
+
+def _queue_sofascore_provider_task(
+    background_tasks: BackgroundTasks,
+    task,
+    *args,
+    **kwargs,
+) -> None:
+    if not _sofascore_provider_bulk_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail="Sofascore stats batch lain masih berjalan",
+        )
+
+    def _guarded_task():
+        try:
+            return task(*args, **kwargs)
+        finally:
+            _sofascore_provider_bulk_lock.release()
+
+    try:
+        background_tasks.add_task(_guarded_task)
+    except Exception:
+        _sofascore_provider_bulk_lock.release()
+        raise
 
 LEAGUES_BY_CONTINENT = {
     "europe": [
@@ -1306,7 +1334,12 @@ def trigger_nt_stats(
             detail=f"Kompetisi '{competition}' tidak tersedia. Pilihan: {list(ESPN_NT_COMPETITIONS.keys())}",
         )
 
-    background_tasks.add_task(_save_sofascore_nt_stats, competition, db)
+    _queue_sofascore_provider_task(
+        background_tasks,
+        _save_sofascore_nt_stats,
+        competition,
+        db,
+    )
     return {"message": f"NT Sofascore stats scraping untuk {competition} dimulai"}
 
 
@@ -1350,7 +1383,7 @@ def trigger_nt_all(background_tasks: BackgroundTasks, db: Session = Depends(get_
         except Exception as e:
             logger.error(f"[NT/All] recompute_nt_stats gagal: {e}")
 
-    background_tasks.add_task(_run)
+    _queue_sofascore_provider_task(background_tasks, _run)
     return {
         "message": f"NT scrape semua {len(comps)} kompetisi dimulai (fixtures + stats)",
         "competitions": comps,
@@ -1877,7 +1910,7 @@ def scrape_odds_all(
 @router.post("/scrape/sofascore/stats/all")
 def trigger_sofascore_all_stats(background_tasks: BackgroundTasks):
     """Scrape statistik tim dari Sofascore untuk semua liga (background task)."""
-    background_tasks.add_task(_save_all_sofascore_stats)
+    _queue_sofascore_provider_task(background_tasks, _save_all_sofascore_stats)
     return {"message": f"Sofascore team stats scraping semua {len(SOFASCORE_LEAGUES)} liga dimulai"}
 
 
@@ -1885,7 +1918,11 @@ def trigger_sofascore_all_stats(background_tasks: BackgroundTasks):
 def trigger_sofascore_uefa_feeders(background_tasks: BackgroundTasks):
     """Scrape statistik tim liga domestik Eropa (feeder UEFA) — lebih cepat dari /all."""
     valid = [l for l in _UEFA_DOMESTIC_LEAGUES if l in SOFASCORE_LEAGUES]
-    background_tasks.add_task(_save_uefa_feeder_stats, valid)
+    _queue_sofascore_provider_task(
+        background_tasks,
+        _save_uefa_feeder_stats,
+        valid,
+    )
     return {"message": f"Scraping {len(valid)} liga domestik UEFA dimulai", "leagues": valid}
 
 
@@ -1909,7 +1946,11 @@ def trigger_sofascore_continent_stats(continent: str, background_tasks: Backgrou
             detail=f"Benua '{continent}' tidak valid. Pilihan: {list(LEAGUES_BY_CONTINENT.keys())}",
         )
     valid = [l for l in LEAGUES_BY_CONTINENT[continent] if l in SOFASCORE_LEAGUES]
-    background_tasks.add_task(_save_uefa_feeder_stats, valid)
+    _queue_sofascore_provider_task(
+        background_tasks,
+        _save_uefa_feeder_stats,
+        valid,
+    )
     return {"message": f"Scraping {len(valid)} liga ({continent}) dimulai", "leagues": valid}
 
 
@@ -1919,7 +1960,11 @@ def trigger_sofascore_all_continents(background_tasks: BackgroundTasks):
     valid = []
     for leagues in LEAGUES_BY_CONTINENT.values():
         valid.extend([l for l in leagues if l in SOFASCORE_LEAGUES and l not in valid])
-    background_tasks.add_task(_save_uefa_feeder_stats, valid)
+    _queue_sofascore_provider_task(
+        background_tasks,
+        _save_uefa_feeder_stats,
+        valid,
+    )
     return {"message": f"Scraping {len(valid)} liga (semua benua) dimulai", "leagues": valid}
 
 
@@ -1942,7 +1987,13 @@ def trigger_sofascore_team_stats(
             status_code=400,
             detail=f"League '{league}' tidak tersedia. Pilihan: {list(SOFASCORE_LEAGUES.keys())}",
         )
-    background_tasks.add_task(_save_sofascore_team_stats, league, None, season)
+    _queue_sofascore_provider_task(
+        background_tasks,
+        _save_sofascore_team_stats,
+        league,
+        None,
+        season,
+    )
     return {"message": f"Sofascore team stats scraping untuk {league} dimulai", "season": season}
 
 
@@ -2066,7 +2117,11 @@ def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
 
 
 @router.post("/scrape/sofascore/stats-all/{tier}")
-def trigger_sofascore_stats_all_tier(tier: str, background_tasks: BackgroundTasks):
+def trigger_sofascore_stats_all_tier(
+    tier: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """Bulk scrape Sofascore team stats untuk SEMUA liga satu tier (B/C, background).
 
     Satu curl_cffi session di-share antar liga (throttle global sofascore_http).
@@ -2074,61 +2129,434 @@ def trigger_sofascore_stats_all_tier(tier: str, background_tasks: BackgroundTask
     lanjut menghajar cuma memperparah flag).
     """
     _leagues = _tier_league_list(tier)   # validasi tier di helper
-    _tag = f"Tier{tier.upper()}/Bulk"
+    _tier = tier.upper()
+    _tag = f"Tier{_tier}/Bulk"
+    _scope_key = f"sofascore-tier-{_tier.lower()}"
+    job_service = ScrapeJobService(db)
+    with _sofascore_tier_job_lock:
+        recovered = job_service.fail_stale_scrape_jobs(
+            job_type="TEAM_STATS",
+            scope_type="all",
+            scope_key_prefix="sofascore-tier-",
+            stale_after_seconds=2 * 60 * 60,
+        )
+        if recovered:
+            logger.warning(
+                "%s recovered %d stale Sofascore provider lease(s)",
+                _tag,
+                recovered,
+            )
+        job = job_service.find_active_scrape_job(
+            job_type="TEAM_STATS",
+            scope_type="all",
+            scope_key=_scope_key,
+        )
+        if job is None:
+            if not _sofascore_provider_bulk_lock.acquire(blocking=False):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Sofascore stats batch lain masih berjalan",
+                )
+            try:
+                job = job_service.create_scrape_job(
+                    job_type="TEAM_STATS",
+                    scope_type="all",
+                    scope_key=_scope_key,
+                    payload={
+                        "provider": "sofascore",
+                        "executor": "fastapi_background",
+                        "tier": _tier,
+                        "leagues": _leagues,
+                    },
+                    # Dua unit nyata per liga: seasonal team stats dan freshness
+                    # match stats. Progress tidak boleh 100% sebelum keduanya selesai.
+                    total_items=len(_leagues) * 2,
+                    start_immediately=True,
+                    worker_id=f"fastapi-background:{os.getpid()}",
+                )
+            except IntegrityError:
+                # Partial unique index menjadi arbiter lintas proses. Worker
+                # lain mungkin menang setelah find_active di atas.
+                _sofascore_provider_bulk_lock.release()
+                db.rollback()
+                job = job_service.find_active_scrape_job(
+                    job_type="TEAM_STATS",
+                    scope_type="all",
+                    scope_key=_scope_key,
+                )
+                if job is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Sofascore Tier B/C batch lain masih berjalan",
+                    )
+                response = scrape_job_to_dict(job)
+                response.update({
+                    "message": f"Bulk Sofascore Tier {_tier} masih berjalan",
+                    "job_id": job.id,
+                    "tier": _tier,
+                    "leagues": len(_leagues),
+                    "deduplicated": True,
+                })
+                return response
+            except Exception:
+                _sofascore_provider_bulk_lock.release()
+                raise
+        else:
+            response = scrape_job_to_dict(job)
+            response.update({
+                "message": f"Bulk Sofascore Tier {_tier} masih berjalan",
+                "job_id": job.id,
+                "tier": _tier,
+                "leagues": len(_leagues),
+                "deduplicated": True,
+            })
+            return response
+    job_id = job.id
 
     def _run_bulk():
         from backend.scraper.sofascore_http import make_session, SofascoreChallengeError
-        session = make_session()
-        ok, failed = [], {}
-        for lg in _leagues:
-            try:
-                _save_sofascore_team_stats(lg, session)
-                ok.append(lg)
-                logger.info(f"{_tag} ✓ {lg}")
-            except SofascoreChallengeError as e:
-                failed[lg] = f"CHALLENGE: {e}"
-                logger.error(f"{_tag} ✗ {lg}: Sofascore challenge — ABORT sisa batch")
-                break
-            except Exception as e:
-                failed[lg] = f"{type(e).__name__}: {e}"
-                logger.warning(f"{_tag} ✗ {lg}: {type(e).__name__}: {e}")
-        logger.info(f"{_tag} Selesai: {len(ok)} OK, {len(failed)} gagal"
-                    + (f" — gagal: {', '.join(failed)}" if failed else ""))
-        # Hook freshness λ: match-stats backfill (finished match tanpa MatchStatistics,
-        # window 30 hari, cap 15/liga agar bulk bounded) + venue-xG recompute — utk
-        # liga yang barusan sukses di-scrape. batch-stats sudah recompute venue-xG
-        # di akhirnya; recompute terpisah hanya sebagai fallback bila batch gagal.
-        # skip_fotmob=True: hindari Playwright per-lineup di tengah bulk.
-        # Challenge Sofascore → ABORT sisa hook (jangan hajar IP yang ke-flag).
-        try:
-            from datetime import datetime as _dt, timedelta as _td
-            from backend.scraper.sofascore_http import SofascoreChallengeError as _SCE
-            _since = (_dt.utcnow() - _td(days=30)).strftime("%Y-%m-%d")
-            _db = SessionLocal()
-            try:
-                for lg in ok:
-                    try:
-                        r = scrape_batch_match_stats(lg, limit=15, since_date=_since,
-                                                     skip_fotmob=True, db=_db)
-                        logger.info(f"{_tag} match-stats {lg}: pending={r.get('pending', 0)} "
-                                    f"saved={r.get('saved', 0)} teams_updated={r.get('teams_updated')}")
-                    except _SCE:
-                        logger.error(f"{_tag} match-stats {lg}: Sofascore challenge — ABORT sisa hook")
-                        break
-                    except Exception as e:
-                        logger.warning(f"{_tag} match-stats {lg} gagal: {e} — fallback recompute-only")
-                        try:
-                            _compute_venue_xg_from_stats(lg, _db)
-                        except Exception as e2:
-                            logger.warning(f"{_tag} compute-xg {lg} gagal: {e2}")
-            finally:
-                _db.close()
-        except Exception as e:
-            logger.warning(f"{_tag} freshness hook skipped: {e}")
 
-    background_tasks.add_task(_run_bulk)
-    return {"message": f"Bulk Sofascore team stats {len(_leagues)} liga Tier {tier.upper()} dimulai",
-            "tier": tier.upper(), "leagues": len(_leagues)}
+        job_db = None
+        job_service = None
+        session = None
+        ok: list[str] = []
+        failed: dict[str, str] = {}
+        partial_team_stats: dict[str, dict] = {}
+        freshness_failed: dict[str, str] = {}
+        freshness_targets: list[str] = []
+        processed_work = 0
+        total_work = len(_leagues) * 2
+        challenge_aborted = False
+
+        def _progress_result(current_league: str, phase: str) -> dict:
+            return {
+                "current_league": current_league,
+                "phase": phase,
+                "successful_leagues": ok,
+                "partial_team_stats": partial_team_stats,
+                "failed": failed,
+                "freshness_failed": freshness_failed,
+            }
+
+        def _cancelled() -> bool:
+            if job_db is None or job_service is None:
+                return False
+            job_db.expire_all()
+            current = job_service.get_scrape_job(job_id)
+            return current is None or current.status == "CANCELLED"
+
+        def _skip_remaining_work(reason: str) -> None:
+            nonlocal processed_work
+            remaining = max(total_work - processed_work, 0)
+            if not remaining or job_service is None:
+                return
+            current = job_service.update_scrape_job_progress(
+                job_id,
+                processed_delta=remaining,
+                skipped_delta=remaining,
+                result={
+                    **_progress_result("", "aborted"),
+                    "abort_reason": reason,
+                },
+                error_summary=reason,
+            )
+            if current.status == "RUNNING":
+                processed_work += remaining
+
+        try:
+            job_db = SessionLocal()
+            job_service = ScrapeJobService(job_db)
+            if _cancelled():
+                return
+            session = make_session()
+
+            for lg in _leagues:
+                if _cancelled():
+                    return
+                try:
+                    save_summary = _save_sofascore_team_stats(
+                        lg,
+                        session,
+                        scrape_job_id=job_id,
+                    )
+                    freshness_targets.append(lg)
+                    expected = int((save_summary or {}).get("expected_teams") or 0)
+                    fetched = int((save_summary or {}).get("fetched_teams") or expected)
+                    saved = int((save_summary or {}).get("saved_teams") or fetched)
+                    incomplete = expected > 0 and (fetched < expected or saved < fetched)
+                    if incomplete:
+                        partial_team_stats[lg] = {
+                            **save_summary,
+                            "error": (
+                                f"incomplete team coverage: fetched={fetched}/"
+                                f"expected={expected}, saved={saved}"
+                            ),
+                        }
+                        progress = job_service.update_scrape_job_progress(
+                            job_id,
+                            processed_delta=1,
+                            failed_delta=1,
+                            result=_progress_result(lg, "team_stats"),
+                            error_summary=partial_team_stats[lg]["error"],
+                        )
+                        logger.warning(
+                            "%s partial %s: fetched=%d/%d, saved=%d",
+                            _tag,
+                            lg,
+                            fetched,
+                            expected,
+                            saved,
+                        )
+                    else:
+                        ok.append(lg)
+                        progress = job_service.update_scrape_job_progress(
+                            job_id,
+                            processed_delta=1,
+                            success_delta=1,
+                            result=_progress_result(lg, "team_stats"),
+                        )
+                        logger.info(f"{_tag} OK {lg}")
+                    if progress.status != "RUNNING":
+                        return
+                    processed_work += 1
+                except SofascoreChallengeError as exc:
+                    failed[lg] = f"CHALLENGE: {exc}"
+                    progress = job_service.update_scrape_job_progress(
+                        job_id,
+                        processed_delta=1,
+                        failed_delta=1,
+                        result=_progress_result(lg, "team_stats"),
+                        error_summary=failed[lg],
+                    )
+                    if progress.status != "RUNNING":
+                        return
+                    processed_work += 1
+                    challenge_aborted = True
+                    logger.error(
+                        f"{_tag} gagal {lg}: Sofascore challenge; abort seluruh request lanjutan"
+                    )
+                    break
+                except Exception as exc:
+                    failed[lg] = f"{type(exc).__name__}: {exc}"
+                    # Freshness untuk liga yang gagal team stats tidak dijalankan.
+                    progress = job_service.update_scrape_job_progress(
+                        job_id,
+                        processed_delta=2,
+                        failed_delta=1,
+                        skipped_delta=1,
+                        result=_progress_result(lg, "team_stats"),
+                        error_summary=failed[lg],
+                    )
+                    if progress.status != "RUNNING":
+                        return
+                    processed_work += 2
+                    logger.warning(f"{_tag} gagal {lg}: {type(exc).__name__}: {exc}")
+
+            if challenge_aborted:
+                _skip_remaining_work("Sofascore challenge; remaining requests skipped")
+            else:
+                from datetime import datetime as _dt, timedelta as _td
+
+                _since = (_dt.utcnow() - _td(days=30)).strftime("%Y-%m-%d")
+                freshness_db = SessionLocal()
+                try:
+                    for target_index, lg in enumerate(freshness_targets):
+                        if _cancelled():
+                            return
+                        stop_freshness = False
+                        try:
+                            response = scrape_batch_match_stats(
+                                lg,
+                                limit=15,
+                                since_date=_since,
+                                skip_fotmob=True,
+                                db=freshness_db,
+                            )
+                            pending = int(response.get("pending", 0) or 0)
+                            processed = int(response.get("processed", 0) or 0)
+                            if processed < pending:
+                                raise SofascoreChallengeError(
+                                    f"incomplete match-stat batch: {processed}/{pending}"
+                                )
+                            logger.info(
+                                f"{_tag} match-stats {lg}: "
+                                f"pending={pending} "
+                                f"saved={response.get('saved', 0)} "
+                                f"teams_updated={response.get('teams_updated')}"
+                            )
+                            progress = job_service.update_scrape_job_progress(
+                                job_id,
+                                processed_delta=1,
+                                success_delta=1,
+                                result=_progress_result(lg, "freshness"),
+                            )
+                        except SofascoreChallengeError as exc:
+                            freshness_failed[lg] = f"CHALLENGE: {exc}"
+                            progress = job_service.update_scrape_job_progress(
+                                job_id,
+                                processed_delta=1,
+                                failed_delta=1,
+                                result=_progress_result(lg, "freshness"),
+                                error_summary=freshness_failed[lg],
+                            )
+                            stop_freshness = True
+                            logger.error(
+                                f"{_tag} match-stats {lg}: Sofascore challenge; abort sisa hook"
+                            )
+                        except Exception as exc:
+                            freshness_failed[lg] = f"{type(exc).__name__}: {exc}"
+                            logger.warning(
+                                f"{_tag} match-stats {lg} gagal: {exc}; fallback recompute-only"
+                            )
+                            try:
+                                _compute_venue_xg_from_stats(lg, freshness_db)
+                            except Exception as fallback_error:
+                                freshness_failed[lg] += f"; recompute failed: {fallback_error}"
+                                logger.warning(
+                                    f"{_tag} compute-xg {lg} gagal: {fallback_error}"
+                                )
+                            progress = job_service.update_scrape_job_progress(
+                                job_id,
+                                processed_delta=1,
+                                failed_delta=1,
+                                result=_progress_result(lg, "freshness"),
+                                error_summary=freshness_failed[lg],
+                            )
+
+                        if progress.status != "RUNNING":
+                            return
+                        processed_work += 1
+                        if stop_freshness:
+                            remaining_hooks = len(freshness_targets) - target_index - 1
+                            if remaining_hooks:
+                                progress = job_service.update_scrape_job_progress(
+                                    job_id,
+                                    processed_delta=remaining_hooks,
+                                    skipped_delta=remaining_hooks,
+                                    result=_progress_result(lg, "freshness_aborted"),
+                                    error_summary=freshness_failed[lg],
+                                )
+                                if progress.status != "RUNNING":
+                                    return
+                                processed_work += remaining_hooks
+                            break
+                finally:
+                    freshness_db.close()
+
+            if _cancelled():
+                return
+            result = {
+                "successful_leagues": ok,
+                "partial_team_stats": partial_team_stats,
+                "failed": failed,
+                "freshness_failed": freshness_failed,
+                "challenge_aborted": challenge_aborted,
+            }
+            errors = {
+                **failed,
+                **{
+                    f"team_stats:{league}": detail["error"]
+                    for league, detail in partial_team_stats.items()
+                },
+                **{
+                    f"freshness:{league}": error
+                    for league, error in freshness_failed.items()
+                },
+            }
+            error_summary = "; ".join(
+                f"{league}: {error}" for league, error in errors.items()
+            )
+            has_team_data = bool(ok or partial_team_stats)
+            if errors and not has_team_data:
+                job_service.mark_scrape_job_failed(
+                    job_id,
+                    result=result,
+                    error_summary=error_summary,
+                )
+            elif errors:
+                job_service.mark_scrape_job_partial(
+                    job_id,
+                    result=result,
+                    error_summary=error_summary,
+                )
+            else:
+                job_service.mark_scrape_job_success(job_id, result=result)
+        except Exception as exc:
+            logger.exception(f"{_tag} fatal error: {exc}")
+            if job_service is not None:
+                try:
+                    fatal_result = {
+                        "successful_leagues": ok,
+                        "partial_team_stats": partial_team_stats,
+                        "failed": failed,
+                        "freshness_failed": freshness_failed,
+                        "challenge_aborted": challenge_aborted,
+                        "fatal_error": f"{type(exc).__name__}: {exc}",
+                    }
+                    if ok or partial_team_stats:
+                        job_service.mark_scrape_job_partial(
+                            job_id,
+                            error_summary=str(exc),
+                            result=fatal_result,
+                        )
+                    else:
+                        job_service.mark_scrape_job_failed(
+                            job_id,
+                            error_summary=str(exc),
+                            result=fatal_result,
+                        )
+                except Exception:
+                    logger.exception(f"{_tag} tidak dapat menandai job {job_id} terminal")
+            else:
+                # Session worker gagal dibuka; gunakan session terpisah agar job
+                # tidak tertahan RUNNING selama proses API masih hidup.
+                try:
+                    recovery_db = SessionLocal()
+                    try:
+                        ScrapeJobService(recovery_db).mark_scrape_job_failed(
+                            job_id,
+                            error_summary=f"worker initialization failed: {exc}",
+                        )
+                    finally:
+                        recovery_db.close()
+                except Exception:
+                    logger.exception(f"{_tag} recovery job {job_id} juga gagal")
+        finally:
+            try:
+                if session is not None:
+                    session.close()
+            except Exception:
+                pass
+            if job_db is not None:
+                job_db.close()
+
+    def _run_bulk_guarded():
+        try:
+            _run_bulk()
+        finally:
+            _sofascore_provider_bulk_lock.release()
+
+    try:
+        background_tasks.add_task(_run_bulk_guarded)
+    except Exception as exc:
+        _sofascore_provider_bulk_lock.release()
+        job_service.mark_scrape_job_failed(
+            job_id,
+            error_summary=f"background dispatch failed: {exc}",
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Sofascore background job could not be dispatched",
+        ) from exc
+    response = scrape_job_to_dict(job)
+    response.update({
+        "message": f"Bulk Sofascore team stats {len(_leagues)} liga Tier {_tier} dimulai",
+        "job_id": job_id,
+        "tier": _tier,
+        "leagues": len(_leagues),
+        "deduplicated": False,
+    })
+    return response
 
 
 @router.post("/scrape/sofascore/full/{league}")
@@ -3474,7 +3902,11 @@ def cancel_scrape_job(job_id: int, db: Session = Depends(get_db)):
     except ValueError:
         raise HTTPException(status_code=404, detail="Scrape job not found")
     payload = scrape_job_to_dict(job)
-    payload["cancel_status"] = "CANCELLED"
+    payload["cancel_status"] = (
+        "CANCELLED"
+        if job.status == "CANCELLED"
+        else "NOT_CANCELLED_TERMINAL"
+    )
     return payload
 
 
@@ -4705,6 +5137,17 @@ def scrape_whoscored_team_stats(
         else:
             raise HTTPException(503, detail=f"WhoScored challenge: {e}")
 
+    overall_records = [
+        record
+        for record in records
+        if record.get("scope") == "Overall" and (record.get("team_name") or "").strip()
+    ]
+    if not records or (("Overall" in scope_list or persist) and not overall_records):
+        raise HTTPException(
+            status_code=502,
+            detail="WhoScored returned no usable Overall team stats; refusing false success",
+        )
+
     persist_result = None
     if persist:
         if not competition:
@@ -4721,6 +5164,47 @@ def scrape_whoscored_team_stats(
                     detail="persist=true (liga klub) butuh 'season' (mis. 2025-2026).",
                 )
             persist_result = _save_whoscored_team_stats_club(db, records, competition, season)
+
+        # Append-only canonical dual-write. The legacy TeamStats transaction above
+        # has already committed, so this failure is isolated and cannot remove the
+        # compatibility data used by production.
+        try:
+            from uuid import uuid4
+            from backend.services.team_stat_ingestion_service import (
+                persist_whoscored_snapshots,
+            )
+
+            snapshot_result = persist_whoscored_snapshots(
+                db,
+                records,
+                competition=competition,
+                season=season or "unknown",
+                stage_key=str(stage_id or ""),
+                ingestion_run_id=f"whoscored:{competition}:{uuid4().hex}",
+            )
+            db.commit()
+            if isinstance(persist_result, dict):
+                persist_result["snapshots"] = snapshot_result
+            logger.info(
+                "[WS-STATS/Snapshot] %s: %d snapshots, %d identity-unmapped",
+                competition,
+                snapshot_result["persisted"],
+                len(snapshot_result["unmapped"]),
+            )
+        except Exception as snapshot_error:
+            db.rollback()
+            logger.warning(
+                "[WS-STATS/Snapshot] dual-write failed for %s (legacy already committed): %s",
+                competition,
+                snapshot_error,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "WhoScored legacy stats tersimpan, tetapi canonical "
+                    f"snapshot gagal untuk {competition}"
+                ),
+            ) from snapshot_error
 
     _n_overall = len([r for r in records if r["scope"] == "Overall"])
     _n_xga = len([r for r in records if r["scope"] == "Overall" and r.get("xga_pm") is not None])
@@ -4877,7 +5361,10 @@ def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None
         for m in pending
     ]
 
-    results = batch_fetch_match_stats(match_inputs)
+    results = batch_fetch_match_stats(
+        match_inputs,
+        raise_on_challenge=True,
+    )
 
     saved = 0
     for r in results:
@@ -5076,9 +5563,14 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
     )
 
     team_xg: dict[str, dict] = defaultdict(lambda: {
+        "overall_xg": [], "overall_xga": [],
         "home_xg": [], "home_xga": [], "away_xg": [], "away_xga": []
     })
     for match, ms in ms_rows:
+        team_xg[match.home_team]["overall_xg"].append(ms.home_xg)
+        team_xg[match.home_team]["overall_xga"].append(ms.away_xg)
+        team_xg[match.away_team]["overall_xg"].append(ms.away_xg)
+        team_xg[match.away_team]["overall_xga"].append(ms.home_xg)
         team_xg[match.home_team]["home_xg"].append(ms.home_xg)
         team_xg[match.home_team]["home_xga"].append(ms.away_xg)
         team_xg[match.away_team]["away_xg"].append(ms.away_xg)
@@ -5159,6 +5651,8 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
 
         # xG venue split
         if xg:
+            ts.sc_xg_per_match  = _avg(xg.get("overall_xg", []))
+            ts.sc_xga_per_match = _avg(xg.get("overall_xga", []))
             ts.xg_home_pm  = _avg(xg.get("home_xg", []))
             ts.xga_home_pm = _avg(xg.get("home_xga", []))
             ts.xg_away_pm  = _avg(xg.get("away_xg", []))
@@ -5178,9 +5672,41 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
         updated += 1
 
     db.commit()
+
+    # The season-level SofaScore endpoint has no xG fields. Match statistics
+    # are the provider-owned xG source, so publish their aggregate as a new
+    # canonical snapshot after the legacy materialization is complete.
+    xg_snapshot_result = {"persisted": 0, "snapshot_ids": [], "unmapped": []}
+    try:
+        from uuid import uuid4
+        from backend.services.team_stat_ingestion_service import (
+            persist_sofascore_match_xg_snapshots,
+        )
+
+        latest_covered_match = max(
+            (match.match_date for match, _ in ms_rows if match.match_date is not None),
+            default=None,
+        )
+        xg_snapshot_result = persist_sofascore_match_xg_snapshots(
+            db,
+            league=league,
+            season=season,
+            team_stats_league=ts_league,
+            ingestion_run_id=f"sofascore-match-xg:{league}:{uuid4().hex}",
+            coverage_end_at=latest_covered_match,
+        )
+        db.commit()
+    except Exception as snapshot_error:
+        db.rollback()
+        logger.warning(
+            "[BatchStats] canonical SofaScore xG snapshot failed for %s: %s",
+            league,
+            snapshot_error,
+        )
     logger.info(
         f"[BatchStats] Updated {updated} teams in {league} "
-        f"(xG venue split + var_goals)"
+        f"(xG overall/venue split + var_goals; "
+        f"canonical_xg_snapshots={xg_snapshot_result.get('persisted', 0)})"
     )
     return updated
 
@@ -6877,6 +7403,31 @@ _TEAM_NAME_MAP = {
 }
 
 
+def _roster_scoped_team_name(name: str, roster_names: list[str]) -> str:
+    """Resolve a legacy display name only inside the requested competition roster.
+
+    ``_TEAM_NAME_MAP`` contains aliases from many countries, so a global lookup is
+    ambiguous (for example English Everton versus Everton CD in Chile).  An exact
+    roster match always wins; an alias is accepted only when its target is present
+    in the same league/season roster.
+    """
+    raw_name = (name or "").strip()
+    by_folded = {
+        candidate.strip().casefold(): candidate.strip()
+        for candidate in roster_names
+        if candidate and candidate.strip()
+    }
+    exact = by_folded.get(raw_name.casefold())
+    if exact:
+        return exact
+    mapped = _TEAM_NAME_MAP.get(raw_name)
+    if mapped:
+        scoped = by_folded.get(mapped.casefold())
+        if scoped:
+            return scoped
+    return raw_name
+
+
 def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> str | None:
     """Cari string terbaik dari candidates menggunakan fuzzy matching. Return None jika < threshold."""
     from difflib import SequenceMatcher
@@ -6933,8 +7484,13 @@ def _fuzzy_best(name: str, candidates: list[str], threshold: float = 0.65) -> st
     return best
 
 
-def _save_sofascore_team_stats(league: str, session=None, season: str | None = None,
-                                sofa_season_id: int | None = None):
+def _save_sofascore_team_stats(
+    league: str,
+    session=None,
+    season: str | None = None,
+    sofa_season_id: int | None = None,
+    scrape_job_id: int | None = None,
+):
     """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB.
 
     session: curl_cffi session yang bisa di-share antar liga (batch).
@@ -6950,6 +7506,10 @@ def _save_sofascore_team_stats(league: str, session=None, season: str | None = N
     _season_override = season   # None = derive dari season DATA yang di-scrape
     # Scrape dulu (boleh raise SofascoreChallengeError) sebelum buka DB → no leak
     stats_list = sofascore_team_stats(league, session=session, season_id=sofa_season_id)
+    if not stats_list:
+        raise RuntimeError(
+            f"Sofascore returned no team stats for {league}; refusing false success"
+        )
     # Season LABEL = musim yang DATA-nya SEBENARNYA di-scrape (bukan musim
     # berjalan buta). Season-detect scraper bisa memilih musim lalu saat musim
     # berjalan belum kickoff (Serie B 25/26 saat 26/27 kosong) — blind-stamp
@@ -6965,117 +7525,171 @@ def _save_sofascore_team_stats(league: str, session=None, season: str | None = N
         if _scraped_name:
             logger.info(f"[SofaStats] {league}: season DATA '{_scraped_name}' → label '{season}'")
     db = SessionLocal()
-    # Batasi ke musim berjalan — jangan fuzzy-match ke baris musim lalu
-    existing_rows = db.query(TeamStats).filter(
-        TeamStats.league == league, TeamStats.season == season
-    ).all()
+    try:
+        # Batasi ke musim berjalan — jangan fuzzy-match ke baris musim lalu
+        existing_rows = db.query(TeamStats).filter(
+            TeamStats.league == league, TeamStats.season == season
+        ).all()
 
-    # Kumpulkan nama ESPN dari tabel matches untuk fuzzy match saat buat row baru
-    from sqlalchemy import or_
-    espn_names_raw = db.execute(
-        __import__("sqlalchemy").text(
-            "SELECT DISTINCT home_team FROM matches WHERE league=:lg "
-            "UNION SELECT DISTINCT away_team FROM matches WHERE league=:lg"
-        ),
-        {"lg": league},
-    ).fetchall()
-    espn_names = [r[0] for r in espn_names_raw]
+        # Kumpulkan nama ESPN dari tabel matches untuk fuzzy match saat buat row baru
+        from sqlalchemy import or_
+        espn_names_raw = db.execute(
+            __import__("sqlalchemy").text(
+                "SELECT DISTINCT home_team FROM matches WHERE league=:lg "
+                "UNION SELECT DISTINCT away_team FROM matches WHERE league=:lg"
+            ),
+            {"lg": league},
+        ).fetchall()
+        espn_names = [r[0] for r in espn_names_raw]
 
-    SOFASCORE_FIELDS = {
-        "sofascore_team_id",
-        # Basic counts
-        "matches_played", "goals_for", "goals_against", "avg_goals_for", "avg_goals_against",
-        # Ringkasan
-        "sc_avg_rating", "sc_assists_pm",
-        # Serangan
-        "avg_possession", "avg_shots", "avg_shots_on_target", "avg_corners",
-        "avg_yellow_cards", "avg_red_cards",
-        "big_chances_created_pm", "big_chances_missed_pm", "dribbles_pm",
-        "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
-        "sc_free_kicks_pm", "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
-        "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals", "sc_free_kick_shots",
-        "sc_goals_inside_box", "sc_shots_inside_box", "sc_goals_outside_box", "sc_shots_outside_box",
-        "sc_left_foot_goals", "sc_right_foot_goals", "sc_headed_goals",
-        # Umpan
-        "accurate_passes_pm", "accurate_passes_pct", "key_passes_pm",
-        "sc_own_half_passes_pm", "sc_own_half_passes_pct",
-        "sc_opp_half_passes_pm", "sc_opp_half_passes_pct",
-        "sc_long_balls_pm", "sc_long_balls_pct",
-        "sc_crosses_pm", "sc_crosses_pct",
-        # Pertahanan
-        "tackles_pm", "interceptions_pm", "clearances_pm", "fouls_pm",
-        "clean_sheets", "clean_sheet_pct",
-        "sc_saves_pm", "sc_ball_recovery_pm",
-        "sc_errors_leading_to_shot", "sc_errors_leading_to_goal",
-        "sc_penalties_committed", "sc_penalty_goals_conceded",
-        "sc_clearances_off_line", "sc_last_man_tackles",
-        # Duel & lainnya
-        "sc_duels_won_pm", "sc_duels_won_pct",
-        "sc_ground_duels_won_pm", "sc_ground_duels_won_pct",
-        "sc_aerial_duels_won_pm", "sc_aerial_duels_won_pct",
-        "sc_possession_lost_pm", "sc_throw_ins_pm", "sc_goal_kicks_pm", "sc_offsides_pm",
-    }
+        SOFASCORE_FIELDS = {
+            "sofascore_team_id",
+            # Basic counts
+            "matches_played", "goals_for", "goals_against", "avg_goals_for", "avg_goals_against",
+            # Ringkasan
+            "sc_avg_rating", "sc_assists_pm",
+            # Serangan
+            "avg_possession", "avg_shots", "avg_shots_on_target", "avg_corners",
+            "avg_yellow_cards", "avg_red_cards",
+            "big_chances_created_pm", "big_chances_missed_pm", "dribbles_pm",
+            "sc_big_chances_pm", "sc_shots_off_target_pm", "sc_blocked_shots_pm",
+            "sc_free_kicks_pm", "sc_hit_woodwork", "sc_fast_breaks", "sc_fast_break_goals",
+            "sc_penalty_goals", "sc_penalties_taken", "sc_free_kick_goals", "sc_free_kick_shots",
+            "sc_goals_inside_box", "sc_shots_inside_box", "sc_goals_outside_box", "sc_shots_outside_box",
+            "sc_left_foot_goals", "sc_right_foot_goals", "sc_headed_goals",
+            # Umpan
+            "accurate_passes_pm", "accurate_passes_pct", "key_passes_pm",
+            "sc_own_half_passes_pm", "sc_own_half_passes_pct",
+            "sc_opp_half_passes_pm", "sc_opp_half_passes_pct",
+            "sc_long_balls_pm", "sc_long_balls_pct",
+            "sc_crosses_pm", "sc_crosses_pct",
+            # Pertahanan
+            "tackles_pm", "interceptions_pm", "clearances_pm", "fouls_pm",
+            "clean_sheets", "clean_sheet_pct",
+            "sc_saves_pm", "sc_ball_recovery_pm",
+            "sc_errors_leading_to_shot", "sc_errors_leading_to_goal",
+            "sc_penalties_committed", "sc_penalty_goals_conceded",
+            "sc_clearances_off_line", "sc_last_man_tackles",
+            # Duel & lainnya
+            "sc_duels_won_pm", "sc_duels_won_pct",
+            "sc_ground_duels_won_pm", "sc_ground_duels_won_pct",
+            "sc_aerial_duels_won_pm", "sc_aerial_duels_won_pct",
+            "sc_possession_lost_pm", "sc_throw_ins_pm", "sc_goal_kicks_pm", "sc_offsides_pm",
+        }
 
-    saved = 0
-    for s in stats_list:
-        sc_name = s.get("sofascore_team_name", "")
+        saved = 0
+        for s in stats_list:
+            sc_name = s.get("sofascore_team_name", "")
 
-        # Prioritas: cocokkan via sofascore_team_id cache dulu
-        best_row = None
-        if s.get("sofascore_team_id"):
-            best_row = next(
-                (r for r in existing_rows if getattr(r, "sofascore_team_id", None) == s["sofascore_team_id"]),
-                None,
-            )
+            # Prioritas: cocokkan via sofascore_team_id cache dulu
+            best_row = None
+            if s.get("sofascore_team_id"):
+                best_row = next(
+                    (r for r in existing_rows if getattr(r, "sofascore_team_id", None) == s["sofascore_team_id"]),
+                    None,
+                )
 
-        # Fallback: fuzzy match ke existing TeamStats rows
-        if not best_row:
-            existing_names = [r.team_name for r in existing_rows]
-            # Apply _TEAM_NAME_MAP dulu sebelum fuzzy agar nama Sofascore → ESPN bisa dicocokkan
-            mapped_sc = _TEAM_NAME_MAP.get(sc_name, sc_name)
-            matched_name = _fuzzy_best(mapped_sc, existing_names, threshold=0.82)
-            if not matched_name and mapped_sc != sc_name:
-                matched_name = _fuzzy_best(sc_name, existing_names, threshold=0.82)
-            if matched_name:
-                best_row = next(r for r in existing_rows if r.team_name == matched_name)
+            # Fallback: fuzzy match ke existing TeamStats rows
+            if not best_row:
+                existing_names = [r.team_name for r in existing_rows]
+                # Alias lintas-negara hanya valid bila target ada di roster liga ini.
+                mapped_sc = _roster_scoped_team_name(sc_name, existing_names)
+                matched_name = _fuzzy_best(mapped_sc, existing_names, threshold=0.82)
+                if not matched_name and mapped_sc != sc_name:
+                    matched_name = _fuzzy_best(sc_name, existing_names, threshold=0.82)
+                if matched_name:
+                    best_row = next(r for r in existing_rows if r.team_name == matched_name)
+                else:
+                    logger.warning(f"[SofaStats] No match for '{sc_name}' in {league} — will create new row")
+
+            if best_row:
+                for field in SOFASCORE_FIELDS:
+                    val = s.get(field)
+                    if val is not None:
+                        setattr(best_row, field, val)
+                s["_resolved_team_name"] = best_row.team_name
+                saved += 1
+                logger.info(f"[SofaStats] Updated {best_row.team_name} ← '{sc_name}'")
             else:
-                logger.warning(f"[SofaStats] No match for '{sc_name}' in {league} — will create new row")
+                # Tidak ada row existing → buat baru
+                # Resolve hanya terhadap nama tim dari match di liga yang sama.
+                roster_names = espn_names + [r.team_name for r in existing_rows]
+                espn_name = _roster_scoped_team_name(sc_name, roster_names)
+                roster_folded = {name.casefold() for name in roster_names if name}
+                if espn_name.casefold() not in roster_folded:
+                    espn_name = _fuzzy_best(sc_name, espn_names, threshold=0.6) or sc_name
+                if espn_name != sc_name:
+                    logger.info(f"[SofaStats] Name resolved: '{sc_name}' → '{espn_name}' (ESPN)")
+                new_row = TeamStats(
+                    team_name = espn_name,
+                    league    = league,
+                    season    = season,
+                )
+                for field in SOFASCORE_FIELDS:
+                    val = s.get(field)
+                    if val is not None and hasattr(new_row, field):
+                        setattr(new_row, field, val)
+                db.add(new_row)
+                existing_rows.append(new_row)  # hindari duplikat dalam loop yang sama
+                s["_resolved_team_name"] = espn_name
+                saved += 1
+                logger.info(f"[SofaStats] Created new TeamStats: '{espn_name}' ({league})")
 
-        if best_row:
-            for field in SOFASCORE_FIELDS:
-                val = s.get(field)
-                if val is not None:
-                    setattr(best_row, field, val)
-            # Normalisasi nama tim ke ESPN display name jika ada di map
-            mapped_name = _TEAM_NAME_MAP.get(best_row.team_name, best_row.team_name)
-            if mapped_name != best_row.team_name:
-                logger.info(f"[SofaStats] Rename '{best_row.team_name}' → '{mapped_name}'")
-                best_row.team_name = mapped_name
-            saved += 1
-            logger.info(f"[SofaStats] Updated {best_row.team_name} ← '{sc_name}'")
-        else:
-            # Tidak ada row existing → buat baru
-            # Coba manual map dulu, lalu fuzzy match ke ESPN names dari matches
-            espn_name = _TEAM_NAME_MAP.get(sc_name) or _fuzzy_best(sc_name, espn_names, threshold=0.6) or sc_name
-            if espn_name != sc_name:
-                logger.info(f"[SofaStats] Name resolved: '{sc_name}' → '{espn_name}' (ESPN)")
-            new_row = TeamStats(
-                team_name = espn_name,
-                league    = league,
-                season    = season,
+        # Commit compatibility materialization first. Snapshot dual-write runs in a
+        # second transaction so an observability/storage failure never rolls back
+        # the legacy scrape that existing production still consumes.
+        db.commit()
+        try:
+            from uuid import uuid4
+            from backend.services.team_stat_ingestion_service import (
+                persist_sofascore_snapshots,
             )
-            for field in SOFASCORE_FIELDS:
-                val = s.get(field)
-                if val is not None and hasattr(new_row, field):
-                    setattr(new_row, field, val)
-            db.add(new_row)
-            existing_rows.append(new_row)  # hindari duplikat dalam loop yang sama
-            saved += 1
-            logger.info(f"[SofaStats] Created new TeamStats: '{espn_name}' ({league})")
 
-    db.commit()
-    db.close()
+            snapshot_result = persist_sofascore_snapshots(
+                db,
+                stats_list,
+                league=league,
+                season=season,
+                ingestion_run_id=f"sofascore:{league}:{uuid4().hex}",
+                scrape_job_id=scrape_job_id,
+            )
+            db.commit()
+            logger.info(
+                "[SofaStats/Snapshot] %s: %d snapshots, %d identity-unmapped",
+                league,
+                snapshot_result["persisted"],
+                len(snapshot_result["unmapped"]),
+            )
+        except Exception as snapshot_error:
+            db.rollback()
+            logger.warning(
+                "[SofaStats/Snapshot] dual-write failed for %s (legacy already committed): %s",
+                league,
+                snapshot_error,
+            )
+            raise RuntimeError(
+                f"canonical snapshot dual-write failed for {league}"
+            ) from snapshot_error
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
     logger.info(f"[SofaStats] Saved {saved}/{len(stats_list)} team stats untuk {league}")
+    expected = max(
+        (
+            int(item.get("_expected_team_count") or 0)
+            for item in stats_list
+        ),
+        default=0,
+    ) or len(stats_list)
+    return {
+        "league": league,
+        "expected_teams": expected,
+        "fetched_teams": len(stats_list),
+        "saved_teams": saved,
+        "coverage": round(len(stats_list) / expected, 4) if expected else 0.0,
+    }
 
 
 def _save_all_sofascore_stats():
@@ -7129,21 +7743,27 @@ def _save_uefa_feeder_stats(leagues: list[str]):
 
                 fields = _XG_FIELDS | {"matches_played"} if source == "tsdl" else _XG_FIELDS
                 season = canonical_season(league)
+                league_rows = db.query(TeamStats).filter(
+                    TeamStats.league == league,
+                    TeamStats.season == season,
+                ).all()
                 updated = 0
                 for s in xg_list:
-                    s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
-                    existing = db.query(TeamStats).filter(
-                        TeamStats.team_name == s["team_name"],
-                        TeamStats.league == league,
-                        TeamStats.season == season,
-                    ).first()
+                    existing = _team_stats_row_for_provider_name(
+                        league_rows,
+                        str(s.get("team_name") or ""),
+                    )
                     if existing:
-                        for key in fields:
-                            val = s.get(key)
-                            if val is not None:
-                                setattr(existing, key, val)
+                        _apply_valid_xg_fields(existing, s, fields)
                         updated += 1
                 db.commit()
+                _dual_write_generic_xg_snapshots(
+                    db,
+                    xg_list,
+                    source=source,
+                    league=league,
+                    season=season,
+                )
                 logger.info("[xG merge] %s: %d updated (%s)", league, updated, source)
             except Exception as e:
                 logger.error("[xG merge] Error untuk %s: %s", league, e)
@@ -7180,6 +7800,90 @@ _XG_FIELDS = {
 }
 
 
+def _apply_valid_xg_fields(target, record: dict, fields: set[str]) -> int:
+    """Apply provider fields while treating non-positive xG as missing sentinels."""
+    rejected = 0
+    for key in fields:
+        value = record.get(key)
+        if value is None:
+            continue
+        if key.startswith(("xg", "xga")):
+            if not _valid_xg_provider_value(value):
+                rejected += 1
+                continue
+        setattr(target, key, value)
+    return rejected
+
+
+def _valid_xg_provider_value(value) -> bool:
+    from math import isfinite
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return isfinite(number) and number > 0
+
+
+def _team_stats_row_for_provider_name(
+    rows: list[TeamStats],
+    provider_team_name: str,
+) -> TeamStats | None:
+    resolved = _roster_scoped_team_name(
+        provider_team_name,
+        [row.team_name for row in rows],
+    )
+    resolved_key = resolved.casefold()
+    return next(
+        (row for row in rows if row.team_name.casefold() == resolved_key),
+        None,
+    )
+
+
+def _dual_write_generic_xg_snapshots(
+    db: Session,
+    records: list[dict],
+    *,
+    source: str,
+    league: str,
+    season: str,
+) -> None:
+    """Write canonical xG snapshots after the legacy transaction committed."""
+    try:
+        from uuid import uuid4
+        from backend.services.team_stat_ingestion_service import (
+            persist_generic_xg_snapshots,
+        )
+
+        result = persist_generic_xg_snapshots(
+            db,
+            records,
+            provider=source,
+            league=league,
+            season=season,
+            ingestion_run_id=f"{source}:{league}:{uuid4().hex}",
+        )
+        db.commit()
+        logger.info(
+            "[xG/Snapshot] %s: %d snapshots, %d identity-unmapped (%s)",
+            league,
+            result["persisted"],
+            len(result["unmapped"]),
+            source,
+        )
+    except Exception as snapshot_error:
+        db.rollback()
+        logger.warning(
+            "[xG/Snapshot] dual-write failed for %s/%s (legacy already committed): %s",
+            source,
+            league,
+            snapshot_error,
+        )
+        raise RuntimeError(
+            f"canonical xG snapshot dual-write failed for {source}/{league}"
+        ) from snapshot_error
+
+
 def _save_team_stats(league: str, db: Session):
     # FotMob = primary source (HTTP, no CF blocking) — goals/form/wins, but NO xG
     # FBref  = fallback (often blocked by CF in headless environments)
@@ -7193,11 +7897,31 @@ def _save_team_stats(league: str, db: Session):
         return
 
     season = canonical_season(league)
-    for s in stats_list:
-        # Normalisasi nama tim → ESPN display name
-        s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
+    existing_rows = db.query(TeamStats).filter(
+        TeamStats.league == league,
+        TeamStats.season == season,
+    ).all()
+    match_names = [
+        value
+        for pair in db.query(Match.home_team, Match.away_team).filter(
+            Match.league == league,
+        ).distinct()
+        for value in pair
+        if value
+    ]
+    roster_names = [row.team_name for row in existing_rows] + match_names
+    for provider_record in stats_list:
+        s = dict(provider_record)
+        # Resolve legacy display names inside this league only.
+        s["team_name"] = _roster_scoped_team_name(
+            str(provider_record.get("team_name") or ""),
+            roster_names,
+        )
         # Override season scraper dengan canonical (sumber beda → format beda)
         s["season"] = season
+        for field in _XG_FIELDS:
+            if field in s and not _valid_xg_provider_value(s[field]):
+                del s[field]
 
         # Upsert key = (team, league, season) → musim depan tidak menimpa musim ini
         existing = db.query(TeamStats).filter(
@@ -7213,7 +7937,10 @@ def _save_team_stats(league: str, db: Session):
                 if value is not None:
                     setattr(existing, key, value)
         else:
-            db.add(TeamStats(**s))
+            new_row = TeamStats(**s)
+            db.add(new_row)
+            existing_rows.append(new_row)
+            roster_names.append(new_row.team_name)
 
     db.commit()
 
@@ -7226,24 +7953,30 @@ def _save_team_stats(league: str, db: Session):
             logger.warning("Understat returned no data for %s", league)
             return
 
+        league_rows = db.query(TeamStats).filter(
+            TeamStats.league == league,
+            TeamStats.season == season,
+        ).all()
         for s in xg_list:
-            s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
-            existing = db.query(TeamStats).filter(
-                TeamStats.team_name == s["team_name"],
-                TeamStats.league == league,
-                TeamStats.season == season,
-            ).first()
+            existing = _team_stats_row_for_provider_name(
+                league_rows,
+                str(s.get("team_name") or ""),
+            )
             if existing:
                 # Update hanya xG fields — jangan overwrite goals/form dari FotMob
-                for key in _XG_FIELDS:
-                    val = s.get(key)
-                    if val is not None:
-                        setattr(existing, key, val)
-                logger.debug("Understat xG updated: %s [%s]", s["team_name"], league)
+                _apply_valid_xg_fields(existing, s, _XG_FIELDS)
+                logger.debug("Understat xG updated: %s [%s]", existing.team_name, league)
             else:
                 logger.debug("Understat: tim tidak ada di DB — skip '%s' [%s]", s["team_name"], league)
 
         db.commit()
+        _dual_write_generic_xg_snapshots(
+            db,
+            xg_list,
+            source="understat",
+            league=league,
+            season=season,
+        )
         logger.info("Understat xG merge done for %s", league)
 
     # ── thestatsdontlie xG layer: untuk liga yang tidak ada di Understat ──────
@@ -7254,23 +7987,29 @@ def _save_team_stats(league: str, db: Session):
             logger.warning("thestatsdontlie returned no data for %s", league)
             return
 
+        league_rows = db.query(TeamStats).filter(
+            TeamStats.league == league,
+            TeamStats.season == season,
+        ).all()
         for s in xg_list:
-            s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
-            existing = db.query(TeamStats).filter(
-                TeamStats.team_name == s["team_name"],
-                TeamStats.league == league,
-                TeamStats.season == season,
-            ).first()
+            existing = _team_stats_row_for_provider_name(
+                league_rows,
+                str(s.get("team_name") or ""),
+            )
             if existing:
-                for key in _XG_FIELDS | {"matches_played"}:
-                    val = s.get(key)
-                    if val is not None:
-                        setattr(existing, key, val)
-                logger.debug("TSDL xG updated: %s [%s]", s["team_name"], league)
+                _apply_valid_xg_fields(existing, s, _XG_FIELDS | {"matches_played"})
+                logger.debug("TSDL xG updated: %s [%s]", existing.team_name, league)
             else:
                 logger.debug("TSDL: tim tidak ada di DB — skip '%s' [%s]", s["team_name"], league)
 
         db.commit()
+        _dual_write_generic_xg_snapshots(
+            db,
+            xg_list,
+            source="tsdl",
+            league=league,
+            season=season,
+        )
         logger.info("TSDL xG merge done for %s", league)
 
 
@@ -7574,13 +8313,13 @@ def preview_tsdl_xg(league: str, db: Session = Depends(get_db)):
 
     results = []
     matched = 0
+    league_rows = db.query(TeamStats).filter(
+        TeamStats.league == ts_league,
+    ).all()
     for s in xg_list:
         tsdl_name = s["team_name"]
-        mapped_name = _TEAM_NAME_MAP.get(tsdl_name, tsdl_name)
-        existing = db.query(TeamStats).filter(
-            TeamStats.team_name == mapped_name,
-            TeamStats.league == ts_league,
-        ).first()
+        existing = _team_stats_row_for_provider_name(league_rows, tsdl_name)
+        mapped_name = existing.team_name if existing else tsdl_name
         results.append({
             "tsdl_name":    tsdl_name,
             "mapped_name":  mapped_name,
@@ -7632,33 +8371,33 @@ def scrape_xg_only(league: str, db: Session = Depends(get_db)):
     # valid — itu sentinel "kolom sumber kosong" (TSDL Uruguayan Primera: nama+MP
     # ter-parse benar, semua xG 0.0 → 16 baris DB ke-nol-kan diam-diam sejak 07-13).
     # Nol ditolak (jangan timpa data lama); kolom non-xG (matches_played/ppda) bebas.
-    _XG_ONLY = {k for k in fields if k.startswith(("xg", "xga"))}
     _zero_teams: list[str] = []
 
     updated, not_found = 0, []
+    league_rows = db.query(TeamStats).filter(
+        TeamStats.league == league,
+        TeamStats.season == season,
+    ).all()
     for s in xg_list:
-        s["team_name"] = _TEAM_NAME_MAP.get(s["team_name"], s["team_name"])
-        existing = db.query(TeamStats).filter(
-            TeamStats.team_name == s["team_name"],
-            TeamStats.league == league,
-            TeamStats.season == season,
-        ).first()
+        provider_name = str(s.get("team_name") or "")
+        existing = _team_stats_row_for_provider_name(league_rows, provider_name)
         if not existing:
-            not_found.append(s["team_name"])
+            not_found.append(provider_name)
             continue
         _core = s.get("xg_per_match")
-        if _core is not None and float(_core) <= 0:
-            _zero_teams.append(s["team_name"])
-        for key in fields:
-            val = s.get(key)
-            if val is None:
-                continue
-            if key in _XG_ONLY and float(val) <= 0:
-                continue   # skip: missing, bukan 0
-            setattr(existing, key, val)
+        if _core is not None and not _valid_xg_provider_value(_core):
+            _zero_teams.append(provider_name)
+        _apply_valid_xg_fields(existing, s, fields)
         updated += 1
 
     db.commit()
+    _dual_write_generic_xg_snapshots(
+        db,
+        xg_list,
+        source=source,
+        league=league,
+        season=season,
+    )
     if _zero_teams:
         logger.warning(
             "scrape/xg: %s (%s) — %d/%d tim ber-xG 0.0 → DITOLAK (sumber kosong, "

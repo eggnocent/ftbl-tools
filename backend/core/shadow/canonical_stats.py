@@ -8,15 +8,15 @@ Canonical field availability by provider:
 
   Field                      WhoScored   Sofascore (legacy)
   ─────────────────────────────────────────────────────────
-  shots_for_pm               ✓           sc_shots_inside_box (proxy)
+  shots_for_pm               ✓           avg_shots
   shots_inside_box_pm        ✓           sc_shots_inside_box
-  box_shot_rate              ✓ derived   —
+  box_shot_rate              ✓ derived   ✓ derived
   shots_on_target_for_pm     — (needs accuracy subcat)  sc_*
   shots_against_pm           —           —
-  xg_for_pm                  —           sc_xg_per_match (proxy)
-  xga_pm                     —           sc_xga_per_match (proxy)
+  xg_for_pm                  ✓ when present  sc_xg_per_match (proxy)
+  xga_pm                     ✓ when present  sc_xga_per_match (proxy)
   key_passes_pm              ✓           sc_key_passes (if scraped)
-  long_ball_share            ✓ derived   sc_long_balls_pct (proxy)
+  long_ball_share            ✓ derived   — (Sofa field is pass accuracy)
   aerial_win_rate            ✓ derived   sc_aerial_duels_won_pct (proxy)
   defensive_pressure_score   ✓ derived   —
   pass_total_pm              ✓           —
@@ -27,7 +27,7 @@ Canonical field availability by provider:
   interception_pm            ✓           —
   clearance_pm               ✓           —
   foul_committed_pm          ✓           —
-  yellow_card_pm             ✓           sc_yellow_cards (proxy)
+  yellow_card_pm             ✓           avg_yellow_cards
 
 — = not available from this source; field is None in output.
 """
@@ -172,6 +172,46 @@ def _sum2(a: float | None, b: float | None) -> float | None:
     return (a or 0.0) + (b or 0.0)
 
 
+def _first_float(values: dict[str, float | None], *keys: str) -> float | None:
+    """Return the first present numeric value, including a valid zero."""
+    for key in keys:
+        value = values.get(key)
+        if value is not None:
+            return value
+    return None
+
+
+def _attr_float(row: Any, *names: str) -> float | None:
+    """Read the first numeric ORM/object attribute, including a valid zero."""
+    for name in names:
+        value = _f(getattr(row, name, None))
+        if value is not None:
+            return value
+    return None
+
+
+def _per_match(total: Any, matches_played: Any) -> float | None:
+    """Convert a season total to per-match without inventing a denominator."""
+    matches = _f(matches_played)
+    if matches is None or matches <= 0.0:
+        return None
+    return _div(_f(total), matches)
+
+
+def _fraction_from_percentage(value: Any) -> float | None:
+    """
+    Normalize provider percentages to a 0..1 fraction.
+
+    Historical fixtures and a few legacy rows already contain fractions, so
+    values in 0..1 are kept as-is. Sofascore's native 0..100 values are divided
+    by 100. Values outside the documented provider range are rejected.
+    """
+    number = _f(value)
+    if number is None or number < 0.0 or number > 100.0:
+        return None
+    return number if number <= 1.0 else number / 100.0
+
+
 def _field_completeness(stats: CanonicalTeamStats) -> float:
     total = len(_CORE_FIELDS)
     filled = sum(1 for f in _CORE_FIELDS if getattr(stats, f) is not None)
@@ -303,8 +343,23 @@ class WhoscoredTeamStatsProvider:
                 box_shot_rate         = box_rate,
                 shots_on_target_for_pm= None,       # needs accuracy subcat
                 shots_against_pm      = None,       # not in WS Detailed
-                xg_for_pm             = None,       # not in WS Detailed
-                xga_pm                = None,       # not in WS Detailed
+                xg_for_pm             = _first_float(
+                    f,
+                    "xg_for_pm",
+                    "xg_pm",
+                    "ws_xg_per_match",
+                    "expectedGoalsPerGame",
+                    "expectedGoals",
+                    "xG",
+                ),
+                xga_pm                = _first_float(
+                    f,
+                    "xga_pm",
+                    "ws_xga_per_match",
+                    "expectedGoalsAgainstPerGame",
+                    "expectedGoalsAgainst",
+                    "xGA",
+                ),
                 key_passes_pm         = f.get(_WS["kp_total"]),
                 long_ball_share       = lb_share,
 
@@ -378,10 +433,12 @@ class SofascoreTeamStatsProvider:
     """
 
     # sc_* → canonical field (None means no direct mapping)
-    _FIELD_MAP: dict[str, str] = {
+    _FIELD_MAP: dict[str, str | None] = {
+        "avg_shots":                "shots_for_pm",
+        "avg_shots_on_target":      "shots_on_target_for_pm",
         "sc_shots_inside_box":       "shots_inside_box_pm",
         "sc_big_chances_pm":         None,   # no canonical equivalent yet
-        "sc_long_balls_pct":         "long_ball_share",
+        "sc_long_balls_pct":         None,  # accuracy, not long-ball volume share
         "sc_aerial_duels_won_pct":   "aerial_win_rate",
         "sc_xg_per_match":           "xg_for_pm",
         "sc_xga_per_match":          "xga_pm",
@@ -397,18 +454,45 @@ class SofascoreTeamStatsProvider:
     def get_all(self) -> list[CanonicalTeamStats]:
         result = []
         for row in self._rows:
+            matches_played = _attr_float(row, "matches_played")
+            shots_for_pm = _attr_float(row, "avg_shots")
+            shots_inside_box_pm = _per_match(
+                getattr(row, "sc_shots_inside_box", None),
+                matches_played,
+            )
+            yellow_card_pm = _attr_float(row, "avg_yellow_cards")
+            if yellow_card_pm is None:
+                yellow_card_pm = _per_match(
+                    getattr(row, "sc_yellow_cards", None),
+                    matches_played,
+                )
+
             stats = CanonicalTeamStats(
                 provider    = "sofascore",
                 source      = "sofascore_legacy",
                 scope       = "overall",
-                team_id     = None,
+                team_id     = (
+                    str(getattr(row, "sofascore_team_id"))
+                    if getattr(row, "sofascore_team_id", None) is not None
+                    else None
+                ),
                 team_name   = row.team_name,
-                xg_for_pm   = _f(getattr(row, "sc_xg_per_match", None)),
-                xga_pm      = _f(getattr(row, "sc_xga_per_match", None)),
-                shots_inside_box_pm  = _f(getattr(row, "sc_shots_inside_box", None)),
-                long_ball_share      = _f(getattr(row, "sc_long_balls_pct", None)),
-                aerial_win_rate      = _f(getattr(row, "sc_aerial_duels_won_pct", None)),
-                yellow_card_pm       = _f(getattr(row, "sc_yellow_cards", None)),
+                shots_for_pm         = shots_for_pm,
+                shots_inside_box_pm  = shots_inside_box_pm,
+                box_shot_rate        = _div(shots_inside_box_pm, shots_for_pm),
+                shots_on_target_for_pm = _attr_float(row, "avg_shots_on_target"),
+                xg_for_pm            = _attr_float(row, "sc_xg_per_match"),
+                xga_pm               = _attr_float(row, "sc_xga_per_match"),
+                key_passes_pm        = _attr_float(row, "key_passes_pm"),
+                long_ball_share      = None,
+                aerial_win_rate      = _fraction_from_percentage(
+                    getattr(row, "sc_aerial_duels_won_pct", None)
+                ),
+                tackle_won_pm        = _attr_float(row, "tackles_pm"),
+                interception_pm      = _attr_float(row, "interceptions_pm"),
+                clearance_pm         = _attr_float(row, "clearances_pm"),
+                foul_committed_pm    = _attr_float(row, "fouls_pm"),
+                yellow_card_pm       = yellow_card_pm,
             )
             stats.field_completeness  = _field_completeness(stats)
             stats.provider_confidence = 0.5   # legacy source, lower confidence

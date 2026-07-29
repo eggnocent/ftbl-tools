@@ -314,20 +314,92 @@ async function handleScrapeNTAll() {
 }
 
 const scrapingTierB = ref(false)
+interface TierBScrapeJob {
+  id: number
+  status: string
+  total_items: number
+  processed_items: number
+  success_count: number
+  failed_count: number
+  progress_percent: number
+  error_summary?: string | null
+}
+
+const tierBScrapeJob = ref<TierBScrapeJob | null>(null)
+let tierBScrapePoll: ReturnType<typeof setTimeout> | null = null
+let tierBScrapePollGeneration = 0
+let tierBScrapePollFailures = 0
+const tierBTerminalStatuses = new Set(['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'])
+const tierBProgressPct = computed(() => Math.min(100, Math.max(0, tierBScrapeJob.value?.progress_percent ?? 0)))
+
+function stopTierBScrapePolling() {
+  if (tierBScrapePoll) clearTimeout(tierBScrapePoll)
+  tierBScrapePoll = null
+  tierBScrapePollGeneration += 1
+}
+
+async function pollTierBScrapeJob(jobId: number, generation: number) {
+  if (generation !== tierBScrapePollGeneration) return
+  try {
+    const job = await $fetch<TierBScrapeJob>(`/scrape/jobs/${jobId}`, {
+      baseURL: config.public.apiBase,
+    })
+    if (generation !== tierBScrapePollGeneration) return
+    tierBScrapePollFailures = 0
+    tierBScrapeJob.value = job
+    if (tierBTerminalStatuses.has(job.status)) {
+      stopTierBScrapePolling()
+      scrapingTierB.value = false
+      if (job.status === 'SUCCESS') {
+        scrapeMessage.value = `Tier B selesai: ${job.processed_items}/${job.total_items} tahap diproses`
+      } else if (job.status === 'CANCELLED') {
+        scrapeMessage.value = `Tier B dibatalkan pada ${job.processed_items}/${job.total_items} tahap`
+      } else if (job.status === 'PARTIAL_SUCCESS') {
+        scrapeMessage.value = `Tier B selesai sebagian: ${job.failed_count} tahap gagal`
+      } else {
+        scrapeMessage.value = `Tier B gagal: ${job.failed_count} tahap gagal`
+      }
+      return
+    }
+  } catch {
+    if (generation !== tierBScrapePollGeneration) return
+    tierBScrapePollFailures += 1
+    if (tierBScrapePollFailures >= 3) {
+      stopTierBScrapePolling()
+      scrapingTierB.value = false
+      scrapeMessage.value = 'Gagal membaca progress Tier B setelah 3 percobaan'
+      return
+    }
+    scrapeMessage.value = `Koneksi progress Tier B terganggu, mencoba lagi (${tierBScrapePollFailures}/3)`
+  }
+
+  if (generation !== tierBScrapePollGeneration || !scrapingTierB.value) return
+  tierBScrapePoll = setTimeout(
+    () => void pollTierBScrapeJob(jobId, generation),
+    2000,
+  )
+}
 
 async function handleScrapeTierB() {
   if (scrapingTierB.value) return
+  stopTierBScrapePolling()
+  const generation = tierBScrapePollGeneration
   scrapingTierB.value = true
-  statsMenuOpen.value = false
   scrapeMessage.value = 'Scraping Sofascore team stats semua liga Tier B...'
   try {
-    await $fetch('/scrape/sofascore/stats-all/B', { baseURL: config.public.apiBase, method: 'POST' })
-    scrapeMessage.value = 'Tier B bulk scrape di-queue (34 liga, background — cek coverage di halaman Tier B)'
+    const queued = await $fetch<TierBScrapeJob>('/scrape/sofascore/stats-all/B', {
+      baseURL: config.public.apiBase,
+      method: 'POST',
+    })
+    if (generation !== tierBScrapePollGeneration) return
+    tierBScrapeJob.value = queued
+    tierBScrapePollFailures = 0
+    await pollTierBScrapeJob(queued.id, generation)
   } catch {
+    if (generation !== tierBScrapePollGeneration) return
+    stopTierBScrapePolling()
     scrapeMessage.value = 'Gagal scrape Tier B'
-  } finally {
     scrapingTierB.value = false
-    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
   }
 }
 
@@ -388,6 +460,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (scrapeTimer)         clearTimeout(scrapeTimer)
+  stopTierBScrapePolling()
   window.removeEventListener('tour:open-tools', onTourOpenTools)
   window.removeEventListener('tour:close-tools', onTourCloseTools)
 })
@@ -691,6 +764,34 @@ const activeFilterCount = computed(() => {
                   <Cloud :class="['w-3.5 h-3.5 text-sky-500', scrapingTierB ? 'animate-pulse' : '']" />
                   Tier B (Sofascore)
                 </button>
+                <div v-if="tierBScrapeJob" class="px-3 pt-1 pb-2">
+                  <div class="mb-1 flex items-center justify-between text-[10px] font-medium text-sky-700">
+                    <span>Tier B {{ Math.round(tierBProgressPct) }}%</span>
+                    <span>{{ tierBScrapeJob.processed_items }}/{{ tierBScrapeJob.total_items }}</span>
+                  </div>
+                  <div
+                    class="h-1 overflow-hidden rounded-full bg-sky-100"
+                    role="progressbar"
+                    aria-label="Progress scrape Tier B"
+                    :aria-valuenow="tierBProgressPct"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                  >
+                    <div
+                      :class="[
+                        'h-full rounded-full transition-all duration-300',
+                        tierBScrapeJob.status === 'SUCCESS' ? 'bg-emerald-500'
+                          : tierBScrapeJob.status === 'PARTIAL_SUCCESS' ? 'bg-amber-500'
+                          : tierBScrapeJob.status === 'FAILED' ? 'bg-rose-500'
+                            : 'bg-sky-500',
+                      ]"
+                      :style="{ width: `${tierBProgressPct}%` }"
+                    />
+                  </div>
+                  <p v-if="tierBScrapeJob.error_summary" class="mt-1 text-[10px] text-rose-600">
+                    {{ tierBScrapeJob.error_summary }}
+                  </p>
+                </div>
               </div>
 
               <div class="mx-3 border-t border-border my-1" />

@@ -665,11 +665,17 @@ def find_and_scrape(
 
 # ─── Batch match statistics discovery ────────────────────────────────────────
 
-def batch_fetch_match_stats(matches: list[dict], delay_between: float = 4.0) -> list[dict]:
+def batch_fetch_match_stats(
+    matches: list[dict],
+    delay_between: float = 4.0,
+    *,
+    raise_on_challenge: bool = False,
+) -> list[dict]:
     """Scrape match statistics + xG untuk banyak match (satu session).
 
     matches: list of {match_id, home_team, away_team, match_date (datetime)}
-    scheduled-events di-cache per tanggal. Abort (return parsial) saat ke-flag.
+    scheduled-events di-cache per tanggal. Abort (return parsial) saat ke-flag,
+    kecuali ``raise_on_challenge=True`` agar lifecycle job dapat menandai abort.
     `delay_between` di-keep untuk kompatibilitas signature; pacing diatur throttle.
     """
     from collections import defaultdict
@@ -718,6 +724,8 @@ def batch_fetch_match_stats(matches: list[dict], delay_between: float = 4.0) -> 
                     })
     except SofascoreChallengeError as e:
         logger.warning(f"[BatchStats] {e} — abort batch, kembalikan {len(results)} hasil parsial")
+        if raise_on_challenge:
+            raise
 
     return results
 

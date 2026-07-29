@@ -12,6 +12,7 @@ from backend.services.form_calculator import (
     get_team_ah_form, get_team_btts_rate,
 )
 from backend.services import odds_service
+from backend.core.math.poisson import _first_not_none
 
 logger = logging.getLogger(__name__)
 
@@ -258,8 +259,59 @@ class PredictionService:
         logger.info(f"  [1/8] Loading team stats...")
         home_stats = self._apply_goals_fallback(self._get_enriched_stats(match.home_team, match.league))
         away_stats = self._apply_goals_fallback(self._get_enriched_stats(match.away_team, match.league))
-        h_xg = home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or home_stats.get("xg_per_match")
-        a_xg = away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or away_stats.get("xg_per_match")
+
+        # Canonical source arbitration is fail-closed and defaults to legacy.
+        # Shadow mode computes the candidate without changing production inputs.
+        _source_arbitration = None
+        _source_arbitration_error = None
+        try:
+            from backend.services.source_arbitration_service import (
+                prepare_match_source_arbitration,
+            )
+
+            _source_arbitration = prepare_match_source_arbitration(
+                self.db,
+                match,
+                home_stats,
+                away_stats,
+                backtest=backtest,
+            )
+            if _source_arbitration.production_selected:
+                home_stats = _source_arbitration.resolved_home_stats or home_stats
+                away_stats = _source_arbitration.resolved_away_stats or away_stats
+                logger.info(
+                    "       [SourceArbitration] ACTIVE mode=%s tier=%s sources=%s",
+                    _source_arbitration.configured_mode,
+                    _source_arbitration.tier,
+                    _source_arbitration.resolution.family_sources
+                    if _source_arbitration.resolution
+                    else {},
+                )
+            elif _source_arbitration.configured_mode != "legacy":
+                logger.info(
+                    "       [SourceArbitration] SHADOW mode=%s tier=%s ready=%s reasons=%s",
+                    _source_arbitration.configured_mode,
+                    _source_arbitration.tier,
+                    _source_arbitration.candidate_ready,
+                    _source_arbitration.reason_codes,
+                )
+        except Exception as _source_arb_err:
+            _source_arbitration_error = str(_source_arb_err)[:500]
+            logger.warning(
+                "       [SourceArbitration] fallback to legacy (non-critical): %s",
+                _source_arb_err,
+            )
+
+        h_xg = _first_not_none(
+            home_stats.get("xg_home_last5"),
+            home_stats.get("xg_home_pm"),
+            home_stats.get("xg_per_match"),
+        )
+        a_xg = _first_not_none(
+            away_stats.get("xg_away_last5"),
+            away_stats.get("xg_away_pm"),
+            away_stats.get("xg_per_match"),
+        )
         logger.info(f"       xG/M → {match.home_team}: {h_xg} | {match.away_team}: {a_xg}")
 
         # [Cup-C] Home advantage damp — blend venue stats toward overall for cup/knockout
@@ -291,13 +343,13 @@ class PredictionService:
             if _abl_cupb("cup_blend"):
                 _CUP_VENUE_BLEND = 0.0
             for _s in (home_stats, away_stats):
-                _ovr_xg = _s.get("xg_per_match") or 0
-                if _ovr_xg:
+                _ovr_xg = _s.get("xg_per_match")
+                if _ovr_xg is not None:
                     for _k in ("xg_home_pm", "xg_away_pm", "xg_home_last5", "xg_away_last5"):
                         if _s.get(_k) is not None:
                             _s[_k] = round(_s[_k] * (1 - _CUP_VENUE_BLEND) + _ovr_xg * _CUP_VENUE_BLEND, 3)
-                _ovr_xga = _s.get("xga_per_match") or 0
-                if _ovr_xga:
+                _ovr_xga = _s.get("xga_per_match")
+                if _ovr_xga is not None:
                     for _k in ("xga_home_pm", "xga_away_pm"):
                         if _s.get(_k) is not None:
                             _s[_k] = round(_s[_k] * (1 - _CUP_VENUE_BLEND) + _ovr_xga * _CUP_VENUE_BLEND, 3)
@@ -325,13 +377,13 @@ class PredictionService:
                 from backend.core.ablation import disabled as _abl
                 if _LEAGUE_HA_BLEND > 0 and not _abl("ha_cal"):
                     for _s in (home_stats, away_stats):
-                        _ovr_xg = _s.get("xg_per_match") or 0
-                        if _ovr_xg:
+                        _ovr_xg = _s.get("xg_per_match")
+                        if _ovr_xg is not None:
                             for _k in ("xg_home_pm", "xg_away_pm", "xg_home_last5", "xg_away_last5"):
                                 if _s.get(_k) is not None:
                                     _s[_k] = round(_s[_k] * (1 - _LEAGUE_HA_BLEND) + _ovr_xg * _LEAGUE_HA_BLEND, 3)
-                        _ovr_xga = _s.get("xga_per_match") or 0
-                        if _ovr_xga:
+                        _ovr_xga = _s.get("xga_per_match")
+                        if _ovr_xga is not None:
                             for _k in ("xga_home_pm", "xga_away_pm"):
                                 if _s.get(_k) is not None:
                                     _s[_k] = round(_s[_k] * (1 - _LEAGUE_HA_BLEND) + _ovr_xga * _LEAGUE_HA_BLEND, 3)
@@ -441,16 +493,34 @@ class PredictionService:
             except Exception as _fr_e:
                 logger.warning(f"       FIFA Rank load failed (non-critical): {_fr_e}")
 
-        # 3b. Opponent-adjusted lambda (Dixon-Coles style)
-        adj_h, adj_a = self._compute_adjusted_lambdas(
-            home_stats, away_stats, match.league
+        # 3b. Opponent-adjusted lambda (Dixon-Coles style). Canonical source
+        # arbitration cannot use the mutable legacy TeamStats league baseline:
+        # its provider is unknown and would contaminate the selected source.
+        adj_h, adj_a = self._compute_adjusted_lambdas_for_source_context(
+            home_stats,
+            away_stats,
+            match.league,
+            _source_arbitration,
         )
+        if _source_arbitration and _source_arbitration.production_selected:
+            logger.info(
+                "       [SourceArbitration] legacy league-average lambda "
+                "adjustment disabled pending same-provider PIT reference"
+            )
         from backend.core.ablation import disabled as _abl_adj
         if adj_h is not None and not _abl_adj("adj_lambda"):
             home_stats["adj_lambda"] = adj_h
             away_stats["adj_lambda"] = adj_a
-            raw_h = home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or home_stats.get("xg_per_match")
-            raw_a = away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or away_stats.get("xg_per_match")
+            raw_h = _first_not_none(
+                home_stats.get("xg_home_last5"),
+                home_stats.get("xg_home_pm"),
+                home_stats.get("xg_per_match"),
+            )
+            raw_a = _first_not_none(
+                away_stats.get("xg_away_last5"),
+                away_stats.get("xg_away_pm"),
+                away_stats.get("xg_per_match"),
+            )
             logger.info(
                 f"       λ adj → {match.home_team}: {raw_h}→{adj_h} | {match.away_team}: {raw_a}→{adj_a}"
             )
@@ -531,17 +601,23 @@ class PredictionService:
         # melepas faktor di λ_away (kalibrasi menunjukkan boost λ_home justru sehat:
         # deep-home mbias −0.03 DENGAN adj vs +0.08 tanpa; yang rusak spesifik boost
         # λ_away — deep-away mbias +0.36 dengan vs +0.25 tanpa).
-        if (home_stats.get("dc_lambda") and home_stats.get("adj_lambda") is not None
+        if (home_stats.get("dc_lambda") is not None and home_stats.get("adj_lambda") is not None
                 and os.getenv("ADJ_LAMBDA_SKIP_WITH_DC", "true").lower() in ("1", "true", "yes")):
             _skip_sides = os.getenv("ADJ_LAMBDA_SKIP_SIDES", "both").lower()
-            _raw_h = float(
-                home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
-                home_stats.get("xg_last5") or home_stats.get("xg_per_match") or 1.3
-            )
-            _raw_a = float(
-                away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
-                away_stats.get("xg_last5") or away_stats.get("xg_per_match") or 1.3
-            )
+            _raw_h = float(_first_not_none(
+                home_stats.get("xg_home_last5"),
+                home_stats.get("xg_home_pm"),
+                home_stats.get("xg_last5"),
+                home_stats.get("xg_per_match"),
+                1.3,
+            ))
+            _raw_a = float(_first_not_none(
+                away_stats.get("xg_away_last5"),
+                away_stats.get("xg_away_pm"),
+                away_stats.get("xg_last5"),
+                away_stats.get("xg_per_match"),
+                1.3,
+            ))
             _pre_h, _pre_a = home_stats["adj_lambda"], away_stats["adj_lambda"]
             if _skip_sides in ("both", "home"):
                 home_stats["adj_lambda"] = _raw_h
@@ -906,17 +982,24 @@ class PredictionService:
         away_sc = compute_sc_features(away_stats)
         home_stats["sc_features"] = home_sc
         away_stats["sc_features"] = away_sc
+        _apply_sc_lambda = not (
+            _source_arbitration
+            and _source_arbitration.production_selected
+            and _source_arbitration.tier in {"A", "C"}
+        )
 
         # Apply DVI (defensive vulnerability) → boost λ_opponent
         from backend.core.ablation import disabled as _abl_sc
-        if home_sc["dvi"] is not None and "adj_lambda" in away_stats and not _abl_sc("dvi"):
+        if (_apply_sc_lambda and home_sc["dvi"] is not None
+                and "adj_lambda" in away_stats and not _abl_sc("dvi")):
             f = dvi_lambda_factor(home_sc["dvi"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = away_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 away_stats["adj_lambda"] = new_lam
                 logger.info(f"       DVI[{match.home_team}={home_sc['dvi']}] → λ_{match.away_team} {old_lam}→{new_lam} (×{f:.3f})")
-        if away_sc["dvi"] is not None and "adj_lambda" in home_stats and not _abl_sc("dvi"):
+        if (_apply_sc_lambda and away_sc["dvi"] is not None
+                and "adj_lambda" in home_stats and not _abl_sc("dvi")):
             f = dvi_lambda_factor(away_sc["dvi"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = home_stats["adj_lambda"]
@@ -925,14 +1008,16 @@ class PredictionService:
                 logger.info(f"       DVI[{match.away_team}={away_sc['dvi']}] → λ_{match.home_team} {old_lam}→{new_lam} (×{f:.3f})")
 
         # Apply IBQ (in-box quality) → refine λ_self (clinical teams convert better)
-        if home_sc["ibq"] is not None and "adj_lambda" in home_stats and not _abl_sc("ibq"):
+        if (_apply_sc_lambda and home_sc["ibq"] is not None
+                and "adj_lambda" in home_stats and not _abl_sc("ibq")):
             f = ibq_lambda_factor(home_sc["ibq"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = home_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 home_stats["adj_lambda"] = new_lam
                 logger.info(f"       IBQ[{match.home_team}={home_sc['ibq']}] → λ_self {old_lam}→{new_lam} (×{f:.3f})")
-        if away_sc["ibq"] is not None and "adj_lambda" in away_stats and not _abl_sc("ibq"):
+        if (_apply_sc_lambda and away_sc["ibq"] is not None
+                and "adj_lambda" in away_stats and not _abl_sc("ibq")):
             f = ibq_lambda_factor(away_sc["ibq"])
             if abs(f - 1.0) >= 0.005:
                 old_lam = away_stats["adj_lambda"]
@@ -1009,6 +1094,19 @@ class PredictionService:
                 market_odds, _history_ctx, _player_join_report,
             )
             _audit_snapshot = build_audit_snapshot(self.db, match_id)
+            if _source_arbitration:
+                _arb_payload = _source_arbitration.to_dict()
+                _source_snapshot["team_stats_arbitration"] = _arb_payload
+                _feature_snapshot["team_stats_arbitration"] = _arb_payload
+            elif _source_arbitration_error:
+                _arb_payload = {
+                    "policy_version": "team_stats_source_policy_v2",
+                    "production_selected": False,
+                    "reason_codes": ["ARBITRATION_RUNTIME_ERROR"],
+                    "error": _source_arbitration_error,
+                }
+                _source_snapshot["team_stats_arbitration"] = _arb_payload
+                _feature_snapshot["team_stats_arbitration"] = _arb_payload
             logger.info(
                 f"  [Snapshot] source={_source_snapshot.get('sources',{}).get('team_statistics_home','?')} "
                 f"| form={_source_snapshot.get('sources',{}).get('form_source','?')} "
@@ -1020,11 +1118,20 @@ class PredictionService:
 
         # 9. Call Ollama (dengan market odds + lineup + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
+        _model_home_stats = dict(home_stats)
+        _model_away_stats = dict(away_stats)
+        _model_home_stats.pop("_source_arbitration", None)
+        _model_away_stats.pop("_source_arbitration", None)
+        _model_ws_features = (
+            None
+            if _source_arbitration and _source_arbitration.production_selected
+            else (_ws_features or None)
+        )
         result = predict_match(
             home_team=match.home_team,
             away_team=match.away_team,
-            home_stats=home_stats,
-            away_stats=away_stats,
+            home_stats=_model_home_stats,
+            away_stats=_model_away_stats,
             h2h=h2h,
             home_record=home_record,
             away_record=away_record,
@@ -1046,7 +1153,7 @@ class PredictionService:
             league_ha_ratio=_league_ha_ratio,
             home_btts_rate=_home_btts_rate,
             away_btts_rate=_away_btts_rate,
-            ws_features=_ws_features or None,
+            ws_features=_model_ws_features,
         )
 
         if "error" in result:
@@ -1190,6 +1297,44 @@ class PredictionService:
             except Exception as _fev_err:
                 logger.warning(f"       [FwdEval] Snapshot failed (non-critical): {_fev_err}")
 
+        # Immutable five-mode source evaluation. Shadow-only outputs never touch
+        # Prediction, Match.best_bet, or market selection.
+        _source_arbitration_eval: dict = {}
+        if persist and _source_arbitration:
+            try:
+                from backend.services.source_arbitration_eval_service import (
+                    freeze_source_arbitration_evaluation,
+                )
+
+                _source_arbitration_eval = freeze_source_arbitration_evaluation(
+                    self.db,
+                    prediction_service=self,
+                    context=_source_arbitration,
+                    match=match,
+                    final_home_stats=home_stats,
+                    final_away_stats=away_stats,
+                    result=result,
+                    persist=bool(persist),
+                    backtest=bool(backtest),
+                )
+                if _source_arbitration_eval.get("status") == "FROZEN":
+                    logger.info(
+                        "       [SourceArbitration/Eval] group=%s rows=%s excluded=%s",
+                        _source_arbitration_eval.get("evaluation_group_id"),
+                        _source_arbitration_eval.get("rows"),
+                        _source_arbitration_eval.get("excluded_modes"),
+                    )
+            except Exception as _source_eval_err:
+                self.db.rollback()
+                _source_arbitration_eval = {
+                    "status": "ERROR",
+                    "error": str(_source_eval_err)[:500],
+                }
+                logger.warning(
+                    "       [SourceArbitration/Eval] freeze failed (non-critical): %s",
+                    _source_eval_err,
+                )
+
         # 12. Deteksi value bets (operasi di atas baris Prediction tersimpan → skip saat no-persist)
         value_bets = []
         if persist and _prediction_readiness.get("ready_for_value_bet"):
@@ -1316,6 +1461,19 @@ class PredictionService:
             },
             "shadow_notes": _shadow,
             "lambda_trace": _lambda_trace,
+            "source_arbitration": (
+                _source_arbitration.to_dict()
+                if _source_arbitration
+                else {
+                    "policy_version": "team_stats_source_policy_v2",
+                    "production_selected": False,
+                    "reason_codes": ["ARBITRATION_RUNTIME_ERROR"],
+                    "error": _source_arbitration_error,
+                }
+                if _source_arbitration_error
+                else None
+            ),
+            "source_arbitration_eval": _source_arbitration_eval,
         }
         _dq = out["data_quality"]
         logger.info(
@@ -1615,6 +1773,17 @@ class PredictionService:
                     f"(×0.95, counter over-picking bias)"
                 )
 
+    def _compute_adjusted_lambdas_for_source_context(
+        self,
+        home_stats: dict,
+        away_stats: dict,
+        league: str,
+        source_arbitration,
+    ) -> tuple[float | None, float | None]:
+        if source_arbitration and source_arbitration.production_selected:
+            return None, None
+        return self._compute_adjusted_lambdas(home_stats, away_stats, league)
+
     def _compute_adjusted_lambdas(
         self,
         home_stats: dict,
@@ -1638,7 +1807,7 @@ class PredictionService:
         h_xga_home = home_stats.get("xga_home_pm")   # gol yang diterima home team saat main di kandang
         a_xga_away = away_stats.get("xga_away_pm")   # gol yang diterima away team saat main di tandang
 
-        if not h_xga_home or not a_xga_away:
+        if h_xga_home is None or a_xga_away is None:
             return None, None
 
         # League averages — butuh minimal 4 tim dengan data venue split
@@ -1661,14 +1830,20 @@ class PredictionService:
             return None, None
 
         # Raw λ (venue-specific L5 priority)
-        raw_home = float(
-            home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
-            home_stats.get("xg_last5")      or home_stats.get("xg_per_match") or 1.3
-        )
-        raw_away = float(
-            away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
-            away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
-        )
+        raw_home = float(_first_not_none(
+            home_stats.get("xg_home_last5"),
+            home_stats.get("xg_home_pm"),
+            home_stats.get("xg_last5"),
+            home_stats.get("xg_per_match"),
+            1.3,
+        ))
+        raw_away = float(_first_not_none(
+            away_stats.get("xg_away_last5"),
+            away_stats.get("xg_away_pm"),
+            away_stats.get("xg_last5"),
+            away_stats.get("xg_per_match"),
+            1.3,
+        ))
 
         # Opponent defense factor (1.0 = league average defense)
         away_def_factor = a_xga_away / lg_avg_xga_away   # <1 = kuat, >1 = lemah

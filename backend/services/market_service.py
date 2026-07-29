@@ -4,6 +4,11 @@ import os
 import json
 from pathlib import Path
 
+from backend.core.eu_anchor import (
+    eu_implied as _eu_implied,
+    is_real_anchor as _eu_src_is_real,
+)
+
 logger = logging.getLogger(__name__)
 
 # ── Unreliable leagues config (loaded once at module import) ─────────────────
@@ -318,6 +323,31 @@ _OU_EDGE_FLOOR_CFG = float(os.environ.get("OU_EDGE_FLOOR", "1.5"))
 # Catatan scope: perbaikan ANCHOR (h2h-complement EU+1, implied_eu_base=50,
 # interpolasi ladder O/U) adalah bug fix dan berlaku di KEDUA arm.
 _EDGE_NOODDS_LEGACY = os.environ.get("EDGE_NOODDS_LEGACY", "0") == "1"
+
+# ── EU garis 0 di-RETIRE (keputusan 2026-07-28) ───────────────────────────────
+# EU garis 0 BUKAN handicap — dia bet 1x2 yang dilabeli ulang. Terverifikasi
+# empat-empatnya identik dengan market 1x2:
+#   model prob : P(menang outright) — sisi Away literally `return round(pa, 1)`
+#   implied    : h2h outright Shin-devig (tag [1x2])
+#   harga      : h2h[home/away] — sumber kuotasi yang SAMA
+#   settlement : seri = LOSS (prediction_service._evaluate_prediction, cabang EU)
+# Korpus: 1.771/1.973 = 89,8% baris EU-0 punya `model_pct` identik baris 1x2-nya.
+# Dua market yang settle identik pada kuotasi yang sama adalah SATU market →
+# mempertahankan keduanya membuat satu opini dihitung dua kali di setiap ranking
+# hilir (BB rescue, detect_value_bets, panel Analisis AI, blok konsensus arah);
+# persis pseudo-diversifikasi yang ditutup audit kelas-2. Ditambah: label "EU
+# Handicap 0" di bandar riil = DNB (seri → stake kembali), sementara baris ini
+# settle seri = LOSS → user yang mengeksekusi apa yang tertulis memasang bet
+# BERBEDA dari yang dievaluasi. Bet outright tetap ada & ter-evaluasi sebagai
+# market `1x2` (yang sudah BB-excluded by policy) → tak ada informasi hilang.
+#
+# Opsi "jadikan DNB sejati" DITOLAK karena data, bukan desain: `dnb` hanya
+# di-scrape Sofascore (1xBet tak punya — G2-nya Asian, lihat oneXbet_odds.py),
+# volumenya kini kecil. Harga yang tak bisa di-fetch tak bisa dipertaruhkan.
+#
+# EU_LINE0_LEGACY=1 → pulihkan garis 0 sebagai kandidat (A/B forward + rollback
+# tanpa deploy). Math n=0 SENGAJA tidak dihapus supaya arm legacy tetap utuh.
+_EU_LINE0_LEGACY = os.environ.get("EU_LINE0_LEGACY", "0") == "1"
 
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
@@ -2792,7 +2822,8 @@ def _python_select_markets(
     #  - `h2h` = implied menang-OUTRIGHT → salah arah utk garis −1/−2 (butuh
     #    P(menang ≥2/≥3), bukan P(menang)); utk garis 0 jalur [1x2] di
     #    _eu_implied_fn sudah menangani h2h dgn benar.
-    implied_eu_base = 50.0
+    # (Nilai konstantanya kini `eu_anchor.IMPLIED_EU_BASE`.)
+    _dc_odds = (market_odds or {}).get("double_chance") or {}
 
     # ── Market-anchored implied per garis EU (fix: edge fiktif vs konstanta) ──
     # Padanan pasar riil per garis (semua sudah diparse dari Sofascore):
@@ -2802,79 +2833,15 @@ def _python_select_markets(
     # Tanpa anchor riil, edge(+1) dihitung vs konstanta 63/58 sementara
     # P(menang∪seri) favorit ≈ 75-80% → edge fiktif +15pp → "+1 untuk favorit"
     # selalu menang seleksi. Dengan anchor, perbandingan antar garis jadi fair.
-    _dc_odds = (market_odds or {}).get("double_chance") or {}
-    _spreads_all = (market_odds or {}).get("spreads_lines") or []
-    _EU_PLUS1_FALLBACK = {"Home": 63.0, "Away": 58.0}
-
-    def _dc_implied(side: str) -> float | None:
-        """Implied dari pasar double chance. 3 selection OVERLAP ((h+d)+(d+a)+(h+a)=2)
-        → de-vig normalisasi ke sum-2 (Shin tak valid utk outcome non-eksklusif)."""
-        o1x, ox2, o12 = _dc_odds.get("1X"), _dc_odds.get("X2"), _dc_odds.get("12")
-        want = o1x if side == "Home" else ox2
-        if not want:
-            return None
-        if o1x and ox2 and o12:
-            booksum = 1 / o1x + 1 / ox2 + 1 / o12
-            if booksum > 0:
-                return round((1 / want) * 2.0 / booksum * 100, 1)
-        return round(1 / want * 100, 1)  # raw = konservatif (overstate implied → edge mengecil)
-
-    def _ah_line_implied(side: str, line_home: float) -> float | None:
-        """Implied% di home-line tertentu dari ladder spreads_lines, INTERPOLASI
-        linear (ladder monotonik di line). FIX: dulu exact-match only → garis .5
-        absen (EU −1↔AH −1.5, EU −2↔AH −2.5) jatuh ke fallback implied_eu_base
-        (= main line terdalam = garbage) → phantom edge + edge-max EU over-select −1/−2."""
-        field = "implied_home" if side == "Home" else "implied_away"
-        pts = sorted(
-            (float(s["line"]), float(s[field])) for s in _spreads_all
-            if s.get("line") is not None and s.get(field) is not None
-        )
-        if not pts:
-            return None
-        for lv, val in pts:
-            if abs(lv - line_home) < 0.01:
-                return round(val * 100, 1)
-        if line_home <= pts[0][0]:
-            return round(pts[0][1] * 100, 1)
-        if line_home >= pts[-1][0]:
-            return round(pts[-1][1] * 100, 1)
-        for i in range(len(pts) - 1):
-            x0, y0 = pts[i]; x1, y1 = pts[i + 1]
-            if x0 <= line_home <= x1:
-                t = (line_home - x0) / (x1 - x0) if x1 != x0 else 0.0
-                return round((y0 + t * (y1 - y0)) * 100, 1)
-        return None
-
+    # Implementasi diangkat ke `backend/core/eu_anchor.py` (2026-07-28) karena anchor
+    # EU dulu ditulis dua kali dengan hasil BERBEDA: `detect_value_bets` meng-anchor
+    # EU ke ladder AH di garis numerik mentah (EU 0 → AH 0.0 yang push-refunded; EU +1
+    # → AH ±1.0 padahal padanannya Double Chance). Error dua arah, terbesar di +1 —
+    # 25/92 baris korpus berubah klasifikasi value-bet. Menambal satu sisi = drift lagi, jadi
+    # KEDUA pemanggil sekarang lewat `eu_anchor.eu_implied`. Refactor ini WAJIB no-op
+    # di sini — diverifikasi identik byte-per-byte di validate_eu_line0.py.
     def _eu_implied_fn(side: str, n: int) -> tuple[float, str]:
-        """(implied%, sumber) untuk garis EU level n — market-anchored, fallback berjenjang.
-        Sumber real = kuotasi pasar ({dc, 1x2, 1x2c, ah±x}); non-real = {const, base}."""
-        if n == -1:  # EU +1
-            v = _dc_implied(side)
-            if v:
-                return v, "dc"
-            # Komplemen 3-way eksak dari h2h (audit kelas-2): P(side tidak kalah)
-            # = 1 − P(lawan menang outright). Anchor riil yang selama ini derivable
-            # tapi tak dipakai — state h2h-only dulu jatuh ke konstanta 58/63
-            # (edge overstated s/d +26.5pp di kasus away-fav teruji).
-            if h2h_odds:
-                _opp = float(
-                    h2h_odds.get("implied_away" if side == "Home" else "implied_home", 0)
-                )
-                if _opp:
-                    return round((1.0 - _opp) * 100, 1), "1x2c"
-            return _EU_PLUS1_FALLBACK.get(side, 60.0), "const"
-        if n == 0:   # EU 0 = menang outright → anchor 1X2 (bukan AH main line)
-            if h2h_odds:
-                v = float(h2h_odds.get("implied_home" if side == "Home" else "implied_away", 0)) * 100
-                if v:
-                    return round(v, 1), "1x2"
-            return implied_eu_base, "base"
-        # n≥1: EU −n ↔ AH −(n+0.5); home-perspective line: Home → −(n+.5), Away → +(n+.5)
-        lh = -(n + 0.5) if side == "Home" else (n + 0.5)
-        v = _ah_line_implied(side, lh)
-        if v:
-            return v, f"ah{lh:+.1f}"
-        return implied_eu_base, "base"
+        return _eu_implied(side, n, market_odds)
 
     def _eu_pct_fn(side: str, n: int) -> float | None:
         """P(side covers EU line at level n.
@@ -2908,7 +2875,12 @@ def _python_select_markets(
     # lines: EU 0 (outright), EU -1 (win by 2+), EU -2 (win by 3+).
     # Close match or Away favorite: unlock EU +1 (-1 candidate) for draw protection.
     # Research: EU Away 0 = 41.6%, EU +1 = 71-74%. Close matches benefit from +1.
-    _EU_MIN_PCT = {-1: 55.0, 0: 0.0, 1: 45.0, 2: 35.0}
+    # Garis 0 di-retire (lihat _EU_LINE0_LEGACY). Floor 0.0 untuk n=0 dulu
+    # menjadikannya CATCH-ALL yang selalu lolos → itu sebab garis 0 mendominasi
+    # 54% baris EU historis.
+    _EU_MIN_PCT = {-1: 55.0, 1: 45.0, 2: 35.0}
+    if _EU_LINE0_LEGACY:
+        _EU_MIN_PCT[0] = 0.0
     best_eu_n       = 1   # default: -1 line (EU selalu favorit statistik)
     best_eu_pct_val = 50.0
     best_eu_edge_val = -999.0
@@ -2917,10 +2889,17 @@ def _python_select_markets(
     _eu_close_match = (pd_ > 22.0 or _pside_eu < 55.0)
     _eu_away_fav = (eu_side == "Away")  # Away 0 = 41.6%
 
+    # Garis 0 hanya kandidat di arm legacy (EU_LINE0_LEGACY=1). Di arm baru EU
+    # murni handicap: +1 (menang∪seri), −1 (menang ≥2), −2 (menang ≥3).
     if _eu_close_match or _eu_away_fav:
-        eu_candidates = [-1, 0, 1, 2]  # +1 unlocked for draw protection
+        eu_candidates = [-1, 0, 1, 2] if _EU_LINE0_LEGACY else [-1, 1, 2]
     else:
-        eu_candidates = [0, 1, 2]
+        # Favorit kuat & match tak ketat: +1 dulu di-lock (dianggap terlalu aman).
+        # Di arm baru, mengunci +1 SEKALIGUS menghapus 0 akan menyisakan hanya
+        # −1/−2 yang ber-floor tinggi (45/35%) → kalau dua-duanya gagal, fallback
+        # di bawah yang menangani (→ +1). Itu disengaja: lebih baik jatuh ke garis
+        # aman daripada memaksa garis dalam ber-probabilitas rendah.
+        eu_candidates = [0, 1, 2] if _EU_LINE0_LEGACY else [1, 2]
 
     _eu_cands: list[tuple[int, float, float, str, bool]] = []  # (n, pct, implied, src, real)
     for n in eu_candidates:
@@ -2933,7 +2912,9 @@ def _python_select_markets(
                 f"[PySelect] EU n={n} rejected: pct={pct_n:.1f}% < floor={min_pct:.0f}%"
             )
             continue
-        # EU 0 extra gate: draw-prone match → draw = full loss, avoid EU 0
+        # EU 0 extra gate: draw-prone match → draw = full loss, avoid EU 0.
+        # UNREACHABLE di arm baru (n=0 bukan kandidat) — dipertahankan utk arm
+        # EU_LINE0_LEGACY=1. Jangan dihapus tanpa ikut menghapus killswitch.
         if n == 0:
             _pside = ph if eu_side == "Home" else pa
             if pd_ > 20.0 or _pside < 55.0:
@@ -2945,7 +2926,7 @@ def _python_select_markets(
                 )
                 continue
         implied_n, _imp_src = _eu_implied_fn(eu_side, n)
-        _real_n = _imp_src not in ("const", "base")
+        _real_n = _eu_src_is_real(_imp_src)
         logger.debug(
             f"[PySelect] EU n={n}: pct={pct_n:.1f}% implied={implied_n:.1f}%({_imp_src}) "
             f"edge={pct_n - implied_n:+.1f}%{'' if _real_n else ' [non-real]'}"
@@ -2978,8 +2959,7 @@ def _python_select_markets(
 
     # Fallback: nothing passed gates
     # Favorit: coba -1 dulu, tapi hanya jika P(win by 2+) >= 35%.
-    # Jika < 35% (match terlalu ketat), fallback ke EU 0 (outright win) karena
-    # memaksa -1 dengan probabilitas rendah hampir pasti kalah.
+    # Jika < 35% (match terlalu ketat) → fallback ke garis AMAN.
     if best_eu_edge_val == -999.0:
         # EU selalu sisi favorit statistik → fallback favorit saja (cabang underdog
         # dulu dead-code, dihapus — lihat catatan `is_eu_fav` cleanup di atas).
@@ -2991,16 +2971,37 @@ def _python_select_markets(
             best_eu_pct_val = _pct_m1
             best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 1)[0]
             logger.info(f"[PySelect] EU fav fallback to -1: pct={best_eu_pct_val:.1f}%")
-        else:
-            # P(win by 2+) terlalu rendah → fallback ke EU 0 (outright win)
+        elif _EU_LINE0_LEGACY:
+            # Arm legacy: garis 0 (outright win) sebagai catch-all seperti dulu.
             pct_0 = _eu_pct_fn(eu_side, 0)
             _pside = ph if eu_side == "Home" else pa
             best_eu_n = 0
             best_eu_pct_val = pct_0 if pct_0 is not None else round(_pside, 1)
             best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 0)[0]
             logger.info(
-                f"[PySelect] EU fav fallback to 0 (outright): "
+                f"[PySelect] EU fav fallback to 0 (outright, LEGACY): "
                 f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU 0 pct={best_eu_pct_val:.1f}%"
+            )
+        else:
+            # Arm baru: garis 0 di-retire → catch-all pindah ke +1 (menang∪seri).
+            # Dipilih +1 karena (a) SELALU terdefinisi — `_eu_pct_fn(side, -1)` cuma
+            # butuh eu_table["+1.0"]/["+0.0"] yang selalu ada, jadi tak bisa
+            # menghasilkan baris kosong dan kontrak 6 market tetap utuh; (b) garis
+            # paling aman saat model tak yakin (dan hit-rate empirisnya tertinggi:
+            # Home +1 72,4% n=623, Away +1 65,1% n=977 — angka LEAKED, dipakai hanya
+            # utk memilih di antara garis, bukan sebagai klaim EV). Risiko yang
+            # disadari: +1 bisa over-select → conf tinggi tapi odds rendah; yang
+            # menahannya gate MinOdds (_MIN_PICK_ODDS 1.30), dan gate itu memang
+            # HIDUP utk +1 karena `_pick_raw_odds` pakai kunci double_chance yang
+            # benar (beda dari EU-0 yang gate-nya mati — lihat FIX B2).
+            pct_p1 = _eu_pct_fn(eu_side, -1)
+            _pside = ph if eu_side == "Home" else pa
+            best_eu_n = -1
+            best_eu_pct_val = pct_p1 if pct_p1 is not None else round(_pside + pd_, 1)
+            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, -1)[0]
+            logger.info(
+                f"[PySelect] EU fav fallback to +1 (menang∪seri): "
+                f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU +1 pct={best_eu_pct_val:.1f}%"
             )
 
     if best_eu_n == -1:
@@ -3016,7 +3017,7 @@ def _python_select_markets(
     # mati struktural di no-odds — EU tak punya prior conf×prior, dan uji sinyal
     # menunjukkan edge-vs-konstanta = transformasi affine dari pct (corr +1.0 per
     # side/line, LRT chi²=0) alias pct-threshold terselubung asimetris 66/61/53.
-    _eu_has_real_anchor = _eu_imp_src not in ("const", "base")
+    _eu_has_real_anchor = _eu_src_is_real(_eu_imp_src)
     _eu_noodds_tag = ""
     if not _eu_has_real_anchor and not _EDGE_NOODDS_LEGACY:
         _eu_noodds_tag = " [EU-no-odds: implied konstanta, edge di-nol-kan]"
@@ -3026,7 +3027,9 @@ def _python_select_markets(
     if edge_eu < 0:
         conf_eu = min(conf_eu, 0.52)
         _gate_reason_eu = f"EU edge negatif vs pasar ({edge_eu:+.1f}%)"
-    # EU Away 0 historically underperforms (41.6% accuracy). Hard cap at 0.55.
+    # EU Away 0 historically underperforms (41.6% accuracy; korpus penuh kini 48,0%
+    # n=754). UNREACHABLE di arm baru (garis 0 di-retire) — dipertahankan utk arm
+    # EU_LINE0_LEGACY=1.
     if eu_side == "Away" and best_eu_n == 0:
         conf_eu = min(conf_eu, 0.55)
         logger.info("[PySelect] EU Away 0 cap: conf ≤ 0.55 (historical 41.6% accuracy)")
@@ -3937,10 +3940,18 @@ def _python_select_markets(
                 _side_key = "1X" if eu_side == "Home" else "X2"
                 return dc.get(_side_key)
             elif eu_line_val in ("+0", "0", "0.0"):
+                # FIX B2 (2026-07-28): dulu baca `h2h["home_odds"]`/`["away_odds"]`,
+                # padahal `get_odds_summary` menghasilkan `h2h["home"/"draw"/"away"]`
+                # (odds_service.py:281-283 — hanya `btts` yang pakai suffiks _odds).
+                # Akibatnya SELALU None → gate MinOdds tak pernah fire untuk EU-0,
+                # jadi pick EU-0 ber-odds 1.15 lolos. Pola identik bug audit #1 yang
+                # sudah difix untuk AH (garis perspektif salah → None → gate skip).
                 _h2h = mo.get("h2h") or {}
-                _hkey = "home_odds" if eu_side == "Home" else "away_odds"
-                return _h2h.get(_hkey)
-            # EU -1/-2: proxy dari spreads (interpolasi linear tidak mudah di sini → None)
+                return _h2h.get("home" if eu_side == "Home" else "away")
+            # EU -1/-2: TAK ADA harga di mana pun — bandar tak menguotasi EU handicap
+            # (1xBet G2 = Asian, 0/617 baris punya harga seri), dan anchor −1/−2 cuma
+            # implied turunan ladder AH, bukan kuotasi. Menurunkan "harga" dari implied
+            # = mengarang kuotasi → tetap None (gate skip, disengaja).
         return None
 
     _min_odds_gates = {

@@ -189,6 +189,12 @@ def scrape_team_stats(league_name: str) -> list[dict]:
             "xga_home_last5":   xga_home_last5,
             "xg_away_last5":    xg_away_last5,
             "xga_away_last5":   xga_away_last5,
+            # Exact denominators for immutable canonical split snapshots.
+            "_home_matches_played": len(home_hist),
+            "_away_matches_played": len(away_hist),
+            "_recent_matches_played": len(last5),
+            "_home_recent_matches_played": len(home_l5),
+            "_away_recent_matches_played": len(away_l5),
             # Variance goals (untuk Negative Binomial)
             "var_goals_home":    var_goals_home,
             "var_goals_away":    var_goals_away,

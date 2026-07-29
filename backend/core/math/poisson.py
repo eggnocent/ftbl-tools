@@ -1,6 +1,14 @@
 import math
 
 
+def _first_not_none(*values):
+    """Return the first explicitly observed value, including numeric zero."""
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
 # ─── Poisson Distribution ─────────────────────────────────────────────────────
 
 def _poisson_prob(k: int, lam: float) -> float:
@@ -42,7 +50,7 @@ def _apply_l5_momentum(base_lam: float, xg_l5, xg_pm, cap: float = 0.20,
     l5_weight: bobot L5 di blend (default 0.30 = 70% season / 30% L5).
                Untuk liga high-variance / high-tactical (PL), naikkan ke 0.50.
     """
-    if not xg_l5 or not xg_pm or xg_pm <= 0:
+    if xg_l5 is None or xg_pm is None or xg_pm <= 0:
         return base_lam
     mom = max(-cap, min(cap, (xg_l5 - xg_pm) / xg_pm))
     l5_lam = base_lam * (1 + mom)

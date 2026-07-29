@@ -269,7 +269,10 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
                     "sc_goal_kicks_pm":       _div(s.get("goalKicks"),       mp),
                     "sc_offsides_pm":         _div(s.get("offsides"),        mp),
 
-                    # ─ xG tidak tersedia ─
+                    # ─ xG ─
+                    # Season-level team statistics does not expose xG on
+                    # Sofascore. These fields are filled later from the
+                    # event /statistics match-statistics aggregation.
                     "sc_xg_per_match":        None,
                     "sc_xga_per_match":       None,
         }
@@ -282,6 +285,10 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
             f"bigChance={_div(s.get('bigChances'), mp)} "
             f"rating={s.get('avgRating')}"
         )
+
+    expected_team_count = sum(1 for team in teams if team.get("id"))
+    for result in results:
+        result["_expected_team_count"] = expected_team_count
 
     return results
 

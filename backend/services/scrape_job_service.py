@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.models.database import ScrapeJob
@@ -46,17 +47,23 @@ class ScrapeJobService:
         payload: dict[str, Any] | None = None,
         *,
         total_items: int | None = None,
+        start_immediately: bool = False,
+        worker_id: str | None = None,
     ) -> ScrapeJob:
         _validate(job_type, scope_type, mode)
         estimated = int(total_items if total_items is not None else (payload or {}).get("estimated_items", 0) or 0)
+        now = datetime.utcnow() if start_immediately else None
         job = ScrapeJob(
             job_type=job_type,
             scope_type=scope_type,
             scope_key=str(scope_key) if scope_key is not None else None,
             mode=mode,
-            status="QUEUED",
+            status="RUNNING" if start_immediately else "QUEUED",
             total_items=estimated,
             payload_json=payload or {},
+            worker_id=worker_id if start_immediately else None,
+            started_at=now,
+            heartbeat_at=now,
         )
         self.db.add(job)
         self.db.commit()
@@ -65,6 +72,70 @@ class ScrapeJobService:
 
     def get_scrape_job(self, job_id: int) -> ScrapeJob | None:
         return self.db.query(ScrapeJob).filter(ScrapeJob.id == int(job_id)).first()
+
+    def find_active_scrape_job(
+        self,
+        *,
+        job_type: str,
+        scope_type: str | None,
+        scope_key: str | int | None,
+    ) -> ScrapeJob | None:
+        normalized_scope_key = (
+            str(scope_key) if scope_key is not None else None
+        )
+        return (
+            self.db.query(ScrapeJob)
+            .filter(
+                ScrapeJob.job_type == job_type,
+                ScrapeJob.scope_type == scope_type,
+                ScrapeJob.scope_key == normalized_scope_key,
+                ScrapeJob.status.in_(("QUEUED", "RUNNING")),
+            )
+            .order_by(ScrapeJob.created_at.desc(), ScrapeJob.id.desc())
+            .first()
+        )
+
+    def fail_stale_scrape_jobs(
+        self,
+        *,
+        job_type: str,
+        scope_type: str | None,
+        scope_key_prefix: str,
+        stale_after_seconds: int,
+    ) -> int:
+        """Release abandoned active leases using their last persisted heartbeat."""
+        timeout = max(1, int(stale_after_seconds))
+        now = datetime.utcnow()
+        cutoff = now - timedelta(seconds=timeout)
+        heartbeat = func.coalesce(
+            ScrapeJob.heartbeat_at,
+            ScrapeJob.started_at,
+            ScrapeJob.created_at,
+        )
+        updated = (
+            self.db.query(ScrapeJob)
+            .filter(
+                ScrapeJob.job_type == job_type,
+                ScrapeJob.scope_type == scope_type,
+                ScrapeJob.scope_key.like(f"{scope_key_prefix}%"),
+                ScrapeJob.status.in_(("QUEUED", "RUNNING")),
+                heartbeat < cutoff,
+            )
+            .update(
+                {
+                    ScrapeJob.status: "FAILED",
+                    ScrapeJob.error_summary: (
+                        f"stale job recovered after {timeout}s without heartbeat"
+                    ),
+                    ScrapeJob.finished_at: now,
+                    ScrapeJob.updated_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        self.db.expire_all()
+        return int(updated)
 
     def list_scrape_jobs(
         self,
@@ -143,21 +214,29 @@ class ScrapeJobService:
         result: dict[str, Any] | None = None,
         error_summary: str | None = None,
     ) -> ScrapeJob:
-        job = self._require(job_id)
+        now = datetime.utcnow()
+        values: dict[Any, Any] = {
+            ScrapeJob.processed_items: ScrapeJob.processed_items + int(processed_delta),
+            ScrapeJob.success_count: ScrapeJob.success_count + int(success_delta),
+            ScrapeJob.failed_count: ScrapeJob.failed_count + int(failed_delta),
+            ScrapeJob.skipped_count: ScrapeJob.skipped_count + int(skipped_delta),
+            ScrapeJob.heartbeat_at: now,
+            ScrapeJob.updated_at: now,
+        }
         if total_items is not None:
-            job.total_items = int(total_items)
-        job.processed_items += int(processed_delta)
-        job.success_count += int(success_delta)
-        job.failed_count += int(failed_delta)
-        job.skipped_count += int(skipped_delta)
+            values[ScrapeJob.total_items] = int(total_items)
         if result is not None:
-            job.result_json = result
+            values[ScrapeJob.result_json] = result
         if error_summary is not None:
-            job.error_summary = error_summary
-        job.updated_at = datetime.utcnow()
+            values[ScrapeJob.error_summary] = error_summary
+
+        self.db.query(ScrapeJob).filter(
+            ScrapeJob.id == int(job_id),
+            ScrapeJob.status.in_(("QUEUED", "RUNNING")),
+        ).update(values, synchronize_session=False)
         self.db.commit()
-        self.db.refresh(job)
-        return job
+        self.db.expire_all()
+        return self._require(job_id)
 
     def mark_scrape_job_success(
         self,
@@ -187,15 +266,21 @@ class ScrapeJobService:
         return self._finish(job_id, "FAILED", result=result, error_summary=error_summary)
 
     def cancel_scrape_job(self, job_id: int) -> ScrapeJob:
-        job = self._require(job_id)
-        if job.status in TERMINAL_STATUSES:
-            return job
-        job.status = "CANCELLED"
-        job.finished_at = datetime.utcnow()
-        job.updated_at = datetime.utcnow()
+        now = datetime.utcnow()
+        self.db.query(ScrapeJob).filter(
+            ScrapeJob.id == int(job_id),
+            ScrapeJob.status.in_(("QUEUED", "RUNNING")),
+        ).update(
+            {
+                ScrapeJob.status: "CANCELLED",
+                ScrapeJob.finished_at: now,
+                ScrapeJob.updated_at: now,
+            },
+            synchronize_session=False,
+        )
         self.db.commit()
-        self.db.refresh(job)
-        return job
+        self.db.expire_all()
+        return self._require(job_id)
 
     def _finish(
         self,
@@ -205,20 +290,25 @@ class ScrapeJobService:
         result: dict[str, Any] | None = None,
         error_summary: str | None = None,
     ) -> ScrapeJob:
-        job = self._require(job_id)
-        if job.status == "CANCELLED":
-            return job
-        job.status = status
-        job.finished_at = datetime.utcnow()
-        job.heartbeat_at = datetime.utcnow()
-        job.updated_at = datetime.utcnow()
+        now = datetime.utcnow()
+        values: dict[Any, Any] = {
+            ScrapeJob.status: status,
+            ScrapeJob.finished_at: now,
+            ScrapeJob.heartbeat_at: now,
+            ScrapeJob.updated_at: now,
+        }
         if result is not None:
-            job.result_json = result
+            values[ScrapeJob.result_json] = result
         if error_summary is not None:
-            job.error_summary = error_summary
+            values[ScrapeJob.error_summary] = error_summary
+
+        self.db.query(ScrapeJob).filter(
+            ScrapeJob.id == int(job_id),
+            ScrapeJob.status.in_(("QUEUED", "RUNNING")),
+        ).update(values, synchronize_session=False)
         self.db.commit()
-        self.db.refresh(job)
-        return job
+        self.db.expire_all()
+        return self._require(job_id)
 
     def _require(self, job_id: int) -> ScrapeJob:
         job = self.get_scrape_job(job_id)

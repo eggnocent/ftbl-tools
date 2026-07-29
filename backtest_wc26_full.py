@@ -80,14 +80,18 @@ def eval_bb(bb, hs, as_):
         return None  # PUSH / HALF-WIN / HALF-LOSE
 
     if market == "eu_handicap":
+        # FIX B4 (2026-07-28): evaluator ini dulu DIVERGEN dari produksi
+        # (`prediction_service._evaluate_prediction`, cabang eu_handicap) dalam DUA hal:
+        #   1. `abs(line)` → EU "-1" dinilai seperti "+1", bet yang sama sekali berbeda
+        #      (menang ≥2 gol vs menang-atau-seri).
+        #   2. `adj == 0 → None` (push) → padahal EU itu 3-arah: seri setelah handicap
+        #      = LOSS. Produksi: `return _adj(line) > 0`. Kontras dgn AH tepat di atas
+        #      yang memang push (refund) di garis bulat.
+        # Efeknya semua kesimpulan EU dari skrip ini invalid sampai difix.
         parts = sel.split()
-        side, line = parts[0], int(parts[1])
-        adj = ((hs - as_) if side == "Home" else (as_ - hs)) + abs(line)
-        if adj > 0:
-            return True
-        if adj == 0:
-            return None  # push
-        return False
+        side, line = parts[0], float(parts[1])
+        adj = (hs + line) - as_ if side == "Home" else (as_ + line) - hs
+        return adj > 0
 
     if market == "1x2":
         if sel == "Home":

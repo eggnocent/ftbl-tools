@@ -10,11 +10,22 @@ total ladder, BTTS — coverage seluas Sofascore (semua liga + NT). Dua tahap:
 Mirror domain 1xBet rotasi (di-block ISP) → base-URL configurable via env
 ONEXBET_BASE. Jaringan VM bisa lambat connect → timeout longgar + retry.
 
-Market groups (GE.G): 1=1X2, 2=Handicap(EU), 17=Total, 62=BTTS. Tipe (E[].T):
+Market groups (GE.G): 1=1X2, 2=Handicap(ASIAN), 17=Total, 62=BTTS. Tipe (E[].T):
   G1  T1/T2/T3 = home/draw/away
   G2  T7=home handicap, T8=away handicap (P=garis, home-perspective)
   G17 T9=Over, T10=Under (P=garis)
   G62 T13=Yes, T14=No (P0.5 = BTTS standar)
+
+KOREKSI 2026-07-28: G2 dulu didokumentasikan "Handicap(EU)" — SALAH, dan sempat memicu
+alarm bahwa ladder AH kita mislabel. Terverifikasi dari korpus: G2 tak punya garis quarter
+(.25/.75) dan **0 dari 617 baris punya harga seri**, sedangkan European Handicap itu
+3-arah sehingga WAJIB ada seri. Jadi G2 = Asian handicap (2-arah, refund saat push) →
+perlakuan `spreads` + `_build_spreads_implied` yang push-aware sudah BENAR.
+
+Konsekuensi yang perlu diketahui: 1xBet TIDAK menguotasi European Handicap maupun
+Draw-No-Bet. DNB hanya ada dari Sofascore (`sofascore_odds.py`, market "dnb"), yang kini
+volumenya kecil. Artinya seluruh implied market EU di sistem ini SINTETIS — diturunkan
+dari h2h / double_chance / ladder AH lewat `backend/core/eu_anchor.py`.
 """
 import logging
 import os

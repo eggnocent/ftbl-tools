@@ -5,7 +5,7 @@ ditampilkan ke LLM, sekarang masuk math pipeline.
 5 features (designed berdasarkan analysis_deep failure modes):
 
   1. DVI - Defensive Vulnerability Index
-     Errors-to-shot + errors-to-goal×3 + penalties_committed×2
+     (Errors-to-shot + errors-to-goal×3 + penalties_committed×2) / matches
      Use: boost λ_opponent kalau team prone to defensive errors
      Source: StatsPerform research — ELG correlates 0.42 dengan goals conceded
 
@@ -15,7 +15,7 @@ ditampilkan ke LLM, sekarang masuk math pipeline.
      Source: ~25-30% PL goals dari set-pieces (Opta)
 
   3. CAI - Counter-Attack Index
-     fast_break_goals × long_balls_pct × (1 + recovery_pm/league_avg)
+     fast_break_goals_pm × long_balls_pct × (1 + recovery_pm/league_avg)
      Use: Underdog AH conviction boost (Sunderland-style upset pattern)
 
   4. IBQ - In-Box Quality
@@ -44,6 +44,30 @@ def _safe_get(stats: dict, key: str, default: float = 0.0) -> float:
         return default
 
 
+def _optional_float(stats: dict, key: str) -> float | None:
+    """Return a numeric value without conflating a valid zero with missing."""
+    value = stats.get(key)
+    if value is None:
+        return None
+    try:
+        number = float(value)
+        return None if number != number else number
+    except (ValueError, TypeError):
+        return None
+
+
+def _positive_float(stats: dict, key: str) -> float | None:
+    value = _optional_float(stats, key)
+    return value if value is not None and value > 0.0 else None
+
+
+def _percentage_fraction(value: float | None) -> float | None:
+    """Accept native Sofascore percentages and already-normalized legacy rows."""
+    if value is None or value < 0.0 or value > 100.0:
+        return None
+    return value if value <= 1.0 else value / 100.0
+
+
 def compute_sc_features(stats: dict | None) -> dict:
     """
     Compute 5 composite features. Returns dict with all features (None if data missing).
@@ -53,10 +77,15 @@ def compute_sc_features(stats: dict | None) -> dict:
 
     # 1. Defensive Vulnerability Index
     # Goal-impact weighted: error-to-goal 3x, penalty 2x, error-to-shot 1x
-    els = _safe_get(stats, "sc_errors_leading_to_shot")
-    elg = _safe_get(stats, "sc_errors_leading_to_goal")
-    pen_c = _safe_get(stats, "sc_penalties_committed")
-    dvi = els + elg * 3 + pen_c * 2 if (els or elg or pen_c) else None
+    matches_played = _positive_float(stats, "matches_played")
+    els = _optional_float(stats, "sc_errors_leading_to_shot")
+    elg = _optional_float(stats, "sc_errors_leading_to_goal")
+    pen_c = _optional_float(stats, "sc_penalties_committed")
+    dvi_inputs = (els, elg, pen_c)
+    dvi = None
+    if matches_played is not None and any(value is not None for value in dvi_inputs):
+        weighted_total = (els or 0.0) + (elg or 0.0) * 3 + (pen_c or 0.0) * 2
+        dvi = weighted_total / matches_played
 
     # 2. Set-Piece Threat
     aerial = _safe_get(stats, "sc_aerial_duels_won_pct", default=50)
@@ -67,10 +96,18 @@ def compute_sc_features(stats: dict | None) -> dict:
     spt = (aerial / 100) * crosses * (1 + headed_share) if (crosses > 0 and aerial > 0) else None
 
     # 3. Counter-Attack Index
-    fb_goals = _safe_get(stats, "sc_fast_break_goals")
-    long_pct = _safe_get(stats, "sc_long_balls_pct")
-    recovery = _safe_get(stats, "sc_ball_recovery_pm")
-    cai = fb_goals * (long_pct / 100) * (1 + recovery / 50) if (long_pct > 0 and recovery > 0) else None
+    fb_goals = _optional_float(stats, "sc_fast_break_goals")
+    long_share = _percentage_fraction(_optional_float(stats, "sc_long_balls_pct"))
+    recovery = _optional_float(stats, "sc_ball_recovery_pm")
+    cai = None
+    if (
+        matches_played is not None
+        and fb_goals is not None
+        and long_share is not None
+        and recovery is not None
+    ):
+        fast_break_goals_pm = fb_goals / matches_played
+        cai = fast_break_goals_pm * long_share * (1 + recovery / 50)
 
     # 4. In-Box Quality
     g_in = _safe_get(stats, "sc_goals_inside_box")

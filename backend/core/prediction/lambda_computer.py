@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import os
 
-from backend.core.math.poisson import _apply_l5_momentum
+from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.config import _UEFA_COMPETITIONS, _DOMESTIC_CUPS, _NT_COMPETITIONS
 
 _NT_MEAN_ATK = 1.35
@@ -48,26 +48,32 @@ def compute_legacy_lambda(
     meta: dict = {"steps": [], "warnings": []}
 
     # Step 1: Raw λ selection
-    lam_home_raw = float(
-        home_stats.get("adj_lambda") or
-        home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
-        home_stats.get("xg_last5")      or home_stats.get("xg_per_match") or 1.3
+    _home_keys = (
+        "adj_lambda",
+        "xg_home_last5",
+        "xg_home_pm",
+        "xg_last5",
+        "xg_per_match",
     )
-    lam_away_raw = float(
-        away_stats.get("adj_lambda") or
-        away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
-        away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
+    _away_keys = (
+        "adj_lambda",
+        "xg_away_last5",
+        "xg_away_pm",
+        "xg_last5",
+        "xg_per_match",
     )
-    _raw_source_h = ("adj_lambda" if home_stats.get("adj_lambda") else
-                     "xg_home_last5" if home_stats.get("xg_home_last5") else
-                     "xg_home_pm" if home_stats.get("xg_home_pm") else
-                     "xg_last5" if home_stats.get("xg_last5") else
-                     "xg_per_match" if home_stats.get("xg_per_match") else "default_1_3")
-    _raw_source_a = ("adj_lambda" if away_stats.get("adj_lambda") else
-                     "xg_away_last5" if away_stats.get("xg_away_last5") else
-                     "xg_away_pm" if away_stats.get("xg_away_pm") else
-                     "xg_last5" if away_stats.get("xg_last5") else
-                     "xg_per_match" if away_stats.get("xg_per_match") else "default_1_3")
+    _home_value = _first_not_none(*(home_stats.get(key) for key in _home_keys))
+    _away_value = _first_not_none(*(away_stats.get(key) for key in _away_keys))
+    lam_home_raw = float(_first_not_none(_home_value, 1.3))
+    lam_away_raw = float(_first_not_none(_away_value, 1.3))
+    _raw_source_h = next(
+        (key for key in _home_keys if home_stats.get(key) is not None),
+        "default_1_3",
+    )
+    _raw_source_a = next(
+        (key for key in _away_keys if away_stats.get(key) is not None),
+        "default_1_3",
+    )
     meta["steps"].append({
         "name": "raw_lambda_selection",
         "home": lam_home_raw, "away": lam_away_raw,
@@ -114,7 +120,12 @@ def compute_legacy_lambda(
     # Step 4: Finishing efficiency (OffEff)
     _gf_h = home_stats.get("avg_goals_for")
     _xg_h = home_stats.get("xg_per_match")
-    if _gf_h and _xg_h and float(_xg_h) > 0 and not home_stats.get("adj_lambda"):
+    if (
+        _gf_h is not None
+        and _xg_h is not None
+        and float(_xg_h) > 0
+        and home_stats.get("adj_lambda") is None
+    ):
         _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
         if abs(_off_eff_h - 1.0) > 0.05:
             _ph = lam_home
@@ -123,7 +134,12 @@ def compute_legacy_lambda(
                                    "before": _ph, "after": lam_home})
     _gf_a = away_stats.get("avg_goals_for")
     _xg_a = away_stats.get("xg_per_match")
-    if _gf_a and _xg_a and float(_xg_a) > 0 and not away_stats.get("adj_lambda"):
+    if (
+        _gf_a is not None
+        and _xg_a is not None
+        and float(_xg_a) > 0
+        and away_stats.get("adj_lambda") is None
+    ):
         _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
         if abs(_off_eff_a - 1.0) > 0.05:
             _pa = lam_away
@@ -156,18 +172,32 @@ def compute_legacy_lambda(
         _beta = 0.03
 
         def _def_mult(xga_l5, xga_base):
-            if not xga_l5 or not xga_base or xga_base <= 0:
+            if xga_l5 is None or xga_base is None or xga_base <= 0:
                 return 1.0
             ratio = max(-1.0, min(1.0, (xga_l5 - xga_base) / max(xga_base, 0.25)))
             return max(1 - _cap, min(1 + _cap, math.exp(_beta * ratio)))
 
         _hd = _def_mult(
-            home_stats.get("xga_home_last5") or home_stats.get("xga_last5"),
-            home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or home_stats.get("xga_pm"),
+            _first_not_none(
+                home_stats.get("xga_home_last5"),
+                home_stats.get("xga_last5"),
+            ),
+            _first_not_none(
+                home_stats.get("xga_home_pm"),
+                home_stats.get("xga_per_match"),
+                home_stats.get("xga_pm"),
+            ),
         )
         _ad = _def_mult(
-            away_stats.get("xga_away_last5") or away_stats.get("xga_last5"),
-            away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or away_stats.get("xga_pm"),
+            _first_not_none(
+                away_stats.get("xga_away_last5"),
+                away_stats.get("xga_last5"),
+            ),
+            _first_not_none(
+                away_stats.get("xga_away_pm"),
+                away_stats.get("xga_per_match"),
+                away_stats.get("xga_pm"),
+            ),
         )
         _lh_b, _la_b = lam_home, lam_away
         lam_away = round(lam_away * _hd, 3)
@@ -182,7 +212,7 @@ def compute_legacy_lambda(
     _dc_w = home_stats.get("dc_blend_w")
     _dc_lh = home_stats.get("dc_lambda")
     _dc_la = away_stats.get("dc_lambda")
-    if _dc_w and _dc_lh and _dc_la:
+    if _dc_w and _dc_lh is not None and _dc_la is not None:
         _pre_h, _pre_a = lam_home, lam_away
         lam_home = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
         lam_away = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)

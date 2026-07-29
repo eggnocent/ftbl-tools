@@ -1,0 +1,493 @@
+from __future__ import annotations
+
+import pytest
+from fastapi import BackgroundTasks
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.api import routes
+from backend.models.database import Base, ScrapeJob
+from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
+
+
+class _HttpSession:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture(autouse=True)
+def _isolate_sofascore_provider_bulk_lock():
+    """Keep a failed Tier B test from poisoning every later trigger test."""
+    lock = routes._sofascore_provider_bulk_lock
+    if lock.locked():
+        lock.release()
+    yield
+    leaked = lock.locked()
+    if leaked:
+        lock.release()
+    assert not leaked, "Tier B provider lock was not released"
+
+
+def test_tier_b_bulk_job_reports_progress(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    http_session = _HttpSession()
+    scraped: list[tuple[str, int]] = []
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes,
+        "_tier_league_list",
+        lambda tier: ["League One", "League Two"] if tier.upper() == "B" else [],
+    )
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda league, _session, scrape_job_id=None: scraped.append(
+            (league, scrape_job_id)
+        ),
+    )
+    def _freshness_hook(*_args, **_kwargs):
+        audit_db = Session()
+        try:
+            current = audit_db.query(ScrapeJob).one()
+            assert current.status == "RUNNING"
+        finally:
+            audit_db.close()
+        return {
+            "pending": 0,
+            "saved": 0,
+            "teams_updated": 0,
+        }
+
+    monkeypatch.setattr(routes, "scrape_batch_match_stats", _freshness_hook)
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        lambda: http_session,
+    )
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_stats_all_tier(
+        "B",
+        tasks,
+        request_db,
+    )
+
+    assert queued["status"] == "RUNNING"
+    assert queued["progress_percent"] == 0.0
+    assert queued["total_items"] == 4
+    assert queued["job_id"] == queued["id"]
+    assert len(tasks.tasks) == 1
+
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    job = request_db.query(ScrapeJob).filter_by(id=queued["job_id"]).one()
+    payload = scrape_job_to_dict(job)
+
+    assert payload["status"] == "SUCCESS"
+    assert payload["processed_items"] == 4
+    assert payload["success_count"] == 4
+    assert payload["failed_count"] == 0
+    assert payload["progress_percent"] == 100.0
+    assert scraped == [
+        ("League One", job.id),
+        ("League Two", job.id),
+    ]
+    assert http_session.closed is True
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_bulk_deduplicates_active_job(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes,
+        "_tier_league_list",
+        lambda _tier: ["League One"],
+    )
+
+    first_tasks = BackgroundTasks()
+    first = routes.trigger_sofascore_stats_all_tier(
+        "B",
+        first_tasks,
+        request_db,
+    )
+    second_tasks = BackgroundTasks()
+    second = routes.trigger_sofascore_stats_all_tier(
+        "B",
+        second_tasks,
+        request_db,
+    )
+
+    assert second["job_id"] == first["job_id"]
+    assert second["deduplicated"] is True
+    assert len(first_tasks.tasks) == 1
+    assert len(second_tasks.tasks) == 0
+    ScrapeJobService(request_db).cancel_scrape_job(first["job_id"])
+    first_tasks.tasks[0].func()
+    assert not routes._sofascore_provider_bulk_lock.locked()
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_bulk_honors_cancel_before_worker_start(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    session_created = False
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes,
+        "_tier_league_list",
+        lambda _tier: ["League One"],
+    )
+
+    def _make_session():
+        nonlocal session_created
+        session_created = True
+        return _HttpSession()
+
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _make_session,
+    )
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_stats_all_tier(
+        "B",
+        tasks,
+        request_db,
+    )
+    ScrapeJobService(request_db).cancel_scrape_job(queued["job_id"])
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    job = request_db.query(ScrapeJob).one()
+
+    assert job.status == "CANCELLED"
+    assert job.processed_items == 0
+    assert session_created is False
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_bulk_marks_failed_when_all_leagues_fail(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes,
+        "_tier_league_list",
+        lambda _tier: ["League One", "League Two"],
+    )
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("empty provider response")
+        ),
+    )
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _HttpSession,
+    )
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_stats_all_tier(
+        "B",
+        tasks,
+        request_db,
+    )
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert payload["status"] == "FAILED"
+    assert payload["processed_items"] == 4
+    assert payload["success_count"] == 0
+    assert payload["failed_count"] == 2
+    assert payload["skipped_count"] == 2
+    assert payload["progress_percent"] == 100.0
+    request_db.close()
+    engine.dispose()
+
+
+def test_sofascore_empty_payload_refuses_false_success(monkeypatch) -> None:
+    monkeypatch.setattr(routes, "sofascore_team_stats", lambda *_args, **_kwargs: [])
+
+    with pytest.raises(RuntimeError, match="refusing false success"):
+        routes._save_sofascore_team_stats("League One", session=_HttpSession())
+
+
+def test_tier_b_main_challenge_aborts_all_follow_up_requests(monkeypatch) -> None:
+    from backend.scraper.sofascore_http import SofascoreChallengeError
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    freshness_calls: list[str] = []
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes,
+        "_tier_league_list",
+        lambda _tier: ["League One", "League Two"],
+    )
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            SofascoreChallengeError("provider flagged")
+        ),
+    )
+    monkeypatch.setattr(
+        routes,
+        "scrape_batch_match_stats",
+        lambda league, **_kwargs: freshness_calls.append(league),
+    )
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _HttpSession,
+    )
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_stats_all_tier("B", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert payload["status"] == "FAILED"
+    assert payload["processed_items"] == 4
+    assert payload["failed_count"] == 1
+    assert payload["skipped_count"] == 3
+    assert payload["progress_percent"] == 100.0
+    assert freshness_calls == []
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_freshness_challenge_marks_partial_and_stops_hook(monkeypatch) -> None:
+    from backend.scraper.sofascore_http import SofascoreChallengeError
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    freshness_calls: list[str] = []
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes,
+        "_tier_league_list",
+        lambda _tier: ["League One", "League Two"],
+    )
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda league, *_args, **_kwargs: {
+            "league": league,
+            "expected_teams": 20,
+            "fetched_teams": 20,
+            "saved_teams": 20,
+        },
+    )
+
+    def _challenge(league, **_kwargs):
+        freshness_calls.append(league)
+        raise SofascoreChallengeError("provider flagged")
+
+    monkeypatch.setattr(routes, "scrape_batch_match_stats", _challenge)
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _HttpSession,
+    )
+
+    tasks = BackgroundTasks()
+    routes.trigger_sofascore_stats_all_tier("B", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert payload["status"] == "PARTIAL_SUCCESS"
+    assert payload["processed_items"] == 4
+    assert payload["success_count"] == 2
+    assert payload["failed_count"] == 1
+    assert payload["skipped_count"] == 1
+    assert payload["progress_percent"] == 100.0
+    assert freshness_calls == ["League One"]
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_incomplete_team_coverage_is_not_full_success(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda _tier: ["League One"])
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda league, *_args, **_kwargs: {
+            "league": league,
+            "expected_teams": 20,
+            "fetched_teams": 1,
+            "saved_teams": 1,
+        },
+    )
+    monkeypatch.setattr(
+        routes,
+        "scrape_batch_match_stats",
+        lambda *_args, **_kwargs: {"pending": 0, "processed": 0, "saved": 0},
+    )
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _HttpSession,
+    )
+
+    tasks = BackgroundTasks()
+    routes.trigger_sofascore_stats_all_tier("B", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    job = request_db.query(ScrapeJob).one()
+    payload = scrape_job_to_dict(job)
+
+    assert payload["status"] == "PARTIAL_SUCCESS"
+    assert payload["processed_items"] == 2
+    assert payload["success_count"] == 1
+    assert payload["failed_count"] == 1
+    assert job.result_json["partial_team_stats"]["League One"]["fetched_teams"] == 1
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_worker_session_init_failure_is_terminal(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    calls = 0
+
+    def _session_factory():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("worker session unavailable")
+        return Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", _session_factory)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda _tier: ["League One"])
+
+    tasks = BackgroundTasks()
+    routes.trigger_sofascore_stats_all_tier("B", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    job = request_db.query(ScrapeJob).one()
+
+    assert job.status == "FAILED"
+    assert "worker initialization failed" in job.error_summary
+    assert not routes._sofascore_provider_bulk_lock.locked()
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_fatal_after_team_stats_is_partial_and_releases_lock(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    calls = 0
+
+    def _session_factory():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("freshness session unavailable")
+        return Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", _session_factory)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda _tier: ["League One"])
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda league, *_args, **_kwargs: {
+            "league": league,
+            "expected_teams": 20,
+            "fetched_teams": 20,
+            "saved_teams": 20,
+        },
+    )
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _HttpSession,
+    )
+
+    tasks = BackgroundTasks()
+    routes.trigger_sofascore_stats_all_tier("B", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    job = request_db.query(ScrapeJob).one()
+
+    assert job.status == "PARTIAL_SUCCESS"
+    assert job.processed_items == 1
+    assert job.success_count == 1
+    assert "freshness session unavailable" in job.error_summary
+    assert job.result_json["successful_leagues"] == ["League One"]
+    assert job.result_json["fatal_error"].endswith("freshness session unavailable")
+    assert not routes._sofascore_provider_bulk_lock.locked()
+    request_db.close()
+    engine.dispose()

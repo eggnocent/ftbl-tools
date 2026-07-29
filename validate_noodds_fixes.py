@@ -45,8 +45,19 @@ def run(pd_, odds=None, league="Serie A", **kw):
     )
 
 
-# Profil EU "home fav kuat" (harness riset state (a)): kandidat [0,-1]; -2 tersaring floor
+# Profil EU "home fav kuat" (harness riset state (a)). CATATAN CUTOVER 2026-07-28:
+# dulu kandidatnya [0,-1] (-2 tersaring floor) dan garis 0 yang menang pct-target;
+# garis 0 kini DI-RETIRE (bet 1x2 relabel — lihat _EU_LINE0_LEGACY di market_service)
+# sehingga profil ini menyisakan kandidat tunggal -1. Kunci `+0.0` DIPERTAHANKAN karena
+# masih dipakai rumus EU +1 sisi Away (100 − eu_table["+0.0"]).
 EU_FAV = dict(eu={"+1.0": 88.0, "+0.0": 70.0, "-1.0": 46.0, "-2.0": 24.0, "+2.0": 94.0, "+3.0": 97.0})
+
+# Profil "match ketat" — pd>22 meng-unlock +1 → kandidat [-1, 1, 2] SEMUA lolos floor
+# (84≥55, 58≥45, 38≥35). Dipakai supaya uji pct-target tetap DISKRIMINATIF pasca-retire
+# garis 0: argmin|pct−62| = -1 (|58−62|=4) padahal edge-max-vs-konstanta-50 akan memilih
+# +1 (84−50=+34). Jadi case ini tetap membedakan dua rezim seleksi, bukan cuma lolos.
+EU_CLOSE = dict(eu={"+1.0": 84.0, "+0.0": 62.0, "-1.0": 58.0, "-2.0": 38.0,
+                    "+2.0": 92.0, "+3.0": 97.0})
 
 print("=" * 70)
 print("SUITE NO-ODDS (audit kelas-2) — EU / O/U / BTTS / 1x2 / killswitch")
@@ -58,11 +69,20 @@ r = run(pdata(70, 18, 12, **EU_FAV))
 eu = r["eu_handicap"]
 check("EU-1", "edge di-nol-kan", "edge=+0.0%" in eu["reasoning"], f"| {eu['reasoning'][:90]}")
 check("EU-1", "tag [EU-no-odds]", "[EU-no-odds" in eu["reasoning"])
-check("EU-1", "seleksi pct-target → garis 0 (|70−62| < |46−62|)", eu["line"] == "0", f"| line={eu['line']}")
-check("EU-1", "raw conf pct-only = 0.73 (pra-fix 0.76 via edge fiktif +20)",
-      abs(float(eu.get("raw_confidence") or 0) - 0.73) < 1e-6,
+check("EU-1", "garis 0 tak dipilih (retired 2026-07-28)", eu["line"] != "0", f"| line={eu['line']}")
+check("EU-1", "raw conf pct-only = 0.57 (pct 46 + edge 0; pra-fix 0.76 via edge fiktif +20)",
+      abs(float(eu.get("raw_confidence") or 0) - 0.57) < 1e-6,
       f"| raw={eu.get('raw_confidence')} (conf display={eu['confidence']} = Platt(raw); "
       f"koefisien Platt EU sendiri difit di korpus era phantom — lihat catatan W6)")
+
+# EU-1b: pct-target tetap DISKRIMINATIF pasca-retire garis 0 (3 kandidat, lihat EU_CLOSE)
+print("\nEU-1b — pct-target vs edge-max di candidate set baru [-1, 1, 2]")
+_rc = run(pdata(48, 26, 26, **EU_CLOSE))
+_euc = _rc["eu_handicap"]
+check("EU-1b", "pct-target pilih -1 (|58−62|=4 minimal)", _euc["line"] == "-1",
+      f"| line={_euc['line']} (edge-max-vs-konstanta akan pilih +1: 84−50=+34)")
+check("EU-1b", "edge tetap di-nol-kan + ber-tag", "edge=+0.0%" in _euc["reasoning"]
+      and "[EU-no-odds" in _euc["reasoning"], f"| {_euc['reasoning'][:80]}")
 _bb = r.get("best_bet")
 check("EU-1", "BB bukan eu_handicap (rescue mati struktural)",
       not _bb or _bb.get("market") != "eu_handicap", f"| BB={_bb.get('market') if _bb else None}")
@@ -221,11 +241,16 @@ print("LEGACY_REASONING::" + eu["reasoning"])
 '''
 _repo = os.path.dirname(os.path.abspath(__file__))
 _env = dict(os.environ, EDGE_NOODDS_LEGACY="1", PYTHONPATH=_repo)
-_p = subprocess.run([sys.executable, "-c", _drv % {"repo": _repo, "eu": EU_FAV["eu"]}],
+# Profil KS: garis −1 = 66% → phantom edge +16 vs konstanta base 50. Dulu profil ini
+# EU_FAV dan phantom-nya +20 dari GARIS 0 (70−50); garis 0 kini retired, jadi demonstrasi
+# "legacy mengembalikan edge fiktif POSITIF" dipindah ke garis −1 yang masih hidup.
+# (Killswitch yang diuji di sini EDGE_NOODDS_LEGACY, bukan EU_LINE0_LEGACY.)
+_KS_EU = {"+1.0": 88.0, "+0.0": 70.0, "-1.0": 66.0, "-2.0": 24.0, "+2.0": 94.0, "+3.0": 97.0}
+_p = subprocess.run([sys.executable, "-c", _drv % {"repo": _repo, "eu": _KS_EU}],
                     env=_env, capture_output=True, text=True, timeout=300)
 _legacy_line = next((l for l in _p.stdout.splitlines() if l.startswith("LEGACY_REASONING::")), "")
-check("KS-1", "legacy: edge fiktif +20 kembali (edge-max vs konstanta 50)",
-      "edge=+20.0%" in _legacy_line, f"| {_legacy_line[-90:] or _p.stderr[-120:]}")
+check("KS-1", "legacy: edge fiktif +16 kembali (edge-max vs konstanta 50)",
+      "edge=+16.0%" in _legacy_line, f"| {_legacy_line[-90:] or _p.stderr[-120:]}")
 check("KS-1", "legacy: tanpa tag [EU-no-odds]", "[EU-no-odds" not in _legacy_line)
 
 print("\n" + "=" * 70)

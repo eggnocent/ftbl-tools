@@ -1,6 +1,7 @@
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float,
-    Date, DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric, JSON, Index
+    Date, DateTime, Boolean, Text, ForeignKey, UniqueConstraint, Numeric, JSON, Index,
+    CheckConstraint, text
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
@@ -17,6 +18,7 @@ from sqlalchemy import event as _sa_event
 
 @_sa_event.listens_for(engine, "connect")
 def _set_wal_mode(dbapi_conn, connection_record):
+    dbapi_conn.execute("PRAGMA foreign_keys=ON")
     dbapi_conn.execute("PRAGMA journal_mode=WAL")
     dbapi_conn.execute("PRAGMA synchronous=NORMAL")
     dbapi_conn.execute("PRAGMA busy_timeout=30000")
@@ -294,7 +296,7 @@ class TeamStats(Base):
     sc_goal_kicks_pm       = Column(Float, nullable=True)
     sc_offsides_pm         = Column(Float, nullable=True)
 
-    # Sofascore xG (tidak tersedia di endpoint ini)
+    # Sofascore xG (materialized from event-level match statistics)
     sc_xg_per_match        = Column(Float, nullable=True)
     sc_xga_per_match       = Column(Float, nullable=True)
 
@@ -308,6 +310,282 @@ class TeamStats(Base):
     ws_xg_competition      = Column(String, nullable=True)
 
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TeamStatSnapshot(Base):
+    """Immutable provider snapshot used by point-in-time source arbitration."""
+
+    __tablename__ = "team_stat_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_key = Column(String(64), nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    metric_count = Column(Integer, nullable=False, default=0)
+    ingestion_run_id = Column(Text, nullable=False)
+    scrape_job_id = Column(Integer, ForeignKey("scrape_jobs.id"), nullable=True)
+
+    provider = Column(Text, nullable=False)
+    source = Column(Text, nullable=False)
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"), nullable=True)
+    provider_team_id = Column(Text, nullable=True)
+    provider_team_name = Column(Text, nullable=False)
+    competition_key = Column(Text, nullable=False)
+    competition_name = Column(Text, nullable=True)
+    season_key = Column(Text, nullable=False)
+    stage_key = Column(Text, nullable=False, default="")
+    scope = Column(Text, nullable=False, default="overall")
+    is_national_team = Column(Boolean, nullable=False, default=False)
+
+    available_at = Column(DateTime, nullable=False)
+    coverage_end_at = Column(DateTime, nullable=True)
+    scraped_at = Column(DateTime, nullable=False)
+    sample_size = Column(Float, nullable=True)
+    field_completeness = Column(Float, nullable=True)
+    quality_score = Column(Float, nullable=True)
+    quality_status = Column(Text, nullable=False, default="UNKNOWN")
+
+    payload_hash = Column(String(64), nullable=False)
+    raw_json = Column(JSON, nullable=True)
+    adapter_version = Column(Text, nullable=False)
+    schema_version = Column(Text, nullable=False)
+    transform_version = Column(Text, nullable=True)
+    backfill_status = Column(Text, nullable=True)
+    legacy_team_stats_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    values = relationship(
+        "TeamStatValue",
+        back_populates="snapshot",
+        order_by="TeamStatValue.metric_key",
+    )
+
+    __table_args__ = (
+        UniqueConstraint("snapshot_key", name="uq_team_stat_snapshots_snapshot_key"),
+        CheckConstraint("length(trim(provider)) > 0", name="ck_team_stat_snapshots_provider"),
+        CheckConstraint("length(trim(scope)) > 0", name="ck_team_stat_snapshots_scope"),
+        CheckConstraint(
+            "sample_size IS NULL OR sample_size >= 0",
+            name="ck_team_stat_snapshots_sample_size",
+        ),
+        CheckConstraint(
+            "field_completeness IS NULL OR "
+            "(field_completeness >= 0 AND field_completeness <= 1)",
+            name="ck_team_stat_snapshots_completeness",
+        ),
+        CheckConstraint(
+            "quality_score IS NULL OR (quality_score >= 0 AND quality_score <= 1)",
+            name="ck_team_stat_snapshots_quality_score",
+        ),
+        Index(
+            "ix_team_stat_snapshots_pit_lookup",
+            "canonical_team_id",
+            "competition_key",
+            "season_key",
+            "stage_key",
+            "scope",
+            "available_at",
+        ),
+        Index(
+            "ix_team_stat_snapshots_provider_identity",
+            "provider",
+            "provider_team_id",
+            "competition_key",
+            "season_key",
+            "stage_key",
+            "scope",
+        ),
+        Index("ix_team_stat_snapshots_ingestion_run", "ingestion_run_id"),
+        Index("ix_team_stat_snapshots_scrape_job", "scrape_job_id"),
+        Index("ix_team_stat_snapshots_payload_hash", "payload_hash"),
+    )
+
+
+class TeamStatValue(Base):
+    """One canonical numeric metric belonging to an immutable team snapshot."""
+
+    __tablename__ = "team_stat_values"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id = Column(
+        Integer,
+        ForeignKey("team_stat_snapshots.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    metric_key = Column(Text, nullable=False)
+    value = Column(Float, nullable=False)
+    unit = Column(Text, nullable=False)
+    provider_field = Column(Text, nullable=True)
+    metric_sample_size = Column(Float, nullable=True)
+    transform_version = Column(Text, nullable=True)
+    validation_status = Column(Text, nullable=False, default="VALID")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    snapshot = relationship("TeamStatSnapshot", back_populates="values")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "snapshot_id",
+            "metric_key",
+            name="uq_team_stat_values_snapshot_metric",
+        ),
+        CheckConstraint("length(trim(metric_key)) > 0", name="ck_team_stat_values_metric_key"),
+        CheckConstraint("length(trim(unit)) > 0", name="ck_team_stat_values_unit"),
+        CheckConstraint(
+            "metric_sample_size IS NULL OR metric_sample_size >= 0",
+            name="ck_team_stat_values_sample_size",
+        ),
+        Index("ix_team_stat_values_metric_snapshot", "metric_key", "snapshot_id"),
+    )
+
+
+class SourceArbitrationEvalSnapshot(Base):
+    """Immutable input/output freeze for paired source-arbitration evaluation."""
+
+    __tablename__ = "source_arbitration_eval_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    evaluation_group_id = Column(Text, nullable=False)
+    match_id = Column(Integer, nullable=False)
+    mode = Column(Text, nullable=False)
+    policy_version = Column(Text, nullable=False)
+    tier = Column(Text, nullable=True)
+    snapshot_at = Column(DateTime, nullable=False)
+    kickoff_at = Column(DateTime, nullable=True)
+
+    canonical_input_json = Column(JSON, nullable=False)
+    source_provenance_json = Column(JSON, nullable=False)
+    lambda_home = Column(Float, nullable=True)
+    lambda_away = Column(Float, nullable=True)
+    probabilities_json = Column(JSON, nullable=False)
+
+    validity_label = Column(Text, nullable=False)
+    excluded_from_metrics = Column(Boolean, nullable=False, default=False)
+    exclusion_reason = Column(Text, nullable=True)
+    invariant_violations_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "evaluation_group_id",
+            "mode",
+            name="uq_source_arbitration_eval_group_mode",
+        ),
+        CheckConstraint("length(trim(mode)) > 0", name="ck_source_arb_eval_mode"),
+        Index(
+            "ix_source_arb_eval_group_mode",
+            "evaluation_group_id",
+            "mode",
+        ),
+        Index("ix_source_arb_eval_match", "match_id"),
+        Index("ix_source_arb_eval_validity", "validity_label", "excluded_from_metrics"),
+    )
+
+
+class SchemaMigration(Base):
+    """Applied database migration ledger."""
+
+    __tablename__ = "schema_migrations"
+
+    version = Column(Text, primary_key=True)
+    name = Column(Text, nullable=False)
+    checksum = Column(String(64), nullable=False)
+    execution_ms = Column(Integer, nullable=False, default=0)
+    details_json = Column(JSON, nullable=True)
+    applied_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+def _reject_snapshot_mutation(mapper, connection, target):
+    raise ValueError(f"{target.__class__.__name__} is append-only")
+
+
+def _install_append_only_triggers(target, connection, **kwargs):
+    if connection.dialect.name != "sqlite":
+        return
+    table = target.name
+    connection.exec_driver_sql(
+        f"""
+        CREATE TRIGGER IF NOT EXISTS trg_{table}_no_update
+        BEFORE UPDATE ON {table}
+        BEGIN
+            SELECT RAISE(ABORT, '{table} is append-only');
+        END
+        """
+    )
+    connection.exec_driver_sql(
+        f"""
+        CREATE TRIGGER IF NOT EXISTS trg_{table}_no_delete
+        BEFORE DELETE ON {table}
+        BEGIN
+            SELECT RAISE(ABORT, '{table} is append-only');
+        END
+        """
+    )
+    if table == "team_stat_snapshots":
+        connection.exec_driver_sql(
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_team_stat_snapshots_metric_count_guard
+            BEFORE INSERT ON team_stat_snapshots
+            WHEN NEW.metric_count < 0
+            BEGIN
+                SELECT RAISE(ABORT, 'team_stat_snapshots metric_count must be non-negative');
+            END
+            """
+        )
+    if table == "team_stat_values":
+        connection.exec_driver_sql(
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_team_stat_values_no_late_insert
+            BEFORE INSERT ON team_stat_values
+            WHEN (
+                SELECT COUNT(*)
+                FROM team_stat_values
+                WHERE snapshot_id = NEW.snapshot_id
+            ) >= COALESCE((
+                SELECT metric_count
+                FROM team_stat_snapshots
+                WHERE id = NEW.snapshot_id
+            ), 0)
+            BEGIN
+                SELECT RAISE(ABORT, 'team_stat_values snapshot is sealed');
+            END
+            """
+        )
+
+
+def _reject_late_team_stat_value_insert(mapper, connection, target):
+    if target.snapshot_id is None:
+        return
+    row = connection.exec_driver_sql(
+        """
+        SELECT s.metric_count,
+               (SELECT COUNT(*) FROM team_stat_values v WHERE v.snapshot_id = s.id)
+        FROM team_stat_snapshots s
+        WHERE s.id = ?
+        """,
+        (int(target.snapshot_id),),
+    ).first()
+    if row is None or int(row[1] or 0) >= int(row[0] or 0):
+        raise ValueError("TeamStatValue cannot be appended to a sealed snapshot")
+
+
+for _append_only_model in (
+    TeamStatSnapshot,
+    TeamStatValue,
+    SourceArbitrationEvalSnapshot,
+):
+    _sa_event.listen(_append_only_model, "before_update", _reject_snapshot_mutation)
+    _sa_event.listen(_append_only_model, "before_delete", _reject_snapshot_mutation)
+    _sa_event.listen(
+        _append_only_model.__table__,
+        "after_create",
+        _install_append_only_triggers,
+    )
+
+_sa_event.listen(
+    TeamStatValue,
+    "before_insert",
+    _reject_late_team_stat_value_insert,
+)
 
 
 class MatchStatistics(Base):
@@ -1420,6 +1698,16 @@ class ScrapeJob(Base):
         Index("ix_scrape_jobs_status", "status"),
         Index("ix_scrape_jobs_type_scope", "job_type", "scope_type", "scope_key"),
         Index("ix_scrape_jobs_created_at", "created_at"),
+        Index(
+            "ux_scrape_jobs_active_sofascore_provider",
+            "job_type",
+            unique=True,
+            sqlite_where=text(
+                "job_type = 'TEAM_STATS' AND scope_type = 'all' "
+                "AND scope_key LIKE 'sofascore-tier-%' "
+                "AND status IN ('QUEUED', 'RUNNING')"
+            ),
+        ),
     )
 
 
@@ -1901,6 +2189,7 @@ def init_db():
             ("scrape_jobs", "result_json",                             "JSON"),
             ("scrape_jobs", "worker_id",                               "TEXT"),
             ("scrape_jobs", "heartbeat_at",                            "TIMESTAMP"),
+            ("team_stat_snapshots", "metric_count",                    "INTEGER NOT NULL DEFAULT 0"),
             ("match_provider_ids", "provider_match_url",                "TEXT"),
             ("fotmob_match_lineups", "manager_name",                    "TEXT"),
             ("fotmob_match_lineups", "fotmob_manager_id",               "TEXT"),
@@ -1943,6 +2232,14 @@ def init_db():
             )
             """,
             """
+            CREATE TRIGGER IF NOT EXISTS trg_team_stat_snapshots_metric_count_guard
+            BEFORE INSERT ON team_stat_snapshots
+            WHEN NEW.metric_count < 0
+            BEGIN
+                SELECT RAISE(ABORT, 'team_stat_snapshots metric_count must be non-negative');
+            END
+            """,
+            """
             CREATE UNIQUE INDEX IF NOT EXISTS ux_team_provider_ids_provider_id
             ON team_provider_ids (provider, provider_team_id)
             """,
@@ -1981,6 +2278,30 @@ def init_db():
             """
             CREATE INDEX IF NOT EXISTS ix_scrape_jobs_created_at
             ON scrape_jobs (created_at DESC)
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_scrape_jobs_active_sofascore_provider
+            ON scrape_jobs (job_type)
+            WHERE job_type = 'TEAM_STATS'
+              AND scope_type = 'all'
+              AND scope_key LIKE 'sofascore-tier-%'
+              AND status IN ('QUEUED', 'RUNNING')
+            """,
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_team_stat_values_no_late_insert
+            BEFORE INSERT ON team_stat_values
+            WHEN (
+                SELECT COUNT(*)
+                FROM team_stat_values
+                WHERE snapshot_id = NEW.snapshot_id
+            ) >= COALESCE((
+                SELECT metric_count
+                FROM team_stat_snapshots
+                WHERE id = NEW.snapshot_id
+            ), 0)
+            BEGIN
+                SELECT RAISE(ABORT, 'team_stat_values snapshot is sealed');
+            END
             """,
             """
             CREATE UNIQUE INDEX IF NOT EXISTS ux_match_provider_ids_provider_match

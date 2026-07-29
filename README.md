@@ -56,6 +56,8 @@ Buat file `.env` di root project:
 OLLAMA_HOST=http://localhost:11434   # atau IP Windows host jika Ollama di VM host
 ODDS_API_KEY=                        # The Odds API (legacy, opsional)
 RAPIDAPI_KEY=                        # RapidAPI / API-Football (legacy, opsional)
+TEAM_STATS_ARBITRATION_MODE=legacy   # legacy | shadow | canary | full
+TEAM_STATS_ARBITRATION_CANARY_PERCENT=0
 ```
 
 > **Catatan VM:** Jika backend jalan di Linux VM dan Ollama di Windows host, set `OLLAMA_HOST=http://192.168.0.162:11434` (bridged) atau `http://10.0.2.2:11434` (NAT). Windows harus set `OLLAMA_HOST=0.0.0.0:11434`.
@@ -127,6 +129,60 @@ footballTools/
 - Bad-form override gate: cek form L5 home team sebelum finalisasi pick
 - Simpan prediksi ke DB + evaluasi akurasi jika match sudah selesai
 
+## Arbitrasi Sumber Statistik Tim
+
+WhoScored, Sofascore, dan provider xG disimpan sebagai snapshot canonical
+append-only. Resolver memilih satu provider yang sama untuk home/away pada
+setiap keluarga metrik; provider tidak dirata-ratakan. Snapshot harus tersedia
+sebelum kickoff, memiliki identitas exact, unit canonical, scope, season, stage,
+dan sample size yang valid.
+
+Varian `naive_both` yang merata-ratakan provider hanya merupakan negative-control
+diagnostik. Varian itu ditandai non-promotable, tidak dapat dipilih resolver, dan
+tidak pernah mengubah prediksi produksi.
+
+Mode runtime:
+
+- `legacy`: pipeline lama tetap aktif; ini default.
+- `shadow`: hasil resolver dan lima varian evaluasi dibekukan tanpa mengubah prediksi.
+- `canary`: resolver dipakai hanya untuk persentase match yang stabil berdasarkan ID.
+- `full`: resolver dipakai untuk scope liga yang eligible.
+
+Domestic cup, continental club, dan national team tetap shadow-only. Readiness
+report tidak pernah mengubah mode secara otomatis; promosi ke canary harus
+dilakukan manual setelah seluruh gate bukti lolos.
+
+Backfill legacy sengaja memakai `coverage_end_at=NULL`, sehingga tidak pernah
+lolos guard point-in-time. Snapshot tanpa canonical identity juga tetap
+terisolasi dari resolver sampai mapping exact disetujui; hanya dual-write baru
+dengan waktu observasi yang dapat menjadi evidence forward.
+
+Lima varian evaluasi memakai engine
+`source_only_pure_core_v2_no_legacy_league_reference`: sumber statistik diubah,
+lalu lambda dan probabilitas dihitung ulang tanpa LLM, tanpa modifier
+source-dependent dari prediksi final, dan tanpa league-average dari tabel legacy
+yang sumbernya campuran. Adjustment liga baru boleh diaktifkan kembali setelah
+tersedia reference distribution point-in-time dari provider yang sama. Report
+dengan campuran policy version atau evaluation engine selalu berstatus `HOLD`.
+
+```bash
+# Periksa lalu terapkan schema immutable
+venv/bin/python -m backend.tools.migrate_team_stat_snapshots --plan
+venv/bin/python -m backend.tools.migrate_team_stat_snapshots --apply
+
+# Periksa konflik legacy lalu backfill
+venv/bin/python -m backend.tools.backfill_team_stat_snapshots \
+  --output-json /tmp/team-stat-backfill-plan.json
+venv/bin/python -m backend.tools.backfill_team_stat_snapshots \
+  --apply --output-json /tmp/team-stat-backfill-applied.json
+
+# Evaluasi frozen shadow records dan cek readiness
+venv/bin/python -m backend.tools.replay_source_arbitration_ablation \
+  --policy-version team_stats_source_policy_v2
+venv/bin/python -m backend.tools.report_source_arbitration_readiness \
+  --policy-version team_stats_source_policy_v2
+```
+
 ## API Endpoints Utama
 
 | Method | Endpoint | Deskripsi |
@@ -138,6 +194,8 @@ footballTools/
 | `POST` | `/api/scrape/espn/all` | Scrape fixtures semua liga |
 | `POST` | `/api/scrape/xg?league=X` | Scrape xG satu liga |
 | `POST` | `/api/scrape/sofascore/{id}` | Scrape lineup + H2H |
+| `POST` | `/api/scrape/sofascore/stats-all/B` | Mulai job statistik tim Tier B |
+| `GET` | `/api/scrape/jobs/{job_id}` | Poll progress job scrape |
 | `POST` | `/api/scrape/odds/{id}` | Scrape odds |
 | `GET` | `/api/standings/{league}` | Klasemen liga |
 | `GET` | `/api/accuracy` | Statistik akurasi prediksi |

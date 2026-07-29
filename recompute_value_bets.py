@@ -116,9 +116,17 @@ def main() -> int:
         print(f"\nMatch diproses        : {len(match_ids)}")
         print(f"Baris edge berubah    : {len(changed)}")
         print(f"Klasifikasi VB berubah: {len(flipped)}")
+        # `value_bet_edge` bisa NULL di dua sisi: baris lama yang belum pernah dihitung,
+        # dan baris baru yang di-skip karena anchor non-real (mis. EU tanpa kuotasi →
+        # edge TAK DIKETAHUI, bukan 0). Formatter dulu mengasumsikan float → TypeError
+        # tepat saat laporan dicetak, sehingga dry-run mati setelah menghitung.
+        def _fmt(v) -> str:
+            return "  n/a  " if v is None else f"{v:+.4f}"
+
         for p, old_edge, old_vb in flipped:
             print(f"   id={p.id} {p.prediction_type:14s} {str(p.prediction_value):12s} "
-                  f"edge {old_edge:+.4f}→{p.value_bet_edge:+.4f}  is_value_bet {int(bool(old_vb))}→{int(bool(p.is_value_bet))}")
+                  f"edge {_fmt(old_edge)}→{_fmt(p.value_bet_edge)}  "
+                  f"is_value_bet {int(bool(old_vb))}→{int(bool(p.is_value_bet))}")
 
         if args.apply:
             _real_commit()

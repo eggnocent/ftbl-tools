@@ -31,7 +31,10 @@ _LAM_MARKERS = (
     "[PlayerModule", "[Rest", "Lineup xG blend", "[joint_lambda", "[DVI", "[IBQ",
 )
 _MKT_ORDER = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "double_chance"]
-_EDGE_RE = re.compile(r"model=([\d.]+)%\s*vs\s*implied=([\d.]+)%")
+# Kolom "edge" di tracer WAJIB memakai parser yang sadar tag anchor — kalau tidak, ia
+# menampilkan phantom edge di rezim no-odds/konstanta (lihat catatan di _print_markets).
+# "?" = tak diketahui (implied bukan kuotasi pasar); suffiks "~" = edge vs baseline.
+from backend.services.ai_analysis_service import _edge_from_reasoning
 
 
 class _Capture(logging.Handler):
@@ -150,8 +153,15 @@ def main():
         pickstr = f"{pick} {line}" if line not in (None, "") else str(pick)
         conf = td.get("confidence")
         reason = (td.get("reasoning") or "").strip()
-        em = _EDGE_RE.search(reason)
-        edge = f"{float(em.group(1))-float(em.group(2)):+.1f}pp" if em else "—"
+        # FIX 2026-07-28: kolom ini dulu `_EDGE_RE.search` mentah → menampilkan
+        # PHANTOM edge di rezim no-odds (mis. match 22818 tampil +17.4pp padahal
+        # reasoning-nya "edge=+0.0% [EU-no-odds]"), dan mengambil token PERTAMA
+        # sehingga salah nilai di baris cross-market. Ini instance KEEMPAT dari bug
+        # yang sama (market_service, odds_service, ai_analysis_service) — di sini
+        # cuma tampilan, tapi tracer yang bohong bikin audit salah arah. Sekarang
+        # pakai helper yang sama dgn panel AI (satu definisi "edge ini riil apa tidak").
+        _e, _esrc = _edge_from_reasoning(reason, mk)
+        edge = "?" if _e is None else f"{_e:+.1f}pp{'~' if _esrc == 'baseline' else ''}"
         gated = "GATED" in reason or "FLOORED" in reason
         corr = (bt_mk.get(mk) or {}).get("correct")
         cmark = "" if corr is None else (_c(" ✓", "32") if corr else _c(" ✗", "31"))

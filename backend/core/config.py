@@ -113,7 +113,7 @@ CONFIDENCE CALIBRATION (MANDATORY):
 LINE SELECTION:
 - over_under: pick from O/U Std or AsianTtl the line with model% furthest from 50%
 - asian_handicap: DIRECTION RULE — FAVORITE team (higher 1X2 prob, home OR away) always gets NEGATIVE line. UNDERDOG always gets POSITIVE line. e.g. away team is favorite → side=Away line=-0.75. Positive line for the favorite = treating them as underdog = wrong, near-zero edge. MINIMUM PCT GATE: only select line deeper than ±0.25 if model% ≥ 45%.
-- eu_handicap: same direction rule — favorite gets negative line, underdog gets positive line, regardless of home/away. MINIMUM PCT GATE: only select -1 line if P(win by 2+) ≥ 35%; only select -2 if P(win by 3+) ≥ 20%. Default to 0 line if thresholds not met.
+- eu_handicap: same direction rule — favorite gets negative line, underdog gets positive line, regardless of home/away. AVAILABLE LINES: +1, -1, -2 ONLY — line 0 is RETIRED (it settles identically to the 1x2 market on the same h2h quote, so it was a duplicate bet under a different label). MINIMUM PCT GATE: only select -1 line if P(win by 2+) ≥ 35%; only select -2 if P(win by 3+) ≥ 35%. Default to +1 (win or draw) if thresholds not met — never 0.
 - If market odds exist: prioritize edge ≥ 7% vs implied probability
 
 CONFLICT RESOLUTION: If qualitative factors conflict with model probabilities, state which you weight more and why.

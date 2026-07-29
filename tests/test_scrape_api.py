@@ -231,6 +231,29 @@ def test_cancel_completed_job_is_rejected_without_status_change(client):
     assert payload["cancel_status"] == "NOT_CANCELLED_TERMINAL"
 
 
+def test_cancel_race_reports_actual_terminal_status(client, monkeypatch):
+    api, db = client
+    svc = ScrapeJobService(db)
+    job = svc.create_scrape_job(
+        "TEAM_STATS_SCOPE",
+        "competition",
+        "22001",
+        "missing_only",
+        {},
+        total_items=1,
+    )
+
+    def _finish_before_cancel(service, job_id):
+        return service.mark_scrape_job_success(job_id, result={"items": []})
+
+    monkeypatch.setattr(ScrapeJobService, "cancel_scrape_job", _finish_before_cancel)
+
+    payload = api.post(f"/api/scrape/jobs/{job.id}/cancel").json()
+
+    assert payload["status"] == "SUCCESS"
+    assert payload["cancel_status"] == "NOT_CANCELLED_TERMINAL"
+
+
 def test_match_15711_all_creates_stubbed_job_when_ready(client):
     api, db = client
     match = _ready_match(db, match_id=15711)

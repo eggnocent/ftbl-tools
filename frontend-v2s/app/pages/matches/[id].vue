@@ -1207,6 +1207,22 @@ const DC_LABELS: Record<string, string> = {
   '12': '12 (Home/Away)',
 }
 
+// Semantik garis EU Handicap — tak bisa ditebak dari angkanya (beda dari AH:
+// EU itu 3-arah, seri SETELAH handicap = kalah, tidak ada refund/push).
+// Garis 0 di-RETIRE 2026-07-28 (bet 1x2 yang dilabeli ulang: probabilitas, harga,
+// dan settlement-nya identik market 1X2) — label dipertahankan agar baris historis
+// tetap terbaca jujur, termasuk peringatan bahwa "EU 0" di bandar riil = DNB.
+function euLineHint(line: number | string | null | undefined): string {
+  if (line == null) return ''
+  const v = typeof line === 'number' ? line : parseFloat(String(line))
+  if (Number.isNaN(v)) return ''
+  if (v === 1) return '· menang atau seri'
+  if (v === 0) return '· menang outright (≡ 1X2; garis pensiun)'
+  if (v === -1) return '· menang ≥2 gol'
+  if (v === -2) return '· menang ≥3 gol'
+  return ''
+}
+
 const sortedPredictions = computed(() => {
   if (!match.value?.predictions) return []
   return [...match.value.predictions].sort(
@@ -2241,6 +2257,13 @@ onUnmounted(() => {
                       {{ pred.type === 'double_chance' ? (DC_LABELS[pred.prediction] ?? pred.prediction) : pred.prediction }}
                       <span v-if="pred.line != null">{{ formatLine(pred.line) }}</span>
                     </span>
+                    <!-- EU handicap: semantik garis tak jelas dari angkanya sendiri
+                         (beda dari AH). Garis 0 di-retire 2026-07-28 — labelnya
+                         disimpan supaya baris historis tetap terbaca jujur. -->
+                    <span
+                      v-if="pred.type === 'eu_handicap' && euLineHint(pred.line) "
+                      class="text-[11px] text-muted-foreground"
+                    >{{ euLineHint(pred.line) }}</span>
                     <div class="text-right">
                       <p class="text-xs text-muted-foreground">Odds</p>
                       <p class="text-sm font-semibold tabular-nums">
@@ -3294,7 +3317,11 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- EU Handicap (derived: EU-2=AH-2.5, EU-1=AH-1.5, EU0=1X2, EU+1=DC) -->
+            <!-- EU Handicap (derived: EU-2=AH-2.5, EU-1=AH-1.5, EU0=1X2, EU+1=DC).
+                 Tabel ini tetap menampilkan garis 0 sebagai INFORMASI HARGA — yang
+                 di-retire 2026-07-28 adalah kelayakannya jadi PICK, bukan tampilannya.
+                 Catatan: bandar tak menguotasi EU handicap, semua baris di sini
+                 sintetis (lihat backend/core/eu_anchor.py). -->
             <div v-if="graphOdds?.markets?.eu_handicap?.lines?.length" class="bg-card rounded-2xl border border-border overflow-hidden">
               <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center gap-2">
                 <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">EU Handicap</p>
@@ -3309,7 +3336,11 @@ onUnmounted(() => {
                 >
                   <div>
                     <p class="text-sm font-bold tabular-nums text-center">{{ eu.line > 0 ? '+' : '' }}{{ eu.line }}</p>
-                    <p class="text-[9px] text-muted-foreground/60 text-center font-mono leading-tight">{{ eu.source }}</p>
+                    <!-- `label` dibangun backend (odds_service._build_eu_lines, mis.
+                         "EU 0 (1X2)") tapi dulu tak pernah dirender — UI hanya mencetak
+                         `source` mentah. Sekarang label dulu, source sbg fallback. -->
+                    <p class="text-[9px] text-muted-foreground/60 text-center font-mono leading-tight">{{ eu.label ?? eu.source }}</p>
+                    <p v-if="eu.line === 0" class="text-[9px] text-amber-600 text-center leading-tight">pensiun</p>
                   </div>
                   <div class="text-center">
                     <p class="text-[10px] text-muted-foreground mb-0.5">Kandang</p>

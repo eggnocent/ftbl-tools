@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base
@@ -69,6 +72,123 @@ def test_cancel_queued_job_works(session):
 
     assert cancelled.status == "CANCELLED"
     assert cancelled.finished_at is not None
+
+
+def test_cancelled_job_cannot_be_overwritten_by_stale_worker(session):
+    Session = sessionmaker(bind=session.bind)
+    worker_db = Session()
+    cancel_db = Session()
+    try:
+        worker = ScrapeJobService(worker_db)
+        job = worker.create_scrape_job(
+            "TEAM_STATS",
+            "all",
+            "sofascore-tier-b",
+            total_items=2,
+            start_immediately=True,
+        )
+        worker.get_scrape_job(job.id)
+
+        cancelled = ScrapeJobService(cancel_db).cancel_scrape_job(job.id)
+        finished = worker.mark_scrape_job_success(job.id)
+
+        assert cancelled.status == "CANCELLED"
+        assert finished.status == "CANCELLED"
+    finally:
+        worker_db.close()
+        cancel_db.close()
+
+
+def test_active_sofascore_tier_job_is_unique_at_database_level(session):
+    first = ScrapeJobService(session).create_scrape_job(
+        "TEAM_STATS",
+        "all",
+        "sofascore-tier-b",
+        total_items=2,
+        start_immediately=True,
+    )
+    competing_db = sessionmaker(bind=session.bind)()
+    try:
+        with pytest.raises(IntegrityError):
+            ScrapeJobService(competing_db).create_scrape_job(
+                "TEAM_STATS",
+                "all",
+                "sofascore-tier-b",
+                total_items=2,
+                start_immediately=True,
+            )
+        competing_db.rollback()
+
+        ScrapeJobService(session).mark_scrape_job_success(first.id)
+        replacement = ScrapeJobService(competing_db).create_scrape_job(
+            "TEAM_STATS",
+            "all",
+            "sofascore-tier-b",
+            total_items=2,
+            start_immediately=True,
+        )
+        assert replacement.id != first.id
+    finally:
+        competing_db.close()
+
+
+def test_stale_sofascore_provider_lease_is_failed_before_replacement(session):
+    service = ScrapeJobService(session)
+    stale = service.create_scrape_job(
+        "TEAM_STATS",
+        "all",
+        "sofascore-tier-b",
+        total_items=2,
+        start_immediately=True,
+    )
+    old = datetime.utcnow() - timedelta(hours=3)
+    stale.heartbeat_at = old
+    stale.started_at = old
+    stale.created_at = old
+    session.commit()
+
+    recovered = service.fail_stale_scrape_jobs(
+        job_type="TEAM_STATS",
+        scope_type="all",
+        scope_key_prefix="sofascore-tier-",
+        stale_after_seconds=2 * 60 * 60,
+    )
+    replacement = service.create_scrape_job(
+        "TEAM_STATS",
+        "all",
+        "sofascore-tier-c",
+        total_items=2,
+        start_immediately=True,
+    )
+
+    session.refresh(stale)
+    assert recovered == 1
+    assert stale.status == "FAILED"
+    assert stale.finished_at is not None
+    assert "stale job recovered" in stale.error_summary
+    assert replacement.status == "RUNNING"
+
+
+def test_fresh_sofascore_provider_lease_is_not_recovered(session):
+    service = ScrapeJobService(session)
+    active = service.create_scrape_job(
+        "TEAM_STATS",
+        "all",
+        "sofascore-tier-b",
+        total_items=2,
+        start_immediately=True,
+    )
+
+    recovered = service.fail_stale_scrape_jobs(
+        job_type="TEAM_STATS",
+        scope_type="all",
+        scope_key_prefix="sofascore-tier-",
+        stale_after_seconds=2 * 60 * 60,
+    )
+
+    session.refresh(active)
+    assert recovered == 0
+    assert active.status == "RUNNING"
 
 
 def test_known_not_available_team_stats_counted_as_skipped(monkeypatch, session):

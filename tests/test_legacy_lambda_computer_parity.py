@@ -252,6 +252,24 @@ def test_lambda_computer_default_fallback():
     assert "LAMBDA_PLACEHOLDER_1_3" in meta["warnings"]
 
 
+def test_lambda_computer_preserves_explicit_zero_without_placeholder_fallback():
+    """Canonical zero is observed data, not a request for the 1.3 placeholder."""
+    from backend.core.prediction.lambda_computer import compute_legacy_lambda
+
+    lam_h, lam_a, meta = compute_legacy_lambda(
+        {"adj_lambda": 0.0},
+        {"xg_away_pm": 0.0},
+        "Premier League",
+    )
+
+    assert lam_h == 0.0
+    assert lam_a == 0.0
+    assert "LAMBDA_PLACEHOLDER_1_3" not in meta["warnings"]
+    raw = next(step for step in meta["steps"] if step["name"] == "raw_lambda_selection")
+    assert raw["source_home"] == "adj_lambda"
+    assert raw["source_away"] == "xg_away_pm"
+
+
 def test_lambda_computer_nt_shrinkage_math():
     """NT shrinkage must follow Gelman & Hill: (1-s)*λ + s*μ."""
     from backend.core.prediction.lambda_computer import compute_legacy_lambda

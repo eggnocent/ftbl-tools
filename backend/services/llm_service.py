@@ -18,7 +18,7 @@ from backend.core.config import (
     _NT_COMPETITIONS,
 )
 from backend.core.math.ensemble import _compute_ensemble_markets
-from backend.core.math.poisson import _apply_l5_momentum
+from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.formatters.team import _format_team_section
 from backend.core.formatters.lineup import _format_lineup_section, _format_player_stats_section
 from backend.core.formatters.odds import _format_odds_section
@@ -189,9 +189,15 @@ def _build_turn1_prompt(
 
     # [D] Data completeness warning — flag tim tanpa xG/xGA data agar LLM lebih konservatif
     _missing_xg_teams = []
-    if not home_stats.get("xg_per_match") and not home_stats.get("xg_home_pm"):
+    if (
+        home_stats.get("xg_per_match") is None
+        and home_stats.get("xg_home_pm") is None
+    ):
         _missing_xg_teams.append(home_team)
-    if not away_stats.get("xg_per_match") and not away_stats.get("xg_away_pm"):
+    if (
+        away_stats.get("xg_per_match") is None
+        and away_stats.get("xg_away_pm") is None
+    ):
         _missing_xg_teams.append(away_team)
     if _missing_xg_teams:
         _data_warn = (
@@ -509,8 +515,16 @@ def _react_predict(
         xg_pm  = stats.get("xg_per_match")
         xga_l5 = stats.get("xga_last5")
         xga_pm = stats.get("xga_per_match")
-        off  = round((xg_l5  - xg_pm)  / xg_pm  * 100, 1) if xg_l5  and xg_pm  and xg_pm  > 0 else None
-        def_ = round((xga_pm - xga_l5) / xga_pm * 100, 1) if xga_l5 and xga_pm and xga_pm > 0 else None
+        off  = (
+            round((xg_l5 - xg_pm) / xg_pm * 100, 1)
+            if xg_l5 is not None and xg_pm is not None and xg_pm > 0
+            else None
+        )
+        def_ = (
+            round((xga_pm - xga_l5) / xga_pm * 100, 1)
+            if xga_l5 is not None and xga_pm is not None and xga_pm > 0
+            else None
+        )
         return off, def_
 
     _h_off, _h_def = _calc_mom_t1(home_stats)
@@ -736,8 +750,16 @@ def _react_predict(
         xg_pm  = stats.get("xg_per_match")
         xga_l5 = stats.get("xga_last5")
         xga_pm = stats.get("xga_per_match")
-        off  = round((xg_l5  - xg_pm)  / xg_pm  * 100, 1) if xg_l5  and xg_pm  and xg_pm  > 0 else None
-        def_ = round((xga_pm - xga_l5) / xga_pm * 100, 1) if xga_l5 and xga_pm and xga_pm > 0 else None
+        off  = (
+            round((xg_l5 - xg_pm) / xg_pm * 100, 1)
+            if xg_l5 is not None and xg_pm is not None and xg_pm > 0
+            else None
+        )
+        def_ = (
+            round((xga_pm - xga_l5) / xga_pm * 100, 1)
+            if xga_l5 is not None and xga_pm is not None and xga_pm > 0
+            else None
+        )
         return off, def_
 
     _home_off_mom, _home_def_mom = _calc_mom(home_stats)
@@ -753,9 +775,17 @@ def _react_predict(
         ws      = stats.get("ws_xga_per_match")
         ws_apps = stats.get("ws_xg_apps") or 0
         ws_comp = stats.get("ws_xg_competition")
-        if ws and ws_apps >= 2 and (not match_league or ws_comp == match_league):
+        if (
+            ws is not None
+            and ws_apps >= 2
+            and (not match_league or ws_comp == match_league)
+        ):
             return float(ws), "ws"
-        return float(stats.get(venue_key) or stats.get("xga_per_match") or 0), "proxy"
+        return float(_first_not_none(
+            stats.get(venue_key),
+            stats.get("xga_per_match"),
+            0,
+        )), "proxy"
 
     _home_xga, _hx_src = _resolve_xga(home_stats, "xga_home_pm")
     _away_xga, _ax_src = _resolve_xga(away_stats, "xga_away_pm")
@@ -1179,16 +1209,22 @@ def predict_match(
 ) -> dict:
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
     # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
-    lam_home_raw = float(
-        home_stats.get("adj_lambda") or
-        home_stats.get("xg_home_last5") or home_stats.get("xg_home_pm") or
-        home_stats.get("xg_last5")      or home_stats.get("xg_per_match") or 1.3
-    )
-    lam_away_raw = float(
-        away_stats.get("adj_lambda") or
-        away_stats.get("xg_away_last5") or away_stats.get("xg_away_pm") or
-        away_stats.get("xg_last5")      or away_stats.get("xg_per_match") or 1.3
-    )
+    lam_home_raw = float(_first_not_none(
+        home_stats.get("adj_lambda"),
+        home_stats.get("xg_home_last5"),
+        home_stats.get("xg_home_pm"),
+        home_stats.get("xg_last5"),
+        home_stats.get("xg_per_match"),
+        1.3,
+    ))
+    lam_away_raw = float(_first_not_none(
+        away_stats.get("adj_lambda"),
+        away_stats.get("xg_away_last5"),
+        away_stats.get("xg_away_pm"),
+        away_stats.get("xg_last5"),
+        away_stats.get("xg_per_match"),
+        1.3,
+    ))
     # [Cup-B] Dampen lambda untuk cup/knockout — per-competition calibration.
     # UCL avg 3.26 goals/match → minimal dampening. UEL 2.95, UECL 2.91 → mild.
     # Old flat ×0.88/×0.82 was too aggressive for high-scoring UEFA comps.
@@ -1247,7 +1283,13 @@ def predict_match(
     # Skipped saat adj_lambda sudah ada (opponent-adjusted) — OffEff sudah tidak applicable.
     _gf_h = home_stats.get("avg_goals_for")
     _xg_h = home_stats.get("xg_per_match")
-    if _gf_h and _xg_h and float(_xg_h) > 0 and not home_stats.get("adj_lambda") and not _abl("off_eff"):
+    if (
+        _gf_h is not None
+        and _xg_h is not None
+        and float(_xg_h) > 0
+        and home_stats.get("adj_lambda") is None
+        and not _abl("off_eff")
+    ):
         _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
         if abs(_off_eff_h - 1.0) > 0.05:
             lam_home_raw = round(lam_home_raw * _off_eff_h, 3)
@@ -1258,7 +1300,13 @@ def predict_match(
 
     _gf_a = away_stats.get("avg_goals_for")
     _xg_a = away_stats.get("xg_per_match")
-    if _gf_a and _xg_a and float(_xg_a) > 0 and not away_stats.get("adj_lambda") and not _abl("off_eff"):
+    if (
+        _gf_a is not None
+        and _xg_a is not None
+        and float(_xg_a) > 0
+        and away_stats.get("adj_lambda") is None
+        and not _abl("off_eff")
+    ):
         _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
         if abs(_off_eff_a - 1.0) > 0.05:
             lam_away_raw = round(lam_away_raw * _off_eff_a, 3)
@@ -1301,16 +1349,34 @@ def predict_match(
         _beta = 0.03
 
         def _def_mult(xga_l5, xga_base):
-            if not xga_l5 or not xga_base or xga_base <= 0:
+            if xga_l5 is None or xga_base is None or xga_base <= 0:
                 return 1.0
             ratio = max(-1.0, min(1.0, (xga_l5 - xga_base) / max(xga_base, 0.25)))
             return max(1 - _cap, min(1 + _cap, math.exp(_beta * ratio)))
 
         # home defense (xGA home L5 vs baseline) → AWAY λ ; away defense → HOME λ
-        _hd = _def_mult(home_stats.get("xga_home_last5") or home_stats.get("xga_last5"),
-                        home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or home_stats.get("xga_pm"))
-        _ad = _def_mult(away_stats.get("xga_away_last5") or away_stats.get("xga_last5"),
-                        away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or away_stats.get("xga_pm"))
+        _hd = _def_mult(
+            _first_not_none(
+                home_stats.get("xga_home_last5"),
+                home_stats.get("xga_last5"),
+            ),
+            _first_not_none(
+                home_stats.get("xga_home_pm"),
+                home_stats.get("xga_per_match"),
+                home_stats.get("xga_pm"),
+            ),
+        )
+        _ad = _def_mult(
+            _first_not_none(
+                away_stats.get("xga_away_last5"),
+                away_stats.get("xga_last5"),
+            ),
+            _first_not_none(
+                away_stats.get("xga_away_pm"),
+                away_stats.get("xga_per_match"),
+                away_stats.get("xga_pm"),
+            ),
+        )
         _lh_b, _la_b = lam_home, lam_away
         lam_away = round(lam_away * _hd, 3)   # home leaking → away scores more
         lam_home = round(lam_home * _ad, 3)   # away leaking → home scores more
@@ -1738,13 +1804,29 @@ def predict_match(
                 def _calc_mom_ss(stats):
                     xg_l5 = stats.get("xg_last5"); xg_pm = stats.get("xg_per_match")
                     xga_l5 = stats.get("xga_last5"); xga_pm = stats.get("xga_per_match")
-                    off = round((xg_l5-xg_pm)/xg_pm*100,1) if xg_l5 and xg_pm and xg_pm>0 else None
-                    def_ = round((xga_pm-xga_l5)/xga_pm*100,1) if xga_l5 and xga_pm and xga_pm>0 else None
+                    off = (
+                        round((xg_l5 - xg_pm) / xg_pm * 100, 1)
+                        if xg_l5 is not None and xg_pm is not None and xg_pm > 0
+                        else None
+                    )
+                    def_ = (
+                        round((xga_pm - xga_l5) / xga_pm * 100, 1)
+                        if xga_l5 is not None and xga_pm is not None and xga_pm > 0
+                        else None
+                    )
                     return off, def_
                 _ss_h_off, _ss_h_def = _calc_mom_ss(home_stats)
                 _ss_a_off, _ss_a_def = _calc_mom_ss(away_stats)
-                _ss_h_xga = float(home_stats.get("xga_home_pm") or home_stats.get("xga_per_match") or 0)
-                _ss_a_xga = float(away_stats.get("xga_away_pm") or away_stats.get("xga_per_match") or 0)
+                _ss_h_xga = float(_first_not_none(
+                    home_stats.get("xga_home_pm"),
+                    home_stats.get("xga_per_match"),
+                    0,
+                ))
+                _ss_a_xga = float(_first_not_none(
+                    away_stats.get("xga_away_pm"),
+                    away_stats.get("xga_per_match"),
+                    0,
+                ))
                 _ss_h_overall = (home_record.get("overall") or {}) if home_record else {}
                 _ss_a_overall = (away_record.get("overall") or {}) if away_record else {}
                 _ss_n_home = (

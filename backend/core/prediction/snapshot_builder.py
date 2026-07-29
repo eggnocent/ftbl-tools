@@ -90,6 +90,13 @@ def _resolve_source_lineage(
     # team statistics source
     sources["team_statistics_home"] = home_stats.get("stats_source") or "unknown"
     sources["team_statistics_away"] = away_stats.get("stats_source") or "unknown"
+    home_arbitration = home_stats.get("_source_arbitration")
+    away_arbitration = away_stats.get("_source_arbitration")
+    if home_arbitration or away_arbitration:
+        sources["team_statistics_arbitration"] = {
+            "home": home_arbitration,
+            "away": away_arbitration,
+        }
 
     # history context
     if history_ctx and history_ctx.get("status") == "AVAILABLE":
@@ -193,6 +200,7 @@ def _team_stats_section(stats: dict, side: str) -> dict:
         "field_completeness": stats.get("field_completeness"),
         "provider_confidence": stats.get("provider_confidence"),
         "stats_source": stats.get("stats_source"),
+        "source_arbitration": stats.get("_source_arbitration"),
     }
 
 
