@@ -37,6 +37,11 @@ class MockService:
     _join_lineup_player_stats_id_first = PredictionService._join_lineup_player_stats_id_first
     _join_lineup_player_stats = PredictionService._join_lineup_player_stats
     _join_single_player_by_name = PredictionService._join_single_player_by_name
+    # Helper cache/index yang dipakai jalur join (lahir dari optimasi latensi
+    # player-join). Harus ikut dipinjam — kalau tidak, mock meledak
+    # AttributeError dan testnya menguji mock, bukan kode produksi.
+    _ensure_fotmob_cache = PredictionService._ensure_fotmob_cache
+    _fotmob_token_pool = PredictionService._fotmob_token_pool
 
 
 def test_id_first_join_uses_fotmob_player_id():

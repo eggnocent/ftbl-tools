@@ -265,12 +265,38 @@ def test_match_15711_all_creates_stubbed_job_when_ready(client):
     assert db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15711").count() == 1
 
 
-def test_match_15719_all_requires_mapping_and_does_not_create_job(client):
+def test_match_15719_all_always_queues_and_defers_mapping_check(client):
+    """Kontrak /all sejak fix-hang 2026-07: respons SELALU {QUEUED, job_id}.
+
+    Dulu endpoint ini membangun plan + autoresolve FotMob SINKRON di handler dan
+    bisa membalas TEAM_MAPPING_REQUIRED — tapi itu bikin request nge-hang 30-40s
+    (autoresolve termasuk discovery Playwright) sampai $fetch frontend timeout.
+    Sekarang job dibuat segera dan seluruh kerja berat pindah ke background;
+    mapping yang tak resolve muncul sebagai job FAILED beserta plan-nya, bukan
+    sebagai status HTTP. Test lama meng-encode kontrak sinkron yang sudah mati.
+    """
     api, db = client
     match = _missing_match(db, match_id=15719)
 
-    response = api.post(f"/api/scrape/match/{match.id}/all")
+    payload = api.post(f"/api/scrape/match/{match.id}/all").json()
 
-    payload = response.json()
-    assert payload["status"] == "TEAM_MAPPING_REQUIRED"
-    assert db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15719").count() == 0
+    assert payload["status"] == "QUEUED"
+    assert payload["job_id"]
+    assert db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15719").count() == 1
+
+
+def test_match_all_data_plan_still_flags_missing_team_mapping(client):
+    """Invariant yang sesungguhnya dijaga: planner TETAP menolak mapping tak terverifikasi.
+
+    Pengecekannya cuma pindah tempat (handler → background), jadi yang diuji
+    langsung planner-nya — tanpa menyentuh jaringan/Playwright.
+    """
+    from backend.services.scrape_planner_service import ScrapePlannerService
+
+    _, db = client
+    match = _missing_match(db, match_id=15720)
+
+    plan = ScrapePlannerService(db).build_match_all_data_plan(match.id)
+
+    assert plan["status"] != "READY"
+    assert any("fotmob" in str(item).lower() for item in plan.get("missing", []))

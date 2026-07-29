@@ -49,7 +49,13 @@ _ABLATION_VARIANTS_V2: list[tuple[str, frozenset[str]]] = [
 
 
 def _stored_lambdas(db, match_id: int) -> tuple[float | None, float | None]:
-    """Read legacy λ from last stored 1x2 Prediction row."""
+    """Read legacy λ from last stored 1x2 Prediction row.
+
+    λ tersimpan di `feature_snapshot["lambda_trace_v1"]["legacy"]`. Dulu fungsi
+    ini membaca `Prediction.poisson_data` — kolom yang TIDAK ADA di model → tiap
+    pemanggilan melempar AttributeError, tertelan `except Exception` di
+    `evaluate_match`, dan seluruh match ke-skip diam-diam (`match_count=0`).
+    """
     from backend.models.database import Prediction
     row = (
         db.query(Prediction)
@@ -57,16 +63,18 @@ def _stored_lambdas(db, match_id: int) -> tuple[float | None, float | None]:
         .order_by(Prediction.created_at.desc())
         .first()
     )
-    if row and row.poisson_data:
-        try:
-            pd = json.loads(row.poisson_data) if isinstance(row.poisson_data, str) else (row.poisson_data or {})
-            lh = pd.get("lambda_home")
-            la = pd.get("lambda_away")
-            return (float(lh) if lh is not None else None,
-                    float(la) if la is not None else None)
-        except Exception:
-            pass
-    return None, None
+    if row is None or not row.feature_snapshot:
+        return None, None
+    try:
+        snap = row.feature_snapshot
+        if isinstance(snap, str):
+            snap = json.loads(snap)
+        legacy = ((snap or {}).get("lambda_trace_v1") or {}).get("legacy") or {}
+        lh, la = legacy.get("lambda_home"), legacy.get("lambda_away")
+        return (float(lh) if lh is not None else None,
+                float(la) if la is not None else None)
+    except Exception:
+        return None, None
 
 
 # Module-level cache for materialized snapshots loaded from --snapshot-json

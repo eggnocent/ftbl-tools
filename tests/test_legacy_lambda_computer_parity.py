@@ -4,11 +4,24 @@ Phase 4.5 — Parity tests: lambda_computer.py vs materialized production pipeli
 The materialized snapshot is the ground truth (real enriched stats + real DC-NT ratings).
 lambda_computer must reproduce the same final λ within tolerance 1e-3 (rounding in both paths).
 
-Fixed reference values from materialize_shadow_prediction_snapshot run 2026-06-20:
-  15796 Brazil vs Haiti:        lam_h=2.720  lam_a=0.754
-  15789 Uzbekistan vs Colombia: lam_h=0.720  lam_a=1.590
-  15786 Portugal vs Congo DR:   lam_h=1.682  lam_a=0.802
-  15787 England vs Croatia:     lam_h=1.431  lam_a=1.055
+PERINGATAN SIFAT TEST INI: `test_parity_vs_reference_via_materialize` menghitung λ
+LIVE dari DB produksi, jadi ia ikut gagal saat DATA berubah (skuad/stats/rating DC-NT
+baru), bukan hanya saat KODE regresi. Nilai REFERENCE karena itu wajib diregenerasi
+secara SADAR — dan mismatch harus dibaca sebagai "pipeline ATAU data bergeser,
+selidiki yang mana", bukan otomatis bug. Parity murni antar-jalur-kode (bebas data)
+sudah dijaga `test_parity_lambda_computer_vs_materialize_per_step` di bawah; itu
+yang menangkap regresi `lambda_computer` sesungguhnya.
+
+REFERENCE regenerasi 2026-07-29 (run materialize_shadow_prediction_snapshot):
+  15796 Brazil vs Haiti:        lam_h=2.810  lam_a=0.752   (skor riil 3-0)
+  15789 Uzbekistan vs Colombia: lam_h=0.706  lam_a=1.656   (skor riil 1-3)
+  15786 Portugal vs Congo DR:   lam_h=1.602  lam_a=0.791   (skor riil 1-1)
+  15787 England vs Croatia:     lam_h=1.754  lam_a=1.200   (skor riil 4-2)
+
+Nilai lama (beku 2026-06-20) sudah merah sejak sebelum 2026-07-29 — terverifikasi
+gagal juga di commit sebelumnya, jadi driftnya menumpuk dari dua sumber: perubahan
+data NT, plus fix zero-sentinel xG 2026-07-29 yang memang menyentuh baris NT (empat
+fixture ini semuanya NT). Keempat nilai baru sudah di-sanity-check searah hasil riil.
 
 If production snapshot is regenerated and values change, update the REFERENCE dict EXPLICITLY here
 (not silently — diff must be visible in PR).
@@ -24,13 +37,13 @@ from unittest.mock import MagicMock, patch
 # Tolerance for float comparison (rounding in both pipeline paths)
 _LAMBDA_TOL = 1e-3
 
-# Ground-truth reference from materialized pipeline (2026-06-20)
+# Ground-truth reference from materialized pipeline (regenerasi 2026-07-29)
 # Update EXPLICITLY when regenerating — changes here must be intentional
 REFERENCE = {
-    15796: {"lam_h": 2.720, "lam_a": 0.754, "fixture": "Brazil vs Haiti"},
-    15789: {"lam_h": 0.720, "lam_a": 1.590, "fixture": "Uzbekistan vs Colombia"},
-    15786: {"lam_h": 1.682, "lam_a": 0.802, "fixture": "Portugal vs Congo DR"},
-    15787: {"lam_h": 1.431, "lam_a": 1.055, "fixture": "England vs Croatia"},
+    15796: {"lam_h": 2.810, "lam_a": 0.752, "fixture": "Brazil vs Haiti"},
+    15789: {"lam_h": 0.706, "lam_a": 1.656, "fixture": "Uzbekistan vs Colombia"},
+    15786: {"lam_h": 1.602, "lam_a": 0.791, "fixture": "Portugal vs Congo DR"},
+    15787: {"lam_h": 1.754, "lam_a": 1.200, "fixture": "England vs Croatia"},
 }
 
 
@@ -147,11 +160,13 @@ def test_parity_vs_reference_via_materialize(match_id: int):
 
     assert actual_h == pytest.approx(ref["lam_h"], abs=_LAMBDA_TOL), (
         f"[{ref['fixture']}] λ_home mismatch: expected {ref['lam_h']} got {actual_h}. "
-        f"If pipeline changed, update REFERENCE explicitly."
+        f"Test ini data-dependent: cek dulu apakah DATA (stats/rating DC-NT) yang "
+        f"bergeser atau KODE yang regresi, baru regenerasi REFERENCE secara sadar."
     )
     assert actual_a == pytest.approx(ref["lam_a"], abs=_LAMBDA_TOL), (
         f"[{ref['fixture']}] λ_away mismatch: expected {ref['lam_a']} got {actual_a}. "
-        f"If pipeline changed, update REFERENCE explicitly."
+        f"Test ini data-dependent: cek dulu apakah DATA (stats/rating DC-NT) yang "
+        f"bergeser atau KODE yang regresi, baru regenerasi REFERENCE secara sadar."
     )
 
 
