@@ -845,6 +845,10 @@ def _react_predict(
         away_def_mom=_away_def_mom,
         home_xga_pm=_home_xga,
         away_xga_pm=_away_xga,
+        # Tag asal xGA ikut diteruskan: gate whitelist liga di market_service butuh
+        # tahu ini xGA model WhoScored atau proxy gol-kebobolan.
+        home_xga_source=_hx_src,
+        away_xga_source=_ax_src,
         home_streaks=home_streaks,
         away_streaks=away_streaks,
         cup_context=cup_context,

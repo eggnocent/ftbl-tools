@@ -45,7 +45,7 @@ def base_odds(implied_yes: float, under_odds: float | None = None,
 
 def run(league, p_yes, implied_yes, under_odds=None, ah_table=None, spreads_lines=None,
         away_sc=None, ha_ratio=None, poisson_overrides=None, h2h=None,
-        cup_context=None, home_hda=(40.0, 25.0, 35.0)):
+        cup_context=None, home_hda=(40.0, 25.0, 35.0), xga_src=None):
     pdata = base_poisson(p_yes, ah_table, home_hda=home_hda)
     if poisson_overrides:
         pdata.update(poisson_overrides)
@@ -58,6 +58,7 @@ def run(league, p_yes, implied_yes, under_odds=None, ah_table=None, spreads_line
         n_home_matches=20, n_away_matches=20,
         away_sc_features=away_sc, league_ha_ratio=ha_ratio,
         cup_context=cup_context,
+        home_xga_source=xga_src, away_xga_source=xga_src,
     )
 
 
@@ -200,9 +201,44 @@ if not _ki_ok:
     fails.append("J: key_insight != best_bet")
 
 print("\n" + "=" * 70)
+# ── Case K (2026-07-29): gate xGA data-driven, bukan whitelist nama liga ──
+# "Brasileirão Série A" & "MLS" adalah Tier A (definisi Tier A = ws_xga>0) tapi TAK ADA
+# di _XGA_LEAGUES → xGA di-null 0.00 padahal 20/20 & 30/30 tim punya ws_xga. Kini xGA
+# dipertahankan bila `_resolve_xga` melaporkan sumber "ws" di KEDUA sisi.
+print("\nCASE K — gate xGA: sumber ws melepas whitelist liga")
+_XGA_PD = {"p_btts": {"yes": 30.0}}          # BTTS rendah → xGA-blend punya ruang gerak
+k_proxy = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
+k_ws    = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="ws")["btts"]
+k_mixed = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src=None)["btts"]
+k_wl    = run("Premier League", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
+print(f"  proxy   : {'xGA=0.00' in k_proxy['reasoning']} (harus True — di-null)")
+print(f"  ws      : {'xGA=1.00' in k_ws['reasoning']} (harus True — dipertahankan)")
+print(f"  whitelist: {'xGA=1.00' in k_wl['reasoning']} (harus True — jalur lama utuh)")
+if "xGA=0.00" not in k_proxy["reasoning"]:
+    fails.append("K: sumber proxy di luar whitelist harusnya tetap di-null")
+if "xGA=1.00" not in k_ws["reasoning"]:
+    fails.append("K: sumber ws tidak melepas whitelist")
+if "xGA=0.00" not in k_mixed["reasoning"]:
+    fails.append("K: sumber None harusnya diperlakukan seperti proxy")
+if "xGA=1.00" not in k_wl["reasoning"]:
+    fails.append("K-kontrol: liga whitelist regresi")
+
+# satu sisi ws + satu sisi proxy = mixed-anchor → WAJIB tetap di-null
+from backend.services.market_service import _python_select_markets as _psm
+k_half = _psm(
+    poisson_data=base_poisson(30.0, None), market_odds=base_odds(0.50),
+    h2h=[], turn1_verdict="", home_team="A", away_team="B",
+    match_league="Brasileirão Série A", home_xga_pm=1.0, away_xga_pm=1.0,
+    n_home_matches=20, n_away_matches=20,
+    home_xga_source="ws", away_xga_source="proxy",
+)["btts"]
+print(f"  campuran: {'xGA=0.00' in k_half['reasoning']} (harus True — mixed-anchor ditolak)")
+if "xGA=0.00" not in k_half["reasoning"]:
+    fails.append("K: campuran ws+proxy lolos (mixed-anchor)")
+
 if fails:
     print("FAIL:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("ALL PASS - cases A-J")
+print("ALL PASS - cases A-K")

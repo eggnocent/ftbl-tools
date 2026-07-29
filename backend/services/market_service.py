@@ -457,6 +457,11 @@ def _python_select_markets(
     away_def_mom: float | None = None,
     home_xga_pm: float | None = None,
     away_xga_pm: float | None = None,
+    # Asal nilai xGA di atas, dari `_resolve_xga` (llm_service): "ws" = xGA model
+    # WhoScored (tervalidasi apps & tag kompetisi) vs "proxy" = gol kebobolan.
+    # None/"proxy" → perlakuan lama (whitelist liga berlaku).
+    home_xga_source: str | None = None,
+    away_xga_source: str | None = None,
     home_streaks: dict | None = None,
     away_streaks: dict | None = None,
     cup_context: dict | None = None,
@@ -1011,11 +1016,36 @@ def _python_select_markets(
     } | _NT_XGA_COMP
     # Tier 3: NT competitions — xGA dari synthetic Sofascore stats (sc_xg_per_match)
     # atau xg_per_match aggregate; tidak ada Understat tapi xGA riil tersedia via nt_service.
-    if match_league and match_league not in _XGA_LEAGUES:
+    #
+    # FIX (2026-07-29): daftar di atas hanya mengenali xGA dari Understat/TSDL, jadi
+    # dua liga TIER A — "Brasileirão Série A" & "MLS" — ke-null padahal 20/20 dan
+    # 30/30 timnya punya `ws_xga_per_match` (keanggotaan Tier A LITERALLY didefinisikan
+    # oleh ws_xga>0). Menambah dua nama akan usang lagi; kelayakan kini diturunkan
+    # dari ASAL DATA: bila `_resolve_xga` melaporkan sumber tepercaya ("ws" = xGA model
+    # WhoScored, sudah tervalidasi apps≥2 + tag kompetisi == match ini), whitelist
+    # tak perlu dilewati sama sekali dan liga baru ikut otomatis.
+    #
+    # Syarat KEDUA sisi tepercaya — bukan salah satu. h_xga & a_xga dipakai bersama
+    # (P(away cetak|h_xga) × P(home cetak|a_xga)); mencampur xGA model di satu sisi
+    # dengan proxy gol-kebobolan di sisi lain = mixed-anchor bias, kelas kesalahan
+    # yang sama yang ditutup audit kelas-2 untuk anchor EU.
+    _TRUSTED_XGA_SOURCES = {"ws"}
+    _xga_both_trusted = (
+        home_xga_source in _TRUSTED_XGA_SOURCES
+        and away_xga_source in _TRUSTED_XGA_SOURCES
+    )
+    if match_league and match_league not in _XGA_LEAGUES and not _xga_both_trusted:
         h_xga = 0.0
         a_xga = 0.0
         logger.info(
-            f"[PySelect] xGA nulled: league='{match_league}' tidak ada di Understat → treat as no-xGA"
+            f"[PySelect] xGA nulled: league='{match_league}' di luar whitelist xGA "
+            f"dan sumber tak tepercaya (home={home_xga_source or 'n/a'}, "
+            f"away={away_xga_source or 'n/a'}) → treat as no-xGA"
+        )
+    elif match_league and match_league not in _XGA_LEAGUES:
+        logger.info(
+            f"[PySelect] xGA DIPERTAHANKAN di luar whitelist: league='{match_league}' "
+            f"sumber ws (model WhoScored) kedua sisi → h_xga={h_xga:.2f} a_xga={a_xga:.2f}"
         )
 
     # ── xGA-consistency correction ──
