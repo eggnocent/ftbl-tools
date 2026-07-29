@@ -209,6 +209,15 @@ print("\nCASE K — gate xGA: sumber ws melepas whitelist liga")
 _XGA_PD = {"p_btts": {"yes": 30.0}}          # BTTS rendah → xGA-blend punya ruang gerak
 k_proxy = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
 k_ws    = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="ws")["btts"]
+# xg_model = xGA RIIL non-WhoScored (agregat MatchStatistics / Understat-TSDL) — 13 liga
+k_xgm   = run("J1 League", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="xg_model")["btts"]
+k_jl_px = run("J1 League", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="proxy")["btts"]
+print(f"  xg_model: {'xGA=1.00' in k_xgm['reasoning']} (harus True — 13 liga ber-xGA riil)")
+print(f"  gol-proxy: {'xGA=0.00' in k_jl_px['reasoning']} (harus True — proxy tetap ditolak)")
+if "xGA=1.00" not in k_xgm["reasoning"]:
+    fails.append("K: sumber xg_model tidak melepas whitelist")
+if "xGA=0.00" not in k_jl_px["reasoning"]:
+    fails.append("K: sumber proxy eksplisit harusnya tetap di-null")
 k_mixed = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src=None)["btts"]
 k_wl    = run("Premier League", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
 print(f"  proxy   : {'xGA=0.00' in k_proxy['reasoning']} (harus True — di-null)")

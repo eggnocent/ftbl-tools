@@ -781,19 +781,47 @@ def _react_predict(
             and (not match_league or ws_comp == match_league)
         ):
             return float(ws), "ws"
-        return float(_first_not_none(
-            stats.get(venue_key),
-            stats.get("xga_per_match"),
-            0,
-        )), "proxy"
+
+        # Tag "proxy" DULU terlalu kasar: ia menyatukan xGA venue riil (agregat
+        # MatchStatistics Sofascore) dengan proxy gol-kebobolan ala nt_service.
+        # Gate xGA di market_service memakai tag ini untuk memutuskan apakah
+        # whitelist nama liga boleh dilewati, jadi kekasaran itu men-null xGA RIIL
+        # di 13 liga (audit 2026-07-29: Liga Profesional, J1 League, Allsvenskan,
+        # Liga BetPlay, dst — nol tim yang xga_per_match-nya sama dengan gol
+        # kebobolan). Kini dibedakan tiga tingkat.
+        def _num(key):
+            value = stats.get(key)
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                return None
+            return value if value == value else None       # NaN guard
+
+        # (1) xGA venue = agregasi MatchStatistics.home_xg → xG model per laga,
+        #     riil by construction (lintas-tier: dipakai liga Tier B & C juga).
+        venue = _num(venue_key)
+        if venue is not None and venue > 0:
+            return venue, "xg_model"
+
+        # (2) xGA musim (Understat/TSDL) — RIIL kecuali persis sama dengan
+        #     avg_goals_against, yang berarti baris itu memang menyimpan gol
+        #     kebobolan sebagai pengganti xGA (nt_service menulis begitu:
+        #     215/215 baris season='NT' identik).
+        season = _num("xga_per_match")
+        if season is not None and season > 0:
+            avg_ga = _num("avg_goals_against")
+            is_goal_proxy = avg_ga is not None and abs(season - avg_ga) < 0.005
+            return season, ("proxy" if is_goal_proxy else "xg_model")
+
+        return 0.0, "proxy"
 
     _home_xga, _hx_src = _resolve_xga(home_stats, "xga_home_pm")
     _away_xga, _ax_src = _resolve_xga(away_stats, "xga_away_pm")
-    if _hx_src == "ws" or _ax_src == "ws":
+    if _hx_src != "proxy" or _ax_src != "proxy":
         logger.info(
             f"[gate] xGA source → home={_hx_src}({_home_xga:.2f}) "
             f"away={_ax_src}({_away_xga:.2f}) "
-            f"[WhoScored team-level override NT goals-proxy]"
+            f"[ws=model WhoScored, xg_model=xGA riil venue/musim, proxy=gol kebobolan]"
         )
 
     # Early-season: hitung total matches dari record musim ini (W+D+L)

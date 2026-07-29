@@ -1029,7 +1029,10 @@ def _python_select_markets(
     # (P(away cetak|h_xga) × P(home cetak|a_xga)); mencampur xGA model di satu sisi
     # dengan proxy gol-kebobolan di sisi lain = mixed-anchor bias, kelas kesalahan
     # yang sama yang ditutup audit kelas-2 untuk anchor EU.
-    _TRUSTED_XGA_SOURCES = {"ws"}
+    # "ws" = xGA model WhoScored; "xg_model" = xGA RIIL dari agregat MatchStatistics
+    # (venue) atau musim Understat/TSDL yang terbukti BUKAN salinan gol kebobolan.
+    # "proxy"/None = gol kebobolan → whitelist tetap berlaku.
+    _TRUSTED_XGA_SOURCES = {"ws", "xg_model"}
     _xga_both_trusted = (
         home_xga_source in _TRUSTED_XGA_SOURCES
         and away_xga_source in _TRUSTED_XGA_SOURCES
@@ -1045,7 +1048,8 @@ def _python_select_markets(
     elif match_league and match_league not in _XGA_LEAGUES:
         logger.info(
             f"[PySelect] xGA DIPERTAHANKAN di luar whitelist: league='{match_league}' "
-            f"sumber ws (model WhoScored) kedua sisi → h_xga={h_xga:.2f} a_xga={a_xga:.2f}"
+            f"sumber tepercaya kedua sisi (home={home_xga_source}, away={away_xga_source}) "
+            f"→ h_xga={h_xga:.2f} a_xga={a_xga:.2f}"
         )
 
     # ── xGA-consistency correction ──
