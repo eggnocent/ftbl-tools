@@ -233,7 +233,17 @@ python -u backtest_25.py
 
 # Bulk scrape odds Sofascore
 venv/bin/python bulk_scrape_odds.py [--limit 100] [--delay 5] [--all]
+
+# Refresh hasil match basi (tanggal lewat tapi masih `scheduled`) dari ESPN.
+# Dry-run DEFAULT — tambahkan --apply untuk menulis. Tak pernah INSERT baris baru.
+venv/bin/python -m backend.tools.refresh_stale_results
+venv/bin/python -m backend.tools.refresh_stale_results --probe-upcoming   # tandai yang postponed
+venv/bin/python -m backend.tools.refresh_stale_results --apply
 ```
+
+> **Backup sebelum `--apply`.** `football.db` ber-`journal_mode=wal`, jadi `cp football.db`
+> TIDAK menyalin `football.db-wal` dan salinannya kehilangan transaksi terakhir. Pakai:
+> `sqlite3 football.db ".backup 'backups/football-$(date +%F-%H%M).db'"`
 
 ## Catatan Penting
 

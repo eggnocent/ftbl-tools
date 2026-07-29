@@ -12,11 +12,18 @@ selidiki yang mana", bukan otomatis bug. Parity murni antar-jalur-kode (bebas da
 sudah dijaga `test_parity_lambda_computer_vs_materialize_per_step` di bawah; itu
 yang menangkap regresi `lambda_computer` sesungguhnya.
 
-REFERENCE regenerasi 2026-07-29 (run materialize_shadow_prediction_snapshot):
-  15796 Brazil vs Haiti:        lam_h=2.810  lam_a=0.752   (skor riil 3-0)
-  15789 Uzbekistan vs Colombia: lam_h=0.706  lam_a=1.656   (skor riil 1-3)
-  15786 Portugal vs Congo DR:   lam_h=1.602  lam_a=0.791   (skor riil 1-1)
-  15787 England vs Croatia:     lam_h=1.754  lam_a=1.200   (skor riil 4-2)
+REFERENCE regenerasi KEDUA 2026-07-29 — sebab DATA, bukan kode: tool
+`refresh_stale_results` memasukkan 74 hasil laga NT yang selama ini hilang (68 FIFA
+Friendlies + 4 UEFA WC Qualifiers + 2 Nations League), dan itu memberi makan
+`dc_ratings_nt` → λ keempat fixture NT ini bergeser. Ini justru perilaku test yang
+DIINGINKAN: ia menangkap bahwa dasar datanya berubah. Nilai lama (regenerasi pertama
+hari yang sama): 2.810/0.752, 0.706/1.656, 1.602/0.791, 1.754/1.200.
+
+REFERENCE aktif (run materialize_shadow_prediction_snapshot):
+  15796 Brazil vs Haiti:        lam_h=2.667  lam_a=0.740   (skor riil 3-0)
+  15789 Uzbekistan vs Colombia: lam_h=0.722  lam_a=1.556   (skor riil 1-3)
+  15786 Portugal vs Congo DR:   lam_h=1.572  lam_a=0.766   (skor riil 1-1)
+  15787 England vs Croatia:     lam_h=1.766  lam_a=1.202   (skor riil 4-2)
 
 Nilai lama (beku 2026-06-20) sudah merah sejak sebelum 2026-07-29 — terverifikasi
 gagal juga di commit sebelumnya, jadi driftnya menumpuk dari dua sumber: perubahan
@@ -40,10 +47,10 @@ _LAMBDA_TOL = 1e-3
 # Ground-truth reference from materialized pipeline (regenerasi 2026-07-29)
 # Update EXPLICITLY when regenerating — changes here must be intentional
 REFERENCE = {
-    15796: {"lam_h": 2.810, "lam_a": 0.752, "fixture": "Brazil vs Haiti"},
-    15789: {"lam_h": 0.706, "lam_a": 1.656, "fixture": "Uzbekistan vs Colombia"},
-    15786: {"lam_h": 1.602, "lam_a": 0.791, "fixture": "Portugal vs Congo DR"},
-    15787: {"lam_h": 1.754, "lam_a": 1.200, "fixture": "England vs Croatia"},
+    15796: {"lam_h": 2.667, "lam_a": 0.740, "fixture": "Brazil vs Haiti"},
+    15789: {"lam_h": 0.722, "lam_a": 1.556, "fixture": "Uzbekistan vs Colombia"},
+    15786: {"lam_h": 1.572, "lam_a": 0.766, "fixture": "Portugal vs Congo DR"},
+    15787: {"lam_h": 1.766, "lam_a": 1.202, "fixture": "England vs Croatia"},
 }
 
 
