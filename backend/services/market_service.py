@@ -349,6 +349,41 @@ _EDGE_NOODDS_LEGACY = os.environ.get("EDGE_NOODDS_LEGACY", "0") == "1"
 # tanpa deploy). Math n=0 SENGAJA tidak dihapus supaya arm legacy tetap utuh.
 _EU_LINE0_LEGACY = os.environ.get("EU_LINE0_LEGACY", "0") == "1"
 
+# ── Gate xGA: kelayakan dari ASAL DATA, bukan whitelist nama liga (2026-07-29) ──
+# Default (0) = whitelist `_XGA_LEAGUES` DILEWATI bila `_resolve_xga` melaporkan
+# sumber tepercaya di KEDUA sisi ("ws" = model WhoScored; "xg_model" = xGA riil
+# venue/musim yang terbukti != avg_goals_against). Sebelumnya kelayakan murni dari
+# NAMA liga → 15 liga ber-xGA RIIL di-null 0.00: tahap 1 Brasileirão Série A & MLS
+# (lewat jalur WhoScored), tahap 2 Liga Profesional, J1 League, Allsvenskan, Liga
+# BetPlay, Chilean Primera, Chinese Super League, Eliteserien, LigaPro Ecuador,
+# Liga 1 Peru, Austrian Bundesliga, Danish Superliga, Brasileirão Série B,
+# Uruguayan Primera.
+# Uji diskriminatif: NOL tim di 15 liga itu yang `xga_per_match`-nya ==
+# `avg_goals_against` → datanya xGA, bukan proxy gol kebobolan.
+# Opsi "tambah 15 nama ke whitelist" DITOLAK: daftar manual sudah usang DUA KALI
+# (audit kelas-1 #4, lalu 2026-07-29) — daftar yang harus diingat manusia itu
+# hutang, bukan gate.
+# Dampak terukur (A/B 16 match upcoming): 3 pick BTTS berubah, DUA ARAH; 0 best_bet
+# berubah → efek nyata tapi kecil. Korpus retro TAK bisa mengadili perubahan ini
+# (prediksi pra-2026-07-29 di 15 liga itu lahir dengan xGA di-null) → forward A/B
+# adalah satu-satunya jalan, dan itu mustahil tanpa killswitch ini.
+#
+# Catatan scope: yang di-legacy-kan HANYA aturan keputusan gate di bawah. Tiga hal
+# lain dari commit yang sama adalah BUG FIX dan berlaku di KEDUA arm:
+#   (i)   tag 3-tingkat `_resolve_xga` (llm_service) — klasifikasi sumber yang
+#         benar/salah secara objektif, bukan pilihan kebijakan;
+#   (ii)  doktrin zero-sentinel — venue xGA 0.0 tak lagi diambil `_first_not_none`
+#         sebagai NILAI (ini mengubah nilai xGA juga di liga whitelist);
+#   (iii) kwargs `home_xga_source`/`away_xga_source` + log `[gate] xGA source`.
+# Tak ada kode yang jadi UNREACHABLE di arm default (whitelist & cabang null hidup
+# di kedua arm), jadi anotasi "jangan dihapus" ala EU_LINE0_LEGACY tidak dipasang.
+#
+# XGA_GATE_LEGACY=1 → kelayakan kembali murni dari `_XGA_LEAGUES` (perilaku
+# pra-2026-07-29) → A/B forward + rollback tanpa deploy. Tag sumber SENGAJA tetap
+# dihitung & dicatat di arm legacy supaya divergensi antar-arm terbaca dari log
+# produksi tanpa perlu run kedua.
+_XGA_GATE_LEGACY = os.environ.get("XGA_GATE_LEGACY", "0") == "1"
+
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 
@@ -1037,14 +1072,30 @@ def _python_select_markets(
         home_xga_source in _TRUSTED_XGA_SOURCES
         and away_xga_source in _TRUSTED_XGA_SOURCES
     )
-    if match_league and match_league not in _XGA_LEAGUES and not _xga_both_trusted:
+    # Killswitch: di arm legacy tag sumber TIDAK ikut memutuskan → whitelist jadi
+    # satu-satunya penentu, dan kondisi di bawah tereduksi persis ke bentuk
+    # pra-2026-07-29. `_xga_both_trusted` sengaja TIDAK dipalsukan (mis. dengan
+    # mengosongkan _TRUSTED_XGA_SOURCES di arm legacy): variabel itu adalah klaim
+    # FAKTUAL tentang data, dan mengubah artinya membuat killswitch ini diam-diam
+    # ikut mengubah pembaca lain yang ditambahkan nanti.
+    _xga_gate_bypass = _xga_both_trusted and not _XGA_GATE_LEGACY
+    if match_league and match_league not in _XGA_LEAGUES and not _xga_gate_bypass:
         h_xga = 0.0
         a_xga = 0.0
-        logger.info(
-            f"[PySelect] xGA nulled: league='{match_league}' di luar whitelist xGA "
-            f"dan sumber tak tepercaya (home={home_xga_source or 'n/a'}, "
-            f"away={away_xga_source or 'n/a'}) → treat as no-xGA"
-        )
+        if _xga_both_trusted:
+            # Hanya mungkin di arm legacy → divergensi antar-arm terbaca dari log
+            # produksi tanpa perlu menjalankan ulang match-nya.
+            logger.info(
+                f"[PySelect] xGA nulled [XGA_GATE_LEGACY=1]: league='{match_league}' "
+                f"di luar whitelist; sumber tepercaya (home={home_xga_source}, "
+                f"away={away_xga_source}) SENGAJA diabaikan di arm legacy"
+            )
+        else:
+            logger.info(
+                f"[PySelect] xGA nulled: league='{match_league}' di luar whitelist xGA "
+                f"dan sumber tak tepercaya (home={home_xga_source or 'n/a'}, "
+                f"away={away_xga_source or 'n/a'}) → treat as no-xGA"
+            )
     elif match_league and match_league not in _XGA_LEAGUES:
         logger.info(
             f"[PySelect] xGA DIPERTAHANKAN di luar whitelist: league='{match_league}' "

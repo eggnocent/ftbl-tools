@@ -1,14 +1,18 @@
-"""Regression suite fix audit 6-market (2026-07-03/04) — Case A-J.
+"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-07-29) — Case A-L.
 
 Panggil _python_select_markets langsung (pure function) dengan input sintetis.
-Case A-F = fix major #1-#6; Case G-J = fix moderate A/B/C.
+Case A-F = fix major #1-#6; Case G-J = fix moderate A/B/C;
+Case K = gate xGA data-driven; Case L = killswitch XGA_GATE_LEGACY (subprocess).
 Jalankan: venv/bin/python validate_market_fixes.py
 """
-import sys, logging, os
+import sys, logging, os, subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-from backend.services.market_service import _python_select_markets
+from backend.services.market_service import (
+    _python_select_markets,
+    _XGA_GATE_LEGACY as _XGA_LEGACY,
+)
 
 
 def base_poisson(p_btts_yes: float, ah_table: dict | None = None,
@@ -201,53 +205,96 @@ if not _ki_ok:
     fails.append("J: key_insight != best_bet")
 
 print("\n" + "=" * 70)
-# ── Case K (2026-07-29): gate xGA data-driven, bukan whitelist nama liga ──
-# "Brasileirão Série A" & "MLS" adalah Tier A (definisi Tier A = ws_xga>0) tapi TAK ADA
-# di _XGA_LEAGUES → xGA di-null 0.00 padahal 20/20 & 30/30 tim punya ws_xga. Kini xGA
-# dipertahankan bila `_resolve_xga` melaporkan sumber "ws" di KEDUA sisi.
-print("\nCASE K — gate xGA: sumber ws melepas whitelist liga")
-_XGA_PD = {"p_btts": {"yes": 30.0}}          # BTTS rendah → xGA-blend punya ruang gerak
-k_proxy = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
-k_ws    = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="ws")["btts"]
-# xg_model = xGA RIIL non-WhoScored (agregat MatchStatistics / Understat-TSDL) — 13 liga
-k_xgm   = run("J1 League", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="xg_model")["btts"]
-k_jl_px = run("J1 League", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="proxy")["btts"]
-print(f"  xg_model: {'xGA=1.00' in k_xgm['reasoning']} (harus True — 13 liga ber-xGA riil)")
-print(f"  gol-proxy: {'xGA=0.00' in k_jl_px['reasoning']} (harus True — proxy tetap ditolak)")
-if "xGA=1.00" not in k_xgm["reasoning"]:
-    fails.append("K: sumber xg_model tidak melepas whitelist")
-if "xGA=0.00" not in k_jl_px["reasoning"]:
-    fails.append("K: sumber proxy eksplisit harusnya tetap di-null")
-k_mixed = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src=None)["btts"]
-k_wl    = run("Premier League", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
-print(f"  proxy   : {'xGA=0.00' in k_proxy['reasoning']} (harus True — di-null)")
-print(f"  ws      : {'xGA=1.00' in k_ws['reasoning']} (harus True — dipertahankan)")
-print(f"  whitelist: {'xGA=1.00' in k_wl['reasoning']} (harus True — jalur lama utuh)")
-if "xGA=0.00" not in k_proxy["reasoning"]:
-    fails.append("K: sumber proxy di luar whitelist harusnya tetap di-null")
-if "xGA=1.00" not in k_ws["reasoning"]:
-    fails.append("K: sumber ws tidak melepas whitelist")
-if "xGA=0.00" not in k_mixed["reasoning"]:
-    fails.append("K: sumber None harusnya diperlakukan seperti proxy")
-if "xGA=1.00" not in k_wl["reasoning"]:
-    fails.append("K-kontrol: liga whitelist regresi")
+# Case K & L menguji arm BARU; saat XGA_GATE_LEGACY=1 keduanya gagal by construction.
+# Guard ini membuat suite tetap hijau di KEDUA arm (pola validate_eu_line0.py:222).
+if not _XGA_LEGACY:
+    # ── Case K (2026-07-29): gate xGA data-driven, bukan whitelist nama liga ──
+    # "Brasileirão Série A" & "MLS" adalah Tier A (definisi Tier A = ws_xga>0) tapi TAK ADA
+    # di _XGA_LEAGUES → xGA di-null 0.00 padahal 20/20 & 30/30 tim punya ws_xga. Kini xGA
+    # dipertahankan bila `_resolve_xga` melaporkan sumber "ws" di KEDUA sisi.
+    print("\nCASE K — gate xGA: sumber ws melepas whitelist liga")
+    _XGA_PD = {"p_btts": {"yes": 30.0}}          # BTTS rendah → xGA-blend punya ruang gerak
+    k_proxy = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
+    k_ws    = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="ws")["btts"]
+    # xg_model = xGA RIIL non-WhoScored (agregat MatchStatistics / Understat-TSDL) — 13 liga
+    k_xgm   = run("J1 League", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="xg_model")["btts"]
+    k_jl_px = run("J1 League", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src="proxy")["btts"]
+    print(f"  xg_model: {'xGA=1.00' in k_xgm['reasoning']} (harus True — 13 liga ber-xGA riil)")
+    print(f"  gol-proxy: {'xGA=0.00' in k_jl_px['reasoning']} (harus True — proxy tetap ditolak)")
+    if "xGA=1.00" not in k_xgm["reasoning"]:
+        fails.append("K: sumber xg_model tidak melepas whitelist")
+    if "xGA=0.00" not in k_jl_px["reasoning"]:
+        fails.append("K: sumber proxy eksplisit harusnya tetap di-null")
+    k_mixed = run("Brasileirão Série A", 30.0, 0.50, poisson_overrides=_XGA_PD, xga_src=None)["btts"]
+    k_wl    = run("Premier League", 30.0, 0.50, poisson_overrides=_XGA_PD)["btts"]
+    print(f"  proxy   : {'xGA=0.00' in k_proxy['reasoning']} (harus True — di-null)")
+    print(f"  ws      : {'xGA=1.00' in k_ws['reasoning']} (harus True — dipertahankan)")
+    print(f"  whitelist: {'xGA=1.00' in k_wl['reasoning']} (harus True — jalur lama utuh)")
+    if "xGA=0.00" not in k_proxy["reasoning"]:
+        fails.append("K: sumber proxy di luar whitelist harusnya tetap di-null")
+    if "xGA=1.00" not in k_ws["reasoning"]:
+        fails.append("K: sumber ws tidak melepas whitelist")
+    if "xGA=0.00" not in k_mixed["reasoning"]:
+        fails.append("K: sumber None harusnya diperlakukan seperti proxy")
+    if "xGA=1.00" not in k_wl["reasoning"]:
+        fails.append("K-kontrol: liga whitelist regresi")
 
-# satu sisi ws + satu sisi proxy = mixed-anchor → WAJIB tetap di-null
-from backend.services.market_service import _python_select_markets as _psm
-k_half = _psm(
-    poisson_data=base_poisson(30.0, None), market_odds=base_odds(0.50),
-    h2h=[], turn1_verdict="", home_team="A", away_team="B",
-    match_league="Brasileirão Série A", home_xga_pm=1.0, away_xga_pm=1.0,
-    n_home_matches=20, n_away_matches=20,
-    home_xga_source="ws", away_xga_source="proxy",
-)["btts"]
-print(f"  campuran: {'xGA=0.00' in k_half['reasoning']} (harus True — mixed-anchor ditolak)")
-if "xGA=0.00" not in k_half["reasoning"]:
-    fails.append("K: campuran ws+proxy lolos (mixed-anchor)")
+    # satu sisi ws + satu sisi proxy = mixed-anchor → WAJIB tetap di-null
+    from backend.services.market_service import _python_select_markets as _psm
+    k_half = _psm(
+        poisson_data=base_poisson(30.0, None), market_odds=base_odds(0.50),
+        h2h=[], turn1_verdict="", home_team="A", away_team="B",
+        match_league="Brasileirão Série A", home_xga_pm=1.0, away_xga_pm=1.0,
+        n_home_matches=20, n_away_matches=20,
+        home_xga_source="ws", away_xga_source="proxy",
+    )["btts"]
+    print(f"  campuran: {'xGA=0.00' in k_half['reasoning']} (harus True — mixed-anchor ditolak)")
+    if "xGA=0.00" not in k_half["reasoning"]:
+        fails.append("K: campuran ws+proxy lolos (mixed-anchor)")
+
+    # ── Case L (2026-07-29): killswitch XGA_GATE_LEGACY memulihkan whitelist-only ──
+    # Subprocess (bukan self-re-exec ala validate_eu_line0): menjalankan ulang SELURUH
+    # suite di arm legacy akan menggagalkan Case K by construction.
+    print("\nCASE L — killswitch XGA_GATE_LEGACY=1 (subprocess)")
+    _drv = r'''
+import sys, logging; logging.disable(logging.CRITICAL)
+sys.path.insert(0, %(repo)r)
+from backend.services.market_service import _python_select_markets
+def _run(league, src):
+    return _python_select_markets(
+        poisson_data=%(pd)r, market_odds=%(od)r, h2h=[], turn1_verdict="",
+        home_team="TeamA", away_team="TeamB", match_league=league,
+        home_xga_pm=1.0, away_xga_pm=1.0, n_home_matches=20, n_away_matches=20,
+        home_xga_source=src, away_xga_source=src)["btts"]["reasoning"]
+print("LEGACY_WS::"    + _run("Brasileir\u00e3o S\u00e9rie A", "ws"))
+print("LEGACY_PROXY::" + _run("Brasileir\u00e3o S\u00e9rie A", "proxy"))
+print("LEGACY_WL::"    + _run("Premier League", "ws"))
+'''
+    _repo = os.path.dirname(os.path.abspath(__file__))
+    _pd_l = base_poisson(30.0, None); _pd_l.update(_XGA_PD)
+    _env_l = dict(os.environ, XGA_GATE_LEGACY="1", PYTHONPATH=_repo)
+    _p_l = subprocess.run(
+        [sys.executable, "-c", _drv % {"repo": _repo, "pd": _pd_l, "od": base_odds(0.50)}],
+        env=_env_l, capture_output=True, text=True, timeout=300)
+    def _sent(tag):
+        return next((l[len(tag):] for l in _p_l.stdout.splitlines() if l.startswith(tag)), "")
+    _l_ws, _l_proxy, _l_wl = _sent("LEGACY_WS::"), _sent("LEGACY_PROXY::"), _sent("LEGACY_WL::")
+    print(f"  legacy ws   : {'xGA=0.00' in _l_ws} (harus True — nulling whitelist-only kembali)")
+    print(f"  ws==proxy   : {bool(_l_ws) and _l_ws == _l_proxy} (harus True — tag sumber nol pengaruh)")
+    print(f"  legacy wl   : {'xGA=1.00' in _l_wl} (harus True — jalur whitelist tetap utuh)")
+    if "xGA=0.00" not in _l_ws:
+        fails.append(f"L: arm legacy tidak me-null xGA | {_l_ws[-90:] or _p_l.stderr[-120:]}")
+    if not _l_ws or _l_ws != _l_proxy:
+        fails.append(f"L: tag sumber masih berpengaruh di arm legacy | {_l_ws[-90:] or _p_l.stderr[-120:]}")
+    if "xGA=1.00" not in _l_wl:
+        fails.append(f"L-kontrol: whitelist rusak di arm legacy | {_l_wl[-90:] or _p_l.stderr[-120:]}")
+else:
+    print("\nCASE K/L — dilewati: sudah berjalan di arm legacy (XGA_GATE_LEGACY=1)")
+
 
 if fails:
     print("FAIL:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("ALL PASS - cases A-K")
+print("ALL PASS - cases A-L")
