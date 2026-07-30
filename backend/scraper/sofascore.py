@@ -205,7 +205,13 @@ LEAGUES = {
     "Venezuelan Primera División":  231,
     "LigaPro Ecuador":              240,
     "Bolivian Liga Profesional":    16368,
-    "Paraguayan Primera División":  385,
+    # FIX 2026-07-29: dulu 385 → `/unique-tournament/385/seasons` 404 (ID salah/usang),
+    # sehingga `sofascore_team_stats` gagal "Tidak dapat seasons" dan liga ini TAK PERNAH
+    # punya baris TeamStats — akibatnya λ jatuh ke placeholder 1.3/1.3 di 106 prediksi.
+    # ID benar diambil dari event riil: /event/15227366 → uniqueTournament.id = 11541
+    # ("Primera División", 17 musim, terkini 2026 / season 87238). Liga ini berformat
+    # Apertura/Clausura — fase-nya muncul sebagai season, bukan tournament terpisah.
+    "Paraguayan Primera División":  11541,
     # Africa — Egypt
     "Egyptian Premier League": 808,
     "Egypt Cup":            2305,
