@@ -33,5 +33,12 @@
     "n_samples": 4548,
     "accuracy_before": 0.63,
     "accuracy_after": 0.63
+  },
+  "double_chance": {
+    "a": 1.0,
+    "b": 0.5535,
+    "n_samples": 183,
+    "accuracy_before": 0.77,
+    "accuracy_after": 0.77
   }
 }

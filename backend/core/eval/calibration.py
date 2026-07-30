@@ -51,12 +51,36 @@ def apply_platt(raw_conf: float, market: str) -> float:
     return round(_sigmoid(a * raw_conf + b), 3)
 
 
-def fit_platt_scaling(db, cutoff_date=None) -> dict:
+def fit_platt_scaling(db, cutoff_date=None, markets=None, merge=True,
+                      fix_slope=None) -> dict:
     """
     Fit Platt scaling coefficients from AccuracyLog data.
 
     cutoff_date: if provided, only use predictions BEFORE this date (train set).
-    Returns dict of {market: {a, b, n_samples, accuracy_before, accuracy_after}}.
+    markets: batasi fit ke market tertentu (None = semua). Dipakai saat hanya SATU
+        market perlu dikalibrasi dan market lain SENGAJA tak boleh ikut ter-refit —
+        mis. 2026-07-29: `double_chance` belum punya koefisien (reliability 0.031,
+        bias −11pp) sementara AH/OU justru sehat dengan koefisien 2026-06-09, dan
+        `eu_handicap` sudah melewati DUA cutover sehingga refit-nya butuh keputusan
+        terpisah.
+    merge: gabungkan hasil ke koefisien yang sudah ada (default) alih-alih menimpa
+        seluruh file. Perilaku lama (overwrite total) menyimpan jebakan: market yang
+        turun di bawah `_MIN_SAMPLES` di korpus baru akan HILANG koefisiennya diam-
+        diam, dan setiap refit satu-market akan membuang fit market lain.
+        merge=False memulihkan perilaku lama.
+    fix_slope: bila diberi (mis. 1.0), `a` DIKUNCI dan hanya intersep `b` yang
+        di-fit → pergeseran level murni yang secara matematis TAK BISA membalik
+        urutan confidence. Dibutuhkan saat fit 2-parameter degenerate: pada
+        `double_chance` (2026-07-29) confidence justru ber-korelasi NEGATIF dengan
+        menang (r=−0.15; hit 0.963→0.771→0.655 saat conf 0.58→0.62→0.67), sehingga
+        fit bebas menghasilkan slope NEGATIF (a=−6.08 di n=183) — itu akan
+        MEMBALIK confidence di produksi, bukan mengkalibrasinya. Validasi OOS
+        (fit train n=41 → uji test n=142) menolak fit bebas (ECE 0.170→0.414,
+        Brier 0.207→0.394) tapi menerima intercept-only (ECE 0.170→0.032,
+        Brier 0.207→0.178, bias −13.2pp→−3.2pp).
+
+    Returns dict of {market: {a, b, n_samples, accuracy_before, accuracy_after}}
+    — hanya market yang benar-benar di-fit pada pemanggilan ini.
     """
     try:
         from scipy.optimize import minimize
@@ -106,6 +130,13 @@ def fit_platt_scaling(db, cutoff_date=None) -> dict:
     for ptype, conf, correct, _ in rows:
         by_market.setdefault(ptype, []).append((float(conf), int(correct)))
 
+    if markets:
+        _want = set(markets)
+        _absent = _want - set(by_market)
+        if _absent:
+            logger.warning(f"[Platt] market diminta tapi tak ada datanya: {sorted(_absent)}")
+        by_market = {k: v for k, v in by_market.items() if k in _want}
+
     result = {}
     for market, samples in by_market.items():
         if len(samples) < _MIN_SAMPLES:
@@ -126,9 +157,15 @@ def fit_platt_scaling(db, cutoff_date=None) -> dict:
             eps = 1e-10
             return -np.mean(y * np.log(p + eps) + (1 - y) * np.log(1 - p + eps))
 
-        res = minimize(_nll, x0=[1.0, 0.0], method="Nelder-Mead",
-                       options={"maxiter": 5000, "xatol": 1e-6, "fatol": 1e-6})
-        a_fit, b_fit = float(res.x[0]), float(res.x[1])
+        if fix_slope is None:
+            res = minimize(_nll, x0=[1.0, 0.0], method="Nelder-Mead",
+                           options={"maxiter": 5000, "xatol": 1e-6, "fatol": 1e-6})
+            a_fit, b_fit = float(res.x[0]), float(res.x[1])
+        else:
+            a_fit = float(fix_slope)
+            res = minimize(lambda p: _nll([a_fit, p[0]]), x0=[0.0], method="Nelder-Mead",
+                           options={"maxiter": 5000, "xatol": 1e-6, "fatol": 1e-6})
+            b_fit = float(res.x[0])
 
         # Accuracy after calibration
         z_fit = a_fit * X + b_fit
@@ -148,8 +185,16 @@ def fit_platt_scaling(db, cutoff_date=None) -> dict:
         )
 
     if result:
-        _PLATT_PATH.write_text(json.dumps(result, indent=2))
-        logger.info(f"[Platt] Saved to {_PLATT_PATH}")
+        if merge:
+            existing = load_platt_coeffs()
+            payload = {**existing, **result}
+            _kept = sorted(set(existing) - set(result))
+            if _kept:
+                logger.info(f"[Platt] koefisien dipertahankan (tak ikut di-fit): {_kept}")
+        else:
+            payload = result
+        _PLATT_PATH.write_text(json.dumps(payload, indent=2))
+        logger.info(f"[Platt] Saved to {_PLATT_PATH} (fit: {sorted(result)})")
     else:
         logger.warning("[Platt] No markets had sufficient data for calibration")
 
