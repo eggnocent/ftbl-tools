@@ -1585,6 +1585,50 @@ class PlayerModuleSnapshot(Base):
     computed_at = Column(DateTime, default=datetime.utcnow)
 
 
+class AiPanelSuggestionSnapshot(Base):
+    """Snapshot APPEND-ONLY saran Panel Analisis AI — bukti forward yang tak menimpa diri.
+
+    `Match.ai_analysis` adalah SATU kolom JSON yang ditimpa setiap regenerasi, jadi
+    saran pra-kickoff LENYAP begitu match dibuka ulang setelah hasilnya keluar.
+    Terukur 2026-07-29: dari 53 saran tersimpan hanya 9 yang masih bisa dievaluasi
+    bebas-bocor; 37 ber-`generated_at` SESUDAH kickoff. Tabel ini merekam tiap
+    generasi sebagai baris baru sehingga korpus evaluasi menumpuk, bukan tergerus.
+
+    `kickoff_at` disalin saat snapshot dibuat supaya guard point-in-time tidak
+    bergantung pada baris `matches` yang bisa berubah belakangan.
+    Baris ber-`generated_at >= kickoff_at` SENGAJA tetap disimpan — dibuang saat
+    evaluasi, bukan saat penulisan, supaya rasio bocor-vs-bersih ikut terukur.
+    """
+    __tablename__ = "ai_panel_suggestion_snapshot"
+
+    id             = Column(Integer, primary_key=True, autoincrement=True)
+    match_id       = Column(Integer, nullable=False, index=True)
+    signature      = Column(String(32), nullable=True)
+    generated_at   = Column(DateTime, nullable=False)
+    kickoff_at     = Column(DateTime, nullable=True)
+    is_nt          = Column(Boolean, default=False)
+
+    # Saran panel (None = panel menolak merekomendasikan apa pun)
+    market_type    = Column(String(32), nullable=True)
+    selection      = Column(String(64), nullable=True)
+    odds           = Column(Float, nullable=True)
+    edge_pp        = Column(Float, nullable=True)
+    edge_source    = Column(String(16), nullable=True)   # pasar | baseline | None
+    confidence_pct = Column(Integer, nullable=True)
+    auto_selected  = Column(Boolean, default=False)      # fallback deterministik, bukan pilihan LLM
+    no_value       = Column(Boolean, default=False)
+
+    # Pembanding berpasangan: best_bet pipeline pada match yang SAMA saat itu juga
+    bb_market      = Column(String(32), nullable=True)
+    bb_selection   = Column(String(64), nullable=True)
+
+    created_at     = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_ai_panel_snap_match_gen", "match_id", "generated_at"),
+    )
+
+
 class ForwardEvalSnapshot(Base):
     """Dual-snapshot forward evaluation for WhoScored candidate vs production.
 

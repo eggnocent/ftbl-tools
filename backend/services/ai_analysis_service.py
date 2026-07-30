@@ -646,6 +646,10 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
                 "confidence_pct": _best["confidence_pct"],
                 "odds": _best["odds"],
                 "auto_selected": True,
+                # `_no_value` selama ini cuma jadi teks caveat + log lalu dibuang;
+                # evaluasi forward butuh flag-nya eksplisit (saran "no value" tak
+                # boleh dinilai dengan standar yang sama seperti saran ber-edge).
+                "no_value": bool(_no_value),
             }
             logger.info(f"[AI-Analysis] fallback pilih: {_best['type']} {_best['pick']} "
                         f"@ {_best['odds']} edge={_best['edge_pp']}"
@@ -668,7 +672,53 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     except Exception as e:
         db.rollback()
         logger.warning(f"[AI-Analysis] persist gagal: {e}")
+
+    _snapshot_suggestion(db, match, result, best_bet, is_nt=is_nt)
     return result
+
+
+def _snapshot_suggestion(db, match: Match, result: dict, best_bet: dict | None,
+                         *, is_nt: bool) -> None:
+    """Rekam saran ini sebagai baris BARU (append-only) — non-fatal bila gagal.
+
+    `Match.ai_analysis` ditimpa tiap regenerasi, jadi tanpa snapshot ini korpus
+    evaluasi menggerus dirinya sendiri: saran pra-kickoff hilang begitu match
+    dibuka ulang pasca-hasil. Baris di sini tak pernah di-update.
+    """
+    try:
+        from backend.models.database import AiPanelSuggestionSnapshot
+
+        sug = result.get("suggestion") or {}
+        gen = result.get("generated_at")
+        try:
+            gen_dt = datetime.fromisoformat(gen).replace(tzinfo=None) if gen else datetime.utcnow()
+        except (TypeError, ValueError):
+            gen_dt = datetime.utcnow()
+        db.add(AiPanelSuggestionSnapshot(
+            match_id=match.id,
+            signature=result.get("signature"),
+            generated_at=gen_dt,
+            kickoff_at=match.match_date,
+            is_nt=is_nt,
+            # Kunci payload adalah "market"/"selection" (dua jalur: pilihan LLM &
+            # fallback deterministik) — bukan "market_type"/"pick". Salah kunci di
+            # sini gagal SENYAP: snapshot tersimpan dengan market NULL dan evaluasi
+            # melaporkan "tak ada saran" untuk baris yang sebenarnya punya saran.
+            market_type=sug.get("market"),
+            selection=sug.get("selection"),
+            odds=sug.get("odds"),
+            edge_pp=sug.get("edge_pp"),
+            edge_source=sug.get("edge_source"),
+            confidence_pct=sug.get("confidence_pct"),
+            auto_selected=bool(sug.get("auto_selected")),
+            no_value=bool(sug.get("no_value")),
+            bb_market=(best_bet or {}).get("market"),
+            bb_selection=(best_bet or {}).get("selection"),
+        ))
+        db.commit()
+    except Exception as e:                                   # pragma: no cover
+        db.rollback()
+        logger.warning(f"[AI-Analysis] snapshot saran gagal (non-fatal): {e}")
 
 
 def get_cached_analysis(db, match_id: int) -> dict | None:
