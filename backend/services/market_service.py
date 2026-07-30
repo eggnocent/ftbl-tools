@@ -4160,7 +4160,25 @@ def _python_select_markets(
     # tier-conf (_calibrate_confidence) sudah monoton di prob+edge → dipertahankan apa
     # adanya. raw_confidence 1x2 (=tier) tetap dipersist → refit Platt ke depan punya
     # datanya; aktifkan lagi via _PLATT_EXCLUDE bila coeff baru benar-benar kalibratif.
-    _PLATT_EXCLUDE = {"1x2"}
+    # `eu_handicap` DICABUT dari remap (2026-07-29) — koefisien a=5.4305 b=-2.6257
+    # (fit 2026-06-09, n=4548) terukur MERUGIKAN di korpus ber-`raw_confidence`
+    # (n=184): reliability Murphy 0.0035→0.0079, ECE 0.0582→0.0833, dan bias mean
+    # 0.000→+0.037 (raw 0.630 vs aktual 0.630 → displayed 0.668). Slope 5.43 itu
+    # sangat curam: ia meregangkan rentang raw [0.52-0.76] jadi [0.55-0.82] sehingga
+    # EU jadi market paling OVER-confident. Raw lebih terkalibrasi daripada hasil
+    # remap-nya → mencabut lebih baik daripada membiarkan.
+    # Alasan kedua (struktural): EU melewati DUA cutover SESUDAH fit itu — seleksi
+    # pct-target (2026-07-27, audit kelas-2) dan garis 0 di-retire (2026-07-28) —
+    # jadi koefisiennya mengkalibrasi aturan keputusan yang sudah tak ada.
+    # BATAS BUKTI yang harus disadari: hanya 5 baris EU pasca-cutover yang sudah
+    # terevaluasi, jadi kerugian di atas terukur di korpus PRA-cutover (era yang
+    # berbeda dari era fit-nya, karena `raw_confidence` baru ada sejak 2026-06-12).
+    # Koefisiennya SENGAJA dibiarkan di `platt_coefficients.json` (pola sama 1x2):
+    # menghapusnya dari file tak menolong — `fit_platt_scaling` berikutnya akan
+    # me-refit dan menghidupkannya lagi diam-diam, sementara pengecualian di sini
+    # bertahan lintas refit. Aktifkan lagi hanya bila koefisien BARU terbukti
+    # kalibratif di korpus pasca-cutover.
+    _PLATT_EXCLUDE = {"1x2", "eu_handicap"}
     if _platt:
         def _platt_cal(_c, _mk):
             _co = _platt.get(_mk)

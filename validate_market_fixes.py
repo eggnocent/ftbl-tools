@@ -1,8 +1,9 @@
-"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-07-29) — Case A-L.
+"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-07-29) — Case A-M.
 
 Panggil _python_select_markets langsung (pure function) dengan input sintetis.
 Case A-F = fix major #1-#6; Case G-J = fix moderate A/B/C;
-Case K = gate xGA data-driven; Case L = killswitch XGA_GATE_LEGACY (subprocess).
+Case K = gate xGA data-driven; Case L = killswitch XGA_GATE_LEGACY (subprocess);
+Case M = EU dicabut dari remap Platt.
 Jalankan: venv/bin/python validate_market_fixes.py
 """
 import sys, logging, os, subprocess
@@ -292,9 +293,37 @@ else:
     print("\nCASE K/L — dilewati: sudah berjalan di arm legacy (XGA_GATE_LEGACY=1)")
 
 
+
+# ── Case M (2026-07-29): EU dicabut dari remap Platt; market lain TETAP di-remap ──
+# Koefisien EU (a=5.4305 b=-2.6257, fit 2026-06-09) terukur MERUGIKAN: reliability
+# Murphy 0.0035→0.0079, ECE 0.0582→0.0833, bias mean 0.000→+0.037 — raw lebih
+# terkalibrasi daripada hasil remap-nya. Plus EU melewati DUA cutover sejak fit itu.
+# Test ini WAJIB diskriminatif: kalau hanya mengecek "EU tak berubah", pengecualian
+# yang terlalu lebar (mis. mematikan Platt total) juga akan lolos.
+print("\nCASE M — EU dicabut dari remap Platt (market lain tak ikut tercabut)")
+_pd_m = base_poisson(40.0, None)
+_pd_m["eu_table"] = {"+1.0": 88.0, "-1.0": 66.0, "-2.0": 24.0}
+res_m = _python_select_markets(
+    poisson_data=_pd_m, market_odds=None, h2h=[], turn1_verdict="",
+    home_team="TeamA", away_team="TeamB", match_league="Serie A",
+    n_home_matches=20, n_away_matches=20)
+_eu_m, _ou_m, _dc_m = res_m["eu_handicap"], res_m["over_under"], res_m["double_chance"]
+_eu_same = _eu_m.get("confidence") == _eu_m.get("raw_confidence")
+_ou_diff = _ou_m.get("confidence") != _ou_m.get("raw_confidence")
+_dc_diff = _dc_m.get("confidence") != _dc_m.get("raw_confidence")
+print(f"  EU tak di-remap : {_eu_same} (conf={_eu_m.get('confidence')} raw={_eu_m.get('raw_confidence')})")
+print(f"  O/U masih remap : {_ou_diff} (conf={_ou_m.get('confidence')} raw={_ou_m.get('raw_confidence')})")
+print(f"  DC masih remap  : {_dc_diff} (conf={_dc_m.get('confidence')} raw={_dc_m.get('raw_confidence')})")
+if not _eu_same:
+    fails.append("M: EU masih ter-remap Platt")
+if not _ou_diff:
+    fails.append("M-kontrol: O/U ikut tercabut (pengecualian terlalu lebar)")
+if not _dc_diff:
+    fails.append("M-kontrol: DC tak di-remap (koefisien double_chance tak aktif)")
+
 if fails:
     print("FAIL:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("ALL PASS - cases A-L")
+print("ALL PASS - cases A-M")
