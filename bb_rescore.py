@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from dotenv import load_dotenv
 load_dotenv()
 
-from sqlalchemy import text
+from sqlalchemy import exists, text
 from backend.models.database import SessionLocal, Match, Prediction
 
 
@@ -207,11 +207,17 @@ def new_bb_pick(predictions: dict[str, dict], old_bb: dict) -> dict:
 def main():
     db = SessionLocal()
 
-    # Load all finished matches with best_bet
+    # Load all finished matches with best_bet.
+    # Exclude match ber-`best_bet` TANPA baris `predictions` — artefak run backtest
+    # no-persist pra-fix isolasi (audit kelas-1 #1); 810 dari 3.886 per 2026-07-29.
+    # Skrip ini me-rescore DARI baris predictions, jadi match tsb tak menyumbang data
+    # apa pun tapi menggelembungkan hitungan di header (dan bikin angka tak
+    # sebanding dgn bb_prior_audit.py yang kini juga mengecualikannya).
     matches = db.query(Match).filter(
         Match.best_bet.isnot(None),
         Match.home_score.isnot(None),
         Match.away_score.isnot(None),
+        exists().where(Prediction.match_id == Match.id),
     ).all()
 
     print(f"\n{'='*90}")

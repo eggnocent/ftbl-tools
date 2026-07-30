@@ -15,7 +15,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 from dotenv import load_dotenv
 load_dotenv()
 
-from backend.models.database import SessionLocal, Match
+from sqlalchemy import exists
+
+from backend.models.database import SessionLocal, Match, Prediction
 
 
 # ── Evaluation (mirrors prediction_service._evaluate_prediction) ──
@@ -124,15 +126,42 @@ CORE_LEAGUES = {
 
 
 def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Audit prior BB per selection (Wilson CI).")
+    parser.add_argument(
+        "--include-orphans", action="store_true",
+        help="IKUTKAN match ber-best_bet tanpa satu pun baris `predictions` "
+             "(perilaku LAMA yang terkontaminasi — hanya untuk pembanding A/B)",
+    )
+    args = parser.parse_args()
+
     db = SessionLocal()
-    matches = db.query(Match).filter(
+    q = db.query(Match).filter(
         Match.best_bet.isnot(None),
         Match.home_score.isnot(None),
         Match.away_score.isnot(None),
-    ).all()
+    )
+    # `Match.best_bet` bisa terisi TANPA baris `predictions` — itu artefak run
+    # backtest no-persist SEBELUM fix isolasi (audit kelas-1 #1): blok penulis
+    # `match.best_bet` dulu jalan unconditional sementara Prediction/AccuracyLog
+    # sudah di-guard `persist`. Terukur 2026-07-29: 810 dari 3.886 match
+    # ber-best_bet (21%) berbentuk begitu, SEMUANYA finished → semuanya lolos ke
+    # audit ini dan ikut membentuk prior yang di-hardcode di `market_service`.
+    # Prior produksi karena itu sebagian ter-fit di residu eksperimen, bukan
+    # keputusan produksi. Jejaknya tak bisa dipulihkan (AccuracyLog match-match
+    # itu sudah terhapus run pra-isolasi) — yang bisa dilakukan hanya
+    # MENGECUALIKANNYA.
+    _orphan_filter = ~exists().where(Prediction.match_id == Match.id)
+    n_orphans = q.filter(_orphan_filter).count()
+    if not args.include_orphans:
+        q = q.filter(exists().where(Prediction.match_id == Match.id))
+    matches = q.all()
 
+    _mode = "LAMA/terkontaminasi" if args.include_orphans else "bersih (orphan di-exclude)"
     print(f"\n{'='*80}")
     print(f"  BB PRIORS RE-CALIBRATION AUDIT — {len(matches)} finished matches with best_bet")
+    print(f"  mode: {_mode} | artefak best_bet-tanpa-prediksi terdeteksi: {n_orphans}")
     print(f"{'='*80}\n")
 
     # ── Collect BB data ──
