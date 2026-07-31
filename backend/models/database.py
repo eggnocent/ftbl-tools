@@ -1629,6 +1629,41 @@ class AiPanelSuggestionSnapshot(Base):
     )
 
 
+class MatchContextBriefSnapshot(Base):
+    """Snapshot APPEND-ONLY context brief berita pra-match (Opsi A peta BB×AI).
+
+    Satu baris per generasi brief. Menyimpan artikel INPUT (ber-timestamp, sudah
+    PIT-filtered) dan output LLM terstruktur, supaya forward-eval bisa menilai:
+    (a) coverage berita per liga, (b) apakah brief mengubah/memperbaiki Turn 1
+    (kolom `used_in_prompt` = penanda arm A/B). `kickoff_at` disalin saat tulis
+    (pola AiPanelSuggestionSnapshot) agar guard PIT tak bergantung baris matches.
+    Baris tak pernah di-UPDATE; kegagalan LLM pun direkam (kolom `error`).
+    """
+    __tablename__ = "match_context_brief_snapshot"
+
+    id              = Column(Integer, primary_key=True, autoincrement=True)
+    match_id        = Column(Integer, nullable=False, index=True)
+    generated_at    = Column(DateTime, nullable=False)
+    kickoff_at      = Column(DateTime, nullable=True)
+    league          = Column(String(64), nullable=True)
+    mode            = Column(String(16), nullable=True)    # shadow | on
+    model           = Column(String(64), nullable=True)
+
+    n_articles_home = Column(Integer, default=0)
+    n_articles_away = Column(Integer, default=0)
+    articles_json   = Column(Text, nullable=True)          # input PIT-filtered (judul+ts+sumber)
+    brief_json      = Column(Text, nullable=True)          # output LLM terstruktur
+    coverage        = Column(String(16), nullable=True)    # none | thin | adequate | rich
+    used_in_prompt  = Column(Boolean, default=False)       # arm marker utk A/B Turn 1
+    error           = Column(Text, nullable=True)
+
+    created_at      = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_ctx_brief_match_gen", "match_id", "generated_at"),
+    )
+
+
 class ForwardEvalSnapshot(Base):
     """Dual-snapshot forward evaluation for WhoScored candidate vs production.
 

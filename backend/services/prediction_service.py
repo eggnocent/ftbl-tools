@@ -1153,12 +1153,47 @@ class PredictionService:
         except Exception as _snap_err:
             logger.warning(f"  [Snapshot] build failed (non-critical): {_snap_err}")
 
+        # 8g. Context brief berita (Opsi A peta BB×AI) — CONTEXT_BRIEF_MODE:
+        # off / shadow (default: generate+snapshot, TAK masuk prompt) / on.
+        # Guard PIT: HANYA match yang belum mulai — berita hari-ini utk match lampau
+        # (backtest/finished) = look-ahead, jadi kelasnya di-skip struktural, bukan
+        # diserahkan ke disiplin pemanggil. FAST_PREDICT ikut men-skip (biaya+latensi).
+        _ctx_brief = None
+        try:
+            _cb_mode = os.getenv("CONTEXT_BRIEF_MODE", "shadow").lower()
+            _match_upcoming = bool(
+                match.match_date and match.match_date > datetime.now()
+            )
+            if (_cb_mode in ("shadow", "on") and _match_upcoming
+                    and not _fast_predict and (persist or _cb_mode == "on")):
+                from backend.services.context_brief_service import (
+                    format_brief_for_prompt,
+                    generate_context_brief,
+                )
+                _ctx_brief = generate_context_brief(
+                    self.db, match, mode=_cb_mode, persist=persist)
+                if _ctx_brief:
+                    logger.info(
+                        f"       [CtxBrief] mode={_cb_mode} coverage="
+                        f"{_ctx_brief['brief']['coverage']} artikel="
+                        f"{_ctx_brief['n_articles']['home']}/"
+                        f"{_ctx_brief['n_articles']['away']}"
+                        + (" → masuk prompt Turn 1" if _cb_mode == "on" else
+                           " (shadow — tak masuk prompt)")
+                    )
+        except Exception as _cb_err:
+            logger.warning(f"       [CtxBrief] gagal (non-critical): {_cb_err}")
+
         # 9. Call Ollama (dengan market odds + lineup + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
         _model_home_stats = dict(home_stats)
         _model_away_stats = dict(away_stats)
         _model_home_stats.pop("_source_arbitration", None)
         _model_away_stats.pop("_source_arbitration", None)
+        if _ctx_brief and _ctx_brief.get("mode") == "on":
+            _ctx_text = format_brief_for_prompt(_ctx_brief)
+            if _ctx_text:
+                _model_home_stats["context_brief_text"] = _ctx_text
         _model_ws_features = (
             None
             if _source_arbitration and _source_arbitration.production_selected
@@ -1198,6 +1233,7 @@ class PredictionService:
             return result
 
         result["player_module"] = player_module   # Tahap 1: report-only (λ tak disentuh)
+        result["context_brief"] = _ctx_brief      # Opsi A: shadow/on (observabilitas)
 
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")

@@ -207,6 +207,14 @@ def _build_turn1_prompt(
         )
         cup_section = _data_warn + cup_section
 
+    # Context brief berita (Opsi A) — konteks lunak, di-stash prediction_service ke
+    # home_stats (pola sama fifa_ranking). Terisi HANYA saat CONTEXT_BRIEF_MODE=on;
+    # mode shadow men-generate & snapshot tanpa menyentuh prompt ini.
+    ctx_brief_section = ""
+    _ctx_text = home_stats.get("context_brief_text")
+    if _ctx_text:
+        ctx_brief_section = f"\n{_ctx_text}\n"
+
     home_form_str = (home_lineup.get("formation") or "?") if home_lineup else "?"
     away_form_str = (away_lineup.get("formation") or "?") if away_lineup else "?"
     lineup_note   = f"Formations: {home_team} {home_form_str} vs {away_team} {away_form_str}. Analyze tactical matchup and key absences impact." \
@@ -236,7 +244,7 @@ O/U lean: [Over / Under] (conviction: [strong / moderate / lean])"""
 
 {lineup_section}{player_section}{player_module_section}{h2h_section}
 {ws_section}
-{ah_form_section}{fifa_section}
+{ah_form_section}{fifa_section}{ctx_brief_section}
 ANALYSIS GUIDE (use numbers from data above):
 1. ATTACK/DEFENSE: Compare venue-level xG/M and xGA/M. Who is sharper / more vulnerable?
 2. MOMENTUM: Off/Def momentum % — who is trending up or down in last 5?
@@ -1031,6 +1039,12 @@ def _build_prompt(
     if match_league and match_league in _NT_COMPETITIONS:
         fifa_section = _format_fifa_section(home_team, away_team, home_stats.get("fifa_ranking"))
 
+    # Context brief berita (Opsi A) — paritas dgn builder ReAct.
+    ctx_brief_section = ""
+    _ctx_text = home_stats.get("context_brief_text")
+    if _ctx_text:
+        ctx_brief_section = f"\n{_ctx_text}\n"
+
     return f"""Analisis pertandingan dan return JSON prediksi.
 
 MATCH: {home_team} vs {away_team} | {league}
@@ -1040,7 +1054,7 @@ MATCH: {home_team} vs {away_team} | {league}
 {away_section}
 
 {lineup_section}{player_section}{player_module_section}{h2h_section}
-{ws_section}{fifa_section}
+{ws_section}{fifa_section}{ctx_brief_section}
 {poisson_sec}
 
 {odds_section}
