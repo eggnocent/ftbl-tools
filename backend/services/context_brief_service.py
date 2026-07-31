@@ -26,7 +26,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import unicodedata
 from datetime import datetime, timezone
+from typing import Any
 
 from backend.core.config import DEFAULT_MODEL
 from backend.core.llm_provider import chat_stream
@@ -36,39 +39,44 @@ logger = logging.getLogger(__name__)
 _COVERAGE_ENUM = ("none", "thin", "adequate", "rich")
 _STATUS_ENUM = ("out", "doubtful", "suspended", "returning")
 _MAX_ITEMS = 8            # cap server-side per daftar (anti-halusinasi panjang)
+_CITE_RE = re.compile(r"\[(\d{1,2})\]")   # sitasi indeks artikel, mis. "[3]"
+
+# Sitasi = FIELD `src`, bukan penanda "[3]" di dalam prosa. Diukur: konvensi teks
+# inline TIDAK dipatuhi gpt-4o-mini — dari 43 brief korpus pertama, LLM menghasilkan
+# absensi benar & spesifik (mis. "Insigne, cedera hamstring lawan DC United 26 Jul")
+# tapi nyaris tak pernah menulis indeksnya, sehingga enforcement berbasis regex
+# membuang justru sinyal yang valid (A/B satu match: 2 absensi + 1 konteks → 0).
+# Field wajib di strict json_schema dipatuhi karena decoder-nya yang memaksa,
+# bukan kepatuhan prompt. Bentuk lama tetap diterima saat sanitasi (snapshot lama).
+_ABSENCE_ITEM = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "status": {"type": "string", "enum": list(_STATUS_ENUM)},
+        "detail": {"type": "string"},
+        "src": {"type": "integer"},       # indeks artikel sumber
+    },
+    "required": ["name", "status", "detail", "src"],
+    "additionalProperties": False,
+}
+_CONTEXT_ITEM = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string"},
+        "src": {"type": "integer"},
+    },
+    "required": ["text", "src"],
+    "additionalProperties": False,
+}
 
 _BRIEF_SCHEMA = {
     "type": "object",
     "properties": {
         "coverage": {"type": "string", "enum": list(_COVERAGE_ENUM)},
-        "home_absences": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "status": {"type": "string", "enum": list(_STATUS_ENUM)},
-                    "detail": {"type": "string"},
-                },
-                "required": ["name", "status", "detail"],
-                "additionalProperties": False,
-            },
-        },
-        "away_absences": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "status": {"type": "string", "enum": list(_STATUS_ENUM)},
-                    "detail": {"type": "string"},
-                },
-                "required": ["name", "status", "detail"],
-                "additionalProperties": False,
-            },
-        },
-        "home_context": {"type": "array", "items": {"type": "string"}},
-        "away_context": {"type": "array", "items": {"type": "string"}},
+        "home_absences": {"type": "array", "items": _ABSENCE_ITEM},
+        "away_absences": {"type": "array", "items": _ABSENCE_ITEM},
+        "home_context": {"type": "array", "items": _CONTEXT_ITEM},
+        "away_context": {"type": "array", "items": _CONTEXT_ITEM},
     },
     "required": ["coverage", "home_absences", "away_absences",
                  "home_context", "away_context"],
@@ -81,9 +89,9 @@ _SYSTEM = (
     "Aturan keras: (1) HANYA pakai informasi dari artikel yang diberikan — dilarang "
     "menambah pengetahuan luar; (2) hanya info yang relevan untuk pertandingan INI "
     "(cedera/suspensi/rotasi/kelelahan jadwal/konteks motivasi seperti zona degradasi "
-    "atau laga tengah-pekan kontinental); (3) tiap butir WAJIB menyebut indeks artikel "
-    "sumbernya, mis. [3], di field detail/context — butir TANPA indeks tidak boleh "
-    "ditulis; (4) JANGAN beri prediksi, probabilitas, atau saran taruhan; (5) artikel "
+    "atau laga tengah-pekan kontinental); (3) tiap butir WAJIB mengisi field `src` "
+    "dengan indeks artikel sumbernya (angka dalam kurung siku di daftar artikel) — "
+    "butir yang tak bisa ditelusuri ke satu artikel tidak boleh ditulis; (4) JANGAN beri prediksi, probabilitas, atau saran taruhan; (5) artikel "
     "bisa berbahasa apa pun — tulis output dalam bahasa Indonesia ringkas; (6) bila "
     "tak ada artikel yang relevan dengan pertandingan ini, set coverage=none dan "
     "kosongkan semua daftar; (7) DILARANG menulis pernyataan generik yang bisa berlaku "
@@ -133,24 +141,138 @@ def _default_llm(prompt: str) -> dict:
     return json.loads(buf)
 
 
-def _sanitize(brief: dict) -> dict:
-    """Server-side: enum dipaksa valid, daftar di-cap, tipe dipaksa. LLM tak dipercaya polos."""
+def _cited_indices(text: str) -> list[int]:
+    """Indeks artikel yang dikutip butir ini, mis. 'cedera [3]' → [3]."""
+    return [int(m) for m in _CITE_RE.findall(text or "")]
+
+
+def _resolve_src(item: Any, text: str, n_articles: int) -> int | None:
+    """Indeks artikel sumber butir ini, atau None bila tak bisa ditelusuri.
+
+    Dua bentuk diterima: field terstruktur `src` (bentuk produksi — dipaksa oleh
+    strict json_schema) dan penanda "[3]" di dalam prosa (bentuk lama, dipertahankan
+    supaya snapshot & fixture pra-2026-07-31 tetap terbaca). Indeks di luar rentang
+    ditolak sama seperti tak ada sitasi: itu tanda LLM mengarang rujukan, dan butir
+    yang tak bisa diaudit balik ke sumbernya tak boleh masuk prompt prediksi.
+    """
+    if n_articles <= 0:
+        return None
+    if isinstance(item, dict):
+        raw = item.get("src")
+        if isinstance(raw, bool):          # bool itu subclass int — jangan diterima
+            raw = None
+        if isinstance(raw, (int, float)) and 0 <= int(raw) < n_articles:
+            return int(raw)
+    for i in _cited_indices(text):
+        if 0 <= i < n_articles:
+            return i
+    return None
+
+
+# v1 = sitasi inline "[n]"; v2 = field `src` wajib; v3 = + grounding nama ke judul.
+_SANITIZER_VERSION = 3
+
+_PLACEHOLDER_NAME_RE = re.compile(
+    r"^(pemain|player|jugador|spieler|joueur)\s*\d*$|^\W*$", re.I)
+
+
+def _strip_accents(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", s or "")
+                   if not unicodedata.combining(c)).lower()
+
+
+def _name_grounded(name: str, title: str) -> bool:
+    """Nama pemain WAJIB muncul di judul artikel yang dirujuk butir ini.
+
+    Uji objektif, bukan penilaian: `src` yang valid hanya membuktikan indeksnya
+    ada, BUKAN bahwa artikelnya mendukung klaimnya. Audit 20 absensi hasil korpus
+    pertama: hanya 8 yang namanya muncul di judul rujukannya, dan di antara 12
+    sisanya ada karangan telak — "Insigne cedera" merujuk judul *Match Preview*,
+    dua pemain Paraguay merujuk judul *skor akhir*, plus tiga butir bernama
+    harfiah "Pemain 1/2/3" (judulnya menyebut "kehilangan tiga pemain" tanpa nama,
+    lalu LLM mengarang nomornya).
+
+    Trade-off diambil SADAR: klaim yang benar tapi hanya ada di BODY artikel ikut
+    terbuang (kita cuma memanen judul). Untuk model taruhan, absensi PALSU jauh
+    lebih mahal daripada absensi yang terlewat — yang palsu menggeser λ ke arah
+    yang salah dengan percaya diri, yang terlewat cuma mengembalikan kita ke
+    keadaan tanpa fitur ini.
+    """
+    if _PLACEHOLDER_NAME_RE.match((name or "").strip()):
+        return False
+    t = _strip_accents(title)
+    # Cocokkan per-token: nama keluarga cukup, tapi token ≤2 huruf diabaikan
+    # supaya "Jr"/inisial tak memicu kecocokan palsu.
+    return any(len(tok) > 2 and tok in t
+               for tok in _strip_accents(name).replace("-", " ").split())
+
+
+def _sanitize(brief: dict, n_articles: int = 0, enforce_citation: bool = True,
+              titles: list[str] | None = None) -> dict:
+    """Server-side: enum dipaksa valid, daftar di-cap, tipe dipaksa, SITASI di-enforce.
+
+    `n_articles` = jumlah artikel yang benar-benar diberikan ke LLM (home+away).
+    `titles` = judul artikel terurut sesuai indeks `src`; bila diberikan, absensi
+    di-cek grounding-nya ke judul rujukan (lihat `_name_grounded`). Tanpa itu
+    pengecekan grounding dilewati — bentuk lama tetap terbaca.
+    `enforce_citation=False` hanya untuk jalur tanpa artikel (brief kosong) dan test
+    unit sanitasi murni.
+    """
     out = {
         "coverage": brief.get("coverage") if brief.get("coverage") in _COVERAGE_ENUM else "none",
         "home_absences": [], "away_absences": [],
         "home_context": [], "away_context": [],
     }
+    dropped = 0
     for key in ("home_absences", "away_absences"):
         for item in (brief.get(key) or [])[:_MAX_ITEMS]:
             if not isinstance(item, dict) or not item.get("name"):
+                dropped += 1
                 continue
-            out[key].append({
+            detail = str(item.get("detail") or "")[:200]
+            src = _resolve_src(item, detail, n_articles)
+            if enforce_citation and src is None:
+                dropped += 1
+                continue
+            if (enforce_citation and titles is not None and src is not None
+                    and not _name_grounded(str(item["name"]), titles[src]
+                                           if src < len(titles) else "")):
+                dropped += 1
+                continue
+            row = {
                 "name": str(item["name"])[:64],
                 "status": item.get("status") if item.get("status") in _STATUS_ENUM else "doubtful",
-                "detail": str(item.get("detail") or "")[:200],
-            })
+                "detail": detail,
+            }
+            if src is not None:
+                row["src"] = src
+            out[key].append(row)
     for key in ("home_context", "away_context"):
-        out[key] = [str(x)[:200] for x in (brief.get(key) or [])[:_MAX_ITEMS] if x]
+        kept = []
+        for x in (brief.get(key) or [])[:_MAX_ITEMS]:
+            if not x:
+                continue
+            # Bentuk baru: {"text":…, "src":n}. Bentuk lama: string polos.
+            text = str(x.get("text") or "" if isinstance(x, dict) else x)[:200]
+            if not text:
+                continue
+            src = _resolve_src(x, text, n_articles)
+            if enforce_citation and src is None:
+                dropped += 1
+                continue
+            # Sitasi disimpan DI DALAM teks: hilir (prompt, UI, audit) memperlakukan
+            # konteks sebagai string, dan rujukannya harus ikut ke mana pun teks itu
+            # dibawa — bukan tertinggal di field terpisah yang gampang tercecer.
+            if src is not None and src not in _cited_indices(text):
+                text = f"{text} [{src}]"
+            kept.append(text)
+        out[key] = kept
+    out["_dropped_uncited"] = dropped
+    # Penanda rezim aturan. Snapshot dari versi berbeda TAK BOLEH dicampur jadi
+    # satu bukti: korpus v1 (sitasi inline) & v2 (src wajib, belum ber-grounding)
+    # memuat absensi yang kini akan ditolak, dan laporan coverage sempat membaca
+    # korpus itu sebagai "SIAP promote". Alat ukur harus tahu umur aturannya.
+    out["_sanitizer_version"] = _SANITIZER_VERSION
     # Konsistensi: coverage none tapi ada isi → naikkan ke thin (jangan buang info);
     # coverage tinggi tapi kosong total → turunkan ke none.
     has_content = any(out[k] for k in ("home_absences", "away_absences",
@@ -187,18 +309,27 @@ def generate_context_brief(db, match, *, mode: str | None = None,
 
     error = None
     if not home_arts and not away_arts:
-        brief = _sanitize({"coverage": "none"})
+        brief = _sanitize({"coverage": "none"}, enforce_citation=False)
     else:
         try:
             raw = llm(_build_prompt(match.home_team, match.away_team, match.league, news))
-            brief = _sanitize(raw)
+            brief = _sanitize(
+                raw, n_articles=len(home_arts) + len(away_arts),
+                titles=[a.get("title", "") for a in home_arts + away_arts])
         except Exception as e:
             error = f"{type(e).__name__}: {str(e)[:300]}"
             logger.warning(f"[CtxBrief] LLM gagal match {match.id}: {error}")
-            brief = _sanitize({"coverage": "none"})
+            brief = _sanitize({"coverage": "none"}, enforce_citation=False)
 
+    # `_dropped_uncited` = butir yang DIBUANG karena tak ber-sitasi valid. Dipisah
+    # dari brief supaya payload brief tetap bersih, tapi tetap tersimpan → kepatuhan
+    # sitasi LLM bisa diukur dari korpus, bukan ditebak.
+    dropped = brief.pop("_dropped_uncited", 0)
+    sanitizer_version = brief.pop("_sanitizer_version", _SANITIZER_VERSION)
     result = {
         "brief": brief,
+        "dropped_uncited": dropped,
+        "sanitizer_version": sanitizer_version,
         "mode": mode,
         "n_articles": {"home": len(home_arts), "away": len(away_arts)},
         "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
@@ -233,7 +364,11 @@ def _persist_snapshot(db, match, news: dict, result: dict) -> None:
                 {"home": [_art_row(a) for a in news.get("home") or []],
                  "away": [_art_row(a) for a in news.get("away") or []]},
                 ensure_ascii=False),
-            brief_json=json.dumps(result["brief"], ensure_ascii=False),
+            brief_json=json.dumps(
+                {**result["brief"],
+                 "_dropped_uncited": result.get("dropped_uncited", 0),
+                 "_sanitizer_version": result.get("sanitizer_version")},
+                ensure_ascii=False),
             coverage=result["brief"]["coverage"],
             used_in_prompt=(result["mode"] == "on"),
             error=result["error"],

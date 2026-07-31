@@ -15,6 +15,7 @@ Kelas bug zona-waktu ini sudah pernah menggigit (bucket ET di refresh ESPN).
 from __future__ import annotations
 
 import logging
+import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -117,6 +118,31 @@ def _pit_filter(articles: list[dict], kickoff_utc: datetime, days_back: int) -> 
     return out
 
 
+# Artikel SEO tipster: "X vs Y Prediction, Betting Tips & Odds", "Bet Builder Tip",
+# "Pronósticos…". Terukur 16,5% dari 814 judul di 43 match / 22 liga.
+#
+# Dibuang di HULU, bukan diserahkan ke LLM, karena dua alasan berbeda:
+# (1) isinya PREDIKSI PIHAK LAIN — memasukkannya ke prompt model kita berarti
+#     menganchor prediksi kita ke tebakan tipster, kelas kesalahan yang sama dengan
+#     mixed-anchor bias yang sudah ditutup untuk anchor EU;
+# (2) ia jadi bahan halusinasi: judul preview tak memuat fakta apa pun, tapi
+#     kehadirannya membuat model merasa punya "artikel tentang laga ini" lalu
+#     mengisi detail dari pengetahuan parametriknya (terukur: schema tanpa field
+#     `src` mengarang cedera pemain di 3/3 run dari kumpulan judul yang nol
+#     menyebut pemain itu).
+# Aman untuk desain judul-saja: preview yang memuat team news pun tak bisa dipanen
+# dari judulnya. Kalau nanti body artikel ikut diambil, tinjau ulang filter ini.
+_TIPSTER_RE = re.compile(
+    r"\b(prediction|predictions|betting tips?|bet builder|"
+    r"tips? (&|and) odds|picks?\b|how to watch|where to watch|live stream|"
+    r"acca|accumulator|pronosticos?|pronósticos?|pronostics?|prognose|apuestas|"
+    r"expert analysis|preview,? how)\b", re.I)
+
+
+def _drop_tipster(articles: list[dict]) -> list[dict]:
+    return [a for a in articles if not _TIPSTER_RE.search(a.get("title") or "")]
+
+
 def _dedup(articles: list[dict]) -> list[dict]:
     seen, out = set(), []
     for a in articles:
@@ -188,14 +214,19 @@ def fetch_match_news(home: str, away: str, league: str | None,
     ko_utc = _kickoff_utc(kickoff_wib_naive)
     espn = fetch_espn_league_news(league, home, away) if league else []
 
+    dropped = [0]
+
     def _side(team: str) -> list[dict]:
         arts = fetch_google_news(team, league, days_back)
         team_n = _strip_accents(team)
         arts += [e for e in espn if team_n in _strip_accents(e["title"])]
-        return _dedup(_pit_filter(arts, ko_utc, days_back))[:_MAX_PER_TEAM]
+        pit = _dedup(_pit_filter(arts, ko_utc, days_back))
+        clean = _drop_tipster(pit)
+        dropped[0] += len(pit) - len(clean)
+        return clean[:_MAX_PER_TEAM]
 
     home_arts, away_arts = _side(home), _side(away)
     logger.info(f"[News] {home} vs {away}: {len(home_arts)}/{len(away_arts)} artikel "
-                f"lolos PIT (window {days_back}d < KO)")
-    return {"home": home_arts, "away": away_arts,
+                f"lolos PIT (window {days_back}d < KO), {dropped[0]} SEO tipster dibuang")
+    return {"home": home_arts, "away": away_arts, "tipster_dropped": dropped[0],
             "kickoff_utc": ko_utc.isoformat(), "days_back": days_back}

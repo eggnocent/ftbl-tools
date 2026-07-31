@@ -125,7 +125,7 @@ def test_zero_articles_skips_llm_entirely(db):
 def test_shadow_persists_and_marks_not_in_prompt(db):
     m = _match(db)
     out = cb.generate_context_brief(db, m, mode="shadow",
-                                    fetch=_fetch_of([_art("a", 2)], []),
+                                    fetch=_fetch_of([_art("Weverton cedera jelang laga", 2)], []),
                                     llm=lambda p: _GOOD_BRIEF)
     assert out["brief"]["coverage"] == "adequate"
     row = db.query(Snap).one()
@@ -136,7 +136,7 @@ def test_shadow_persists_and_marks_not_in_prompt(db):
 
 def test_on_mode_marks_used_in_prompt(db):
     m = _match(db)
-    cb.generate_context_brief(db, m, mode="on", fetch=_fetch_of([_art("a", 2)], []),
+    cb.generate_context_brief(db, m, mode="on", fetch=_fetch_of([_art("Weverton cedera jelang laga", 2)], []),
                               llm=lambda p: _GOOD_BRIEF)
     assert db.query(Snap).one().used_in_prompt is True
 
@@ -145,7 +145,7 @@ def test_snapshot_is_append_only(db):
     m = _match(db)
     for _ in range(2):
         cb.generate_context_brief(db, m, mode="shadow",
-                                  fetch=_fetch_of([_art("a", 2)], []),
+                                  fetch=_fetch_of([_art("Weverton cedera jelang laga", 2)], []),
                                   llm=lambda p: _GOOD_BRIEF)
     assert db.query(Snap).filter(Snap.match_id == 1).count() == 2
 
@@ -157,7 +157,7 @@ def test_llm_failure_recorded_not_raised(db):
         raise RuntimeError("api down")
 
     out = cb.generate_context_brief(db, m, mode="shadow",
-                                    fetch=_fetch_of([_art("a", 2)], []), llm=_boom)
+                                    fetch=_fetch_of([_art("Weverton cedera jelang laga", 2)], []), llm=_boom)
     assert out["error"] and "api down" in out["error"]
     assert out["brief"]["coverage"] == "none"
     assert "api down" in db.query(Snap).one().error
@@ -173,7 +173,7 @@ def test_sanitize_forces_enums_and_caps():
         "home_context": ["c"] * 20,
         "away_context": [],
     }
-    out = cb._sanitize(dirty)
+    out = cb._sanitize(dirty, enforce_citation=False)
     assert len(out["home_absences"]) == cb._MAX_ITEMS
     assert out["home_absences"][0]["status"] == "doubtful"     # status liar → doubtful
     assert out["away_absences"] == []
@@ -183,7 +183,7 @@ def test_sanitize_forces_enums_and_caps():
 
 def test_sanitize_downgrades_empty_high_coverage():
     out = cb._sanitize({"coverage": "rich", "home_absences": [], "away_absences": [],
-                        "home_context": [], "away_context": []})
+                        "home_context": [], "away_context": []}, enforce_citation=False)
     assert out["coverage"] == "none"
 
 
@@ -191,11 +191,193 @@ def test_sanitize_downgrades_empty_high_coverage():
 
 def test_format_none_coverage_returns_none():
     assert cb.format_brief_for_prompt(None) is None
-    assert cb.format_brief_for_prompt({"brief": cb._sanitize({"coverage": "none"})}) is None
+    assert cb.format_brief_for_prompt(
+        {"brief": cb._sanitize({"coverage": "none"}, enforce_citation=False)}) is None
 
 
 def test_format_contains_absence_and_no_prediction_words():
-    text = cb.format_brief_for_prompt({"brief": cb._sanitize(_GOOD_BRIEF)})
+    text = cb.format_brief_for_prompt({"brief": cb._sanitize(_GOOD_BRIEF, n_articles=4)})
     assert "Weverton" in text and "out" in text
     assert "TEAM NEWS" in text
     assert "prob" not in text.lower().replace("bukan prediksi", "")
+
+
+# ── Enforcement sitasi (item A3) ─────────────────────────────────────────────
+
+def test_citation_required_drops_uncited_items():
+    """Butir tanpa sitasi indeks DIBUANG — tak bisa diaudit balik ke sumbernya."""
+    brief = {
+        "coverage": "adequate",
+        "home_absences": [
+            {"name": "A", "status": "out", "detail": "cedera [1]"},        # sah
+            {"name": "B", "status": "out", "detail": "cedera (tanpa sumber)"},  # dibuang
+        ],
+        "away_absences": [],
+        "home_context": ["main Libertadores 3 hari lalu [2]", "berusaha bangkit"],
+        "away_context": [],
+    }
+    out = cb._sanitize(brief, n_articles=5)
+    assert [a["name"] for a in out["home_absences"]] == ["A"]
+    assert out["home_context"] == ["main Libertadores 3 hari lalu [2]"]
+    assert out["_dropped_uncited"] == 2
+
+
+def test_citation_out_of_range_is_rejected():
+    """Indeks di luar rentang = LLM mengarang rujukan → butir dibuang."""
+    out = cb._sanitize(
+        {"coverage": "rich", "home_absences": [], "away_absences": [],
+         "home_context": ["klaim dgn sumber palsu [9]"], "away_context": []},
+        n_articles=3)
+    assert out["home_context"] == []
+    assert out["coverage"] == "none"       # semua isi hilang → coverage jujur turun
+
+
+def test_all_items_uncited_collapses_to_none():
+    out = cb._sanitize(
+        {"coverage": "rich",
+         "home_absences": [{"name": "X", "status": "out", "detail": "tanpa sitasi"}],
+         "away_absences": [], "home_context": [], "away_context": []},
+        n_articles=5)
+    assert out["coverage"] == "none" and out["home_absences"] == []
+
+
+def test_structured_src_field_is_the_production_form():
+    """Sitasi datang sebagai field `src` (dipaksa schema), bukan penanda di prosa.
+
+    Diukur: gpt-4o-mini menghasilkan absensi benar tapi nyaris tak pernah menulis
+    "[3]" di dalam teks, sehingga enforcement berbasis regex membuang sinyal valid.
+    """
+    out = cb._sanitize({
+        "coverage": "adequate",
+        "home_absences": [{"name": "Insigne", "status": "out",
+                           "detail": "cedera hamstring lawan DC United", "src": 2}],
+        "away_absences": [],
+        "home_context": [{"text": "main Libertadores 3 hari lalu", "src": 0}],
+        "away_context": [],
+    }, n_articles=5)
+    assert out["home_absences"][0]["name"] == "Insigne"
+    assert out["home_absences"][0]["src"] == 2
+    # Rujukan ikut ke dalam teks — hilir memperlakukan konteks sebagai string.
+    assert out["home_context"] == ["main Libertadores 3 hari lalu [0]"]
+    assert out["_dropped_uncited"] == 0
+
+
+def test_structured_src_out_of_range_rejected():
+    out = cb._sanitize({
+        "coverage": "rich",
+        "home_absences": [{"name": "X", "status": "out", "detail": "d", "src": 9}],
+        "away_absences": [], "home_context": [{"text": "c", "src": -1}],
+        "away_context": [],
+    }, n_articles=3)
+    assert out["home_absences"] == [] and out["home_context"] == []
+    assert out["coverage"] == "none" and out["_dropped_uncited"] == 2
+
+
+def test_src_bool_not_accepted_as_index():
+    """bool subclass int — `src: true` tak boleh lolos jadi indeks 1."""
+    out = cb._sanitize({
+        "coverage": "thin",
+        "home_absences": [{"name": "X", "status": "out", "detail": "d", "src": True}],
+        "away_absences": [], "home_context": [], "away_context": [],
+    }, n_articles=5)
+    assert out["home_absences"] == []
+
+
+def test_legacy_inline_citation_still_accepted():
+    """Snapshot & fixture pra-2026-07-31 tak ber-`src` — jangan dipatahkan."""
+    out = cb._sanitize({
+        "coverage": "adequate",
+        "home_absences": [{"name": "Weverton", "status": "out", "detail": "cedera [0]"}],
+        "away_absences": [], "home_context": ["jadwal padat [1]"], "away_context": [],
+    }, n_articles=4)
+    assert out["home_absences"][0]["src"] == 0
+    assert out["home_context"] == ["jadwal padat [1]"]      # tak diduplikasi jadi "[1] [1]"
+
+
+def test_dropped_counter_persisted_to_snapshot(db):
+    """Kepatuhan sitasi LLM harus TERUKUR dari korpus, bukan ditebak."""
+    m = _match(db)
+    bad = {"coverage": "adequate", "home_absences": [], "away_absences": [],
+           "home_context": ["fakta A [0]", "filler tanpa sumber"], "away_context": []}
+    out = cb.generate_context_brief(db, m, mode="shadow",
+                                    fetch=_fetch_of([_art("a", 2)], [_art("b", 3)]),
+                                    llm=lambda p: bad)
+    assert out["dropped_uncited"] == 1
+    assert json.loads(db.query(Snap).one().brief_json)["_dropped_uncited"] == 1
+
+
+# ── Filter SEO tipster (input, bukan output) ─────────────────────────────────
+
+def test_tipster_seo_articles_dropped_before_llm():
+    """Prediksi tipster tak boleh masuk prompt: itu menganchor model kita ke
+    tebakan pihak lain, sekaligus jadi bahan halusinasi (judul tanpa fakta)."""
+    arts = [
+        {"title": "New York City vs Toronto FC Prediction, Betting Tips & Odds"},
+        {"title": "New York City FC v Toronto Bet Builder Tip"},
+        {"title": "Pronósticos Universidad de Concepción vs Audax Italiano"},
+        {"title": "NYCFC vs Toronto: how to watch, live stream"},
+        {"title": "Ian Murray shares Morton squad injury update"},   # sinyal NYATA
+        {"title": "Dundee United v Rangers: Team news"},             # sinyal NYATA
+    ]
+    kept = [a["title"] for a in news_mod._drop_tipster(arts)]
+    assert kept == ["Ian Murray shares Morton squad injury update",
+                    "Dundee United v Rangers: Team news"]
+
+
+def test_tipster_filter_keeps_plain_match_report():
+    """Jangan kelewat rakus — laporan/berita biasa harus lolos."""
+    arts = [{"title": "Match Report: DC United 2 - 1 Toronto FC"},
+            {"title": "Baribo's stoppage-time PK helps DC United beat Toronto 2-1"}]
+    assert len(news_mod._drop_tipster(arts)) == 2
+
+
+# ── Grounding: nama pemain wajib ada di judul yang dirujuk ───────────────────
+
+def test_absence_name_must_appear_in_cited_title():
+    """`src` valid hanya membuktikan indeksnya ada, BUKAN bahwa artikelnya
+    mendukung klaimnya. Kasus nyata dari korpus: "Insigne cedera" merujuk judul
+    *Match Preview* yang nol menyebut dia."""
+    titles = ["Match Preview: New York City FC vs. Toronto FC",
+              "Big blow: Alan Bonansea injured, out against Acassuso"]
+    out = cb._sanitize({
+        "coverage": "adequate",
+        "home_absences": [
+            {"name": "Lorenzo Insigne", "status": "out", "detail": "hamstring", "src": 0},
+            {"name": "Alan Bonansea", "status": "out", "detail": "esguince", "src": 1},
+        ],
+        "away_absences": [], "home_context": [], "away_context": [],
+    }, n_articles=2, titles=titles)
+    assert [a["name"] for a in out["home_absences"]] == ["Alan Bonansea"]
+    assert out["_dropped_uncited"] == 1
+
+
+def test_placeholder_player_names_rejected():
+    """Judul "kehilangan tiga pemain" tanpa nama → LLM mengarang "Pemain 1/2/3"."""
+    titles = ["Estudiantes pierde a tres piezas importantes para recibir a Banfield"]
+    out = cb._sanitize({
+        "coverage": "thin",
+        "home_absences": [{"name": f"Pemain {i}", "status": "out", "detail": "d", "src": 0}
+                          for i in (1, 2, 3)],
+        "away_absences": [], "home_context": [], "away_context": [],
+    }, n_articles=1, titles=titles)
+    assert out["home_absences"] == [] and out["coverage"] == "none"
+
+
+def test_grounding_is_accent_insensitive():
+    out = cb._sanitize({
+        "coverage": "thin",
+        "home_absences": [{"name": "Damián Pizarro", "status": "doubtful",
+                           "detail": "d", "src": 0}],
+        "away_absences": [], "home_context": [], "away_context": [],
+    }, n_articles=1, titles=["Damian Pizarro ya entreno con A. Italiano"])
+    assert len(out["home_absences"]) == 1
+
+
+def test_grounding_skipped_when_titles_absent():
+    """Tanpa `titles` (bentuk lama / test sanitasi murni) grounding tak dicek."""
+    out = cb._sanitize({
+        "coverage": "thin",
+        "home_absences": [{"name": "Siapa Pun", "status": "out", "detail": "d", "src": 0}],
+        "away_absences": [], "home_context": [], "away_context": [],
+    }, n_articles=1)
+    assert len(out["home_absences"]) == 1
