@@ -82,5 +82,127 @@
     "country": "Northern Ireland",
     "is_national_team": true,
     "aliases": ["Northern Ireland", "Northern Ireland National Team"]
+  },
+  {
+    "canonical_name": "Anzoategui FC",
+    "country": "Venezuela",
+    "aliases": ["Academia Anzoátegui"]
+  },
+  {
+    "canonical_name": "Lanus",
+    "country": "Argentina",
+    "aliases": ["CA Lanús"]
+  },
+  {
+    "canonical_name": "Aguilas Doradas",
+    "country": "Colombia",
+    "aliases": ["Rionegro Águilas Doradas"]
+  },
+  {
+    "canonical_name": "Aalesund",
+    "country": "Norway",
+    "aliases": ["Aalesunds FK"]
+  },
+  {
+    "canonical_name": "Los Chankas",
+    "country": "Peru",
+    "aliases": ["Los Chankas CYC"]
+  },
+  {
+    "canonical_name": "Atletico Grau",
+    "country": "Peru",
+    "aliases": ["Club Atlético Grau"]
+  },
+  {
+    "canonical_name": "Alianza Atletico",
+    "country": "Peru",
+    "aliases": ["Alianza Atlético de Sullana"]
+  },
+  {
+    "canonical_name": "Cienciano del Cusco",
+    "aliases": ["Cienciano"]
+  },
+  {
+    "canonical_name": "Universitario",
+    "aliases": ["Universitario de Deportes"]
+  },
+  {
+    "canonical_name": "Lillestrom",
+    "aliases": ["Lillestrøm SK"]
+  },
+  {
+    "canonical_name": "Djurgården",
+    "aliases": ["Djurgårdens IF"]
+  },
+  {
+    "canonical_name": "Tromso",
+    "aliases": ["Tromsø IL"]
+  },
+  {
+    "canonical_name": "Deportivo Moquegua",
+    "aliases": ["CD Moquegua"]
+  },
+  {
+    "canonical_name": "Sporting Cristal",
+    "country": "Peru",
+    "aliases": ["Club Sporting Cristal"]
+  },
+  {
+    "canonical_name": "Central Córdoba (Santiago del Estero)",
+    "aliases": ["Central Córdoba"]
+  },
+  {
+    "canonical_name": "Independiente",
+    "country": "Argentina",
+    "aliases": ["CA Independiente"]
+  },
+  {
+    "canonical_name": "2 de Mayo",
+    "country": "Paraguay",
+    "aliases": ["CS 2 de Mayo"]
+  },
+  {
+    "canonical_name": "Atletico Rafaela",
+    "aliases": ["Atlético de Rafaela"]
+  },
+  {
+    "canonical_name": "Ferro Carril Oeste",
+    "aliases": ["Club Ferro Carril Oeste"]
+  },
+  {
+    "canonical_name": "Godoy Cruz Antonio Tomba",
+    "aliases": ["Godoy Cruz"]
+  },
+  {
+    "canonical_name": "Midland",
+    "aliases": ["Ferrocarril Midland"]
+  },
+  {
+    "canonical_name": "Dinamo Moscow",
+    "country": "Russia",
+    "aliases": ["Dynamo Moscow"]
+  },
+  {
+    "canonical_name": "Dynamo Makhachkala",
+    "country": "Russia",
+    "aliases": ["Dinamo Makhachkala"]
+  },
+  {
+    "canonical_name": "Rayo Zuliano",
+    "country": "Venezuela",
+    "aliases": ["Deportivo Rayo Zuliano"]
+  },
+  {
+    "canonical_name": "Chacarita Juniors",
+    "country": "Argentina",
+    "aliases": ["Club Atlético Chacarita Juniors"]
+  },
+  {
+    "canonical_name": "Quilmes",
+    "aliases": ["Quilmes Atlético Club"]
+  },
+  {
+    "canonical_name": "Krylia Sovetov",
+    "aliases": ["Krylya Sovetov Samara"]
   }
 ]

@@ -1245,6 +1245,9 @@ interface AiSuggestion {
   market: string; label: string; selection: string
   rationale: string; caveat: string; edge_pp: number | null; confidence_pct: number
   odds?: number | null
+  data_quality_tier?: 'low' | 'medium' | 'high' | 'unknown' | string
+  data_quality_warning?: boolean
+  data_quality_issues?: string[]
   // "pasar" = edge vs kuotasi bandar; "baseline" = vs baseline tim (BTTS); null = tak diketahui
   edge_source?: 'pasar' | 'baseline' | null
 }
@@ -1256,6 +1259,7 @@ interface AiConsensus {
 interface AiAnalysis {
   analysis: string; suggestion: AiSuggestion | null
   has_best_bet: boolean; consensus?: AiConsensus | null; is_nt?: boolean
+  data_quality?: { tier?: string; issues?: string[] }
   generated_at?: string; model?: string
   cached?: boolean; stale?: boolean
 }
@@ -2375,6 +2379,13 @@ onUnmounted(() => {
                     </span>
                     <span class="text-xs text-muted-foreground tabular-nums">
                       conf {{ aiAnalysis.suggestion.confidence_pct }}%<template v-if="aiAnalysis.suggestion.edge_pp != null"> · edge {{ aiAnalysis.suggestion.edge_pp > 0 ? '+' : '' }}{{ aiAnalysis.suggestion.edge_pp }}pp {{ aiAnalysis.suggestion.edge_source === 'baseline' ? 'vs baseline' : 'vs pasar' }}</template><template v-else> · edge tak diketahui</template>
+                    </span>
+                    <span
+                      v-if="aiAnalysis.suggestion.data_quality_warning"
+                      class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-700"
+                      :title="(aiAnalysis.suggestion.data_quality_issues || []).join('; ')"
+                    >
+                      Data {{ aiAnalysis.suggestion.data_quality_tier === 'low' ? 'rendah' : 'terbatas' }}
                     </span>
                   </div>
                   <p v-if="aiAnalysis.suggestion.rationale" class="text-xs text-foreground">

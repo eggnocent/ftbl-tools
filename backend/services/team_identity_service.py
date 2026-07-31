@@ -14,9 +14,11 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 
 from backend.models.database import (
     Match,
+    TeamStats,
     TeamAliasCanonical,
     TeamCanonical,
     TeamProviderId,
@@ -51,6 +53,91 @@ def normalize_team_name(name: str | None) -> str:
     value = value.replace("&", " and ")
     value = re.sub(r"[^a-z0-9]+", " ", value)
     return re.sub(r"\s+", " ", value).strip()
+
+
+def resolve_team_stats_row(
+    db: Session,
+    team_name: str,
+    league: str,
+    canonical_team_id: int | None = None,
+    preferred_season: str | None = None,
+    excluded_seasons: tuple[str, ...] = ("PIT", "NT_PIT"),
+) -> TeamStats | None:
+    """Resolve a league-scoped TeamStats row from canonical identity first.
+
+    TeamStats keeps provider-native display names while Match keeps the stable
+    canonical ID.  This bridge prevents names such as ``Anzoátegui FC`` and
+    ``Academia Anzoátegui`` from becoming a false missing-data case.  It also
+    deliberately refuses ambiguous fuzzy matches: a missing row is safer than
+    silently borrowing another club's statistics.
+    """
+    query = db.query(TeamStats).filter(TeamStats.league == league)
+    if excluded_seasons:
+        query = query.filter(
+            or_(TeamStats.season.is_(None), TeamStats.season.notin_(excluded_seasons))
+        )
+    rows = query.all()
+
+    def _latest(candidates: list[TeamStats]) -> TeamStats | None:
+        if not candidates:
+            return None
+        if preferred_season is not None:
+            preferred = [row for row in candidates if row.season == preferred_season]
+            if preferred:
+                candidates = preferred
+        return sorted(candidates, key=lambda row: str(row.season or ""), reverse=True)[0]
+
+    identity_names: set[str] = set()
+    if canonical_team_id:
+        team = db.query(TeamCanonical).filter(TeamCanonical.id == canonical_team_id).first()
+        if team:
+            identity_names.add(team.canonical_name)
+        identity_names.update(
+            alias.alias
+            for alias in db.query(TeamAliasCanonical).filter(
+                TeamAliasCanonical.canonical_team_id == canonical_team_id
+            ).all()
+        )
+        identity_names.update(
+            mapping.provider_team_name
+            for mapping in db.query(TeamProviderId).filter(
+                TeamProviderId.canonical_team_id == canonical_team_id,
+                TeamProviderId.status.in_(VERIFIED_STATUSES),
+            ).all()
+        )
+
+    requested = normalize_team_name(team_name)
+    normalized_names = {normalize_team_name(name) for name in identity_names if name}
+    if requested:
+        normalized_names.add(requested)
+    identity_rows = [
+        row for row in rows
+        if normalize_team_name(row.team_name) in normalized_names
+    ]
+    row = _latest(identity_rows)
+    if row:
+        return row
+
+    # No canonical identity available: allow only accent/punctuation-insensitive
+    # exact matching, then a very conservative unique fuzzy match.
+    exact_rows = [row for row in rows if normalize_team_name(row.team_name) == requested]
+    row = _latest(exact_rows)
+    if row:
+        return row
+
+    scored = sorted(
+        [
+            (SequenceMatcher(None, requested, normalize_team_name(row.team_name)).ratio(), row)
+            for row in rows
+        ],
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    if scored and scored[0][0] >= 0.94:
+        runner_up = scored[1][0] if len(scored) > 1 else 0.0
+        if scored[0][0] - runner_up >= 0.04:
+            return scored[0][1]
+    return None
 
 
 class TeamIdentityService:

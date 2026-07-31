@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.api import routes
-from backend.models.database import Base, TeamStats
+from backend.models.database import Base, Prediction, TeamAliasCanonical, TeamCanonical, TeamStats
+from backend.services.ai_analysis_service import _build_prompt, _data_quality_from_predictions
+from backend.services.prediction_service import PredictionService
 
 
 def test_roster_scoped_alias_never_crosses_competitions() -> None:
@@ -17,6 +20,127 @@ def test_roster_scoped_alias_never_crosses_competitions() -> None:
         "Bournemouth",
         ["AFC Bournemouth"],
     ) == "AFC Bournemouth"
+
+
+def test_team_stats_resolves_provider_name_through_canonical_alias() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    team = TeamCanonical(
+        canonical_name="Anzoategui FC",
+        country="Venezuela",
+        is_national_team=False,
+        status="ACTIVE",
+    )
+    db.add(team)
+    db.flush()
+    db.add(TeamAliasCanonical(
+        canonical_team_id=team.id,
+        alias="Academia Anzoátegui",
+        source="manual_seed",
+    ))
+    db.add(TeamStats(
+        team_name="Academia Anzoátegui",
+        league="Venezuelan Primera División",
+        season="2026",
+        avg_shots=12.77,
+    ))
+    db.add(TeamStats(
+        team_name="Cusco FC",
+        league="Liga 1 Peru",
+        season="2026",
+        avg_shots=12.0,
+    ))
+    db.commit()
+
+    row = routes._team_stats_row_for(
+        db,
+        "Anzoátegui FC",
+        "Venezuelan Primera División",
+        team.id,
+    )
+    assert row is not None
+    assert row.team_name == "Academia Anzoátegui"
+
+    # A short name must never fall through to an unrelated fuzzy match.
+    assert routes._team_stats_row_for(db, "UTC", "Liga 1 Peru") is None
+
+    db.close()
+    engine.dispose()
+
+
+def test_prediction_service_uses_canonical_team_stats_mapping() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    team = TeamCanonical(
+        canonical_name="Anzoategui FC",
+        country="Venezuela",
+        is_national_team=False,
+        status="ACTIVE",
+    )
+    db.add(team)
+    db.flush()
+    db.add(TeamAliasCanonical(
+        canonical_team_id=team.id,
+        alias="Academia Anzoátegui",
+        source="manual_seed",
+    ))
+    db.add(TeamStats(
+        team_name="Academia Anzoátegui",
+        league="Venezuelan Primera División",
+        season="2026",
+        matches_played=20,
+        avg_goals_for=1.2,
+        xg_per_match=1.05,
+        avg_shots=12.77,
+    ))
+    db.commit()
+
+    stats = PredictionService(db)._get_enriched_stats(
+        "Anzoátegui FC", "Venezuelan Primera División", team.id
+    )
+    assert stats["stats_source"] == "Venezuelan Primera División"
+    assert stats["matches_played"] == 20
+    assert stats["xg_per_match"] == pytest.approx(1.05)
+
+    db.close()
+    engine.dispose()
+
+
+def test_ai_analysis_receives_quality_and_marks_low_quality() -> None:
+    prediction = Prediction(
+        match_id=1,
+        prediction_type="asian_handicap",
+        prediction_value="Home -0.25",
+        confidence=0.61,
+        feature_snapshot=json.dumps({
+            "data_quality": {
+                "tier": "low",
+                "issues": ["λ memakai default 1.3 karena statistik tim absen"],
+            }
+        }),
+    )
+    quality = _data_quality_from_predictions([prediction])
+    assert quality["tier"] == "low"
+    assert "default 1.3" in quality["issues"][0]
+
+    prompt = _build_prompt(
+        type("Match", (), {"home_team": "Home", "away_team": "Away", "league": "Test"})(),
+        [{
+            "type": "asian_handicap", "label": "Asian Handicap",
+            "pick": "Home -0.25", "confidence_pct": 61,
+            "edge_pp": 6.0, "edge_source": "pasar", "gated": False,
+            "value_bet": True, "odds": 1.8, "policy_excluded": False,
+            "ai_eligible": True,
+        }],
+        None,
+        data_quality=quality,
+    )
+    assert "KUALITAS DATA PREDIKSI: tier=LOW" in prompt
+    assert "default 1.3" in prompt
 
 
 def test_xg_guard_rejects_nonfinite_values() -> None:

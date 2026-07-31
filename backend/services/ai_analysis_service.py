@@ -359,7 +359,32 @@ def _pos_any(r: dict) -> bool:
     return _pos_real(r) or _pos_base(r)
 
 
-def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None]:
+def _data_quality_from_predictions(preds: list[Prediction]) -> dict:
+    for prediction in preds:
+        if not prediction.feature_snapshot:
+            continue
+        try:
+            quality = json.loads(prediction.feature_snapshot).get("data_quality")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(quality, dict):
+            return {
+                "tier": quality.get("tier") or "unknown",
+                "issues": list(quality.get("issues") or []),
+                "lambda_source": quality.get("lambda_source") or {},
+                "has_xg": quality.get("has_xg"),
+                "has_odds": quality.get("has_odds"),
+            }
+    return {
+        "tier": "unknown",
+        "issues": ["metadata kualitas prediksi belum tersedia"],
+        "lambda_source": {},
+        "has_xg": None,
+        "has_odds": None,
+    }
+
+
+def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None, dict]:
     preds = db.query(Prediction).filter(Prediction.match_id == match.id).all()
     by_type = {p.prediction_type: p for p in preds}
     try:
@@ -397,26 +422,35 @@ def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None]:
             best_bet = json.loads(match.best_bet)
         except Exception:
             best_bet = None
-    return rows, best_bet, _summary
+    return rows, best_bet, _summary, _data_quality_from_predictions(preds)
 
 
-def _signature(rows: list[dict], best_bet: dict | None) -> str:
+def _signature(rows: list[dict], best_bet: dict | None, data_quality: dict | None = None) -> str:
     payload = json.dumps(
         {"rows": [(r["type"], r["pick"], r["confidence_pct"], r["gated"],
                    r["edge_pp"], r.get("edge_source")) for r in rows],
-         "bb": best_bet},
+         "bb": best_bet,
+         "data_quality": data_quality or {}},
         sort_keys=True, ensure_ascii=False, default=str,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
-                  consensus: dict | None = None, is_nt: bool = False) -> str:
+                  consensus: dict | None = None, is_nt: bool = False,
+                  data_quality: dict | None = None) -> str:
     lines = [
         f"Pertandingan: {match.home_team} vs {match.away_team} ({match.league}).",
         "",
         "Hasil prediksi pipeline per market (Home = tuan rumah = tim kiri):",
     ]
+    quality = data_quality or {}
+    lines.extend([
+        "",
+        f"KUALITAS DATA PREDIKSI: tier={(quality.get('tier') or 'unknown').upper()}",
+        "Peringatan: " + ("; ".join(quality.get("issues") or []) or "tidak ada"),
+        "Jika tier LOW/MEDIUM, tetap pilih market eligible tetapi caveat wajib menyebut fondasi data terbatas.",
+    ])
     for r in rows:
         tags = []
         if r.get("policy_excluded"):
@@ -550,11 +584,11 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         return {"error": "match not found"}
-    rows, best_bet, summary = _collect(db, match)
+    rows, best_bet, summary, data_quality = _collect(db, match)
     if not rows:
         return {"error": "belum ada prediksi untuk match ini — generate prediksi dulu"}
 
-    sig = _signature(rows, best_bet)
+    sig = _signature(rows, best_bet, data_quality)
     # cache hit?
     if not force and match.ai_analysis:
         try:
@@ -567,7 +601,10 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
 
     is_nt = bool(match.league and match.league in _NT_COMPS)
     consensus = _directional_consensus(db, match, rows, summary, is_nt)
-    prompt = _build_prompt(match, rows, best_bet, consensus=consensus, is_nt=is_nt)
+    prompt = _build_prompt(
+        match, rows, best_bet, consensus=consensus, is_nt=is_nt,
+        data_quality=data_quality,
+    )
     try:
         buf = "".join(chat_stream(
             model=DEFAULT_MODEL,
@@ -607,6 +644,9 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
                 "edge_source": _row.get("edge_source"),
                 "confidence_pct": _row["confidence_pct"],
                 "odds": _row["odds"],
+                "data_quality_tier": data_quality["tier"],
+                "data_quality_warning": data_quality["tier"] in {"low", "medium", "unknown"},
+                "data_quality_issues": data_quality["issues"],
             }
         else:
             _why = ("dikecualikan kebijakan (paritas best_bet pipeline / EU-0 = 1x2 relabel)"
@@ -650,10 +690,17 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
                 # evaluasi forward butuh flag-nya eksplisit (saran "no value" tak
                 # boleh dinilai dengan standar yang sama seperti saran ber-edge).
                 "no_value": bool(_no_value),
+                "data_quality_tier": data_quality["tier"],
+                "data_quality_warning": data_quality["tier"] in {"low", "medium", "unknown"},
+                "data_quality_issues": data_quality["issues"],
             }
             logger.info(f"[AI-Analysis] fallback pilih: {_best['type']} {_best['pick']} "
                         f"@ {_best['odds']} edge={_best['edge_pp']}"
                         f"[{_best.get('edge_source') or 'unknown'}] (no_value={_no_value})")
+
+    if suggestion and data_quality["tier"] in {"low", "medium", "unknown"}:
+        warning = "Fondasi data prediksi terbatas: " + "; ".join(data_quality["issues"])
+        suggestion["caveat"] = f"{warning}. {suggestion.get('caveat') or ''}".strip()
 
     result = {
         "analysis": (data.get("analysis") or "").strip(),
@@ -661,6 +708,7 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         "has_best_bet": bool(best_bet),
         "consensus": consensus,          # arah Model/Pasar/FIFA + kesepakatan (utk UI)
         "is_nt": is_nt,
+        "data_quality": data_quality,
         "signature": sig,
         "model": DEFAULT_MODEL,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -710,6 +758,11 @@ def _snapshot_suggestion(db, match: Match, result: dict, best_bet: dict | None,
             edge_pp=sug.get("edge_pp"),
             edge_source=sug.get("edge_source"),
             confidence_pct=sug.get("confidence_pct"),
+            data_quality_tier=(result.get("data_quality") or {}).get("tier"),
+            data_quality_issues=json.dumps(
+                (result.get("data_quality") or {}).get("issues") or [],
+                ensure_ascii=False,
+            ),
             auto_selected=bool(sug.get("auto_selected")),
             no_value=bool(sug.get("no_value")),
             bb_market=(best_bet or {}).get("market"),
@@ -730,8 +783,8 @@ def get_cached_analysis(db, match_id: int) -> dict | None:
     except Exception:
         return None
     # tandai stale bila prediksi berubah sejak analisis dibuat
-    rows, best_bet, _ = _collect(db, match)
+    rows, best_bet, _, data_quality = _collect(db, match)
     if rows:
-        cached["stale"] = cached.get("signature") != _signature(rows, best_bet)
+        cached["stale"] = cached.get("signature") != _signature(rows, best_bet, data_quality)
     cached["cached"] = True
     return cached

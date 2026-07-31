@@ -1615,6 +1615,8 @@ class AiPanelSuggestionSnapshot(Base):
     edge_pp        = Column(Float, nullable=True)
     edge_source    = Column(String(16), nullable=True)   # pasar | baseline | None
     confidence_pct = Column(Integer, nullable=True)
+    data_quality_tier = Column(String(16), nullable=True)
+    data_quality_issues = Column(Text, nullable=True)  # JSON list
     auto_selected  = Column(Boolean, default=False)      # fallback deterministik, bukan pilihan LLM
     no_value       = Column(Boolean, default=False)
 
@@ -2027,6 +2029,8 @@ def init_db():
             ("matches",      "forebet_url",            "TEXT"),
             ("matches",      "forebet_data",           "TEXT"),
             ("matches",      "whoscored_url",          "TEXT"),
+            ("ai_panel_suggestion_snapshot", "data_quality_tier", "TEXT"),
+            ("ai_panel_suggestion_snapshot", "data_quality_issues", "TEXT"),
             ("matches",      "home_team_espn_id",      "TEXT"),
             ("matches",      "away_team_espn_id",      "TEXT"),
             ("matches",      "home_canonical_team_id", "INTEGER"),

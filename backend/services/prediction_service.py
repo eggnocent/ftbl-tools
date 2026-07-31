@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from backend.models.database import Match, TeamStats, HeadToHead, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats, MatchOdds
 from backend.scraper.espn import canonical_season
 from backend.services.llm_service import predict_match
+from backend.services.team_identity_service import resolve_team_stats_row
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
     calculate_venue_form, calculate_clean_sheet_pct, get_days_since_last_match,
@@ -229,7 +230,12 @@ class PredictionService:
             return None
         return self._read_season or canonical_season(league)
 
-    def _query_team_stats(self, team_name: str, league: str) -> "TeamStats | None":
+    def _query_team_stats(
+        self,
+        team_name: str,
+        league: str,
+        canonical_team_id: int | None = None,
+    ) -> "TeamStats | None":
         """Ambil 1 baris TeamStats untuk (team, league).
 
         Prefer season yang di-resolve (current/backtest); fallback ke season
@@ -240,19 +246,15 @@ class PredictionService:
         produksi yang concurrent dengan backtest bisa baca stats point-in-time.
         Sentinel hanya terbaca bila read_season memintanya eksplisit.
         """
-        from sqlalchemy import or_
-        base = self.db.query(TeamStats).filter(
-            TeamStats.team_name == team_name, TeamStats.league == league
-        )
         season = self._resolve_season(league)
-        row = base.filter(TeamStats.season == season).first() if season is not None else None
-        if row is None:
-            row = (
-                base.filter(or_(TeamStats.season.is_(None),
-                                TeamStats.season.notin_(_SENTINEL_SEASONS)))
-                .order_by(TeamStats.season.desc()).first()
-            )
-        return row
+        return resolve_team_stats_row(
+            self.db,
+            team_name,
+            league,
+            canonical_team_id=canonical_team_id,
+            preferred_season=season,
+            excluded_seasons=_SENTINEL_SEASONS,
+        )
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True,
                             persist: bool | None = None, dc_w: float | None = None) -> dict:
@@ -290,8 +292,12 @@ class PredictionService:
 
         # 1. Ambil & enrich stats
         logger.info(f"  [1/8] Loading team stats...")
-        home_stats = self._apply_goals_fallback(self._get_enriched_stats(match.home_team, match.league))
-        away_stats = self._apply_goals_fallback(self._get_enriched_stats(match.away_team, match.league))
+        home_stats = self._apply_goals_fallback(self._get_enriched_stats(
+            match.home_team, match.league, match.home_canonical_team_id
+        ))
+        away_stats = self._apply_goals_fallback(self._get_enriched_stats(
+            match.away_team, match.league, match.away_canonical_team_id
+        ))
 
         # Canonical source arbitration is fail-closed and defaults to legacy.
         # Shadow mode computes the candidate without changing production inputs.
@@ -1431,6 +1437,12 @@ class PredictionService:
         if _feature_snapshot:
             _feature_snapshot["data_quality"] = {
                 "tier": _dq_obj.get("tier"),
+                "issues": _dq_obj.get("issues", []),
+                "lambda_source": _dq_obj.get("lambda_source", {}),
+                "min_matches": _dq_obj.get("min_matches"),
+                "has_xg": _dq_obj.get("has_xg"),
+                "has_odds": _dq_obj.get("has_odds"),
+                "nb_active": _dq_obj.get("nb_active"),
                 "graph_audit_result": _audit_snapshot.get("graph_audit_result"),
                 "hard_failures": _audit_snapshot.get("hard_failures", []),
                 "warnings": _audit_snapshot.get("warnings", []),
@@ -2040,7 +2052,11 @@ class PredictionService:
             d.update(blended)
         return d
 
-    def _find_domestic_league_stats(self, team_name: str) -> "TeamStats | None":
+    def _find_domestic_league_stats(
+        self,
+        team_name: str,
+        canonical_team_id: int | None = None,
+    ) -> "TeamStats | None":
         """
         Cari row TeamStats dengan matches_played terbanyak dari liga domestik (bukan cup/UEFA).
         Dipakai sebagai fallback ketika stats kompetisi spesifik kurang dari threshold.
@@ -2048,11 +2064,26 @@ class PredictionService:
         from sqlalchemy import or_
         rows = (
             self.db.query(TeamStats)
-            .filter(TeamStats.team_name == team_name)
             .filter(or_(TeamStats.season.is_(None), TeamStats.season.notin_(_SENTINEL_SEASONS)))
             .all()
         )
         domestic = [r for r in rows if r.league not in _CUP_LEAGUES]
+        if canonical_team_id:
+            resolved = []
+            for league in {r.league for r in domestic}:
+                row = resolve_team_stats_row(
+                    self.db,
+                    team_name,
+                    league,
+                    canonical_team_id=canonical_team_id,
+                    preferred_season=self._resolve_season(league),
+                    excluded_seasons=_SENTINEL_SEASONS,
+                )
+                if row:
+                    resolved.append(row)
+            domestic = resolved
+        else:
+            domestic = [r for r in domestic if r.team_name == team_name]
         if not domestic:
             return None
         # Prefer baris musim yang di-resolve (hindari ambil musim lalu yang
@@ -2298,8 +2329,13 @@ class PredictionService:
             return out
         return None
 
-    def _get_enriched_stats(self, team_name: str, league: str) -> dict:
-        stats = self._query_team_stats(team_name, league)
+    def _get_enriched_stats(
+        self,
+        team_name: str,
+        league: str,
+        canonical_team_id: int | None = None,
+    ) -> dict:
+        stats = self._query_team_stats(team_name, league, canonical_team_id)
 
         # Name-map + fuzzy fallback — handle ESPN vs Sofascore name mismatch
         # (e.g. "Tromso" di Match vs "Tromsø IL" di TeamStats)
@@ -2310,7 +2346,7 @@ class PredictionService:
                 if mapped_name is None:
                     pass  # explicit skip — langsung ke domestic fallback
                 else:
-                    stats = self._query_team_stats(mapped_name, league)
+                    stats = self._query_team_stats(mapped_name, league, canonical_team_id)
                     if stats:
                         logger.info(f"       Stats name map: '{team_name}' → '{mapped_name}' [{league}]")
             # 2. Fuzzy fallback jika tidak ada di map
@@ -2364,7 +2400,7 @@ class PredictionService:
         # 2. Data ada tapi kurang dari threshold (sample terlalu kecil)
         stats_source = league
         if not stats or (stats.matches_played or 0) < _MIN_MATCHES_FOR_COMPETITION_STATS:
-            fallback = self._find_domestic_league_stats(team_name)
+            fallback = self._find_domestic_league_stats(team_name, canonical_team_id)
             if fallback and (not stats or (fallback.matches_played or 0) > (stats.matches_played or 0)):
                 logger.info(
                     f"       Stats fallback: {team_name} [{league}] "

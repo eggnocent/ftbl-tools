@@ -72,7 +72,7 @@ from backend.scraper.espn import (
 )
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
-from backend.services.team_identity_service import TeamIdentityService
+from backend.services.team_identity_service import TeamIdentityService, resolve_team_stats_row
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.services.fifa_ranking_service import (
@@ -831,32 +831,24 @@ def _sofascore_stats_payload(row: TeamStats | None) -> dict:
     }
 
 
-def _team_stats_row_for(db: Session, team_name: str, league: str) -> TeamStats | None:
-    """Baris TeamStats musim terbaru non-sentinel utk (team, league); exact → fuzzy ≥0.85."""
-    base = (
-        db.query(TeamStats)
-        .filter(TeamStats.league == league,
-                TeamStats.season.notin_(["PIT", "NT_PIT"]))
-    )
-    row = (base.filter(TeamStats.team_name == team_name)
-           .order_by(TeamStats.season.desc()).first())
-    if row:
-        return row
-    from difflib import SequenceMatcher
-    cands = base.all()
-    best, best_r = 0.0, None
-    for r in cands:
-        ratio = SequenceMatcher(None, team_name.lower(), r.team_name.lower()).ratio()
-        if ratio > best:
-            best, best_r = ratio, r
-    return best_r if best >= 0.85 else None
+def _team_stats_row_for(
+    db: Session,
+    team_name: str,
+    league: str,
+    canonical_team_id: int | None = None,
+) -> TeamStats | None:
+    return resolve_team_stats_row(db, team_name, league, canonical_team_id)
 
 
 def _sofascore_team_statistics_response(db: Session, match: Match, match_id: int) -> dict | None:
     """Fallback tab Statistik utk liga non-WhoScored (Tier B/C): TeamStats Sofascore.
     Return None bila kedua tim tak punya baris → caller lanjut ke NOT_AVAILABLE."""
-    home_row = _team_stats_row_for(db, match.home_team, match.league)
-    away_row = _team_stats_row_for(db, match.away_team, match.league)
+    home_row = _team_stats_row_for(
+        db, match.home_team, match.league, match.home_canonical_team_id
+    )
+    away_row = _team_stats_row_for(
+        db, match.away_team, match.league, match.away_canonical_team_id
+    )
     if not home_row and not away_row:
         return None
 
