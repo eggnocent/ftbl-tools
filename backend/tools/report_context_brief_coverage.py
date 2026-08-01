@@ -61,9 +61,9 @@ def run(*, db) -> dict[str, Any]:
     by_league: dict[str, dict] = defaultdict(
         lambda: {"n": 0, "coverage": Counter(), "signal": 0, "absences": 0,
                  "articles": 0, "dropped": 0, "errors": 0,
-                 "absence_without_lineup": 0})
+                 "absence_without_lineup": 0, "duped": 0})
     overall = {"n": 0, "signal": 0, "absences": 0, "dropped": 0, "errors": 0,
-               "articles": 0, "absence_without_lineup": 0,
+               "articles": 0, "absence_without_lineup": 0, "duped": 0,
                "coverage": Counter()}
 
     for r in uniq:
@@ -82,6 +82,7 @@ def run(*, db) -> dict[str, Any]:
             continue
         n_abs = len(brief.get("home_absences") or []) + len(brief.get("away_absences") or [])
         dropped = int(brief.get("_dropped_uncited") or 0)
+        duped = int(brief.get("_dropped_duplicate") or 0)
         has_signal = (r.coverage or "none") != "none"
         arts = (r.n_articles_home or 0) + (r.n_articles_away or 0)
 
@@ -92,6 +93,7 @@ def run(*, db) -> dict[str, Any]:
             tgt["absences"] += n_abs
             tgt["articles"] += arts
             tgt["dropped"] += dropped
+            tgt["duped"] += duped
             tgt["errors"] += int(bool(r.error))
             # Nilai tambah nyata: brief menemukan absensi PADA match yang pipeline
             # tak punya data missing-player-nya sama sekali.
@@ -108,6 +110,7 @@ def run(*, db) -> dict[str, Any]:
             "absence_without_lineup": d["absence_without_lineup"],
             "avg_articles": round(d["articles"] / n, 1),
             "dropped_uncited": d["dropped"],
+            "dropped_duplicate": d["duped"],
             "errors": d["errors"],
         }
 
@@ -147,7 +150,8 @@ def _print(rep: dict) -> None:
     print(f"    di antaranya pada match TANPA data missing pipeline: "
           f"{ov['absence_without_lineup']} match  ← nilai tambah nyata")
     print(f"  artikel rata-rata : {ov['avg_articles']}")
-    print(f"  butir ter-drop (tak ber-sitasi): {ov['dropped_uncited']}")
+    print(f"  butir ter-drop (tak ber-sitasi/grounding): {ov['dropped_uncited']}")
+    print(f"  duplikat nama pemain di-merge : {ov['dropped_duplicate']}")
     print(f"  error LLM         : {ov['errors']}")
     if ov.get("stale_sanitizer_skipped"):
         print(f"  DILEWATI (aturan sanitasi lama): "

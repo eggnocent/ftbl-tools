@@ -168,7 +168,10 @@ def test_llm_failure_recorded_not_raised(db):
 def test_sanitize_forces_enums_and_caps():
     dirty = {
         "coverage": "ULTRA",                                   # enum liar → none
-        "home_absences": [{"name": "X", "status": "vibes", "detail": "d"}] * 20,
+        # Nama dibuat BERBEDA: yang diuji di sini cap `_MAX_ITEMS`, bukan dedup
+        # (nama identik akan di-dedup jadi 1 dan capnya tak pernah teruji).
+        "home_absences": [{"name": f"X{i}", "status": "vibes", "detail": "d"}
+                          for i in range(20)],
         "away_absences": [{"no_name": True}],                  # tanpa nama → buang
         "home_context": ["c"] * 20,
         "away_context": [],
@@ -381,3 +384,53 @@ def test_grounding_skipped_when_titles_absent():
         "away_absences": [], "home_context": [], "away_context": [],
     }, n_articles=1)
     assert len(out["home_absences"]) == 1
+
+
+# ── Dedup absensi per nama ───────────────────────────────────────────────────
+
+def test_same_player_reported_by_many_outlets_is_one_item():
+    """Absensi lazim diliput ulang banyak outlet — korpus: Bonansea 3× dari tiga
+    artikel yang isinya sama. Tanpa dedup, prompt membaca "tiga pemain absen"
+    dan metrik absences_total ikut menggelembung."""
+    titles = ["Big blow: Alan Bonansea injured, out against Acassuso",
+              "Dura baja en Colon: Bonansea sufrio un esguince y estara tres semanas",
+              "Setback: Alan Bonansea injured, out against Acassuso"]
+    out = cb._sanitize({
+        "coverage": "rich", "home_absences": [], "home_context": [], "away_context": [],
+        "away_absences": [
+            {"name": "Alan Bonansea", "status": "out", "detail": "injured", "src": 0},
+            {"name": "Alan Bonansea", "status": "out",
+             "detail": "sprain, out for at least three weeks", "src": 1},
+            {"name": "Alan Bonansea", "status": "out", "detail": "injured", "src": 2},
+        ],
+    }, n_articles=3, titles=titles)
+    assert len(out["away_absences"]) == 1
+    # Detail TERPANJANG dipertahankan — urutan artikel bukan urutan kualitas.
+    assert out["away_absences"][0]["detail"] == "sprain, out for at least three weeks"
+    assert out["_dropped_duplicate"] == 2
+    assert out["_dropped_uncited"] == 0        # duplikat != gagal sitasi
+
+
+def test_dedup_is_per_side_not_global():
+    """Nama sama di dua tim adalah dua orang berbeda."""
+    out = cb._sanitize({
+        "coverage": "thin",
+        "home_absences": [{"name": "Silva", "status": "out", "detail": "d", "src": 0}],
+        "away_absences": [{"name": "Silva", "status": "out", "detail": "d", "src": 0}],
+        "home_context": [], "away_context": [],
+    }, n_articles=1, titles=["Silva out injured"])
+    assert len(out["home_absences"]) == 1 and len(out["away_absences"]) == 1
+    assert out["_dropped_duplicate"] == 0
+
+
+def test_duplicate_counter_persisted(db):
+    m = _match(db)
+    brief = {"coverage": "thin", "away_absences": [], "home_context": [], "away_context": [],
+             "home_absences": [
+                 {"name": "Weverton", "status": "out", "detail": "cedera", "src": 0},
+                 {"name": "weverton", "status": "out", "detail": "cedera lagi", "src": 0}]}
+    out = cb.generate_context_brief(db, m, mode="shadow",
+                                    fetch=_fetch_of([_art("Weverton cedera jelang laga", 2)], []),
+                                    llm=lambda p: brief)
+    assert out["dropped_duplicate"] == 1
+    assert json.loads(db.query(Snap).one().brief_json)["_dropped_duplicate"] == 1

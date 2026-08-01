@@ -169,8 +169,9 @@ def _resolve_src(item: Any, text: str, n_articles: int) -> int | None:
     return None
 
 
-# v1 = sitasi inline "[n]"; v2 = field `src` wajib; v3 = + grounding nama ke judul.
-_SANITIZER_VERSION = 3
+# v1 = sitasi inline "[n]"; v2 = field `src` wajib; v3 = + grounding nama ke judul;
+# v4 = + dedup absensi per nama (duplikat liputan tak lagi jadi butir terpisah).
+_SANITIZER_VERSION = 4
 
 _PLACEHOLDER_NAME_RE = re.compile(
     r"^(pemain|player|jugador|spieler|joueur)\s*\d*$|^\W*$", re.I)
@@ -224,7 +225,15 @@ def _sanitize(brief: dict, n_articles: int = 0, enforce_citation: bool = True,
         "home_context": [], "away_context": [],
     }
     dropped = 0
+    duped = 0
     for key in ("home_absences", "away_absences"):
+        # Satu pemain = SATU butir. Berita absensi lazim diberitakan ulang oleh
+        # banyak outlet (korpus: Bonansea muncul 3× dari artikel [5]/[8]/[10] yang
+        # isinya sama) — tanpa dedup, prompt membaca "tiga pemain absen" dan
+        # metrik `absences_total` yang jadi dasar gerbang promote ikut
+        # menggelembung ke arah optimis. Dedup per SISI, bukan global: nama sama
+        # di dua tim adalah dua orang.
+        seen_names: set[str] = set()
         for item in (brief.get(key) or [])[:_MAX_ITEMS]:
             if not isinstance(item, dict) or not item.get("name"):
                 dropped += 1
@@ -239,13 +248,27 @@ def _sanitize(brief: dict, n_articles: int = 0, enforce_citation: bool = True,
                                            if src < len(titles) else "")):
                 dropped += 1
                 continue
+            name = str(item["name"])[:64]
+            name_key = _strip_accents(name).strip()
             row = {
-                "name": str(item["name"])[:64],
+                "name": name,
                 "status": item.get("status") if item.get("status") in _STATUS_ENUM else "doubtful",
                 "detail": detail,
             }
             if src is not None:
                 row["src"] = src
+            if name_key in seen_names:
+                duped += 1
+                # Pertahankan detail TERPANJANG: outlet yang meliput ulang sering
+                # lebih informatif ("esguince, ≥3 minggu") daripada yang pertama
+                # terbit ("injured, out against X"). Urutan artikel bukan urutan
+                # kualitas, jadi jangan sekadar ambil yang pertama.
+                prev = next(r for r in out[key]
+                            if _strip_accents(r["name"]).strip() == name_key)
+                if len(detail) > len(prev.get("detail") or ""):
+                    prev.update(row)
+                continue
+            seen_names.add(name_key)
             out[key].append(row)
     for key in ("home_context", "away_context"):
         kept = []
@@ -268,6 +291,7 @@ def _sanitize(brief: dict, n_articles: int = 0, enforce_citation: bool = True,
             kept.append(text)
         out[key] = kept
     out["_dropped_uncited"] = dropped
+    out["_dropped_duplicate"] = duped
     # Penanda rezim aturan. Snapshot dari versi berbeda TAK BOLEH dicampur jadi
     # satu bukti: korpus v1 (sitasi inline) & v2 (src wajib, belum ber-grounding)
     # memuat absensi yang kini akan ditolak, dan laporan coverage sempat membaca
@@ -325,10 +349,12 @@ def generate_context_brief(db, match, *, mode: str | None = None,
     # dari brief supaya payload brief tetap bersih, tapi tetap tersimpan → kepatuhan
     # sitasi LLM bisa diukur dari korpus, bukan ditebak.
     dropped = brief.pop("_dropped_uncited", 0)
+    duped = brief.pop("_dropped_duplicate", 0)
     sanitizer_version = brief.pop("_sanitizer_version", _SANITIZER_VERSION)
     result = {
         "brief": brief,
         "dropped_uncited": dropped,
+        "dropped_duplicate": duped,
         "sanitizer_version": sanitizer_version,
         "mode": mode,
         "n_articles": {"home": len(home_arts), "away": len(away_arts)},
@@ -367,6 +393,7 @@ def _persist_snapshot(db, match, news: dict, result: dict) -> None:
             brief_json=json.dumps(
                 {**result["brief"],
                  "_dropped_uncited": result.get("dropped_uncited", 0),
+                 "_dropped_duplicate": result.get("dropped_duplicate", 0),
                  "_sanitizer_version": result.get("sanitizer_version")},
                 ensure_ascii=False),
             coverage=result["brief"]["coverage"],
