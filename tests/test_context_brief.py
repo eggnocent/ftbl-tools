@@ -434,3 +434,29 @@ def test_duplicate_counter_persisted(db):
                                     llm=lambda p: brief)
     assert out["dropped_duplicate"] == 1
     assert json.loads(db.query(Snap).one().brief_json)["_dropped_duplicate"] == 1
+
+
+# ── Default mode ─────────────────────────────────────────────────────────────
+
+def test_default_mode_is_off(db, monkeypatch):
+    """Default `off` sejak 2026-08-01. Guard regresi: bila default balik ke
+    `shadow`, SETIAP predict match upcoming diam-diam bayar median 9,6s (p90
+    33,1s) + 1 panggilan LLM untuk hasil yang di shadow langsung dibuang."""
+    monkeypatch.delenv("CONTEXT_BRIEF_MODE", raising=False)
+    m = _match(db)
+    fetch = _fetch_of([_art("Weverton cedera jelang laga", 2)], [])
+    out = cb.generate_context_brief(db, m, fetch=fetch, llm=lambda p: _GOOD_BRIEF)
+    assert out is None
+    assert fetch.calls == []                 # nol jaringan
+    assert db.query(Snap).count() == 0       # nol snapshot
+
+
+def test_shadow_still_reachable_when_asked(db, monkeypatch):
+    """Dimatikan != dihapus — fondasinya dipakai lagi saat retrieval ambil BODY."""
+    monkeypatch.setenv("CONTEXT_BRIEF_MODE", "shadow")
+    m = _match(db)
+    out = cb.generate_context_brief(db, m,
+                                    fetch=_fetch_of([_art("Weverton cedera jelang laga", 2)], []),
+                                    llm=lambda p: _GOOD_BRIEF)
+    assert out is not None and out["mode"] == "shadow"
+    assert db.query(Snap).count() == 1

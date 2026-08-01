@@ -1160,13 +1160,23 @@ class PredictionService:
             logger.warning(f"  [Snapshot] build failed (non-critical): {_snap_err}")
 
         # 8g. Context brief berita (Opsi A peta BB×AI) — CONTEXT_BRIEF_MODE:
-        # off / shadow (default: generate+snapshot, TAK masuk prompt) / on.
+        # off (DEFAULT) / shadow (generate+snapshot, TAK masuk prompt) / on.
+        #
+        # Default `off` sejak 2026-08-01, setelah fase ukurnya SELESAI dan hasilnya
+        # negatif (lihat CLAUDE.md): dari 20 absensi korpus hanya ~1-2 yang genuin,
+        # dan plafon inputnya rendah (1,8% judul membawa kosakata berita-tim).
+        # Biayanya nyata dan diukur dari `generated_at` snapshot berurutan: median
+        # 9,6s, p90 33,1s, max 79,8s per match — ditambahkan ke SETIAP predict match
+        # upcoming, tanpa cache, untuk hasil yang di mode shadow langsung dibuang.
+        # Menyalakan lagi = keputusan sadar (`CONTEXT_BRIEF_MODE=shadow`), dan itu
+        # hanya masuk akal setelah retrieval mengambil BODY artikel, bukan judul saja.
+        #
         # Guard PIT: HANYA match yang belum mulai — berita hari-ini utk match lampau
         # (backtest/finished) = look-ahead, jadi kelasnya di-skip struktural, bukan
         # diserahkan ke disiplin pemanggil. FAST_PREDICT ikut men-skip (biaya+latensi).
         _ctx_brief = None
         try:
-            _cb_mode = os.getenv("CONTEXT_BRIEF_MODE", "shadow").lower()
+            _cb_mode = os.getenv("CONTEXT_BRIEF_MODE", "off").lower()
             _match_upcoming = bool(
                 match.match_date and match.match_date > datetime.now()
             )

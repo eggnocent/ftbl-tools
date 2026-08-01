@@ -10,10 +10,18 @@ memprediksi, BUKAN memberi probabilitas. Dasar riset (docs/peta_bb_ai_flow):
         snapshot append-only (kegagalan pun direkam).
 
 Mode via env CONTEXT_BRIEF_MODE:
-  off    — mati total.
-  shadow — generate + persist snapshot, TIDAK masuk prompt Turn 1 (default;
-           kumpulkan bukti coverage/kualitas dulu — konvensi shadow→measure→promote).
+  off    — mati total. **DEFAULT sejak 2026-08-01.**
+  shadow — generate + persist snapshot, TIDAK masuk prompt Turn 1.
   on     — brief ikut disuntik ke prompt Turn 1 (arm tercatat di `used_in_prompt`).
+
+Kenapa default `off` dan bukan `shadow`: fase shadow→measure sudah DIJALANKAN
+sampai tuntas (korpus 44 match / 22 liga) dan jawabannya negatif — dari 20 absensi
+hanya ~1-2 yang genuin, sisanya karangan atau salah kategori (transfer, pelatih
+baru, kandidat debut), dan plafon inputnya sendiri rendah (1,8% judul membawa
+kosakata berita-tim). Shadow yang terus menyala berarti membayar median 9,6s /
+p90 33,1s per predict match upcoming untuk hasil yang langsung dibuang. Modul ini
+SENGAJA dipertahankan utuh — pertanyaan berikutnya (ambil BODY artikel, bukan
+judul) memakai fondasi yang sama; yang dimatikan cuma jalan otomatisnya.
 
 Guard PIT dua lapis: scraper hanya meloloskan artikel terbit < kickoff, dan
 pemanggil (prediction_service) hanya men-generate untuk match yang BELUM mulai —
@@ -316,7 +324,7 @@ def generate_context_brief(db, match, *, mode: str | None = None,
     jaringan/OpenAI. Return dict brief ter-sanitasi + meta, atau None bila mode off
     / tanpa kickoff. Nol artikel → TIDAK memanggil LLM (coverage none, biaya 0).
     """
-    mode = (mode or os.getenv("CONTEXT_BRIEF_MODE", "shadow")).lower()
+    mode = (mode or os.getenv("CONTEXT_BRIEF_MODE", "off")).lower()
     if mode not in ("shadow", "on"):
         return None
     if match is None or match.match_date is None:

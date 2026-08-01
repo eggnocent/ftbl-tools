@@ -58,7 +58,9 @@ ODDS_API_KEY=                        # The Odds API (legacy, opsional)
 RAPIDAPI_KEY=                        # RapidAPI / API-Football (legacy, opsional)
 TEAM_STATS_ARBITRATION_MODE=legacy   # legacy | shadow | canary | full
 TEAM_STATS_ARBITRATION_CANARY_PERCENT=0
-CONTEXT_BRIEF_MODE=shadow            # off | shadow | on — brief berita pra-match (Opsi A)
+CONTEXT_BRIEF_MODE=off               # off (default) | shadow | on — brief berita pra-match
+                                     # (Opsi A; dimatikan 2026-08-01 setelah fase ukur
+                                     #  selesai & hasilnya negatif — lihat CLAUDE.md)
 ```
 
 > **Catatan VM:** Jika backend jalan di Linux VM dan Ollama di Windows host, set `OLLAMA_HOST=http://192.168.0.162:11434` (bridged) atau `http://10.0.2.2:11434` (NAT). Windows harus set `OLLAMA_HOST=0.0.0.0:11434`.
