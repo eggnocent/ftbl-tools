@@ -60,6 +60,10 @@ class Match(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     best_bet = Column(Text, nullable=True)   # JSON string dari Ollama: {market, selection, odds, confidence, stat_argument}
+    # Kandidat selector yang ditahan oleh hard readiness gate. Tidak pernah boleh
+    # diperlakukan UI sebagai rekomendasi aktif; disimpan agar alasan suppression
+    # dapat diaudit tanpa menghapus bukti keputusan selector.
+    best_bet_suppressed = Column(Text, nullable=True)
     ai_analysis = Column(Text, nullable=True)  # JSON cache analisis AI naratif (ai_analysis_service): {analysis, suggestion, signature, ...}
     forebet_url  = Column(String, nullable=True)   # URL halaman Forebet untuk match ini
     forebet_data = Column(Text, nullable=True)     # JSON: {prob_home, prob_draw, prob_away, prediction_1x2, predicted_score, avg_goals, prob_over25, prob_btts_yes, home_form, away_form, h2h, ...}
@@ -2025,6 +2029,7 @@ def init_db():
             ("predictions",  "odds_at_prediction",    "TEXT"),
             ("predictions",  "odds_at_close",         "TEXT"),
             ("matches",      "best_bet",               "TEXT"),
+            ("matches",      "best_bet_suppressed",    "TEXT"),
             ("matches",      "ai_analysis",            "TEXT"),
             ("matches",      "forebet_url",            "TEXT"),
             ("matches",      "forebet_data",           "TEXT"),

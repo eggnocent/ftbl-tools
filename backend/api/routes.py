@@ -460,22 +460,12 @@ def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db))
 
 
 def _build_match_prediction_readiness(db: Session, match_id: int) -> dict:
-    from backend.core.prediction.snapshot_builder import build_audit_snapshot
-    from backend.services.prediction_readiness_service import build_prediction_readiness
+    from backend.services.prediction_readiness_service import build_current_prediction_readiness
 
-    prediction_rows = db.query(Prediction).filter(Prediction.match_id == match_id).all()
-    model_result = {
-        row.prediction_type: {"prediction": row.prediction_value}
-        for row in prediction_rows
-        if row.prediction_type
-    } or None
-    return build_prediction_readiness(
-        audit_snapshot=build_audit_snapshot(db, match_id),
-        market_odds=get_odds_summary(match_id, db),
-        model_result=model_result,
-        persist_requested=False,
-        backtest=False,
-    )
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        return {"ready_for_market_selection": False, "blocking_reason_codes": ["MATCH_NOT_FOUND"]}
+    return build_current_prediction_readiness(db, match)
 
 
 def _approved_whoscored_team_id(db: Session, canonical_team_id: int | None) -> str | None:
@@ -8071,6 +8061,12 @@ def _match_to_dict(m: Match) -> dict:
             best_bet = _json.loads(m.best_bet)
         except Exception:
             pass
+    best_bet_suppressed = None
+    if getattr(m, "best_bet_suppressed", None):
+        try:
+            best_bet_suppressed = _json.loads(m.best_bet_suppressed)
+        except Exception:
+            pass
     prediction_readiness = None
     try:
         latest_prediction = max(
@@ -8095,6 +8091,7 @@ def _match_to_dict(m: Match) -> dict:
         "home_score": m.home_score,
         "away_score": m.away_score,
         "best_bet": best_bet,
+        "best_bet_suppressed": best_bet_suppressed,
         "prediction_readiness": prediction_readiness,
     }
 

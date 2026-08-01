@@ -18,7 +18,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from backend.models.database import AiPanelSuggestionSnapshot as Snap
-from backend.models.database import Base, Match
+from backend.models.database import Base, Match, Prediction
 from backend.tools import eval_ai_panel as ev
 
 
@@ -224,3 +224,225 @@ def test_suggestion_key_contract_is_market_not_market_type(db):
 
     row = db.query(Snap).filter(Snap.match_id == 9).one()
     assert (row.market_type, row.selection) == ("btts", "No")
+
+
+def test_hard_readiness_block_allows_ai_explanation_but_never_a_pick(db, monkeypatch):
+    """AI must not bypass a pipeline hard block simply because market rows exist."""
+    from backend.services import ai_analysis_service as svc
+    from backend.services import prediction_readiness_service as readiness_service
+
+    match = _finished(db, mid=10, league="Premier League")
+    db.add(Prediction(
+        match_id=match.id,
+        prediction_type="over_under",
+        prediction_value="Over 2.5",
+        confidence=0.62,
+        feature_snapshot=json.dumps({
+            "prediction_readiness": {
+                "ready_for_market_selection": False,
+                "selection_status": "SUPPRESSED",
+                "blocking_reason_codes": ["ODDS_1XBET_STALE"],
+                "reason_codes": ["ODDS_1XBET_STALE"],
+            },
+            "data_quality": {"tier": "high", "issues": []},
+        }),
+    ))
+    db.commit()
+
+    monkeypatch.setattr(
+        readiness_service,
+        "build_current_prediction_readiness",
+        lambda *_args, **_kwargs: {
+            "ready_for_market_selection": False,
+            "selection_status": "SUPPRESSED",
+            "blocking_reason_codes": ["ODDS_1XBET_STALE"],
+            "advisory_reason_codes": [],
+            "reason_codes": ["ODDS_1XBET_STALE"],
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "chat_stream",
+        lambda **_kwargs: iter([json.dumps({
+            "analysis": "Odds perlu diperbarui sebelum taruhan dipilih.",
+            "suggested_market_type": "over_under",
+            "suggested_selection": "Over 2.5",
+            "suggested_rationale": "contoh",
+            "suggested_caveat": "contoh",
+        })]),
+    )
+
+    result = svc.generate_match_analysis(db, match.id, force=True)
+
+    assert result["recommendation_status"] == "BLOCKED"
+    assert result["suggestion"] is None
+    assert result["prediction_readiness"]["blocking_reason_codes"] == ["ODDS_1XBET_STALE"]
+
+
+def test_model_best_bet_is_primary_and_ai_returns_narrative_only(db, monkeypatch):
+    """AI must not create a second recommendation when the model has a Best Bet."""
+    from backend.services import ai_analysis_service as svc
+    from backend.services import prediction_readiness_service as readiness_service
+
+    match = _finished(db, mid=13, league="Premier League")
+    match.best_bet = json.dumps({
+        "market": "asian_handicap",
+        "selection": "Home -0.5",
+        "confidence": 0.60,
+        "odds": 1.49,
+    })
+    db.add(Prediction(
+        match_id=match.id,
+        prediction_type="asian_handicap",
+        prediction_value="Home -0.5",
+        confidence=0.60,
+    ))
+    db.commit()
+    monkeypatch.setattr(
+        readiness_service,
+        "build_current_prediction_readiness",
+        lambda *_args, **_kwargs: {
+            "ready_for_market_selection": True,
+            "selection_status": "ACTIVE",
+            "blocking_reason_codes": [],
+            "advisory_reason_codes": [],
+            "reason_codes": [],
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "chat_stream",
+        lambda **_kwargs: iter([json.dumps({
+            "analysis": "Best Bet model layak dipakai dengan catatan risiko.",
+            "suggested_market_type": "btts",
+            "suggested_selection": "Yes",
+            "suggested_rationale": "jangan dipakai sebagai rekomendasi kedua",
+            "suggested_caveat": "contoh",
+        })]),
+    )
+
+    result = svc.generate_match_analysis(db, match.id, force=True)
+
+    assert result["recommendation_status"] == "MODEL_PRIMARY"
+    assert result["has_best_bet"] is True
+    assert result["suggestion"] is None
+
+
+def test_ai_fallback_is_available_without_model_best_bet(db, monkeypatch):
+    """AI may select one fallback only when the model has no Best Bet."""
+    from backend.services import ai_analysis_service as svc
+    from backend.services import prediction_readiness_service as readiness_service
+
+    match = _finished(db, mid=14, league="Premier League")
+    rows = [{
+        "type": "over_under", "label": "Over/Under", "pick": "Over 2.5",
+        "confidence_pct": 62, "edge_pp": 2.0, "edge_source": "pasar",
+        "gated": False, "value_bet": True, "odds": 1.85,
+        "policy_excluded": False, "ai_eligible": True,
+    }]
+    readiness = {
+        "ready_for_market_selection": True,
+        "selection_status": "NO_CANDIDATE",
+        "blocking_reason_codes": [],
+        "advisory_reason_codes": [],
+        "reason_codes": [],
+    }
+    monkeypatch.setattr(
+        svc,
+        "_collect",
+        lambda *_args, **_kwargs: (
+            rows, None, None,
+            {"tier": "high", "issues": []},
+            readiness,
+        ),
+    )
+    monkeypatch.setattr(
+        readiness_service,
+        "build_current_prediction_readiness",
+        lambda *_args, **_kwargs: readiness,
+    )
+    monkeypatch.setattr(
+        svc,
+        "chat_stream",
+        lambda **_kwargs: iter([json.dumps({
+            "analysis": "Tidak ada Best Bet model; fallback AI tersedia.",
+            "suggested_market_type": "over_under",
+            "suggested_selection": "Over 2.5",
+            "suggested_rationale": "fallback",
+            "suggested_caveat": "risiko",
+        })]),
+    )
+
+    result = svc.generate_match_analysis(db, match.id, force=True)
+
+    assert result["recommendation_status"] == "AI_FALLBACK"
+    assert result["suggestion"]["market"] == "over_under"
+
+
+def test_cached_ai_pick_is_sanitized_when_live_readiness_becomes_blocked(db, monkeypatch):
+    """GET cache must never revive a pick that current readiness has suppressed."""
+    from backend.services import ai_analysis_service as svc
+    from backend.services import prediction_readiness_service as readiness_service
+
+    match = _finished(db, mid=11, league="Premier League")
+    match.ai_analysis = json.dumps({
+        "analysis": "Rekomendasi lama.",
+        "suggestion": {"market": "over_under", "selection": "Over 2.5"},
+        "signature": "old",
+    })
+    db.add(Prediction(
+        match_id=match.id,
+        prediction_type="over_under",
+        prediction_value="Over 2.5",
+        confidence=0.62,
+    ))
+    db.commit()
+    monkeypatch.setattr(
+        readiness_service,
+        "build_current_prediction_readiness",
+        lambda *_args, **_kwargs: {
+            "ready_for_market_selection": False,
+            "selection_status": "SUPPRESSED",
+            "blocking_reason_codes": ["ODDS_1XBET_STALE"],
+            "advisory_reason_codes": [],
+            "reason_codes": ["ODDS_1XBET_STALE"],
+        },
+    )
+
+    cached = svc.get_cached_analysis(db, match.id)
+
+    assert cached["recommendation_status"] == "BLOCKED"
+    assert cached["suggestion"] is None
+    assert cached["stale"] is True
+
+
+def test_stale_cached_ai_pick_is_not_returned_as_actionable(db, monkeypatch):
+    from backend.services import ai_analysis_service as svc
+    from backend.services import prediction_readiness_service as readiness_service
+
+    match = _finished(db, mid=12, league="Premier League")
+    match.ai_analysis = json.dumps({
+        "analysis": "Rekomendasi lama.",
+        "suggestion": {"market": "over_under", "selection": "Over 2.5"},
+        "signature": "old",
+    })
+    db.add(Prediction(
+        match_id=match.id,
+        prediction_type="over_under",
+        prediction_value="Over 2.5",
+        confidence=0.62,
+    ))
+    db.commit()
+    monkeypatch.setattr(
+        readiness_service,
+        "build_current_prediction_readiness",
+        lambda *_args, **_kwargs: {
+            "ready_for_market_selection": True,
+            "selection_status": "ACTIVE",
+            "blocking_reason_codes": [],
+            "advisory_reason_codes": [],
+            "reason_codes": [],
+        },
+    )
+
+    assert svc.get_cached_analysis(db, match.id) is None

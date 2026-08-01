@@ -61,6 +61,17 @@ def test_odds_stale_requires_1xbet_refresh_action():
     assert readiness["required_action_codes"] == ["REFRESH_1XBET_ODDS"]
 
 
+def test_invalid_odds_requires_1xbet_refresh_action():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(odds_status="INVALID"),
+        market_odds=_fresh_odds(),
+        model_result=_model_result(),
+    )
+
+    assert readiness["ready_for_market_selection"] is False
+    assert readiness["required_action_codes"] == ["REFRESH_1XBET_ODDS"]
+
+
 def test_dry_run_does_not_create_blocking_action():
     readiness = build_prediction_readiness(
         audit_snapshot=_audit(),
@@ -96,6 +107,10 @@ def test_market_false_with_missing_odds_clears_best_bet():
 
     assert readiness["ready_for_market_selection"] is False
     assert result["best_bet"] is None
+    assert result["best_bet_suppressed"] == {
+        "candidate": {"market": "over_under", "selection": "Over 2.5"},
+        "blocking_reason_codes": ["ODDS_1XBET_MISSING"],
+    }
     assert result["market_selection_note"]
 
 

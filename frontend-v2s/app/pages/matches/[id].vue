@@ -43,6 +43,11 @@ interface BestBet {
   odds?: number | null
 }
 
+interface SuppressedBestBet {
+  candidate?: BestBet | null
+  blocking_reason_codes?: string[]
+}
+
 interface PredictionRequiredAction {
   code: string
   label: string
@@ -57,6 +62,10 @@ interface PredictionReadiness {
   ready_for_value_bet: boolean
   ready_for_persist: boolean
   reason_codes: string[]
+  blocking_reason_codes?: string[]
+  advisory_reason_codes?: string[]
+  selection_status?: 'ACTIVE' | 'SUPPRESSED' | 'NO_CANDIDATE' | string
+  candidate_market?: string | null
   required_action_codes?: string[]
   required_actions?: PredictionRequiredAction[]
   note?: string | null
@@ -90,6 +99,7 @@ interface MatchDetail {
   away_score?: number | null
   predictions: Prediction[]
   best_bet?: BestBet | null
+  best_bet_suppressed?: SuppressedBestBet | null
   prediction_readiness?: PredictionReadiness | null
   backtest?: BacktestResult | null
 }
@@ -1010,10 +1020,7 @@ const predictionReadiness = computed<PredictionReadiness | null>(() =>
 
 const shouldShowMarketReadinessNotice = computed(() => {
   const readiness = predictionReadiness.value
-  return Boolean(
-    readiness?.ready_for_probability_model
-    && readiness.ready_for_market_selection === false
-  )
+  return Boolean(readiness && readiness.ready_for_market_selection === false)
 })
 
 const needsOddsRefresh = computed(() => {
@@ -1031,6 +1038,13 @@ function readinessReasonText(code: string): string {
     MARKET_OU_MISSING: 'market Over/Under belum tersedia',
     MARKET_BTTS_MISSING: 'market BTTS belum tersedia',
     MARKET_DC_MISSING: 'market Double Chance belum tersedia',
+    MARKET_EU_HANDICAP_MISSING: 'market EU Handicap belum tersedia',
+    IDENTITY_CANONICAL_MISSING: 'identitas canonical tim belum valid',
+    MODEL_PROBABILITY_MISSING: 'probabilitas model belum tersedia',
+    ODDS_1XBET_INVALID: 'odds 1xBet tidak valid',
+    AUDIT_FAIL: 'kelengkapan graph audit terbatas',
+    READINESS_UNAVAILABLE: 'status readiness belum tersedia',
+    READINESS_EVALUATION_FAILED: 'validasi kesiapan taruhan gagal',
     PLAYER_POST_KICKOFF_BLOCKED: 'player feature diblokir guard post-kickoff',
     DRY_RUN: 'dry-run',
   }
@@ -1260,6 +1274,8 @@ interface AiAnalysis {
   analysis: string; suggestion: AiSuggestion | null
   has_best_bet: boolean; consensus?: AiConsensus | null; is_nt?: boolean
   data_quality?: { tier?: string; issues?: string[] }
+  recommendation_status?: 'MODEL_PRIMARY' | 'AI_FALLBACK' | 'BLOCKED' | 'NO_RECOMMENDATION' | string
+  prediction_readiness?: Pick<PredictionReadiness, 'blocking_reason_codes' | 'advisory_reason_codes' | 'selection_status'>
   generated_at?: string; model?: string
   cached?: boolean; stale?: boolean
 }
@@ -2074,11 +2090,11 @@ onUnmounted(() => {
               <AlertCircle class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div class="space-y-1">
                 <p class="font-semibold text-amber-900">
-                  Model probability tersedia, tapi market/value bet belum tersedia karena odds 1xBet missing/stale.
+                  Best Bet ditahan sampai data inti taruhan siap.
                 </p>
                 <div class="flex flex-wrap gap-1.5">
                   <span
-                    v-for="reason in predictionReadiness?.reason_codes ?? []"
+                    v-for="reason in predictionReadiness?.blocking_reason_codes ?? predictionReadiness?.reason_codes ?? []"
                     :key="reason"
                     class="px-2 py-0.5 rounded-md bg-white/70 text-[11px] font-semibold text-amber-800"
                   >
@@ -2177,7 +2193,7 @@ onUnmounted(() => {
           <template v-else>
             <!-- Best Bet card -->
             <div
-              v-if="match.best_bet"
+              v-if="match.best_bet && !shouldShowMarketReadinessNotice"
               class="rounded-2xl border p-6 space-y-4 bg-[#5478FF]/5 border border-[#5478FF]/20"
             >
               <p class="text-xs font-semibold uppercase tracking-wider text-[#5478FF]">
@@ -2217,6 +2233,29 @@ onUnmounted(() => {
               </div>
 
               <ConfidenceBar :value="match.best_bet.confidence" :show-label="false" />
+            </div>
+
+            <div
+              v-else-if="match.best_bet_suppressed?.candidate"
+              class="rounded-2xl border border-amber-200 bg-amber-50 p-6 space-y-3"
+            >
+              <p class="text-xs font-semibold uppercase tracking-wider text-amber-700">
+                Best Bet Ditahan
+              </p>
+              <p class="text-sm text-amber-900">
+                Kandidat {{ bestBetMarketLabel(match.best_bet_suppressed.candidate.market) }}
+                <span class="font-semibold">{{ match.best_bet_suppressed.candidate.selection }}</span>
+                tidak aktif sampai blokir data inti terselesaikan.
+              </p>
+              <div class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="reason in match.best_bet_suppressed.blocking_reason_codes ?? []"
+                  :key="reason"
+                  class="px-2 py-0.5 rounded-md bg-white/70 text-[11px] font-semibold text-amber-800"
+                >
+                  {{ readinessReasonText(reason) }}
+                </span>
+              </div>
             </div>
 
             <!-- Market breakdown grid -->
@@ -2313,7 +2352,7 @@ onUnmounted(() => {
               <!-- Belum ada analisis → tombol generate -->
               <div v-if="!aiAnalysis && !aiLoading" class="space-y-2">
                 <p class="text-sm text-muted-foreground">
-                  Minta AI menganalisis hasil prediksi & memilih best bet versi analis.
+                  Minta AI memberi narasi pendukung; AI hanya menjadi fallback jika Best Bet model tidak tersedia.
                 </p>
                 <button
                   class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg bg-[#5478FF]/10 text-[#5478FF] hover:bg-[#5478FF]/20 transition-colors"
@@ -2357,17 +2396,28 @@ onUnmounted(() => {
                   <span class="text-muted-foreground">({{ Object.entries(aiAnalysis.consensus.sources).map(([k,v]) => `${k}: ${v}`).join(' · ') }})</span>
                 </div>
 
-                <!-- Best bet versi analis AI (selalu ada) -->
-                <div
-                  v-if="aiAnalysis.suggestion"
-                  class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 space-y-1.5"
-                >
+              <div
+                v-if="aiAnalysis.recommendation_status === 'MODEL_PRIMARY'"
+                class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 text-xs text-[#3656C9]"
+              >
+                Best Bet model adalah rekomendasi utama. Analis AI hanya memberikan narasi pendukung.
+              </div>
+
+              <!-- AI fallback hanya muncul jika Best Bet model tidak tersedia. -->
+              <div
+                v-if="aiAnalysis.recommendation_status === 'BLOCKED'"
+                class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800"
+              >
+                Analis AI tidak memberi Best Bet karena market selection diblokir:
+                {{ (aiAnalysis.prediction_readiness?.blocking_reason_codes || []).map(readinessReasonText).join(' · ') || 'data inti taruhan belum siap' }}.
+              </div>
+
+              <div
+                v-if="aiAnalysis.recommendation_status === 'AI_FALLBACK' && aiAnalysis.suggestion"
+                class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 space-y-1.5"
+              >
                   <p class="text-[11px] font-semibold uppercase tracking-wider text-[#5478FF]">
-                    Best Bet Analis AI
-                    <span
-                      v-if="match.best_bet && aiAnalysis.suggestion.market !== match.best_bet.market"
-                      class="ml-1 normal-case font-normal text-amber-600"
-                    >· beda dari best bet pipeline ({{ bestBetMarketLabel(match.best_bet.market) }})</span>
+                    Best Bet Analis AI · Fallback
                   </p>
                   <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-xs text-muted-foreground">{{ aiAnalysis.suggestion.label }}</span>

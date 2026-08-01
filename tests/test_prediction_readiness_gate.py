@@ -64,7 +64,7 @@ def test_odds_stale_keeps_probability_but_blocks_market():
     assert "ODDS_1XBET_STALE" in readiness["reason_codes"]
 
 
-def test_audit_fail_blocks_probability_model():
+def test_context_audit_fail_is_advisory_when_core_inputs_are_ready():
     readiness = build_prediction_readiness(
         audit_snapshot=_audit(result="FAIL", ready=False),
         market_odds=_fresh_1xbet(),
@@ -72,9 +72,10 @@ def test_audit_fail_blocks_probability_model():
         persist_requested=False,
     )
 
-    assert readiness["ready_for_probability_model"] is False
-    assert readiness["ready_for_market_selection"] is False
-    assert "AUDIT_FAIL" in readiness["reason_codes"]
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is True
+    assert readiness["blocking_reason_codes"] == []
+    assert "AUDIT_FAIL" in readiness["advisory_reason_codes"]
 
 
 def test_dry_run_sets_persist_false():
@@ -115,6 +116,7 @@ def test_selected_market_missing_blocks_market_selection():
         model_result={
             "poisson_probs": {"home": 0.55, "draw": 0.25, "away": 0.20},
             "asian_handicap": {"side": "Home", "line": "-0.5"},
+            "best_bet": {"market": "asian_handicap", "selection": "Home -0.5"},
         },
         persist_requested=False,
     )
@@ -122,6 +124,58 @@ def test_selected_market_missing_blocks_market_selection():
     assert readiness["ready_for_probability_model"] is True
     assert readiness["ready_for_market_selection"] is False
     assert "MARKET_AH_MISSING" in readiness["reason_codes"]
+
+
+def test_missing_non_candidate_market_does_not_block_selected_best_bet():
+    odds = _fresh_1xbet()
+    odds.pop("spreads")
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=odds,
+        model_result={
+            "poisson_probs": {"home": 0.55, "draw": 0.25, "away": 0.20},
+            "best_bet": {"market": "over_under", "selection": "Over 2.5"},
+        },
+        persist_requested=False,
+    )
+
+    assert readiness["ready_for_market_selection"] is True
+    assert readiness["selection_status"] == "ACTIVE"
+
+
+def test_missing_canonical_identity_is_hard_block():
+    audit = _audit(result="FAIL", ready=False)
+    audit["hard_failures"] = ["HOME_CANONICAL_TEAM_MISSING"]
+    readiness = build_prediction_readiness(
+        audit_snapshot=audit,
+        market_odds=_fresh_1xbet(),
+        model_result={**_model_result(), "best_bet": {"market": "over_under"}},
+        persist_requested=True,
+    )
+
+    assert readiness["ready_for_probability_model"] is False
+    assert readiness["ready_for_market_selection"] is False
+    assert readiness["selection_status"] == "SUPPRESSED"
+    assert readiness["blocking_reason_codes"] == ["IDENTITY_CANONICAL_MISSING"]
+
+
+def test_eu_handicap_only_uses_supported_quote_proxies():
+    active = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=_fresh_1xbet(),
+        model_result={**_model_result(), "best_bet": {"market": "eu_handicap", "selection": "Home +1"}},
+        persist_requested=False,
+    )
+    blocked = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=_fresh_1xbet(),
+        model_result={**_model_result(), "best_bet": {"market": "eu_handicap", "selection": "Home -1"}},
+        persist_requested=False,
+    )
+
+    assert active["ready_for_market_selection"] is True
+    assert blocked["ready_for_market_selection"] is False
+    assert "MARKET_EU_HANDICAP_MISSING" in blocked["blocking_reason_codes"]
 
 
 def test_player_shadow_warning_does_not_block_probability_model():
@@ -134,7 +188,7 @@ def test_player_shadow_warning_does_not_block_probability_model():
 
     assert readiness["ready_for_probability_model"] is True
     assert readiness["ready_for_market_selection"] is True
-    assert "PLAYER_FEATURE_SHADOW_ONLY" not in readiness["reason_codes"]
+    assert "PLAYER_FEATURE_SHADOW_ONLY" in readiness["advisory_reason_codes"]
 
 
 def test_player_post_kickoff_warning_does_not_block_probability_model():

@@ -1254,6 +1254,14 @@ class PredictionService:
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")
 
+        # Simpan keputusan selector sebelum readiness memutuskan apakah ia boleh
+        # dipublikasikan sebagai Best Bet aktif. Ini membedakan "tidak ada kandidat"
+        # dari "kandidat ada tetapi ditahan karena odds/identitas/probabilitas inti".
+        _best_bet_before_readiness = (
+            dict(result["best_bet"])
+            if isinstance(result.get("best_bet"), dict)
+            else None
+        )
         try:
             from backend.services.prediction_readiness_service import (
                 apply_prediction_readiness_gate,
@@ -1277,15 +1285,27 @@ class PredictionService:
                     )
                 apply_prediction_readiness_gate(result, _prediction_readiness)
         except Exception as _readiness_err:
-            logger.warning(f"       [Readiness] gate failed (non-critical): {_readiness_err}")
+            # Readiness adalah batas publikasi taruhan, jadi gagal menghitungnya
+            # harus fail-closed. Sebelumnya fallback ini membiarkan Best Bet aktif
+            # tepat saat kontrak proteksinya tidak bisa diverifikasi.
+            logger.error(f"       [Readiness] gate failed; suppressing best_bet: {_readiness_err}")
             _prediction_readiness = {
-                "ready_for_probability_model": True,
-                "ready_for_market_selection": True,
-                "ready_for_value_bet": True,
-                "ready_for_persist": bool(persist and not backtest),
-                "reason_codes": ["READINESS_GATE_ERROR"],
+                "ready_for_probability_model": False,
+                "ready_for_market_selection": False,
+                "ready_for_value_bet": False,
+                "ready_for_persist": False,
+                "reason_codes": ["READINESS_EVALUATION_FAILED"],
+                "blocking_reason_codes": ["READINESS_EVALUATION_FAILED"],
+                "advisory_reason_codes": [],
+                "selection_status": "SUPPRESSED" if _best_bet_before_readiness else "NO_CANDIDATE",
                 "note": str(_readiness_err)[:240],
             }
+            if _best_bet_before_readiness:
+                result["best_bet_suppressed"] = {
+                    "candidate": _best_bet_before_readiness,
+                    "blocking_reason_codes": ["READINESS_EVALUATION_FAILED"],
+                }
+            result["best_bet"] = None
 
         # 10. Hapus prediksi lama + simpan baru — HANYA bila persist=True.
         # Mode no-persist (default backtest): state produksi tak disentuh sama sekali.
@@ -1350,11 +1370,18 @@ class PredictionService:
         # match upcoming).
         import json as _json
         best_bet = result.get("best_bet")
+        suppressed_best_bet = result.get("best_bet_suppressed")
         if persist:
             if best_bet and isinstance(best_bet, dict):
                 match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
+                match.best_bet_suppressed = None
             else:
                 match.best_bet = None
+                match.best_bet_suppressed = (
+                    _json.dumps(suppressed_best_bet, ensure_ascii=False)
+                    if isinstance(suppressed_best_bet, dict)
+                    else None
+                )
             self.db.commit()
         else:
             # Jaring pengaman, bukan bagian dari perbaikan: pada run nyata session selalu
@@ -1460,6 +1487,12 @@ class PredictionService:
                 "ready_for_prematch_analysis": _audit_snapshot.get("ready_for_prematch_analysis"),
             }
             _feature_snapshot["prediction_readiness"] = _prediction_readiness
+            _feature_snapshot["best_bet_selection"] = {
+                "status": _prediction_readiness.get("selection_status"),
+                "candidate": _best_bet_before_readiness,
+                "active": best_bet if isinstance(best_bet, dict) else None,
+                "suppressed": suppressed_best_bet if isinstance(suppressed_best_bet, dict) else None,
+            }
 
         # LLM signal snapshot
         _llm_snap: dict = {}
@@ -1535,6 +1568,7 @@ class PredictionService:
             "summary": result.get("summary"),
             "predictions": self._extract_predictions(result),
             "best_bet": best_bet,
+            "best_bet_suppressed": suppressed_best_bet,
             "model_used": self.model,
             "has_odds": market_odds is not None,
             "value_bets": value_bets,

@@ -1,8 +1,8 @@
 """Analisis AI naratif atas hasil prediksi (gpt-4o-mini / provider aktif).
 
 Membaca 6 market yang sudah diprediksi (Prediction rows + best_bet) lalu meminta
-LLM menarasikan gambaran prediksi dalam Bahasa Indonesia. Jika TIDAK ada best_bet,
-LLM menyarankan TEPAT 1 market (non-gated) sebagai pilihan diskresioner + caveat.
+LLM menarasikan gambaran prediksi dalam Bahasa Indonesia. `best_bet` pipeline adalah
+rekomendasi utama; hanya bila tidak ada, LLM boleh menyarankan satu fallback.
 
 Grounded: LLM hanya diberi angka yang SUDAH dihitung pipeline (pick, confidence,
 edge vs pasar, status gated/value) → tidak menghitung ulang / berhalusinasi. Untuk
@@ -18,8 +18,9 @@ Dua kebijakan yang WAJIB dijaga sinkron dengan pipeline (lihat FIX #1 & #2 di ba
     kuotasi bandar. Tag no-odds/anchor-konstanta (audit kelas-2) → edge None
     (TAK DIKETAHUI), bukan angka positif.
 
-Cache di Match.ai_analysis (JSON) dengan signature = hash dari prediksi saat ini →
-re-generate prediksi otomatis meng-invalidate (signature beda). `force=True` paksa.
+Cache di Match.ai_analysis (JSON) dengan signature = hash dari prediksi, odds, dan
+readiness live saat ini → perubahan harga/status pasar meng-invalidate cache.
+`force=True` paksa.
 """
 import hashlib
 import json
@@ -44,6 +45,10 @@ _MKT_ORDER = ["1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "dou
 
 # Saran AI WAJIB odds > ambang ini (keputusan user: jangan rekomendasi odds rendah).
 _AI_MIN_ODDS = 1.40
+
+# Bump this whenever the meaning of the AI recommendation payload changes.
+# Existing cached analyses must not bypass the model-primary/AI-fallback contract.
+_ANALYSIS_CONTRACT_VERSION = "model_primary_ai_fallback_v1"
 
 # FIX #1 (2026-07-27): PARITAS KEBIJAKAN dengan best_bet pipeline.
 # `_bb_scores` di market_service.py hanya menilai {over_under, asian_handicap,
@@ -384,7 +389,29 @@ def _data_quality_from_predictions(preds: list[Prediction]) -> dict:
     }
 
 
-def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None, dict]:
+def _current_prediction_readiness(db, match: Match, preds: list[Prediction]) -> dict:
+    """Use the same live gate as the prediction/readiness API.
+
+    A persisted prediction snapshot is evidence of the original run, not proof
+    that its odds are still fresh. If this evaluation itself fails, fail closed:
+    analysis may still explain the model, but no bet can be recommended.
+    """
+    try:
+        from backend.services.prediction_readiness_service import build_current_prediction_readiness
+
+        return build_current_prediction_readiness(db, match, prediction_rows=preds)
+    except Exception as exc:
+        logger.warning("[AI-Analysis] live readiness failed for match %s: %s", match.id, exc)
+        return {
+            "ready_for_market_selection": False,
+            "selection_status": "SUPPRESSED",
+            "blocking_reason_codes": ["READINESS_EVALUATION_FAILED"],
+            "advisory_reason_codes": [],
+            "reason_codes": ["READINESS_EVALUATION_FAILED"],
+        }
+
+
+def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None, dict, dict]:
     preds = db.query(Prediction).filter(Prediction.match_id == match.id).all()
     by_type = {p.prediction_type: p for p in preds}
     try:
@@ -422,15 +449,24 @@ def _collect(db, match: Match) -> tuple[list[dict], dict | None, dict | None, di
             best_bet = json.loads(match.best_bet)
         except Exception:
             best_bet = None
-    return rows, best_bet, _summary, _data_quality_from_predictions(preds)
+    return (
+        rows,
+        best_bet,
+        _summary,
+        _data_quality_from_predictions(preds),
+        _current_prediction_readiness(db, match, preds),
+    )
 
 
-def _signature(rows: list[dict], best_bet: dict | None, data_quality: dict | None = None) -> str:
+def _signature(rows: list[dict], best_bet: dict | None, data_quality: dict | None = None,
+               readiness: dict | None = None) -> str:
     payload = json.dumps(
         {"rows": [(r["type"], r["pick"], r["confidence_pct"], r["gated"],
-                   r["edge_pp"], r.get("edge_source")) for r in rows],
+                   r["edge_pp"], r.get("edge_source"), r.get("odds")) for r in rows],
          "bb": best_bet,
-         "data_quality": data_quality or {}},
+         "data_quality": data_quality or {},
+         "readiness": readiness or {},
+         "contract_version": _ANALYSIS_CONTRACT_VERSION},
         sort_keys=True, ensure_ascii=False, default=str,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
@@ -438,7 +474,8 @@ def _signature(rows: list[dict], best_bet: dict | None, data_quality: dict | Non
 
 def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
                   consensus: dict | None = None, is_nt: bool = False,
-                  data_quality: dict | None = None) -> str:
+                  data_quality: dict | None = None,
+                  readiness: dict | None = None) -> str:
     lines = [
         f"Pertandingan: {match.home_team} vs {match.away_team} ({match.league}).",
         "",
@@ -451,6 +488,14 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
         "Peringatan: " + ("; ".join(quality.get("issues") or []) or "tidak ada"),
         "Jika tier LOW/MEDIUM, tetap pilih market eligible tetapi caveat wajib menyebut fondasi data terbatas.",
     ])
+    readiness = readiness or {}
+    if not readiness.get("ready_for_market_selection", True):
+        lines.extend([
+            "",
+            "STATUS TARUHAN: HARD-BLOCKED.",
+            "Alasan blokir: " + "; ".join(readiness.get("blocking_reason_codes") or ["tidak tersedia"]),
+            "Jangan rekomendasikan market atau Best Bet. Jelaskan singkat bahwa taruhan ditahan.",
+        ])
     for r in rows:
         tags = []
         if r.get("policy_excluded"):
@@ -475,6 +520,15 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
             f"edge {edge}{' | ' + ', '.join(tags) if tags else ''}"
         )
     lines.append("")
+
+    if not readiness.get("ready_for_market_selection", True):
+        lines.extend([
+            "",
+            "TUGAS — Jelaskan singkat hasil model dan alasan mengapa taruhan ditahan.",
+            "Untuk memenuhi schema, isi suggested_market_type, suggested_selection, "
+            "suggested_rationale, dan suggested_caveat dengan string kosong.",
+        ])
+        return "\n".join(lines)
 
     # Konsensus arah — KONTEKS pendukung, bukan headline (lihat FIX #2 di
     # _directional_consensus + SYSTEM rule (7)). Hanya dicetak bila ≥2 sumber arah.
@@ -505,21 +559,18 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
                 lines.append(f"  - {r['label']}: {rel[0]} — {rel[1]}")
     lines.append("")
 
+    if best_bet:
+        _bb_mkt = best_bet.get("market")
+        lines.append(
+            f"BEST BET MODEL PRIMARY: {_bb_mkt} {best_bet.get('selection')}. "
+            "Ini adalah satu-satunya rekomendasi utama. Tugasmu hanya memberi narasi "
+            "pendukung/kritik atas pick model tersebut; jangan memilih market lain. "
+            "Isi seluruh field suggested_* dengan string kosong."
+        )
+        return "\n".join(lines)
+
     _eligible = [r for r in rows if r["ai_eligible"]]
     _elig_names = ", ".join(r["type"] for r in _eligible) or "(tidak ada)"
-    _bb_mkt = (best_bet or {}).get("market")
-    _bb_rel = _NT_MARKET_RELIABILITY.get(_bb_mkt) if (best_bet and is_nt) else None
-    _bb_note = ""
-    if best_bet:
-        if _bb_rel and _bb_rel[0] in ("NOISE", "PRICED"):
-            _bb_note = (
-                f"Best bet PIPELINE = {_bb_mkt} {best_bet.get('selection')}, TAPI market itu "
-                f"reliabilitas {_bb_rel[0]} di NT ({_bb_rel[1]}) → JANGAN otomatis ikut; pilih market "
-                f"lebih andal (AH bila eligible) atau yang searah konsensus, dan caveat best bet pipeline. ")
-        else:
-            _bb_note = (
-                f"Best bet PIPELINE = {_bb_mkt} {best_bet.get('selection')} — boleh kamu dukung sebagai "
-                f"pilihanmu BILA memang terbaik di antara eligible. ")
     # WAJIB selalu pilih 1 best bet (keputusan user) — TAPI edge jadi gate utama
     # supaya tak merekomendasi −EV padahal +EV tersedia. FIX #1: hanya edge vs PASAR
     # yang boleh diperingkat numerik; edge baseline (BTTS) dipisah, edge tak diketahui
@@ -537,7 +588,6 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
         f"pick 1x2 = argmax 3-arah sehingga hampir tak pernah memilih Seri dan akurasinya terendah "
         f"dari 6 market; EU handicap garis 0 = bet 1x2 yang dilabeli ulang, harga & probabilitasnya "
         f"sama) — boleh dikutip sebagai konteks arah, tak boleh jadi pilihan. "
-        f"{_bb_note}"
         f"ATURAN EDGE: JANGAN pilih market ber-edge NEGATIF selama ada eligible ber-edge POSITIF "
         f"(edge negatif = kalah harga pasar). Eligible ber-edge POSITIF vs PASAR: [{_pos_names}]. "
         f"Eligible ber-edge positif vs BASELINE saja (yardstick beda — jangan dibandingkan angka-"
@@ -559,6 +609,7 @@ def _build_prompt(match: Match, rows: list[dict], best_bet: dict | None,
         f"eligible edge negatif (tak ada value), tetap pilih yang edge PALING TINGGI tapi caveat WAJIB "
         f"tegas 'tidak ada value, hindari / stake minimal'. Kosongkan HANYA bila eligible kosong."
     )
+
     return "\n".join(lines)
 
 
@@ -584,11 +635,11 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         return {"error": "match not found"}
-    rows, best_bet, summary, data_quality = _collect(db, match)
+    rows, best_bet, summary, data_quality, readiness = _collect(db, match)
     if not rows:
         return {"error": "belum ada prediksi untuk match ini — generate prediksi dulu"}
 
-    sig = _signature(rows, best_bet, data_quality)
+    sig = _signature(rows, best_bet, data_quality, readiness)
     # cache hit?
     if not force and match.ai_analysis:
         try:
@@ -603,7 +654,7 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
     consensus = _directional_consensus(db, match, rows, summary, is_nt)
     prompt = _build_prompt(
         match, rows, best_bet, consensus=consensus, is_nt=is_nt,
-        data_quality=data_quality,
+        data_quality=data_quality, readiness=readiness,
     )
     try:
         buf = "".join(chat_stream(
@@ -618,14 +669,16 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         logger.warning(f"[AI-Analysis] gagal: {e}")
         return {"error": f"analisis gagal: {e}"}
 
-    # bersihkan saran: tolak bila gated / tak ada di rows. SELALU pilih (tak lagi
-    # tergantung ada/tidaknya best_bet pipeline) — keputusan user: analyst harus selalu
-    # punya best bet, walau pilihan sulit.
+    # Bersihkan saran: tolak bila gated / tak ada di rows. Pada hard readiness
+    # block AI boleh menjelaskan hasil, tetapi tidak boleh mengubahnya menjadi bet.
+    # Saat market siap dan model belum punya kandidat, analis boleh memilih fallback;
+    # ketika model sudah punya Best Bet, AI hanya menjadi narator pendukung.
     # Ada eligible ber-edge positif? → pick edge-negatif harus DITOLAK (anti-ngawur −EV).
+    recommendation_blocked = not readiness.get("ready_for_market_selection", True)
     _has_pos_edge = any(r["ai_eligible"] and _pos_any(r) for r in rows)
     sug_type = (data.get("suggested_market_type") or "").strip()
     suggestion = None
-    if sug_type:
+    if not best_bet and sug_type and not recommendation_blocked:
         _row = next((r for r in rows if r["type"] == sug_type), None)
         # Enforce server-side: market tak di-exclude kebijakan + non-gated + odds
         # DIKETAHUI & > ambang (ai_eligible) + bila ada opsi edge-positif, jangan
@@ -661,7 +714,7 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
 
     # Fallback deterministik: AI gagal/ditolak TAPI ada market eligible → server pilih sendiri.
     # Tier-aware (NT: AH>OU/BTTS>EU>DC; edge PASAR dulu). Anti phantom-edge EU.
-    if suggestion is None:
+    if not best_bet and suggestion is None and not recommendation_blocked:
         _best, _no_value = _select_eligible(rows, is_nt)
         if _best:
             # Caveat harus membedakan "semua kalah harga" dari "edge tak diketahui" —
@@ -706,6 +759,13 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         "analysis": (data.get("analysis") or "").strip(),
         "suggestion": suggestion,
         "has_best_bet": bool(best_bet),
+        "recommendation_status": (
+            "BLOCKED" if recommendation_blocked else
+            "MODEL_PRIMARY" if best_bet else
+            "AI_FALLBACK" if suggestion else
+            "NO_RECOMMENDATION"
+        ),
+        "prediction_readiness": readiness,
         "consensus": consensus,          # arah Model/Pasar/FIFA + kesepakatan (utk UI)
         "is_nt": is_nt,
         "data_quality": data_quality,
@@ -783,8 +843,22 @@ def get_cached_analysis(db, match_id: int) -> dict | None:
     except Exception:
         return None
     # tandai stale bila prediksi berubah sejak analisis dibuat
-    rows, best_bet, _, data_quality = _collect(db, match)
+    rows, best_bet, _, data_quality, readiness = _collect(db, match)
+    stale = False
     if rows:
-        cached["stale"] = cached.get("signature") != _signature(rows, best_bet, data_quality)
+        stale = cached.get("signature") != _signature(rows, best_bet, data_quality, readiness)
+    if not readiness.get("ready_for_market_selection", True):
+        # Do not let the GET cache endpoint surface an old actionable card while
+        # current odds/identity readiness says it must be suppressed.
+        cached["analysis"] = "Taruhan ditahan sampai data inti market siap."
+        cached["suggestion"] = None
+        cached["recommendation_status"] = "BLOCKED"
+        cached["prediction_readiness"] = readiness
+        cached["stale"] = True
+    elif stale:
+        # A changed signature means the prompt inputs (including current odds)
+        # changed. Returning its old suggestion as a card is still actionable in
+        # the UI even with a stale label, so require a fresh POST generation.
+        return None
     cached["cached"] = True
     return cached

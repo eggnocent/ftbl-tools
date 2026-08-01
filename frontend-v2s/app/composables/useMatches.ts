@@ -23,6 +23,11 @@ export interface BestBet {
   odds?: number | null
 }
 
+export interface SuppressedBestBet {
+  candidate?: BestBet | null
+  blocking_reason_codes?: string[]
+}
+
 export interface Match {
   id: number
   home_team: string
@@ -34,6 +39,7 @@ export interface Match {
   away_score?: number | null
   predictions?: Prediction[]
   best_bet?: BestBet | null
+  best_bet_suppressed?: SuppressedBestBet | null
 }
 
 export const useMatches = (params: Ref<MatchParams> | ComputedRef<MatchParams>) => {
