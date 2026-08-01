@@ -6378,7 +6378,7 @@ def _resolve_placeholder_names(db: Session, existing: "Match", f: dict) -> None:
 
 def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = None):
     """Simpan upcoming fixtures dari ESPN ke DB + update status match kemarin yang sudah selesai."""
-    ahead = days_ahead if days_ahead is not None else (30 if league in ESPN_CUP_LEAGUES else 14)
+    ahead = days_ahead if days_ahead is not None else (60 if league in ESPN_CUP_LEAGUES else 45)
     upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
     # Fetch 2 hari ke belakang agar match kemarin yang baru selesai ikut ter-update
     past = espn_scrape_past(league, days_back=2)
@@ -6422,8 +6422,12 @@ def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = 
 
 def _save_espn_fixtures(league: str, db: Session):
     """Simpan upcoming fixtures + past results dari ESPN ke DB."""
-    # Cup/knockout: jadwal lebih jarang, pakai window lebih lebar
-    ahead = 30 if league in ESPN_CUP_LEAGUES else 14
+    # Cup/knockout: jadwal lebih jarang, pakai window lebih lebar.
+    # 14/30 → 45/60 (2026-08-01): window lama memotong jadwal di tengah pekan
+    # kompetisi (RPL 17 fixture di DB vs 63 yang ESPN sanggup kembalikan).
+    # Angka cup dinaikkan bersamaan supaya invarian "cup lebih lebar dari liga"
+    # tidak terbalik — 30 < 45 akan menyempitkan cup diam-diam.
+    ahead = 60 if league in ESPN_CUP_LEAGUES else 45
     upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
     past = espn_scrape_past(league, days_back=60)
     all_matches = upcoming + past

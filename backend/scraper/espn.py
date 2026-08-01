@@ -427,9 +427,20 @@ def _get(url: str, params: dict | None = None) -> dict | None:
 
 # ─── Fixtures ─────────────────────────────────────────────────────────────────
 
-def scrape_fixtures(league_name: str, days_ahead: int = 14) -> list[dict]:
+def scrape_fixtures(league_name: str, days_ahead: int = 45) -> list[dict]:
     """
     Ambil upcoming fixtures dari ESPN untuk satu liga atau kompetisi timnas.
+
+    `days_ahead` 14 → 45 (2026-08-01). Window lama memotong jadwal di tengah
+    pekan kompetisi: Russian Premier League punya 17 fixture di DB sementara
+    ESPN sanggup mengembalikan 63 (terukur, fungsi ini, hanya window yang beda).
+    Melebarkan window TIDAK menambah jumlah request — tetap satu GET per liga,
+    hanya rentang `?dates=` yang beda, dan `limit=500` masih jauh dari terisi.
+
+    Batasnya 45 dan bukan 60+ karena fixture jauh ke depan sering dijadwal
+    ulang, sementara belum ada jalur yang memperbarui `match_date` yang bergeser
+    — dan menulis ulang kolom itu mengubah semantik PIT prediksi serta window
+    form, jadi bukan perubahan sepele.
     """
     slug = LEAGUES.get(league_name) or NT_COMPETITIONS.get(league_name)
     if not slug:
