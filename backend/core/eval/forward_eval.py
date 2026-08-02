@@ -1,5 +1,9 @@
 """
-Forward evaluation for WhoScored candidate vs production_current.
+Legacy forward evaluation for a WhoScored candidate vs production_current.
+
+Normal production shadow evaluation is provider-neutral and runs through
+``source_arbitration_eval_service``.  This module is retained only for the
+explicit legacy WhoScored experiment.
 
 Dual snapshot per predict call:
   "production_current"   — actual production lambdas + ensemble probs
@@ -9,6 +13,11 @@ Validity labels (set at compute time):
   FORWARD_VALID_WHOSCORED_CANDIDATE  — pre-kickoff + WhoScored data present
   BACKFILL_DIAGNOSTIC_ONLY           — post-kickoff (can diagnose, not count as forward eval)
   WS_DATA_UNAVAILABLE                — no ws_cache data for this league/team
+
+Snapshot calculation versions:
+  final_ensemble_lambda_v2           — persisted λ and probabilities both come
+                                       from the final ensemble stage.  This is
+                                       the only version valid for paired eval.
 
 Gate:
   WHOSCORED_PRODUCTION_WIRE_ENABLED must remain false.
@@ -33,6 +42,12 @@ logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(__file__).parents[3]
 _WS_CACHE_DIR = _PROJECT_ROOT / "ws_cache"
 
+# Persisted in guard_debug instead of a schema column so existing SQLite
+# installations stay compatible.  This is deliberately a stable value: the
+# historical repair tool uses it to distinguish corrected snapshots from
+# legacy rows which stored pre-DC lambda alongside post-DC probabilities.
+_SNAPSHOT_CALCULATION_VERSION = "final_ensemble_lambda_v2"
+
 # ESPN league display name → league slug (for ws_cache filename)
 _LEAGUE_SLUG: dict[str, str] = {
     "Premier League":  "eng.1",
@@ -47,6 +62,8 @@ _LEAGUE_SLUG: dict[str, str] = {
     "Serie B":         "ita.2",
     "2. Bundesliga":   "ger.2",
     "Ligue 2":         "fra.2",
+    # Austria (WhoScored live tournament: region 15 / tournament 32)
+    "Austrian Bundesliga": "aut.1",
 }
 
 # Rate modes sorted longest-first (for suffix-safe parsing)
@@ -346,10 +363,11 @@ def _validity_label(
     match: Any,
     ws_home_available: bool,
     ws_away_available: bool,
+    ws_stats_usable: bool,
     computed_at: datetime,
 ) -> str:
     """Assign validity label based on compute time relative to kickoff."""
-    if not ws_home_available or not ws_away_available:
+    if not ws_home_available or not ws_away_available or not ws_stats_usable:
         return "WS_DATA_UNAVAILABLE"
 
     # kickoff_time from match — datetime or None
@@ -366,6 +384,37 @@ def _validity_label(
     if computed_at < kickoff:
         return "FORWARD_VALID_WHOSCORED_CANDIDATE"
     return "BACKFILL_DIAGNOSTIC_ONLY"
+
+
+def should_capture_legacy_whoscored_snapshot(source_arbitration: Any | None) -> bool:
+    """Keep the retired WS experiment out of provider-neutral shadow runs."""
+    if source_arbitration is None:
+        return True
+    return str(getattr(source_arbitration, "configured_mode", "legacy")).lower() == "legacy"
+
+
+def _final_production_lambdas(
+    poisson: dict,
+    home_stats: dict,
+    away_stats: dict,
+) -> tuple[float | None, float | None, str]:
+    """Return the λ values represented by the production probabilities.
+
+    ``home_stats.adj_lambda`` is a useful diagnostic value, but subsequent
+    production stages (notably DC ratings) may alter lambda before the
+    ensemble is calculated.  A forward-eval row must therefore use the final
+    ensemble lambda whenever it is available; otherwise its λ and stored
+    probabilities describe different models.
+    """
+    final_home = poisson.get("lambda_home")
+    final_away = poisson.get("lambda_away")
+    if final_home is not None and final_away is not None:
+        return float(final_home), float(final_away), "poisson_final"
+    return (
+        home_stats.get("adj_lambda"),
+        away_stats.get("adj_lambda"),
+        "adj_lambda_fallback",
+    )
 
 
 def run_forward_eval_snapshot(
@@ -411,13 +460,22 @@ def run_forward_eval_snapshot(
     poisson = result.get("poisson_probs") or {}
     picks   = _extract_picks(result)
 
-    prod_lambda_home = home_stats.get("adj_lambda")
-    prod_lambda_away = away_stats.get("adj_lambda")
+    prod_lambda_home, prod_lambda_away, lambda_stage = _final_production_lambdas(
+        poisson,
+        home_stats,
+        away_stats,
+    )
 
     # ── Production snapshot ────────────────────────────────────────────────────
     prod_guard = {
+        "snapshot_calculation_version": _SNAPSHOT_CALCULATION_VERSION,
         "data_quality": result.get("data_quality"),
         "prediction_mode": result.get("prediction_mode"),
+        "lambda_stage": lambda_stage,
+        # Keep pre-ensemble values for diagnosis only.  They must never be
+        # treated as the lambda represented by this snapshot's probabilities.
+        "pre_ensemble_lambda_home": home_stats.get("adj_lambda"),
+        "pre_ensemble_lambda_away": away_stats.get("adj_lambda"),
         "lambda_source_home": home_stats.get("lambda_source"),
         "lambda_source_away": away_stats.get("lambda_source"),
     }
@@ -502,11 +560,20 @@ def run_forward_eval_snapshot(
         match,
         ws_home_available=ws_home_obj is not None,
         ws_away_available=ws_away_obj is not None,
+        ws_stats_usable=bool(
+            ws_debug.get("ws_data_home")
+            and ws_debug.get("ws_data_away")
+            and ws_debug.get("league_avg_shots")
+        ),
         computed_at=computed_at,
     )
 
     ws_debug["prod_lambda_home"] = prod_lambda_home
     ws_debug["prod_lambda_away"] = prod_lambda_away
+    ws_debug["snapshot_calculation_version"] = _SNAPSHOT_CALCULATION_VERSION
+    ws_debug["lambda_stage"] = lambda_stage
+    ws_debug["pre_ensemble_lambda_home"] = home_stats.get("adj_lambda")
+    ws_debug["pre_ensemble_lambda_away"] = away_stats.get("adj_lambda")
     ws_debug["cand_lambda_home"] = cand_lh
     ws_debug["cand_lambda_away"] = cand_la
     ws_debug["ws_home_team"] = ws_home_obj.team_name if ws_home_obj else None
@@ -563,10 +630,13 @@ def run_forward_eval_snapshot(
     db.add(cand_snap)
     db.commit()
 
+    def _fmt_lambda(value: float | None) -> str:
+        return f"{value:.3f}" if value is not None else "None"
+
     logger.info(
         f"[FwdEval] Snapshots persisted match={match_id} "
         f"validity={validity} "
-        f"λ_prod={prod_lambda_home:.3f}/{prod_lambda_away:.3f} "
+        f"λ_prod={_fmt_lambda(prod_lambda_home)}/{_fmt_lambda(prod_lambda_away)} "
         f"λ_cand={cand_lh:.3f}/{cand_la:.3f} "
         f"ws_home={ws_home_obj.team_name if ws_home_obj else 'MISSING'} "
         f"ws_away={ws_away_obj.team_name if ws_away_obj else 'MISSING'}"

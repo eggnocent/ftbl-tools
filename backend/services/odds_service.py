@@ -19,6 +19,7 @@ from backend.core.eu_anchor import (
     eu_level_from_line as _eu_level,
     is_real_anchor as _eu_src_is_real,
 )
+from backend.core.totals_quote import resolve_totals_quote
 from backend.models.database import Match, MatchOdds, MatchLineup, Prediction
 
 logger = logging.getLogger(__name__)
@@ -571,6 +572,19 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
         return _fallback_div_fired and pred.prediction_type in _SIDE_FAMILY
 
     for pred in predictions:
+        # `is_gated` is a structural selector decision.  An attractive market
+        # edge remains useful audit context, but never becomes an actionable
+        # value bet or appears in the returned value-bet collection.
+        if pred.is_gated:
+            if pred.is_value_bet:
+                logger.info(
+                    "[ValueBet] %s %s suppressed: prediction is structurally gated",
+                    pred.prediction_type,
+                    pred.prediction_value,
+                )
+            pred.is_value_bet = False
+            continue
+
         implied_prob   = None
         pred_value     = (pred.prediction_value or "").lower()
 
@@ -583,19 +597,27 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             elif "away" in pred_value:
                 implied_prob = h2h["implied_away"]
 
-        elif pred.prediction_type == "over_under" and "totals_lines" in summary:
-            # Match ke predicted line (e.g. "Under 3.5" → line=3.5), bukan selalu pakai 2.5
+        elif pred.prediction_type == "over_under" and (
+            "totals_lines" in summary or "totals" in summary
+        ):
+            # Match ke predicted line (e.g. "Under 3.5" → line=3.5), bukan selalu pakai 2.5.
+            # Exact quote wajib untuk value bet; interpolasi hanya informatif.
             _lm = re.search(r'(\d+\.?\d*)', pred_value)
             _target_line = float(_lm.group(1)) if _lm else 2.5
-            _tl = next(
-                (t for t in summary["totals_lines"] if abs(t["line"] - _target_line) < 0.01),
-                summary.get("totals"),  # fallback ke 2.5 jika line tidak ada di DB
+            _direction = "Over" if "over" in pred_value else "Under"
+            _quote = resolve_totals_quote(
+                _target_line,
+                _direction,
+                summary.get("totals"),
+                summary.get("totals_lines"),
             )
-            if _tl:
-                if "over" in pred_value:
-                    implied_prob = _tl["implied_over"]
-                elif "under" in pred_value:
-                    implied_prob = _tl["implied_under"]
+            if _quote["executable"]:
+                implied_prob = _quote["implied_prob"]
+            else:
+                logger.info(
+                    f"[ValueBet] O/U {pred.prediction_value}: quote source={_quote['source']} "
+                    "is not executable; skip edge"
+                )
 
         elif pred.prediction_type == "eu_handicap":
             # EU DIPISAH dari cabang AH (2026-07-28). Dulu ikut cabang di bawah →
@@ -695,6 +717,11 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                     "implied_prob": implied_prob,
                     "edge": round(edge * 100, 1),  # dalam %
                 })
+        elif pred.prediction_type == "over_under":
+            # Clear stale derived fields when the selected line has no executable quote.
+            pred.market_implied_prob = None
+            pred.value_bet_edge = 0.0
+            pred.is_value_bet = False
 
     db.commit()
     logger.info(f"Value bets detected for match {match_id}: {len(value_bets)}")
@@ -1240,6 +1267,17 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
         synchronize_session="fetch",
     )
     db.commit()
+    try:
+        from backend.services.ou_forward_evaluation_service import capture_closing_snapshots
+        ou_result = capture_closing_snapshots(db, match=match, closing_odds=close_summary)
+        logger.info(
+            "[OU-FwdEval] closing match %s: valid=%s missing=%s outside_window=%s",
+            match_id, ou_result["valid"], ou_result["missing_exact_quote"], ou_result["outside_window"],
+        )
+    except Exception as exc:
+        # Closing odds remains useful for the existing generic CLV path even
+        # when the isolated exact-line evaluator cannot persist its record.
+        logger.warning("[OU-FwdEval] closing snapshot failed match %s: %s", match_id, exc)
     logger.info(f"[CLV] Closing odds saved for match {match_id}: {updated} predictions updated")
     return updated
 

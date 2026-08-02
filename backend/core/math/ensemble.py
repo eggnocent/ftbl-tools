@@ -189,7 +189,7 @@ def _compute_ensemble_markets(
     for _ls, _cf in _SMILE_AT.items():
         _key = str(float(_ls))
         if _key in at_table:
-            _factor = 1.0 + (_cf - 1.0) * _smile_attenuation
+            _factor = (1.0 + (_cf - 1.0) * _smile_attenuation) if _SMILE_ON else 1.0
             at_table[_key] = round(min(99.0, at_table[_key] * _factor), 1)
 
     eu_table = {}
@@ -242,6 +242,7 @@ def _compute_ensemble_markets(
             "yes": round(p_btts * 100, 1),
             "no":  round((1 - p_btts) * 100, 1),
         },
+        "p_1_1_pct": round(matrix.get((1, 1), 0.0) * 100, 2),
         "ou_table":   ou_table,
         "at_table":   at_table,
         "eu_table":   eu_table,

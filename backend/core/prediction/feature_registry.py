@@ -180,7 +180,7 @@ FUTURE_MODEL_FIELDS: list[str] = [
 
 # ── Registry version ──────────────────────────────────────────────────────────
 FEATURE_VERSION = "graph_v1"
-MODEL_VERSION = "legacy_plus_snapshot_v1"
+MODEL_VERSION = "legacy_plus_snapshot_v2_ou_integrity"
 
 ALL_PREDICTION_FEATURES: set[str] = (
     set(TEAM_FEATURES)

@@ -55,6 +55,7 @@ _LEAGUE_CACHE_MAP: dict[str, str] = {
     "ned.1": "ned.1",
     "por.1": "por.1",
     "idn.1": "idn.1",
+    "aut.1": "aut.1",
 }
 
 
@@ -70,7 +71,13 @@ def _load_ws_cache(cache_key: str, season: str) -> list[dict]:
     """
     # Format A: root-level processed files
     root = _WS_CACHE_DIR.parent
-    root_candidates = list(root.glob(f"whoscored_detailed*{season.replace('-', '_')}*.json"))
+    season_token = season.replace("-", "_") if season else ""
+    pattern = (
+        f"whoscored_detailed*{season_token}*.json"
+        if season_token
+        else "whoscored_detailed*.json"
+    )
+    root_candidates = list(root.glob(pattern))
     for path in root_candidates:
         try:
             data = json.loads(path.read_text())
@@ -655,10 +662,13 @@ def get_fotmob_team_quality(team_name: str, db=None) -> Optional[dict]:
 
 # ── H2H extractor ─────────────────────────────────────────────────────────────
 
-def get_h2h_features(home_team: str, away_team: str, db=None, n_last: int = 10) -> Optional[dict]:
-    """
-    Extract last-N H2H stats between two teams.
-    Uses HeadToHead table. Counts both orientations (home/away reversed).
+def get_h2h_records(home_team: str, away_team: str, db=None, n_last: int = 10) -> list[dict]:
+    """Return one canonical, ordered H2H record set for a team pair.
+
+    Exact pair matching is the authoritative fast path.  The fuzzy fallback is
+    retained solely for source-name variants, but deliberately does *not* scan
+    an arbitrary newest-N global window: old, valid H2H must not disappear as
+    the table grows.
     """
     if db is None:
         from backend.models.database import SessionLocal
@@ -672,59 +682,122 @@ def get_h2h_features(home_team: str, away_team: str, db=None, n_last: int = 10) 
         from backend.models.database import HeadToHead
         from sqlalchemy import or_, and_
 
-        rows = _db.query(HeadToHead).filter(
+        exact_rows = _db.query(HeadToHead).filter(
             or_(
                 and_(HeadToHead.home_team == home_team, HeadToHead.away_team == away_team),
                 and_(HeadToHead.home_team == away_team, HeadToHead.away_team == home_team),
             )
         ).order_by(HeadToHead.match_date.desc()).limit(n_last).all()
+        rows = exact_rows
 
         if not rows:
-            return None
+            # Some providers use a slightly different spelling.  This fallback
+            # is intentionally complete rather than a global latest-500 sample.
+            from difflib import SequenceMatcher
 
-        home_wins = draws = away_wins = 0
-        total_goals = 0
-        results_last5 = []
+            def _matches(stored: str | None, requested: str) -> bool:
+                return SequenceMatcher(
+                    None, (stored or "").lower(), requested.lower()
+                ).ratio() >= 0.70
 
-        for r in rows:
-            hs = int(r.home_score or 0)
-            as_ = int(r.away_score or 0)
-            total_goals += hs + as_
+            candidates = (
+                _db.query(HeadToHead)
+                .order_by(HeadToHead.match_date.desc())
+                .all()
+            )
+            rows = []
+            for row in candidates:
+                normal = (_matches(row.home_team, home_team)
+                          and _matches(row.away_team, away_team))
+                reversed_ = (_matches(row.home_team, away_team)
+                             and _matches(row.away_team, home_team))
+                if normal or reversed_:
+                    rows.append(row)
+                if len(rows) >= n_last:
+                    break
 
-            # Normalise: always track from the "home_team" perspective
-            if r.home_team == home_team:
-                if hs > as_: home_wins += 1
-                elif hs == as_: draws += 1
-                else: away_wins += 1
-                results_last5.append(f"{r.home_team} {hs}-{as_} {r.away_team}")
-            else:
-                if as_ > hs: home_wins += 1
-                elif hs == as_: draws += 1
-                else: away_wins += 1
-                results_last5.append(f"{r.away_team} {as_}-{hs} {r.home_team}")
-
-        n = len(rows)
-        return {
-            "source": "headtohead",
-            "n_matches": n,
-            "home_wins": home_wins,
-            "draws": draws,
-            "away_wins": away_wins,
-            "avg_goals": round(total_goals / n, 2),
-            "btts_rate": round(sum(
-                1 for r in rows
-                if (r.home_score or 0) > 0 and (r.away_score or 0) > 0
-            ) / n, 2),
-            "over25_rate": round(sum(
-                1 for r in rows
-                if (int(r.home_score or 0) + int(r.away_score or 0)) > 2
-            ) / n, 2),
-            "last_5": results_last5[:5],
-        }
+        return [
+            {
+                "home_team": row.home_team,
+                "away_team": row.away_team,
+                "match_date": row.match_date,
+                "home_score": row.home_score,
+                "away_score": row.away_score,
+            }
+            for row in rows
+        ]
 
     finally:
         if _close:
             _db.close()
+
+
+def summarise_h2h_records(
+    rows: list[dict], home_team: str, away_team: str
+) -> Optional[dict]:
+    """Build prompt/feature H2H metrics from the selector's exact records."""
+    if not rows:
+        return None
+
+    home_wins = draws = away_wins = 0
+    total_goals = 0
+    results_last5 = []
+
+    for row in rows:
+        try:
+            hs = int(row.get("home_score") or 0)
+            as_ = int(row.get("away_score") or 0)
+        except (TypeError, ValueError):
+            continue
+        total_goals += hs + as_
+
+        # Normalise: always track from the requested home-team perspective.
+        if row.get("home_team") == home_team:
+            if hs > as_:
+                home_wins += 1
+            elif hs == as_:
+                draws += 1
+            else:
+                away_wins += 1
+            results_last5.append(f"{row.get('home_team')} {hs}-{as_} {row.get('away_team')}")
+        else:
+            if as_ > hs:
+                home_wins += 1
+            elif hs == as_:
+                draws += 1
+            else:
+                away_wins += 1
+            results_last5.append(f"{row.get('away_team')} {as_}-{hs} {row.get('home_team')}")
+
+    n = len(rows)
+    if n == 0:
+        return None
+    return {
+        "source": "headtohead",
+        "n_matches": n,
+        "home_wins": home_wins,
+        "draws": draws,
+        "away_wins": away_wins,
+        "avg_goals": round(total_goals / n, 2),
+        "btts_rate": round(sum(
+            1 for row in rows
+            if (row.get("home_score") or 0) > 0 and (row.get("away_score") or 0) > 0
+        ) / n, 2),
+        "over25_rate": round(sum(
+            1 for row in rows
+            if (int(row.get("home_score") or 0) + int(row.get("away_score") or 0)) > 2
+        ) / n, 2),
+        "last_5": results_last5[:5],
+    }
+
+
+def get_h2h_features(home_team: str, away_team: str, db=None, n_last: int = 10) -> Optional[dict]:
+    """Extract last-N H2H features using the canonical pair resolver."""
+    return summarise_h2h_records(
+        get_h2h_records(home_team, away_team, db=db, n_last=n_last),
+        home_team,
+        away_team,
+    )
 
 
 # ── Unified entry point ───────────────────────────────────────────────────────
@@ -737,6 +810,7 @@ def get_match_ws_features(
     season: str,
     is_nt: bool,
     db=None,
+    h2h_records: list[dict] | None = None,
 ) -> dict:
     """
     Build complete WhoScored/FotMob feature dict for a match.
@@ -757,7 +831,14 @@ def get_match_ws_features(
 
     home_fm = get_fotmob_team_quality(home_team, db)
     away_fm = get_fotmob_team_quality(away_team, db)
-    h2h     = get_h2h_features(home_team, away_team, db)
+    # PredictionService supplies the same resolved records to market selection
+    # and the prompt.  Other callers remain backward-compatible and resolve
+    # their own canonical H2H sample here.
+    h2h = (
+        summarise_h2h_records(h2h_records, home_team, away_team)
+        if h2h_records is not None
+        else get_h2h_features(home_team, away_team, db)
+    )
 
     return {
         "home_ws": home_ws,

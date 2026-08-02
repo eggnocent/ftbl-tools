@@ -520,6 +520,7 @@ def _build_odds_context(db: "Session", match_id: int) -> dict:
 def _build_data_quality(db: "Session", match_id: int, odds_ctx: dict) -> dict:
     base: dict = {
         "graph_audit_result": "UNKNOWN",
+        "prediction_audit_result": "UNKNOWN",
         "failures_count": 0,
         "warnings": [],
         "ready_for_ui": True,
@@ -539,15 +540,23 @@ def _build_data_quality(db: "Session", match_id: int, odds_ctx: dict) -> dict:
         result = audit.get("result", "UNKNOWN")
         failures = audit.get("failures") or []
         warnings = audit.get("warnings") or []
+        from backend.core.prediction.snapshot_builder import _prediction_audit_classification
+        prediction_result, blocking_failures, advisory_failures = _prediction_audit_classification(
+            result,
+            list(failures),
+        )
         base.update({
             "graph_audit_result": result,
+            "prediction_audit_result": prediction_result,
+            "blocking_failures": blocking_failures,
+            "advisory_failures": advisory_failures,
             "failures_count": len(failures),
             "warnings": warnings,
             "ready_for_ui": audit.get("ready_for_ui", True),
             "ready_for_prematch_analysis": audit.get("ready_for_prematch_analysis", True),
             "ready_for_prediction_data_layer": audit.get("ready_for_prediction_data_layer", True),
             "ready_for_prediction_production": audit.get("ready_for_prediction_production", False),
-            "ready_for_probability_model": result in {"PASS", "WARN"},
+            "ready_for_probability_model": prediction_result in {"PASS", "WARN"},
         })
     except Exception as e:
         logger.debug(f"[FeatureBuilder] data_quality audit failed: {e}")

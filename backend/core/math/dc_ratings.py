@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 # threshold edge (≥5%: +5.0pp, LB 51.6%>implied 49.3%) vs w=0 (+3.2pp, tak sig)
 # dan w=1.0 (+4.5pp). Blend = koreksi lawan + tetap pertahankan info venue/momentum.
 DC_RATINGS_WEIGHT: float = float(os.getenv("DC_RATINGS_WEIGHT", "0.5"))
+# legacy = no guard, shadow = calculate diagnostics but keep legacy λ,
+# on = use guarded λ. First rollout stays shadow until PIT acceptance passes.
+DC_LEAGUE_GUARD_MODE: str = os.getenv("DC_LEAGUE_GUARD_MODE", "shadow").lower()
+if DC_LEAGUE_GUARD_MODE not in {"legacy", "shadow", "on"}:
+    DC_LEAGUE_GUARD_MODE = "shadow"
 
 # Time-decay per hari. 0.004 → half-life ~173 hari (cukup dalam satu musim).
 DC_XI: float = float(os.getenv("DC_XI", "0.004"))
@@ -38,8 +43,80 @@ _MIN_MATCHES = 40        # minimal match liga sebelum fit dianggap layak
 _MIN_TEAM_APPS = 4       # minimal penampilan per tim yang diprediksi
 _RIDGE = 5e-3
 
+# Guard produksi untuk mencegah rating opponent-adjusted ber-sample kecil
+# menguasai λ O/U. Retrieval legacy tetap memakai gate 4 agar shadow dapat
+# mengukur kandidat guarded vs legacy secara PIT.
+_DC_GUARD_MIN_APPS = 8
+_DC_GUARD_RATIO_MIN = 0.5
+_DC_GUARD_RATIO_MAX = 2.0
+_DC_GUARD_TOTAL_MAX = 5.0
+
 _cache: dict = {}        # {(league, cutoff_date_iso): fit_result | None}
 _CACHE_MAX = 256
+
+
+def guard_dc_lambdas(
+    base_home: float,
+    base_away: float,
+    dc_home: float,
+    dc_away: float,
+    apps_home: int,
+    apps_away: int,
+    weight: float,
+) -> tuple[float, float, dict]:
+    """Return guarded DC blend plus auditable guard metadata.
+
+    The legacy DC fit remains available for shadow comparison. A guarded
+    candidate requires eight appearances, limits each DC/base ratio to 0.5–2,
+    ramps the configured weight from four to twelve appearances, and caps the
+    resulting total λ at five goals.
+    """
+    base_home = max(0.05, float(base_home))
+    base_away = max(0.05, float(base_away))
+    apps_min = min(int(apps_home or 0), int(apps_away or 0))
+    metadata = {
+        "applied": False,
+        "reason": "MIN_APPS" if apps_min < _DC_GUARD_MIN_APPS else "OK",
+        "apps_min": apps_min,
+        "weight_configured": float(weight),
+        "weight_effective": 0.0,
+        "ratio_clamped": False,
+        "total_capped": False,
+    }
+    if apps_min < _DC_GUARD_MIN_APPS:
+        return round(base_home, 3), round(base_away, 3), metadata
+
+    try:
+        dc_home = max(0.05, float(dc_home))
+        dc_away = max(0.05, float(dc_away))
+    except (TypeError, ValueError):
+        metadata["reason"] = "INVALID_DC"
+        return round(base_home, 3), round(base_away, 3), metadata
+
+    def _clamp(value: float, base: float) -> float:
+        ratio = value / base
+        clipped = min(_DC_GUARD_RATIO_MAX, max(_DC_GUARD_RATIO_MIN, ratio))
+        if clipped != ratio:
+            metadata["ratio_clamped"] = True
+        return base * clipped
+
+    dc_home = _clamp(dc_home, base_home)
+    dc_away = _clamp(dc_away, base_away)
+    reliability = min(1.0, max(0.0, (apps_min - 4) / 8.0))
+    effective_weight = min(1.0, max(0.0, float(weight))) * reliability
+    metadata["weight_effective"] = round(effective_weight, 4)
+
+    guarded_home = (1.0 - effective_weight) * base_home + effective_weight * dc_home
+    guarded_away = (1.0 - effective_weight) * base_away + effective_weight * dc_away
+    total = guarded_home + guarded_away
+    if total > _DC_GUARD_TOTAL_MAX:
+        scale = _DC_GUARD_TOTAL_MAX / total
+        guarded_home *= scale
+        guarded_away *= scale
+        metadata["total_capped"] = True
+
+    metadata["applied"] = True
+    return round(guarded_home, 3), round(guarded_away, 3), metadata
 
 
 def fit_dc_ratings(rows: list[tuple], xi: float = DC_XI,

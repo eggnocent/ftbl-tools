@@ -25,6 +25,12 @@ _UEFA_DAMPEN: dict[str, tuple[float, float]] = {
 _HIGH_VARIANCE_LEAGUES = {"Premier League", "Serie A", "La Liga"}
 
 
+def _recent_xg_ready(stats: dict) -> bool:
+    """Respect production's early-season L5 availability contract."""
+    recent = (stats.get("seasonal_blend") or {}).get("recent_xg")
+    return True if recent is None else bool(recent.get("available"))
+
+
 def compute_legacy_lambda(
     home_stats: dict,
     away_stats: dict,
@@ -46,6 +52,8 @@ def compute_legacy_lambda(
     Returns meta dict explaining each adjustment step.
     """
     meta: dict = {"steps": [], "warnings": []}
+    _home_l5_ready = _recent_xg_ready(home_stats)
+    _away_l5_ready = _recent_xg_ready(away_stats)
 
     # Step 1: Raw λ selection
     _home_keys = (
@@ -62,16 +70,24 @@ def compute_legacy_lambda(
         "xg_last5",
         "xg_per_match",
     )
-    _home_value = _first_not_none(*(home_stats.get(key) for key in _home_keys))
-    _away_value = _first_not_none(*(away_stats.get(key) for key in _away_keys))
+    _home_value = _first_not_none(*(
+        home_stats.get(key) if ("last5" not in key or _home_l5_ready) else None
+        for key in _home_keys
+    ))
+    _away_value = _first_not_none(*(
+        away_stats.get(key) if ("last5" not in key or _away_l5_ready) else None
+        for key in _away_keys
+    ))
     lam_home_raw = float(_first_not_none(_home_value, 1.3))
     lam_away_raw = float(_first_not_none(_away_value, 1.3))
     _raw_source_h = next(
-        (key for key in _home_keys if home_stats.get(key) is not None),
+        (key for key in _home_keys if home_stats.get(key) is not None
+         and ("last5" not in key or _home_l5_ready)),
         "default_1_3",
     )
     _raw_source_a = next(
-        (key for key in _away_keys if away_stats.get(key) is not None),
+        (key for key in _away_keys if away_stats.get(key) is not None
+         and ("last5" not in key or _away_l5_ready)),
         "default_1_3",
     )
     meta["steps"].append({
@@ -152,11 +168,11 @@ def compute_legacy_lambda(
     _ph, _pa = lam_home, lam_away
     lam_home = _apply_l5_momentum(
         lam_home, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm"),
-        l5_weight=_l5_w,
+        l5_weight=_l5_w if _home_l5_ready else 0.0,
     )
     lam_away = _apply_l5_momentum(
         lam_away, away_stats.get("xg_away_last5"), away_stats.get("xg_away_pm"),
-        l5_weight=_l5_w,
+        l5_weight=_l5_w if _away_l5_ready else 0.0,
     )
     if lam_home != _ph or lam_away != _pa:
         meta["steps"].append({"name": "l5_momentum", "l5_w": _l5_w,
@@ -165,7 +181,7 @@ def compute_legacy_lambda(
 
     # Step 6: L5 defensive momentum
     _l5def_enabled = os.getenv("L5_DEF_MOMENTUM_ENABLED", "true").lower() in ("1", "true", "yes")
-    if _l5def_enabled:
+    if _l5def_enabled and (_home_l5_ready or _away_l5_ready):
         _is_nt_l5 = match_league in _NT_COMPETITIONS
         _cap = float(os.getenv("L5_DEF_MOMENTUM_NT_CAP", "0.02") if _is_nt_l5
                      else os.getenv("L5_DEF_MOMENTUM_CAP", "0.03"))
@@ -207,6 +223,9 @@ def compute_legacy_lambda(
                                    "home_mult": _ad, "away_mult": _hd,
                                    "home_before": _lh_b, "home_after": lam_home,
                                    "away_before": _la_b, "away_after": lam_away})
+    elif _l5def_enabled:
+        meta["steps"].append({"name": "l5_defensive_momentum_disabled",
+                              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"})
 
     # Step 7: DC ratings blend
     _dc_w = home_stats.get("dc_blend_w")

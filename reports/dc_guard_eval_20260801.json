@@ -1,0 +1,71 @@
+{
+  "activation_ready": false,
+  "cohort_by_league": {},
+  "data_quality": {
+    "coverage": 0.0,
+    "date_end": null,
+    "date_start": null,
+    "duplicate_rows": 0,
+    "evaluated_rows": 0,
+    "ineligible_rows": 0,
+    "input_rows": 0,
+    "invalid_rows": 0,
+    "missing_league_rows": 0,
+    "missing_match_date_rows": 0,
+    "missing_match_id_rows": 0,
+    "mode_counts": {}
+  },
+  "extreme_bias_reduction": null,
+  "failed_gates": [
+    "MIN_TOTAL_ROWS",
+    "MIN_EXTREME_ROWS"
+  ],
+  "guarded": {
+    "absolute_calibration_bias": null,
+    "brier": null,
+    "logloss": null,
+    "n": 0
+  },
+  "guarded_extreme": {
+    "absolute_calibration_bias": null,
+    "brier": null,
+    "logloss": null,
+    "n": 0
+  },
+  "legacy": {
+    "absolute_calibration_bias": null,
+    "brier": null,
+    "logloss": null,
+    "n": 0
+  },
+  "legacy_extreme": {
+    "absolute_calibration_bias": null,
+    "brier": null,
+    "logloss": null,
+    "n": 0
+  },
+  "n": 0,
+  "n_extreme_legacy_lambda": 0,
+  "paired_deltas": {
+    "brier": {
+      "ci95_high": null,
+      "ci95_low": null,
+      "estimate": null,
+      "n": 0
+    },
+    "logloss": {
+      "ci95_high": null,
+      "ci95_low": null,
+      "estimate": null,
+      "n": 0
+    }
+  },
+  "production_write": false,
+  "thresholds": {
+    "max_brier_regression": 0.005,
+    "max_logloss_regression": 0.01,
+    "min_extreme_bias_reduction": 0.3,
+    "min_extreme_rows": 30,
+    "min_total_rows": 500
+  }
+}

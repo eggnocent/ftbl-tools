@@ -734,6 +734,8 @@ WHOSCORED_TOURNAMENTS: dict[str, str] = {
     # Belgium / Greece
     "Pro League":     "/regions/22/tournaments/18/belgium-jupiler-pro-league",
     "Super League":   "/regions/84/tournaments/65/greece-super-league",
+    # Austria
+    "Austrian Bundesliga": "/regions/15/tournaments/32/austria-bundesliga",
     # Tier A Domestics - Additional
     "Eredivisie":              "/regions/224/tournaments/21/netherlands-eredivisie",
     "Brasileirão Série A":     "/regions/7/tournaments/15/brazil-serie-a",

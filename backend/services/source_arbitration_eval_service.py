@@ -357,6 +357,7 @@ def freeze_source_arbitration_evaluation(
         "evaluation_group_id": group_id,
         "rows": len(rows),
         "actual_mode": actual_mode,
+        "family_sources": dict(context.resolution.family_sources),
         "excluded_modes": [
             mode
             for mode, payload in payloads.items()

@@ -8,6 +8,7 @@ from backend.core.eu_anchor import (
     eu_implied as _eu_implied,
     is_real_anchor as _eu_src_is_real,
 )
+from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
 
@@ -486,6 +487,15 @@ def _python_select_markets(
     turn1_ah_side: str = "",
     turn1_1x2_conv: str = "",  # Sprint 1: self-reported LLM conviction ("strong"|"moderate"|"lean"|"")
     turn1_ah_conv: str = "",
+    # Observabilitas arm Turn 1 (2026-08-01) — di-set `llm_service`, murni
+    # PENANDA: tidak dibaca gate mana pun, hanya ikut ke reasoning agar arm bisa
+    # direkonstruksi dari korpus tanpa re-run. Default "" → baris pra-2026-08-01
+    # dan pemanggil lama tidak berubah bentuknya (tak ada tag yang ditambahkan).
+    #   turn1_arm      : structured+logprobs | structured | legacy | legacy_fallback
+    #                    | single_shot | off
+    #   turn1_conv_src : logprobs | logprobs_degenerate | self_report | regex | none
+    turn1_arm: str = "",
+    turn1_conv_src: str = "",
     home_off_mom: float | None = None,
     home_def_mom: float | None = None,
     away_off_mom: float | None = None,
@@ -1005,6 +1015,23 @@ def _python_select_markets(
     # shadow tag: DELTA modifier FwB yg di-shadow-kan (#3 rekonstruksi dari conf final)
     _shadow_tag = f" [fwb_delta={_fwb_delta:+.3f}]" if abs(_fwb_delta) > 1e-6 else ""
     _fdis_tag = f" [form-disagree {_form_hc:.2f}]" if _form_disagree else ""
+    # ── Tag arm Turn 1 ────────────────────────────────────────────────────────
+    # Ditaruh di EKOR reasoning (idiom repo untuk tag) supaya parser lama tak
+    # patah: `analysis_phase1.py` mencocokkan `conv=weak`, dan backtest/ablation
+    # membaca `model=…% vs implied=…%` — dua-duanya di posisi yang tak bergeser.
+    #
+    # `conv_pick` SENGAJA ikut walau terlihat redundan dengan `conv=` di depan:
+    # keduanya sinyal BERBEDA yang bisa BERLAWANAN. `conv=` adalah
+    # `_llm_conviction`, hasil keyword-match pada `overall_assessment`; sedangkan
+    # yang men-drive gate Home-skeptic (:812) dan Scenario D adalah
+    # `turn1_1x2_conv`, conviction per-pick. Terverifikasi berbeda di match 22924
+    # (verdict "Home advantage"→conv=strong, tapi pick conviction "lean") → audit
+    # korpus yang hanya membaca `conv=` sedang membaca variabel yang salah.
+    _t1_arm_tag = (
+        f" [t1:{turn1_arm or '?'} conv_src={turn1_conv_src or '?'} "
+        f"conv_pick={turn1_1x2_conv or '-'}]"
+        if (turn1_arm or turn1_conv_src) else ""
+    )
     result_1x2 = {
         "prediction": pick_1x2, "confidence": conf_1x2,
         "fwb_shadow_delta": round(_fwb_delta, 4),
@@ -1015,7 +1042,7 @@ def _python_select_markets(
             f"Poisson: H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%; "
             f"λ_gap={lam_gap:.2f}; "
             f"model={model_pct_1x2:.1f}% vs implied={implied_1x2:.1f}% → edge={edge_1x2:+.1f}%"
-            + _1x2_noodds_tag + _shadow_tag + _fdis_tag
+            + _1x2_noodds_tag + _shadow_tag + _fdis_tag + _t1_arm_tag
         ),
     }
 
@@ -1581,6 +1608,7 @@ def _python_select_markets(
     _gap_ou_pct = float(poisson_data.get("gap_ou_pct") or -1)
     _gap_blend_note = ""
     _poi_gap_divergence = None   # #2: di-hoist (dipakai utk disagreement flag/haircut O/U)
+    _p_blend_o25: float | None = None
     if _gap_ou_pct >= 0:
         _p_poisson_o25 = float(ou_table.get("2.5", 50.0))
         # Divergence-aware blend: ketika Poisson & GAP berbeda signifikan (|Δ| ≥ 20pp),
@@ -1643,9 +1671,13 @@ def _python_select_markets(
             )
             ou_dir = "Over"
         elif len(h2h_totals) >= 5 and h2h_avg >= 3.0 and h2h_o25_rate >= 70 and (lam_sum < 2.2 or not _h2h_gap_ok):
+            _gap_blend_display = (
+                f"{_p_blend_o25:.1f}%" if _p_blend_o25 is not None else "unavailable"
+            )
             logger.info(
                 f"[H2H-Over] SKIPPED: H2H avg={h2h_avg:.2f} O2.5%={h2h_o25_rate:.0f}% "
-                f"tapi λ_sum={lam_sum:.2f}<2.2 atau GAP blend={_p_blend_o25:.1f}%<45% → abaikan H2H override"
+                f"tapi λ_sum={lam_sum:.2f}<2.2 atau GAP blend={_gap_blend_display}<45% "
+                "→ abaikan H2H override"
             )
         # [B] H2H low-scoring override → Under: H2H konsisten rendah lebih reliable dari λ
         elif len(h2h_totals) >= 5 and h2h_avg < 2.0 and h2h_o25_rate <= 33:
@@ -1729,47 +1761,6 @@ def _python_select_markets(
                 f"ou_dir={ou_dir} (no flip)"
             )
 
-    # [Knockout] Leg 2 λ_sum boost — UCL leg 2 averages 3.51 goals vs 3.28 leg 1.
-    # Aggregate dynamics force open play: trailing team MUST attack, level = both all-out.
-    if cup_context and cup_context.get("first_leg") is not None:
-        _ko_agg = cup_context.get("aggregate")
-        if _ko_agg:
-            _ko_leader = _ko_agg.get("leader")
-            # UCL leg 2 goals/match: trailing 3.4, level 4.0
-            _KO_LAM_BOOST = {
-                "Champions League":  {"trailing": 1.08, "level": 1.12},
-                "Europa League":     {"trailing": 1.06, "level": 1.08},
-                "Conference League": {"trailing": 1.00, "level": 1.00},
-            }
-            _ko_boosts = _KO_LAM_BOOST.get(match_league, {"trailing": 1.04, "level": 1.05})
-            if _ko_leader in ("home", "away"):
-                _ko_factor = _ko_boosts["trailing"]
-            elif _ko_leader == "level":
-                _ko_factor = _ko_boosts["level"]
-            else:
-                _ko_factor = 1.0
-            if _ko_factor > 1.0:
-                lam_sum = round(lam_sum * _ko_factor, 3)
-                logger.info(
-                    f"[Knockout] Leg 2 λ_sum ×{_ko_factor} ({_ko_leader} agg, {match_league})"
-                    f" → lam_sum={lam_sum:.2f}"
-                )
-
-    # [B] Cup leg 2 aggregate override: tim yang tertinggal harus cetak gol → lean Over
-    if cup_context and cup_context.get("first_leg") is not None:
-        _agg = cup_context.get("aggregate")
-        if _agg:
-            _leader = _agg.get("leader")
-            _h_agg1 = _agg.get("home_agg_leg1") or 0
-            _a_agg1 = _agg.get("away_agg_leg1") or 0
-            _deficit = abs((_h_agg1 or 0) - (_a_agg1 or 0))
-            if _leader in ("home", "away") and _deficit >= 1:
-                ou_dir = "Over"
-                logger.info(
-                    f"[Cup-B-OU] Leg 2: {_leader} leads {_h_agg1}-{_a_agg1} agg, "
-                    f"trailing team needs goals → O/U forced Over"
-                )
-
     # Scan all lines to find best edge in chosen direction.
     # Hanya gunakan .5 standard lines (1.5, 2.5, 3.5) — EXCLUDE quarter at_table lines.
     # Alasan: at_table quarter lines (2.25, 2.75, 3.25) evaluate IDENTIK dengan .5 adjacent line
@@ -1825,46 +1816,29 @@ def _python_select_markets(
     # SAMA dgn detect_value_bets → bikin edge market-selection konsisten.
     _totals_lines = (market_odds or {}).get("totals_lines") or []
 
-    def _ou_implied_pct(lv: float, direction: str) -> tuple[float, bool]:
-        """Implied% (0-100) garis lv + arah. Prioritas: (1) ladder riil per-garis,
-        (2) main line exact, (3) hardcoded league-avg. Return (implied%, is_real).
+    def _ou_implied_pct(lv: float, direction: str) -> tuple[float, bool, str]:
+        """Implied% (0-100) garis lv + arah. Prioritas: (1) quote exact,
+        (2) interpolasi informatif, (3) hardcoded league-avg.
+        Return (implied%, is_executable, source).
+
+        source ∈ {exact_ladder, exact_main, interpolated, constant}.
+        `constant` = resolver mengembalikan "missing" dan kita mensubstitusi
+        `_TYPICAL_IMPLIED_OVER` — dinamai dari nilai yang BENAR-BENAR dilaporkan,
+        bukan dari kegagalan lookup-nya, supaya tag hilir tidak berbohong soal
+        angka yang ditampilkannya.
         FIX: dulu garis non-main pakai hardcoded walau ladder riil tersedia →
         edge inflated (mis. Under 3.5 implied 76% hardcoded vs 80% riil = +4pp palsu)."""
-        key = "implied_over" if direction == "Over" else "implied_under"
-        for _t in _totals_lines:
-            try:
-                if abs(float(_t.get("line")) - lv) < 0.01 and _t.get(key) is not None:
-                    return round(float(_t[key]) * 100, 1), True
-            except (TypeError, ValueError):
-                continue
-        if totals_odds and totals_line_float and abs(lv - totals_line_float) < 0.01:
-            return float(totals_odds.get(key, 0.5)) * 100, True
-        # (2.5) Interpolasi linear DI DALAM rentang ladder (audit kelas-2): garis
-        # pilihan tak diquote persis tapi diapit ≥2 garis ter-quote → implied riil
-        # ter-derive (pola _ah_line_implied; ladder totals monotonik di line).
-        # TANPA ekstrapolasi di luar rentang — di luar itu tetap non-real.
-        _pts = []
-        for _t in _totals_lines:
-            try:
-                if _t.get(key) is not None:
-                    _pts.append((float(_t["line"]), float(_t[key])))
-            except (TypeError, ValueError):
-                continue
-        _pts.sort()
-        if len(_pts) >= 2 and _pts[0][0] < lv < _pts[-1][0]:
-            for _i in range(len(_pts) - 1):
-                _x0, _y0 = _pts[_i]
-                _x1, _y1 = _pts[_i + 1]
-                if _x0 <= lv <= _x1 and _x1 > _x0:
-                    _tf = (lv - _x0) / (_x1 - _x0)
-                    return round((_y0 + _tf * (_y1 - _y0)) * 100, 1), True
+        _quote = resolve_totals_quote(lv, direction, totals_odds, _totals_lines)
+        if _quote["implied_prob"] is not None:
+            return (round(float(_quote["implied_prob"]) * 100, 1),
+                    bool(_quote["executable"]), str(_quote["source"]))
         base_over = _TYPICAL_IMPLIED_OVER.get(lv, 50.0)
-        return (base_over if direction == "Over" else 100.0 - base_over), False
+        return (base_over if direction == "Over" else 100.0 - base_over), False, "constant"
 
     def _score_line(lv: float, pct: float) -> tuple[float, float]:
         """Return (model_pct, gap_vs_implied) untuk satu line."""
         mp = pct if ou_dir == "Over" else (100.0 - pct)
-        baseline, _ = _ou_implied_pct(lv, ou_dir)
+        baseline, _, _ = _ou_implied_pct(lv, ou_dir)
         return mp, mp - baseline
 
     # FIX audit #6 (2026-07-03): default arah-AWARE. Dulu init = ou_table["2.5"]
@@ -1926,12 +1900,10 @@ def _python_select_markets(
         )
 
     # implied garis terpilih: prioritas ladder riil → main line → hardcoded.
-    implied_ou, _ou_implied_real = _ou_implied_pct(float(best_ou_line), ou_dir)
+    implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(float(best_ou_line), ou_dir)
     # _ou_has_real_odds: True jika implied garis terpilih dari odds RIIL (ladder/main)
     _ou_has_real_odds = _ou_implied_real
-    _ou_line_exact_match = bool(
-        totals_odds and totals_line_float and abs(float(best_ou_line) - totals_line_float) < 0.01
-    )
+    _ou_line_exact_match = _ou_has_real_odds
     # _ou_has_any_odds: bookmaker punya O/U odds (main ATAU ladder) → edge floor aktif
     _ou_has_any_odds = bool((totals_odds and totals_line_float) or _totals_lines)
     edge_ou = round(best_ou_model_pct - implied_ou, 1)
@@ -1940,13 +1912,31 @@ def _python_select_markets(
     # konstanta O/U nol informasi setelah kontrol garis+arah (LRT p=0.60) DAN
     # bias komposisi struktural (Under 3.5 tak pernah bisa edge positif vs
     # konstanta 73-78 → pick terkalibrasi terbaik ter-hard-exclude dari BB).
-    _ou_noodds_tag = ""
-    if not _ou_has_real_odds and not _EDGE_NOODDS_LEGACY:
-        _ou_noodds_tag = (
-            " [OU-line-no-quote: garis pilihan di luar rentang ladder, edge di-nol-kan]"
-            if _ou_has_any_odds else
-            " [OU-no-odds: implied konstanta, edge di-nol-kan]"
-        )
+    def _ou_build_noodds_tag(source: str, has_real: bool) -> str:
+        """Tag O/U saat implied BUKAN kuotasi yang bisa dieksekusi.
+
+        `src=` dibawa masuk karena DUA kondisi yang sangat berbeda dulu memakai
+        label yang sama persis: implied hasil INTERPOLASI (turunan pasar — angka
+        yang ditampilkan masih membawa informasi bandar) vs implied KONSTANTA
+        league-avg (bukan informasi pasar sama sekali). Keduanya sama-sama
+        edge=0, tapi yang pertama masih layak dibaca manusia dan yang kedua
+        tidak — tanpa `src=`, audit korpus tak bisa memisahkannya.
+
+        Dibuat helper (bukan ekspresi inline seperti sebelumnya) karena tag ini
+        dipakai di DUA titik: jalur utama dan rebuild pasca cross→Over. Versi
+        inline yang lama hanya ada di jalur utama, sehingga tag pasca-flip bisa
+        BASI saat realness berubah arah (kuotasi `implied_over` vs
+        `implied_under` bisa beda ketersediaan di entri ladder yang sama).
+        """
+        if has_real or _EDGE_NOODDS_LEGACY:
+            return ""
+        if _ou_has_any_odds:
+            return (f" [OU-line-no-quote src={source}: exact quote tidak tersedia, "
+                    "edge di-nol-kan]")
+        return f" [OU-no-odds src={source}: implied konstanta, edge di-nol-kan]"
+
+    _ou_noodds_tag = _ou_build_noodds_tag(_ou_implied_src, _ou_has_real_odds)
+    if _ou_noodds_tag:
         edge_ou = 0.0
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")
 
@@ -2147,6 +2137,9 @@ def _python_select_markets(
         "model_pct":  round(best_ou_model_pct, 1),
         "edge":       edge_ou,
         "edge_floored": _ou_edge_floored,
+        # Observabilitas terstruktur (bukan cuma regex atas reasoning). Tak ikut ke
+        # tabel Prediction — `_build_prediction_rows` menyalin field per-nama.
+        "implied_source": _ou_implied_src,
         "reasoning": (
             f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}{_dci_note}; "
             f"{ou_dir} {best_ou_line} model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% → edge={edge_ou:+.1f}%"
@@ -2160,11 +2153,23 @@ def _python_select_markets(
     # Fix: jika P(1-1) < 8%, flip pick dengan edge lebih lemah.
     if pick_btts == "Yes" and ou_dir == "Under" and best_ou_line == "2.5":
         _top_scores = poisson_data.get("top_scores") or []
-        _p_1_1 = next(
-            (float(s.get("prob", 0)) for s in _top_scores if s.get("score") == "1-1"), 0.0
-        )
-        logger.info(f"[Cross-market] BTTS Yes + Under 2.5 detected, P(1-1)={_p_1_1:.1f}%")
-        if _p_1_1 < 8.0:
+        _p_1_1_raw = poisson_data.get("p_1_1_pct")
+        if _p_1_1_raw is None:
+            _score_1_1 = next(
+                (s for s in _top_scores if s.get("score") == "1-1"), None
+            )
+            if _score_1_1 is not None:
+                _p_1_1_raw = _score_1_1.get("prob_pct", _score_1_1.get("prob"))
+        _p_1_1 = float(_p_1_1_raw) if _p_1_1_raw is not None else None
+        if _p_1_1 is None:
+            logger.warning(
+                "[Cross-market] BTTS Yes + Under 2.5 detected but P(1-1) is unavailable; "
+                "skipping forced flip"
+            )
+        elif _p_1_1 < 8.0:
+            logger.info(
+                f"[Cross-market] BTTS Yes + Under 2.5 detected, P(1-1)={_p_1_1:.1f}%"
+            )
             # Flip weaker pick to resolve conflict.
             # Audit kelas-2: perbandingan |edge| hanya sah bila KEDUA edge diukur vs
             # pasar riil; campur riil-vs-baseline (atau salah satu 0 pasca-zeroing)
@@ -2212,13 +2217,29 @@ def _python_select_markets(
                 # edge floor di-recheck, result dict disinkronkan.
                 ou_dir = "Over"
                 best_ou_model_pct = round(100.0 - best_ou_model_pct, 1)
-                implied_ou, _ou_implied_real = _ou_implied_pct(float(best_ou_line), "Over")
+                implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(
+                    float(best_ou_line), "Over")
                 _ou_has_real_odds = _ou_implied_real
                 edge_ou = round(best_ou_model_pct - implied_ou, 1)
                 # Audit kelas-2: aturan zeroing + floor yang sama dgn jalur utama —
                 # realness bisa berubah pasca-flip (key implied_over vs implied_under).
-                if not _ou_has_real_odds and not _EDGE_NOODDS_LEGACY:
+                _tag_after_flip = _ou_build_noodds_tag(_ou_implied_src, _ou_has_real_odds)
+                if _tag_after_flip:
                     edge_ou = 0.0
+                # Tag di `result_ou["reasoning"]` dibangun SEBELUM flip → bisa BASI
+                # (sumber/realness milik arah Under). Sinkronkan SEKARANG, sebelum
+                # sufiks [cross→Over] ditempel di bawah — kalau tidak, baris hasil
+                # flip melaporkan sumber implied arah LAMA sambil menampilkan angka
+                # arah BARU, persis kelas "alat ukur yang berbohong" yang bikin
+                # `src=` ini ditambahkan.
+                if _tag_after_flip != _ou_noodds_tag:
+                    result_ou["reasoning"] = (
+                        result_ou["reasoning"].replace(_ou_noodds_tag, _tag_after_flip)
+                        if _ou_noodds_tag
+                        else result_ou["reasoning"] + _tag_after_flip
+                    )
+                    _ou_noodds_tag = _tag_after_flip
+                result_ou["implied_source"] = _ou_implied_src
                 if _EDGE_NOODDS_LEGACY:
                     _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
                 else:
@@ -2248,6 +2269,9 @@ def _python_select_markets(
                 )
         else:
             # P(1-1) ≥ 8%: valid tapi narrow — cap confidence kedua market
+            logger.info(
+                f"[Cross-market] BTTS Yes + Under 2.5 detected, P(1-1)={_p_1_1:.1f}%"
+            )
             conf_btts = min(conf_btts, 0.57)
             conf_ou = min(conf_ou, 0.57)
             result_btts["confidence"] = conf_btts
@@ -3485,6 +3509,12 @@ def _python_select_markets(
     # ─────────────────────────────────────────────────────────────────────────
 
     _BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}
+    # AH FwB calls these edge buckets explicit "skip BB" decisions.  Keeping
+    # only the confidence collapse is insufficient: a high market edge could
+    # otherwise still win the score-based best-bet competition.
+    if _ah_disagree_skip:
+        _BB_HARD_EXCLUDED.add("asian_handicap")
+        logger.info("[BB-Score] AH hard-excluded: FwB disagreement routing marked skip BB")
     if _ah_2b_hard_skip:
         _BB_HARD_EXCLUDED.add("asian_handicap")
         logger.info("[BB-Score] AH hard-excluded: 2.Bundesliga high-edge guard triggered")
@@ -4504,6 +4534,33 @@ def _python_select_markets(
             best_mkt = None
             best_bet = None
 
+    # ── Structural gate finalisation ─────────────────────────────────────────
+    # A gate is a no-recommendation state, not a soft confidence modifier.
+    # Platt is allowed to calibrate normal picks, but must never make a gated
+    # market look stronger than its 0.52 sentinel.  This final pass also covers
+    # future gates inserted after the initial best-bet scoring phase.
+    _gated_markets = {
+        _mk for _mk, _mres in _final_markets.items()
+        if isinstance(_mres, dict) and _mres.get("gated")
+    }
+    for _mk in _gated_markets:
+        _mres = _final_markets[_mk]
+        _mres["confidence"] = 0.52
+        _mres["raw_confidence"] = 0.52
+
+    best_bet_suppressed = None
+    if best_bet and best_bet.get("market") in _gated_markets:
+        best_bet_suppressed = {
+            "candidate": dict(best_bet),
+            "blocking_reason_codes": ["MARKET_STRUCTURALLY_GATED"],
+        }
+        logger.info(
+            "[BB-Gate] best_bet %s suppressed: selected market is structurally gated",
+            best_bet.get("market"),
+        )
+        best_bet = None
+        best_mkt = None
+
     # ── 1x2 confidence = P(pick) [keputusan user 2026-06-27] ────────────────────
     # Confidence 1x2 yang DILAPORKAN = probabilitas model utk outcome terpilih
     # (P(pick menang)) — informatif & self-calibrating, ganti skala conviction
@@ -4562,5 +4619,6 @@ def _python_select_markets(
     return {
         **_final_markets,
         "best_bet":       best_bet,
+        "best_bet_suppressed": best_bet_suppressed,
         "summary":        summary,
     }

@@ -736,6 +736,129 @@ def batch_fetch_match_stats(
     return results
 
 
+def batch_fetch_match_stats_for_season(
+    tournament_id: int,
+    season_id: int,
+    matches: list[dict],
+    *,
+    raise_on_challenge: bool = False,
+) -> list[dict]:
+    """Fetch xG for DB matches using the exact historical season event list.
+
+    The normal batch helper resolves IDs through ``scheduled-events/{date}``,
+    which is not reliable for old seasons.  Historical backfills must walk the
+    season-scoped ``events/last`` pages instead, then match by team/date.
+    """
+    from collections import defaultdict
+    from datetime import timedelta
+
+    def _norm(value: str) -> str:
+        return " ".join((value or "").casefold().replace("-", " ").split())
+
+    def _score(match: dict, event: dict) -> float:
+        home = event.get("homeTeam", {}).get("name", "")
+        away = event.get("awayTeam", {}).get("name", "")
+        normal = (_fuzzy(match["home_team"], home) + _fuzzy(match["away_team"], away)) / 2
+        swapped = (_fuzzy(match["away_team"], home) + _fuzzy(match["home_team"], away)) / 2
+        return max(normal, swapped)
+
+    results: list[dict] = []
+    try:
+        with make_session() as session:
+            events: list[dict] = []
+            page = 0
+            while True:
+                data = api_get(
+                    session,
+                    f"/unique-tournament/{int(tournament_id)}/season/{int(season_id)}/events/last/{page}",
+                ) or {}
+                batch = data.get("events", [])
+                if not batch:
+                    break
+                events.extend(batch)
+                if not data.get("hasNextPage", False):
+                    break
+                page += 1
+
+            by_date: dict[str, list[dict]] = defaultdict(list)
+            for event in events:
+                ts = event.get("startTimestamp")
+                if ts:
+                    by_date[datetime.utcfromtimestamp(ts).strftime("%Y-%m-%d")].append(event)
+
+            used: set[int] = set()
+            for match in matches:
+                date = match.get("match_date")
+                candidates: list[dict] = []
+                for delta in (-1, 0, 1):
+                    key = (date + timedelta(days=delta)).strftime("%Y-%m-%d")
+                    candidates.extend(by_date.get(key, []))
+                ranked = sorted(
+                    ((event, _score(match, event)) for event in candidates if event.get("id") not in used),
+                    key=lambda pair: pair[1],
+                    reverse=True,
+                )
+                best = ranked[0][0] if ranked and ranked[0][1] >= 0.78 else None
+                if not best:
+                    results.append({"match_id": match["match_id"], "event_id": None, "home_xg": None, "away_xg": None})
+                    continue
+                event_id = int(best["id"])
+                used.add(event_id)
+                parsed = _parse_statistics(api_get(session, f"/event/{event_id}/statistics") or {})
+                if _is_swapped(match["home_team"], match["away_team"], best):
+                    parsed = _flip_statistics(parsed)
+                results.append({
+                    "match_id": match["match_id"],
+                    "event_id": event_id,
+                    "home_xg": parsed.get("home_xg"),
+                    "away_xg": parsed.get("away_xg"),
+                    "stats": parsed,
+                })
+    except SofascoreChallengeError:
+        if raise_on_challenge:
+            raise
+    return results
+
+
+def fetch_season_events(
+    tournament_id: int,
+    season_id: int,
+    *,
+    raise_on_challenge: bool = False,
+) -> list[dict]:
+    """Return every finished event from one exact SofaScore season.
+
+    Historical imports must never use the calendar ``scheduled-events`` feed:
+    old dates can be incomplete and, worse, can resolve a similarly named
+    competition.  This endpoint is explicitly scoped by both tournament and
+    season.  A provider challenge aborts the caller when requested, so a batch
+    remains resumable rather than continuing to hammer the API.
+    """
+    events: list[dict] = []
+    try:
+        with make_session() as session:
+            page = 0
+            while True:
+                data = api_get(
+                    session,
+                    f"/unique-tournament/{int(tournament_id)}/season/{int(season_id)}/events/last/{page}",
+                ) or {}
+                batch = data.get("events", [])
+                if not batch:
+                    break
+                events.extend(
+                    event for event in batch
+                    if event.get("status", {}).get("type") == "finished"
+                )
+                if not data.get("hasNextPage", False):
+                    break
+                page += 1
+    except SofascoreChallengeError:
+        if raise_on_challenge:
+            raise
+    return events
+
+
 # ─── League Fixtures Scraper ──────────────────────────────────────────────────
 
 _STATUS_MAP = {

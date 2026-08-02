@@ -20,7 +20,10 @@ def _audit(*, result="WARN", warnings=None, odds_status="AVAILABLE", ready=True)
 def _fresh_1xbet():
     return {
         "h2h": {"implied_home": 0.5, "implied_draw": 0.25, "implied_away": 0.25},
-        "totals": {"implied_over": 0.52, "implied_under": 0.48},
+        "totals": {"line": 2.5, "implied_over": 0.52, "implied_under": 0.48},
+        "totals_lines": [
+            {"line": 2.5, "implied_over": 0.52, "implied_under": 0.48},
+        ],
         "spreads": {"implied_home": 0.5, "implied_away": 0.5},
         "btts": {"implied_yes": 0.51, "implied_no": 0.49},
         "double_chance": {"1X": 1.2, "12": 1.1, "X2": 1.8},
@@ -76,6 +79,24 @@ def test_context_audit_fail_is_advisory_when_core_inputs_are_ready():
     assert readiness["ready_for_market_selection"] is True
     assert readiness["blocking_reason_codes"] == []
     assert "AUDIT_FAIL" in readiness["advisory_reason_codes"]
+
+
+def test_prediction_audit_warning_overrides_raw_optional_strict_failure():
+    audit = _audit(result="FAIL", ready=False)
+    audit.update({
+        "prediction_audit_result": "WARN",
+        "blocking_failures": [],
+        "advisory_failures": ["STRICT_WHOSCORED_MATCH_ID_MISSING"],
+    })
+    readiness = build_prediction_readiness(
+        audit_snapshot=audit,
+        market_odds=_fresh_1xbet(),
+        model_result=_model_result(),
+        persist_requested=True,
+    )
+
+    assert readiness["ready_for_market_selection"] is True
+    assert "AUDIT_FAIL" not in readiness["advisory_reason_codes"]
 
 
 def test_dry_run_sets_persist_false():

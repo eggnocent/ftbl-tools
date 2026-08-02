@@ -17,10 +17,11 @@ WHOSCORED_PRODUCTION_WIRE_ENABLED=false (default, NEVER change until forward eva
     Set true only after FORWARD_VALID_WHOSCORED_CANDIDATE samples pass evaluation
     (log loss < production_current, Brier score improvement ≥ 1pp, n ≥ 50).
 
-WHOSCORED_CANDIDATE_SHADOW_ENABLED=true (default)
-    Controls whether to compute and persist the WhoScored candidate snapshot
-    alongside the production_current snapshot on each predict call.
-    Set to false to silence forward eval entirely (e.g., during backtest sweeps).
+WHOSCORED_CANDIDATE_SHADOW_ENABLED=false (default, legacy diagnostic only)
+    Controls the retired WhoScored-only diagnostic snapshot. Source-arbitration
+    evaluation is provider-neutral and is now the normal shadow path; it
+    records SofaScore modes when SofaScore is the actual source. Enable this
+    flag only to explicitly run the old WhoScored experiment in legacy mode.
 
 WS_BLEND_ALPHA=0.25 (default)
     Blend weight for WhoScored shots signal in candidate lambda:
@@ -46,7 +47,7 @@ WHOSCORED_PRODUCTION_WIRE_ENABLED: bool = (
     os.environ.get("WHOSCORED_PRODUCTION_WIRE_ENABLED", "false").lower() == "true"
 )
 WHOSCORED_CANDIDATE_SHADOW_ENABLED: bool = (
-    os.environ.get("WHOSCORED_CANDIDATE_SHADOW_ENABLED", "true").lower() == "true"
+    os.environ.get("WHOSCORED_CANDIDATE_SHADOW_ENABLED", "false").lower() == "true"
 )
 WS_BLEND_ALPHA: float = float(os.environ.get("WS_BLEND_ALPHA", "0.25"))
 

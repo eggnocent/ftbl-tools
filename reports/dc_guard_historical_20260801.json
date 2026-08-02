@@ -1,0 +1,157 @@
+{
+  "activation_ready": false,
+  "cohort_by_league": {
+    "Allsvenskan": {
+      "n": 4
+    },
+    "Brasileir\u00e3o S\u00e9rie A": {
+      "n": 9
+    },
+    "Bundesliga": {
+      "n": 1
+    },
+    "Championship": {
+      "n": 2
+    },
+    "Chilean Primera Divisi\u00f3n": {
+      "n": 1
+    },
+    "Eredivisie": {
+      "n": 3
+    },
+    "J1 League": {
+      "n": 29
+    },
+    "La Liga": {
+      "n": 1
+    },
+    "La Liga 2": {
+      "n": 1
+    },
+    "League One": {
+      "n": 3
+    },
+    "League Two": {
+      "n": 3
+    },
+    "Liga BetPlay": {
+      "n": 1
+    },
+    "Liga Profesional": {
+      "n": 11
+    },
+    "LigaPro Ecuador": {
+      "n": 1
+    },
+    "Ligue 1": {
+      "n": 5
+    },
+    "Ligue 2": {
+      "n": 7
+    },
+    "MLS": {
+      "n": 3
+    },
+    "Serie A": {
+      "n": 1
+    },
+    "Serie B": {
+      "n": 1
+    },
+    "Super League": {
+      "n": 1
+    },
+    "S\u00fcper Lig": {
+      "n": 2
+    },
+    "Uruguayan Primera": {
+      "n": 1
+    },
+    "Venezuelan Primera Divisi\u00f3n": {
+      "n": 1
+    }
+  },
+  "data_quality": {
+    "coverage": 1.0,
+    "date_end": "2026-07-31T07:30:00",
+    "date_start": "2025-03-08T12:00:00",
+    "duplicate_rows": 0,
+    "evaluated_rows": 92,
+    "ineligible_rows": 0,
+    "input_rows": 92,
+    "invalid_rows": 0,
+    "missing_league_rows": 0,
+    "missing_match_date_rows": 0,
+    "missing_match_id_rows": 0,
+    "mode_counts": {
+      "historical_replay": 92
+    }
+  },
+  "extreme_bias_reduction": 0.5769,
+  "failed_gates": [
+    "MIN_TOTAL_ROWS",
+    "MIN_EXTREME_ROWS",
+    "FORWARD_CONFIRMATION_REQUIRED"
+  ],
+  "forward_confirmation_required": true,
+  "guarded": {
+    "absolute_calibration_bias": 0.007163,
+    "brier": 0.255957,
+    "logloss": 0.707998,
+    "n": 92
+  },
+  "guarded_extreme": {
+    "absolute_calibration_bias": 0.1815,
+    "brier": 0.131224,
+    "logloss": 0.41238,
+    "n": 2
+  },
+  "historical_preliminary": true,
+  "legacy": {
+    "absolute_calibration_bias": 0.005359,
+    "brier": 0.261272,
+    "logloss": 0.742934,
+    "n": 92
+  },
+  "legacy_extreme": {
+    "absolute_calibration_bias": 0.429,
+    "brier": 0.498762,
+    "logloss": 2.373367,
+    "n": 2
+  },
+  "metric_gates_passed": false,
+  "n": 92,
+  "n_extreme_legacy_lambda": 2,
+  "paired_deltas": {
+    "brier": {
+      "ci95_high": 0.015309,
+      "ci95_low": -0.025939,
+      "estimate": -0.005315,
+      "n": 92
+    },
+    "logloss": {
+      "ci95_high": 0.053882,
+      "ci95_low": -0.123753,
+      "estimate": -0.034936,
+      "n": 92
+    }
+  },
+  "production_write": false,
+  "replay_summary": {
+    "eligible_rows": 92,
+    "matches_scanned": 202,
+    "production_write": false,
+    "skipped_reasons": {
+      "PIT_DC_INPUT_UNAVAILABLE": 110
+    },
+    "skipped_rows": 110
+  },
+  "source": "historical_replay",
+  "thresholds": {
+    "max_brier_regression": 0.005,
+    "max_logloss_regression": 0.01,
+    "min_extreme_bias_reduction": 0.3,
+    "min_extreme_rows": 30,
+    "min_total_rows": 500
+  }
+}

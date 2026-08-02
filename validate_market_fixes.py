@@ -25,7 +25,16 @@ def base_poisson(p_btts_yes: float, ah_table: dict | None = None,
         "at_table": {}, "ah_table": ah_table or {}, "eu_table": {},
         "lambda_home": 1.3, "lambda_away": 1.1,
         "expected_margin": 0.2,
-        "top_scores": [{"score": "1-0", "prob": 9.0}],  # P(1-1)=0 <8% → flip branch
+        # P(1-1) kini dibaca EKSPLISIT dari matriks (`p_1_1_pct` — `ensemble.py:245`
+        # / `poisson.py:177`), tidak lagi disimpulkan dari absennya "1-1" di
+        # top_scores. Inferensi lama itu TIDAK SAHIH: top_scores adalah daftar
+        # TERPOTONG, jadi absennya "1-1" cuma berarti "di bawah ambang potong",
+        # bukan P=0 — di fixture ini top_scores-nya bahkan cuma 1 entri @9.0%,
+        # yang hanya membuktikan P(1-1) ≤ 9.0%. Nilai 5.0 mempertahankan MAKSUD
+        # fixture lama (mengaktifkan cabang flip cross-market, ambang <8%) dengan
+        # angka yang mungkin secara fisik. Key `prob_pct` = kontrak produksi.
+        "top_scores": [{"score": "1-0", "prob_pct": 9.0}],
+        "p_1_1_pct": 5.0,
     }
 
 

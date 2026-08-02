@@ -2,14 +2,32 @@ import math
 from datetime import datetime
 from sqlalchemy.orm import Session
 from backend.models.database import Match, Prediction
+from backend.scraper.espn import season_date_bounds
 
 
-def calculate_form(team_name: str, league: str, db: Session, last_n: int = 5) -> str:
+def _apply_pit_season_scope(query, *, season: str | None = None,
+                            cutoff_at: datetime | None = None):
+    """Constrain match-history helpers to a season and strict pre-match cutoff."""
+    if season:
+        try:
+            start, end = season_date_bounds(season)
+        except (TypeError, ValueError):
+            start = end = None
+        if start is not None:
+            query = query.filter(Match.match_date >= start, Match.match_date <= end)
+    if cutoff_at is not None:
+        query = query.filter(Match.match_date < cutoff_at)
+    return query
+
+
+def calculate_form(team_name: str, league: str, db: Session, last_n: int = 5,
+                   *, season: str | None = None,
+                   cutoff_at: datetime | None = None) -> str:
     """
     Hitung form tim dari match history di DB.
     Return string seperti "W W D L W" (oldest → newest).
     """
-    matches = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -18,10 +36,9 @@ def calculate_form(team_name: str, league: str, db: Session, last_n: int = 5) ->
             Match.away_score.isnot(None),
             (Match.home_team == team_name) | (Match.away_team == team_name),
         )
-        .order_by(Match.match_date.desc())
-        .limit(last_n)
-        .all()
     )
+    matches = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).order_by(
+        Match.match_date.desc()).limit(last_n).all()
 
     form = []
     for match in matches:
@@ -60,7 +77,9 @@ def _competition_weight(league: str | None) -> float:
 
 
 def calculate_l5_adjusted(team_name: str, league: str, db: Session,
-                          last_n: int = 5, cross_competition: bool = False) -> dict:
+                          last_n: int = 5, cross_competition: bool = False,
+                          *, season: str | None = None,
+                          cutoff_at: datetime | None = None) -> dict:
     """L5 form ter-adjust → confidence/report (BUKAN lambda).
 
     cross_competition=True (NT): tarik N terakhir lintas kompetisi NT (friendly+qualifier+
@@ -73,7 +92,8 @@ def calculate_l5_adjusted(team_name: str, league: str, db: Session,
     )
     if not cross_competition:
         q = q.filter(Match.league == league)
-    matches = q.order_by(Match.match_date.desc()).limit(last_n).all()
+    matches = _apply_pit_season_scope(q, season=season, cutoff_at=cutoff_at).order_by(
+        Match.match_date.desc()).limit(last_n).all()
     if not matches:
         return {"n": 0, "wdl": "N/A", "raw_l5_points": 0, "recency_weighted_l5_points": 0.0,
                 "competition_weighted_l5_points": 0.0, "adjusted_l5_points": 0.0,
@@ -111,11 +131,13 @@ def calculate_l5_adjusted(team_name: str, league: str, db: Session,
     }
 
 
-def calculate_record(team_name: str, league: str, db: Session) -> dict:
+def calculate_record(team_name: str, league: str, db: Session, *,
+                     season: str | None = None,
+                     cutoff_at: datetime | None = None) -> dict:
     """
     Hitung W/D/L keseluruhan, home record, dan away record.
     """
-    finished = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -124,8 +146,8 @@ def calculate_record(team_name: str, league: str, db: Session) -> dict:
             Match.away_score.isnot(None),
             (Match.home_team == team_name) | (Match.away_team == team_name),
         )
-        .all()
     )
+    finished = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).all()
 
     record = {"wins": 0, "draws": 0, "losses": 0}
     home_record = {"wins": 0, "draws": 0, "losses": 0}
@@ -151,12 +173,14 @@ def calculate_record(team_name: str, league: str, db: Session) -> dict:
     }
 
 
-def calculate_goal_streaks(team_name: str, league: str, db: Session, last_n: int = 5) -> dict:
+def calculate_goal_streaks(team_name: str, league: str, db: Session, last_n: int = 5,
+                           *, season: str | None = None,
+                           cutoff_at: datetime | None = None) -> dict:
     """
     Hitung streak gol tim: berapa match terakhir mencetak gol,
     berapa match terakhir kebobolan.
     """
-    matches = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -165,10 +189,9 @@ def calculate_goal_streaks(team_name: str, league: str, db: Session, last_n: int
             Match.away_score.isnot(None),
             (Match.home_team == team_name) | (Match.away_team == team_name),
         )
-        .order_by(Match.match_date.desc())
-        .limit(last_n)
-        .all()
     )
+    matches = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).order_by(
+        Match.match_date.desc()).limit(last_n).all()
 
     scored_in_last_n = 0
     conceded_in_last_n = 0
@@ -220,7 +243,9 @@ def calculate_goal_streaks(team_name: str, league: str, db: Session, last_n: int
     }
 
 
-def calculate_venue_form(team_name: str, league: str, db: Session, venue: str = "home", last_n: int = 5) -> str:
+def calculate_venue_form(team_name: str, league: str, db: Session, venue: str = "home", last_n: int = 5,
+                         *, season: str | None = None,
+                         cutoff_at: datetime | None = None) -> str:
     """
     Form string khusus venue (home/away) — last_n match terakhir di venue tersebut.
     venue='home': hanya match kandang | venue='away': hanya match tandang.
@@ -230,7 +255,7 @@ def calculate_venue_form(team_name: str, league: str, db: Session, venue: str = 
     else:
         venue_filter = Match.away_team == team_name
 
-    matches = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -239,10 +264,9 @@ def calculate_venue_form(team_name: str, league: str, db: Session, venue: str = 
             Match.away_score.isnot(None),
             venue_filter,
         )
-        .order_by(Match.match_date.desc())
-        .limit(last_n)
-        .all()
     )
+    matches = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).order_by(
+        Match.match_date.desc()).limit(last_n).all()
 
     form = []
     for match in matches:
@@ -255,12 +279,14 @@ def calculate_venue_form(team_name: str, league: str, db: Session, venue: str = 
     return " ".join(reversed(form)) if form else None
 
 
-def calculate_clean_sheet_pct(team_name: str, league: str, db: Session) -> dict:
+def calculate_clean_sheet_pct(team_name: str, league: str, db: Session, *,
+                              season: str | None = None,
+                              cutoff_at: datetime | None = None) -> dict:
     """
     Clean sheet percentage season ini: overall, home, away.
     Return {overall: float|None, home: float|None, away: float|None}
     """
-    finished = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -269,8 +295,8 @@ def calculate_clean_sheet_pct(team_name: str, league: str, db: Session) -> dict:
             Match.away_score.isnot(None),
             (Match.home_team == team_name) | (Match.away_team == team_name),
         )
-        .all()
     )
+    finished = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).all()
 
     def _pct(matches_subset):
         if not matches_subset:
@@ -331,6 +357,9 @@ def get_team_ah_form(
     db: Session,
     venue: str = "home",
     n: int = 6,
+    *,
+    season: str | None = None,
+    cutoff_at: datetime | None = None,
 ) -> list[dict]:
     """
     Ambil n pertandingan terakhir tim di venue tersebut beserta AH cover result
@@ -343,7 +372,7 @@ def get_team_ah_form(
     """
     venue_filter = Match.home_team == team_name if venue == "home" else Match.away_team == team_name
 
-    matches = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -352,10 +381,9 @@ def get_team_ah_form(
             Match.away_score.isnot(None),
             venue_filter,
         )
-        .order_by(Match.match_date.desc())
-        .limit(n * 3)  # fetch lebih banyak karena banyak yang tidak punya AH pred
-        .all()
     )
+    matches = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).order_by(
+        Match.match_date.desc()).limit(n * 3).all()  # fetch extra: not all have AH predictions
 
     results = []
     for match in matches:
@@ -439,13 +467,15 @@ def get_days_since_last_match(team_name: str, league: str, db: Session,
     return {"days": days, "competition": competition}
 
 
-def get_team_btts_rate(team_name: str, league: str, db: Session, venue: str = "home") -> float | None:
+def get_team_btts_rate(team_name: str, league: str, db: Session, venue: str = "home", *,
+                       season: str | None = None,
+                       cutoff_at: datetime | None = None) -> float | None:
     """
     BTTS rate for a team at a specific venue (home/away).
     Returns rate (0.0-1.0) or None if < 5 venue matches.
     """
     venue_filter = Match.home_team == team_name if venue == "home" else Match.away_team == team_name
-    matches = (
+    query = (
         db.query(Match)
         .filter(
             Match.league == league,
@@ -454,8 +484,8 @@ def get_team_btts_rate(team_name: str, league: str, db: Session, venue: str = "h
             Match.away_score.isnot(None),
             venue_filter,
         )
-        .all()
     )
+    matches = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).all()
     if len(matches) < 5:
         return None
     btts_count = sum(1 for m in matches if m.home_score > 0 and m.away_score > 0)

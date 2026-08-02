@@ -19,6 +19,7 @@ import inspect
 import json
 import pytest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 
@@ -518,3 +519,94 @@ def test_integration_update_results_and_evaluate():
     assert "metrics" in eval_report
     assert eval_report["production_write"] is False
     assert eval_report["used_for_final_prediction"] is False
+
+
+def test_run_forward_eval_snapshot_handles_missing_adj_lambda(monkeypatch):
+    from backend.core.eval.forward_eval import run_forward_eval_snapshot
+    from backend.core.shadow import provider_config as provider_config
+
+    monkeypatch.setattr(provider_config, "WHOSCORED_PRODUCTION_WIRE_ENABLED", False)
+    monkeypatch.setattr(provider_config, "WHOSCORED_CANDIDATE_SHADOW_ENABLED", True)
+    monkeypatch.setattr(provider_config, "WS_BLEND_ALPHA", 0.25)
+    monkeypatch.setattr(
+        "backend.core.eval.forward_eval.load_ws_canonical_for_league",
+        lambda league, season: [],
+    )
+    monkeypatch.setattr(
+        "backend.core.eval.forward_eval._find_team_canonical",
+        lambda canonical, team: None,
+    )
+
+    db = MagicMock()
+    db.add = MagicMock()
+    db.commit = MagicMock()
+    match = SimpleNamespace(
+        id=23005,
+        league="Austrian Bundesliga",
+        season=None,
+        match_date=datetime(2026, 8, 2, 12, 0, 0, tzinfo=timezone.utc),
+        home_team="RB Salzburg",
+        away_team="TSV Hartberg",
+    )
+    home_stats = {"adj_lambda": None}
+    away_stats = {"adj_lambda": None}
+    result = {
+        "prediction_mode": "python_select",
+        "data_quality": "HIGH",
+        "poisson_probs": {
+            "lambda_home": 1.97,
+            "lambda_away": 1.098,
+            "p1x2": {"home": 57.2, "draw": 22.3, "away": 20.5},
+            "p_btts": {"yes": 57.6},
+            "ou_table": {"2.5": 60.8},
+        },
+    }
+
+    run_forward_eval_snapshot(match, home_stats, away_stats, result, None, db)
+
+    assert db.commit.called
+    assert db.add.call_count == 2
+    prod_snap = db.add.call_args_list[0].args[0]
+    assert prod_snap.snapshot_type == "production_current"
+    assert prod_snap.lambda_home == 1.97
+    assert prod_snap.lambda_away == 1.098
+
+
+def test_load_ws_canonical_for_austrian_bundesliga_cache(tmp_path, monkeypatch):
+    """Austrian Bundesliga must resolve to the live WhoScored cache slug."""
+    import json
+    import backend.core.eval.forward_eval as forward_eval
+
+    payload = {
+        "Overall_shots_zones_per_game": {
+            "status": "OK",
+            "teams": [
+                {"teamId": 1, "teamName": "RB Salzburg", "shotsTotal": 15.2},
+                {"teamId": 2, "teamName": "TSV Hartberg", "shotsTotal": 10.8},
+            ],
+        }
+    }
+    (tmp_path / "aut.1_2026-2027.json").write_text(json.dumps(payload))
+    monkeypatch.setattr(forward_eval, "_WS_CACHE_DIR", tmp_path)
+
+    canonical = forward_eval.load_ws_canonical_for_league(
+        "Austrian Bundesliga", "2026-2027"
+    )
+
+    assert {row.team_name for row in canonical} == {"RB Salzburg", "TSV Hartberg"}
+
+
+def test_ws_candidate_with_unusable_shots_is_not_forward_valid():
+    from backend.core.eval.forward_eval import _validity_label
+
+    match = SimpleNamespace(
+        match_date=datetime(2026, 8, 2, 12, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert _validity_label(
+        match,
+        ws_home_available=True,
+        ws_away_available=True,
+        ws_stats_usable=False,
+        computed_at=datetime(2026, 8, 2, 10, 0, 0, tzinfo=timezone.utc),
+    ) == "WS_DATA_UNAVAILABLE"

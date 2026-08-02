@@ -1,0 +1,32 @@
+{
+  "mode": "DRY_RUN",
+  "manifest": {
+    "generated_at": "2026-08-02T06:39:49.021560Z",
+    "target": "immediately_previous_canonical_season",
+    "items": [
+      {
+        "league": "Austrian Bundesliga",
+        "current_season": "2026-2027",
+        "target_season": "2025-2026",
+        "sofascore_season_id": 77382,
+        "sofascore_season_name": "Bundesliga 25/26",
+        "provider_matches": 1,
+        "provider_team_count": 12,
+        "status": "COMPLETE",
+        "team_stats_rows": 12,
+        "xg_rows": 12,
+        "xga_rows": 12,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 1.0,
+        "xga_coverage": 1.0
+      }
+    ],
+    "summary": {
+      "leagues": 1,
+      "complete": 1,
+      "ready": 0,
+      "blocked": 0
+    }
+  }
+}

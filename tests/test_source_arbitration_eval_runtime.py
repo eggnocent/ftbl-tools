@@ -147,6 +147,7 @@ def test_runtime_freeze_writes_complete_idempotent_five_mode_group(db) -> None:
 
     assert first["status"] == "FROZEN"
     assert first["rows"] == 5
+    assert first["family_sources"]
     assert second["evaluation_group_id"] == first["evaluation_group_id"]
     rows = db.query(SourceArbitrationEvalSnapshot).all()
     assert len(rows) == 5

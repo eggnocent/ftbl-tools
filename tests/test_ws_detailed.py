@@ -7,6 +7,7 @@ Run:
     venv/bin/python -m pytest tests/test_ws_detailed.py -v
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -388,3 +389,22 @@ class TestSafety:
         metrics = {"assists_throughball": 2.0, "assists_total": 0.0}
         d = _compute_derived("assists", metrics)
         assert d["throughball_assist_share"] is None
+
+    def test_load_ws_cache_with_empty_season_uses_valid_glob(self, tmp_path, monkeypatch):
+        from backend.services import ws_team_features_service as svc
+
+        cache_dir = tmp_path / "ws_cache"
+        cache_dir.mkdir()
+        payload = {
+            "raw_records": [{"team": "RB Salzburg"}],
+            "meta": {"competition_id": "eng.1"},
+        }
+        (tmp_path / "whoscored_detailed.json").write_text(json.dumps(payload))
+
+        monkeypatch.setattr(svc, "_WS_CACHE_DIR", cache_dir)
+        svc._load_ws_cache.cache_clear()
+        try:
+            records = svc._load_ws_cache("eng.1", "")
+            assert records == payload["raw_records"]
+        finally:
+            svc._load_ws_cache.cache_clear()

@@ -1,0 +1,91 @@
+{
+  "mode": "APPLY",
+  "manifest": {
+    "generated_at": "2026-08-02T07:35:42.295686Z",
+    "target": "immediately_previous_canonical_season",
+    "items": [
+      {
+        "league": "Brasileirão Série B",
+        "current_season": "2026",
+        "target_season": "2025",
+        "sofascore_season_id": 72603,
+        "sofascore_season_name": "Brasileiro Serie B 2025",
+        "provider_matches": 1,
+        "provider_team_count": 20,
+        "status": "READY",
+        "team_stats_rows": 19,
+        "xg_rows": 0,
+        "xga_rows": 0,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 0.0,
+        "xga_coverage": 0.0
+      }
+    ],
+    "summary": {
+      "leagues": 1,
+      "complete": 0,
+      "ready": 1,
+      "blocked": 0
+    }
+  },
+  "result": {
+    "run_id": "prior-season-sofascore:91522609474a40e58e680a5952c80063",
+    "items": [
+      {
+        "league": "Brasileirão Série B",
+        "target_season": "2025",
+        "run_status": "PARTIAL",
+        "team_stats": {
+          "league": "Brasileirão Série B",
+          "expected_teams": 20,
+          "fetched_teams": 20,
+          "saved_teams": 20,
+          "coverage": 1.0,
+          "unmapped": []
+        },
+        "fixture_ingest": {
+          "provider_events": 380,
+          "provider_active_teams": 20,
+          "inserted_matches": 0,
+          "updated_matches": 380,
+          "skipped_events": 0
+        },
+        "fixture_baseline": {
+          "created": [],
+          "created_count": 0
+        },
+        "match_xg": {
+          "pending_matches": 0,
+          "resolved_matches": 0,
+          "teams_updated": 0,
+          "status": "DEFERRED_TO_EVENT_XG_PHASE"
+        },
+        "team_stats_rows": 20,
+        "xg_rows": 0,
+        "xga_rows": 0,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 0.0,
+        "xga_coverage": 0.0,
+        "duplicate_alias_rows": 0
+      }
+    ]
+  },
+  "coverage_summary": {
+    "run_status_counts": {
+      "PARTIAL": 1
+    },
+    "provider_active_teams": 20,
+    "team_stats_rows": 20,
+    "team_stats_coverage": 1.0,
+    "native_xg_rows": 0,
+    "native_xg_coverage": 0.0,
+    "native_xga_rows": 0,
+    "native_xga_coverage": 0.0,
+    "season_unavailable": [],
+    "still_partial": [
+      "Brasileirão Série B"
+    ]
+  }
+}

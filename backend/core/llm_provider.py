@@ -76,7 +76,13 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
             if "top_p" in options:
                 oai_kwargs["top_p"] = options["top_p"]
             if "num_predict" in options:
-                oai_kwargs["max_tokens"] = options["num_predict"]
+                # `max_completion_tokens`, BUKAN `max_tokens`: model generasi baru
+                # (mis. gpt-5.4-mini) MENOLAK `max_tokens` dengan HTTP 400
+                # ("Unsupported parameter"), sementara model lama (gpt-4o-mini)
+                # menerima KEDUANYA — terverifikasi probe 2026-08-01. Jadi ini
+                # unconditional, bukan model-sniffing: daftar nama model yang harus
+                # diingat manusia adalah kelas bug yang sama dengan _XGA_LEAGUES.
+                oai_kwargs["max_completion_tokens"] = options["num_predict"]
         else:
             # reasoning models: map num_predict → max_completion_tokens (3x buffer for reasoning tokens)
             if "num_predict" in options:
@@ -125,7 +131,7 @@ def chat_structured_logprobs(
     json_schema: dict | None = None,
     schema_name: str = "turn1_verdict",
     want_logprobs: bool = True,
-    top_logprobs: int = 8,
+    top_logprobs: int = 5,
 ) -> "tuple[str, list | None]":
     """Non-streaming structured call. Return (content_str, logprobs_content|None).
 
@@ -155,7 +161,8 @@ def chat_structured_logprobs(
         if "top_p" in options:
             oai_kwargs["top_p"] = options["top_p"]
         if "num_predict" in options:
-            oai_kwargs["max_tokens"] = options["num_predict"]
+            # lihat catatan di chat_stream — `max_tokens` ditolak model generasi baru.
+            oai_kwargs["max_completion_tokens"] = options["num_predict"]
         if json_schema is not None:
             oai_kwargs["response_format"] = {
                 "type": "json_schema",
@@ -163,7 +170,12 @@ def chat_structured_logprobs(
             }
         if want_logprobs:
             oai_kwargs["logprobs"] = True
-            oai_kwargs["top_logprobs"] = top_logprobs
+            # Clamp ke 5: gpt-5.4-mini menolak >5 ("must be less than or equal to 5"),
+            # gpt-4o-mini menerima 8. Tanpa clamp, retry-tanpa-logprobs di bawah akan
+            # menelan error itu dan conviction diam-diam turun ke self-report — arm
+            # ke-switch tanpa jejak. 5 kandidat cukup: _logprob_pick_dist hanya
+            # meng-agregasi 3 kelas (Home/Draw/Away) via prefix-match.
+            oai_kwargs["top_logprobs"] = min(top_logprobs, 5)
         try:
             resp = client.chat.completions.create(**oai_kwargs)
         except Exception as e:

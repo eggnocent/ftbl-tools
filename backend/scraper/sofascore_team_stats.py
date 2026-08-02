@@ -104,6 +104,86 @@ def _pick_reporting_season(session, tournament_id: int) -> tuple[int | None, str
     return s["id"], s.get("name", str(s["id"]))
 
 
+def discover_league_seasons(league_name: str, session=None) -> list[dict]:
+    """Return every Sofascore season with its canonical local season key.
+
+    Historical ingestion must select a provider season explicitly.  This small
+    discovery API deliberately does *not* apply the "latest started" policy
+    used by normal current-season scraping.
+    """
+    from backend.scraper.espn import canonical_season_from_name
+    from backend.scraper.sofascore import LEAGUES
+
+    tournament_id = LEAGUES.get(league_name)
+    if not tournament_id:
+        return []
+
+    def _read(active_session) -> list[dict]:
+        payload = api_get(active_session, f"/unique-tournament/{tournament_id}/seasons") or {}
+        result = []
+        for item in payload.get("seasons", []):
+            season_id = item.get("id")
+            if season_id is None:
+                continue
+            name = str(item.get("name") or season_id)
+            result.append({
+                "sofascore_season_id": int(season_id),
+                "sofascore_season_name": name,
+                "season": canonical_season_from_name(league_name, name),
+            })
+        return sorted(result, key=lambda item: _season_year({
+            "id": item["sofascore_season_id"],
+            "name": item["sofascore_season_name"],
+        }), reverse=True)
+
+    if session is not None:
+        return _read(session)
+    with make_session() as own:
+        return _read(own)
+
+
+def resolve_league_season_id(
+    league_name: str,
+    season: str,
+    session=None,
+) -> int | None:
+    """Resolve one canonical season key to exactly one Sofascore season ID."""
+    matches = [
+        item for item in discover_league_seasons(league_name, session=session)
+        if item.get("season") == season
+    ]
+    return matches[0]["sofascore_season_id"] if len(matches) == 1 else None
+
+
+def discover_league_season_teams(
+    league_name: str,
+    season_id: int,
+    session=None,
+) -> list[dict]:
+    """Read the provider roster for one explicit historical season."""
+    from backend.scraper.sofascore import LEAGUES
+
+    tournament_id = LEAGUES.get(league_name)
+    if not tournament_id:
+        return []
+
+    def _read(active_session) -> list[dict]:
+        payload = api_get(
+            active_session,
+            f"/unique-tournament/{tournament_id}/season/{int(season_id)}/teams",
+        ) or {}
+        return [
+            {"sofascore_team_id": int(team["id"]), "sofascore_team_name": str(team.get("name") or "")}
+            for team in payload.get("teams", [])
+            if team.get("id") is not None and team.get("name")
+        ]
+
+    if session is not None:
+        return _read(session)
+    with make_session() as own:
+        return _read(own)
+
+
 def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[dict]:
     """
     Scrape semua team stats untuk satu liga (season terbaru, atau `season_id`
@@ -156,8 +236,12 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
             logger.warning(f"[SofaStats] Skip {team_name} — tidak ada stats")
             continue
 
-        s  = stats_data.get("statistics", {})
-        mp = max(int(s.get("matches") or 0), 1)
+        s = stats_data.get("statistics", {})
+        # A roster entry is not evidence that the club played this competition.
+        # Keeping a zero here is essential for historical coverage: forcing it
+        # to one used to manufacture a one-match baseline for stale/relegated
+        # provider roster entries.
+        mp = max(int(s.get("matches") or 0), 0)
 
         entry = {
                     "sofascore_team_id":   team_id,

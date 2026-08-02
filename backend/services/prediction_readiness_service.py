@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+
+from backend.core.totals_quote import resolve_totals_quote
 
 
 _MARKET_REASON_CODES = {
@@ -44,6 +47,7 @@ _REASON_ACTIONS = {
     "MARKET_1X2_MISSING": "REFRESH_1XBET_ODDS",
     "MARKET_AH_MISSING": "REFRESH_1XBET_ODDS",
     "MARKET_OU_MISSING": "REFRESH_1XBET_ODDS",
+    "MARKET_OU_LINE_MISSING": "REFRESH_1XBET_ODDS",
     "MARKET_BTTS_MISSING": "REFRESH_1XBET_ODDS",
     "MARKET_DC_MISSING": "REFRESH_1XBET_ODDS",
     "MARKET_EU_HANDICAP_MISSING": "REFRESH_1XBET_ODDS",
@@ -84,8 +88,10 @@ def build_prediction_readiness(
     blocking_reason_codes: list[str] = []
     advisory_reason_codes: list[str] = []
 
-    audit_result = audit.get("graph_audit_result")
-    audit_failures = _audit_failure_codes(audit)
+    # Prefer the prediction-relevance status when supplied by the snapshot
+    # builder.  Older snapshots retain the strict graph-audit behavior.
+    audit_result = audit.get("prediction_audit_result") or audit.get("graph_audit_result")
+    audit_failures = audit.get("blocking_failures") or _audit_failure_codes(audit)
     if any(failure.startswith(_CORE_IDENTITY_FAILURE_PREFIXES) for failure in audit_failures):
         blocking_reason_codes.append("IDENTITY_CANONICAL_MISSING")
     if audit_result == "FAIL":
@@ -138,6 +144,14 @@ def build_prediction_readiness(
         for market in missing_markets:
             blocking_reason_codes.append(_MARKET_REASON_CODES.get(market, f"MARKET_{market.upper()}_MISSING"))
 
+    candidate = _candidate_best_bet(model_result)
+    if (
+        candidate
+        and candidate.get("market") == "over_under"
+        and not _candidate_ou_quote_is_executable(candidate, odds)
+    ):
+        blocking_reason_codes.append("MARKET_OU_LINE_MISSING")
+
     ready_for_market_selection = (
         ready_for_probability_model
         and not blocking_reason_codes
@@ -158,7 +172,6 @@ def build_prediction_readiness(
     reason_codes = _dedupe([*blocking_reason_codes, *advisory_reason_codes])
     required_action_codes = _required_action_codes(blocking_reason_codes)
     required_actions = [dict(_ACTION_META[code]) for code in required_action_codes]
-    candidate = _candidate_best_bet(model_result)
     selection_status = (
         "SUPPRESSED" if candidate and not ready_for_market_selection
         else "ACTIVE" if candidate else "NO_CANDIDATE"
@@ -265,6 +278,28 @@ def _odds_status(audit_snapshot: dict[str, Any]) -> str | None:
 def _candidate_best_bet(model_result: dict[str, Any] | None) -> dict[str, Any] | None:
     candidate = (model_result or {}).get("best_bet")
     return candidate if isinstance(candidate, dict) and candidate.get("market") else None
+
+
+def _candidate_ou_quote_is_executable(
+    candidate: dict[str, Any],
+    odds: dict[str, Any],
+) -> bool:
+    if not odds:
+        # The broader ODDS_1XBET_MISSING blocker already explains this state;
+        # do not add a misleading line-specific reason without any quote data.
+        return True
+    selection = str(candidate.get("selection") or "")
+    match = re.search(r"(\d+\.?\d*)", selection)
+    if not match:
+        return True
+    direction = "Over" if selection.lower().startswith("over") else "Under"
+    quote = resolve_totals_quote(
+        float(match.group(1)),
+        direction,
+        odds.get("totals"),
+        odds.get("totals_lines"),
+    )
+    return bool(quote["executable"])
 
 
 def _json_dict(value: Any) -> dict[str, Any] | None:

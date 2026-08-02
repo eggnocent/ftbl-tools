@@ -174,6 +174,7 @@ def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 
             "yes": round(p_btts * 100, 1),
             "no":  round((1 - p_btts) * 100, 1),
         },
+        "p_1_1_pct": round(matrix.get((1, 1), 0.0) * 100, 2),
         "ou_table":  ou_table,
         "at_table":  at_table,
         "eu_table":  eu_table,

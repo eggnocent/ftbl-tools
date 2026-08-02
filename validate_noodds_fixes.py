@@ -25,7 +25,7 @@ def check(case: str, label: str, cond: bool, detail: str = ""):
 
 
 def pdata(ph, pd, pa, *, eu=None, ou=None, ah=None, p_yes=50.0, lh=1.3, la=1.1,
-          margin=0.2, top=None):
+          margin=0.2, top=None, p11=5.0):
     return {
         "p1x2": {"home": ph, "draw": pd, "away": pa},
         "p_btts": {"yes": p_yes},
@@ -33,7 +33,12 @@ def pdata(ph, pd, pa, *, eu=None, ou=None, ah=None, p_yes=50.0, lh=1.3, la=1.1,
         "at_table": {}, "ah_table": ah or {}, "eu_table": eu or {},
         "lambda_home": lh, "lambda_away": la,
         "expected_margin": margin,
-        "top_scores": top or [{"score": "1-0", "prob": 9.0}],
+        "top_scores": top or [{"score": "1-0", "prob_pct": 9.0}],
+        # P(1-1) EKSPLISIT dari matriks (`p_1_1_pct`), bukan disimpulkan dari
+        # absennya "1-1" di top_scores — daftar itu TERPOTONG, jadi absen berarti
+        # "di bawah ambang potong", bukan nol. Default <8% mempertahankan maksud
+        # fixture lama (cabang flip cross-market aktif) dengan angka yang mungkin.
+        "p_1_1_pct": p11,
     }
 
 
@@ -137,8 +142,23 @@ if _bb and _bb.get("market") == "over_under":
     check("OU-1", "BB O/U no-odds berlabel Conviction pick",
           _bb["reasoning"].startswith("Conviction pick"), f"| {_bb['reasoning'][:70]}")
 
-# ── OU-2: interpolasi ladder → implied riil di garis tak-diquote ─────────────
-print("\nOU-2 — ladder 2.0 & 3.0 diquote, garis pilihan 2.5 → interpolasi RIIL")
+# ── OU-2: garis pilihan TAK diquote → implied interpolasi DITAMPILKAN,
+#          tapi edge di-NOL-kan karena garis itu tak bisa dieksekusi ───────────
+# CUTOVER 2026-08-01: dulu case ini mengassert interpolasi = "REAL" → edge +15.
+# Semantik `resolve_totals_quote` (backend/core/totals_quote.py) kini memisahkan
+# "informatif" dari "executable": hanya kuotasi EKSAK yang bisa dipasang.
+# Kenapa ini TIDAK melanggar audit kelas-2: musuh kelas-2 adalah konstanta
+# league-avg hardcoded yang melahirkan phantom edge, dan interpolasi dipakai
+# sebagai CARA menghapusnya. Di semantik baru kasus itu menghasilkan edge=0 —
+# tujuan yang sama, lebih ketat. Yang tetap dipertahankan dari kelas-2: implied
+# yang DITAMPILKAN tetap turunan-pasar (45.0), bukan konstanta.
+# Alasan tambahan: kalau edge dihitung di garis tak-diquote, best_bet bisa lahir
+# di garis yang tak ditawarkan bandar → user memasang bet BERBEDA dari yang
+# dievaluasi (kelas kesalahan yang sama dengan retirement EU garis 0).
+# Dampak korpus terukur NOL: 114/114 garis O/U terpilih ADA di ladder (bandar
+# menguotasi ladder half-line penuh; 2.5 diquote di 847 match) → skenario fixture
+# ini (2.0 & 3.0 diquote tapi 2.5 tidak) tak pernah terjadi di data riil.
+print("\nOU-2 — ladder 2.0 & 3.0 diquote, garis pilihan 2.5 → implied interpolasi, edge 0")
 r = run(
     # p_yes=62 + xGA 1.4 → BTTS pick Yes → gate Cross-6 (BTTS No + Over → edge ×0.7)
     # tidak fire → edge O/U teruji terisolasi.
@@ -150,10 +170,73 @@ r = run(
     home_xga_pm=1.4, away_xga_pm=1.4,
 )
 ou = r["over_under"]
-check("OU-2", "implied 2.5 = 45.0 (interpolasi 55/35)", "implied=45.0%" in ou["reasoning"],
-      f"| {ou['reasoning'][:110]}")
-check("OU-2", "dianggap REAL (tanpa tag no-odds)", "[OU-" not in ou["reasoning"])
-check("OU-2", "edge riil +15", "edge=+15.0%" in ou["reasoning"])
+check("OU-2", "implied 2.5 = 45.0 (interpolasi 55/35, BUKAN konstanta league-avg)",
+      "implied=45.0%" in ou["reasoning"], f"| {ou['reasoning'][:110]}")
+check("OU-2", "edge di-nol-kan (garis tak diquote → tak bisa dieksekusi)",
+      ou.get("edge") == 0.0, f"| edge={ou.get('edge')}")
+check("OU-2", "tag [OU-line-no-quote], BUKAN [OU-no-odds] (ladder ADA)",
+      "[OU-line-no-quote" in ou["reasoning"] and "[OU-no-odds" not in ou["reasoning"],
+      f"| {ou['reasoning'][-90:]}")
+check("OU-2", "src=interpolated (angka masih turunan-pasar, bukan konstanta)",
+      "src=interpolated" in ou["reasoning"] and ou.get("implied_source") == "interpolated",
+      f"| src={ou.get('implied_source')}")
+
+# ── OU-2b: KONTROL pembeda — garis pilihan di LUAR rentang ladder ────────────
+# Tanpa kontrol ini, assertion OU-2 juga akan lolos kalau `src=` di-hardcode
+# atau kalau semua kasus non-executable dilabeli sama. Di sini ladder ADA tapi
+# garis pilihan (3.5) ada di LUAR rentangnya (1.5–2.5) → implied jatuh ke
+# konstanta league-avg, bukan interpolasi. Keduanya sama-sama edge=0 dan
+# sama-sama ber-tag [OU-line-no-quote]; HANYA `src=` yang memisahkan.
+print("\nOU-2b — kontrol: garis 3.5 di luar rentang ladder 1.5–2.5 → src=constant")
+r = run(
+    pdata(45, 28, 27, p_yes=40.0, ou={"1.5": 68.0, "2.5": 45.0, "3.5": 22.0}, lh=1.0, la=0.9),
+    odds={"totals_lines": [
+        {"line": 1.5, "over": 1.40, "under": 2.90, "implied_over": 0.70, "implied_under": 0.30},
+        {"line": 2.5, "over": 2.10, "under": 1.70, "implied_over": 0.46, "implied_under": 0.54},
+    ]},
+)
+ou2b = r["over_under"]
+check("OU-2b", "pick di luar rentang ladder", str(ou2b["line"]) == "3.5",
+      f"| {ou2b['prediction']} {ou2b['line']}")
+check("OU-2b", "src=constant (BUKAN interpolated — di luar rentang)",
+      ou2b.get("implied_source") == "constant" and "src=constant" in ou2b["reasoning"],
+      f"| src={ou2b.get('implied_source')}")
+check("OU-2b", "tetap [OU-line-no-quote] (ladder ada) → src satu-satunya pembeda",
+      "[OU-line-no-quote" in ou2b["reasoning"], f"| {ou2b['reasoning'][-80:]}")
+
+# ── OU-2c: tag harus DIBANGUN ULANG setelah cross→Over ───────────────────────
+# Ladder ASIMETRIS: sisi Under 2.5 diquote, sisi Over 2.5 TIDAK. Pre-flip arah
+# Under → executable → tak ada tag. Post-flip arah Over → tak ada kuotasi →
+# edge di-nol-kan. Sebelum fix 2026-08-02, tag dihitung SEKALI (pra-flip) dan
+# tak pernah dibangun ulang → baris hasil flip melaporkan edge=+0.0% TANPA tag
+# apa pun, yaitu nol tanpa penjelasan. Kontrol simetris di bawah memastikan
+# assertion ini tidak lolos hanya karena "selalu ada tag".
+print("\nOU-2c — cross→Over di ladder asimetris: tag dibangun ulang utk arah BARU")
+_p_flip = dict(pdata(40, 26, 34, p_yes=66.0,
+                     ou={"1.5": 75.0, "2.5": 38.0, "3.5": 30.0}, lh=1.15, la=1.05, p11=5.0))
+r = run(_p_flip, odds={"totals_lines": [
+    {"line": 2.5, "under": 1.70, "implied_under": 0.55}]},   # implied_over sengaja absen
+    home_xga_pm=1.4, away_xga_pm=1.5)
+ou2c = r["over_under"]
+check("OU-2c", "cross→Over memang fire", "[cross→Over" in ou2c["reasoning"],
+      f"| {ou2c['prediction']} {ou2c['line']}")
+check("OU-2c", "edge 0 + tag hadir (bukan nol tanpa penjelasan)",
+      ou2c.get("edge") == 0.0 and "[OU-" in ou2c["reasoning"], f"| edge={ou2c.get('edge')}")
+check("OU-2c", "src mencerminkan arah BARU (constant), bukan arah lama",
+      ou2c.get("implied_source") == "constant" and "src=constant" in ou2c["reasoning"],
+      f"| src={ou2c.get('implied_source')}")
+check("OU-2c", "tak ada tag basi bertumpuk (tepat 1 tag [OU-*)",
+      ou2c["reasoning"].count("[OU-") == 1, f"| n={ou2c['reasoning'].count('[OU-')}")
+# Kontrol: ladder simetris → post-flip TETAP executable → edge riil, TANPA tag.
+r = run(_p_flip, odds={"totals_lines": [
+    {"line": 2.5, "over": 2.10, "under": 1.70,
+     "implied_over": 0.45, "implied_under": 0.55}]},
+    home_xga_pm=1.4, away_xga_pm=1.5)
+ou2d = r["over_under"]
+check("OU-2c", "kontrol simetris: edge riil, TANPA tag (assertion diskriminatif)",
+      "[cross→Over" in ou2d["reasoning"] and "[OU-" not in ou2d["reasoning"]
+      and ou2d.get("edge") != 0.0,
+      f"| edge={ou2d.get('edge')} src={ou2d.get('implied_source')}")
 
 # ── OU-3: Under 3.5 no-odds — dulu floored oleh phantom negatif ──────────────
 print("\nOU-3 — Under 3.5 model 72% vs konstanta 76: tak lagi floored")
@@ -200,7 +283,7 @@ print("\nBTTS-2 — BTTS Yes + Under 2.5, P(1-1)<8%, no-odds → flip pihak ber-
 r = run(
     pdata(40, 26, 34, p_yes=66.0,
           ou={"1.5": 75.0, "2.5": 38.0, "3.5": 18.0}, lh=1.15, la=1.05,
-          top=[{"score": "1-0", "prob": 9.0}]),   # P(1-1)=0 → cabang flip
+          p11=5.0),   # P(1-1)=5% <8% → cabang flip aktif (eksplisit, bukan inferensi)
     league="Serie A",
     home_xga_pm=1.4, away_xga_pm=1.5,
 )

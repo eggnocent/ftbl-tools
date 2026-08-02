@@ -26,7 +26,7 @@ def test_feature_version_defined():
 
 
 def test_model_version_defined():
-    assert MODEL_VERSION == "legacy_plus_snapshot_v1"
+    assert MODEL_VERSION == "legacy_plus_snapshot_v2_ou_integrity"
 
 
 def test_all_prediction_features_non_empty():

@@ -74,6 +74,14 @@ class Match(Base):
     odds = relationship("MatchOdds", back_populates="match")
     lineup = relationship("MatchLineup", back_populates="match", uselist=False)
 
+    # Point-in-time form/record queries filter one team, league, season, and
+    # kickoff.  These indexes keep historical replay linear in the corpus
+    # rather than repeatedly scanning the full match table.
+    __table_args__ = (
+        Index("ix_matches_home_history", "league", "season", "home_team", "match_date"),
+        Index("ix_matches_away_history", "league", "season", "away_team", "match_date"),
+    )
+
 
 class TeamCanonical(Base):
     __tablename__ = "teams_canonical"
@@ -314,6 +322,54 @@ class TeamStats(Base):
     ws_xg_competition      = Column(String, nullable=True)
 
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TeamXgEstimate(Base):
+    """Materialized non-goal xG/xGA estimate for one historical team season.
+
+    This table is intentionally separate from :class:`TeamStats`: the latter
+    preserves provider-native values, while this one records a reproducible
+    model/intercept estimate plus its provenance.  It is only consumed as a
+    completed prior-season baseline, never as a current-season aggregate.
+    """
+
+    __tablename__ = "team_xg_estimates"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    team_stats_id = Column(Integer, ForeignKey("team_stats.id"), nullable=False)
+    league = Column(Text, nullable=False)
+    season = Column(Text, nullable=False)
+    team_name = Column(Text, nullable=False)
+    sofascore_team_id = Column(Integer, nullable=True)
+
+    xg_per_match = Column(Float, nullable=False)
+    xga_per_match = Column(Float, nullable=False)
+    xg_home_pm = Column(Float, nullable=True)
+    xga_home_pm = Column(Float, nullable=True)
+    xg_away_pm = Column(Float, nullable=True)
+    xga_away_pm = Column(Float, nullable=True)
+
+    source = Column(Text, nullable=False)  # calibrated_non_goal_v1|league_intercept_non_goal_v1
+    confidence_haircut = Column(Float, nullable=False, default=0.0)
+    model_version = Column(Text, nullable=False)
+    training_cutoff_season = Column(Text, nullable=False)
+    training_rows = Column(Integer, nullable=False, default=0)
+    feature_coverage = Column(Float, nullable=True)
+    provenance_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("team_stats_id", "model_version", name="uq_team_xg_estimates_row_model"),
+        CheckConstraint("xg_per_match > 0", name="ck_team_xg_estimates_xg_positive"),
+        CheckConstraint("xga_per_match > 0", name="ck_team_xg_estimates_xga_positive"),
+        CheckConstraint(
+            "confidence_haircut >= 0 AND confidence_haircut <= 1",
+            name="ck_team_xg_estimates_haircut_range",
+        ),
+        Index("ix_team_xg_estimates_lookup", "league", "season", "team_name", "model_version"),
+        Index("ix_team_xg_estimates_provider", "sofascore_team_id", "season", "model_version"),
+    )
 
 
 class TeamStatSnapshot(Base):
@@ -708,7 +764,7 @@ class Prediction(Base):
     source_snapshot = Column(Text, nullable=True)     # JSON: provider IDs, source lineage, odds source
     feature_snapshot = Column(Text, nullable=True)    # JSON: whitelisted prediction features + metadata
     audit_snapshot = Column(Text, nullable=True)      # JSON: graph integrity audit result
-    model_version = Column(String, nullable=True)     # e.g. "legacy_plus_snapshot_v1"
+    model_version = Column(String, nullable=True)     # e.g. "legacy_plus_snapshot_v2_ou_integrity"
     feature_version = Column(String, nullable=True)   # e.g. "graph_v1"
     snapshot_created_at = Column(DateTime, nullable=True)
 
@@ -716,6 +772,114 @@ class Prediction(Base):
 
     match = relationship("Match", back_populates="predictions")
     accuracy = relationship("AccuracyLog", back_populates="prediction", uselist=False)
+
+
+class OuForwardEvaluation(Base):
+    """Frozen forward O/U entry, closing quote, and settlement evidence.
+
+    This table is deliberately separate from ``Prediction``.  A regeneration
+    deletes/replaces production predictions, while a pre-kickoff quote already
+    observed must remain auditable.
+    """
+
+    __tablename__ = "ou_forward_evaluations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prediction_id = Column(Integer, ForeignKey("predictions.id", ondelete="SET NULL"), nullable=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
+    bookmaker = Column(String, nullable=False, default="1xBet")
+    direction = Column(String, nullable=False)  # Over | Under
+    line = Column(Float, nullable=False)
+    model_probability = Column(Float, nullable=True)  # exact selected event probability
+    model_edge = Column(Float, nullable=True)
+    confidence = Column(Float, nullable=True)
+    is_gated = Column(Boolean, nullable=False, default=False)
+
+    entry_odds = Column(Float, nullable=True)
+    entry_devig_implied_prob = Column(Float, nullable=True)
+    entry_snapshot_at = Column(DateTime, nullable=True)
+    entry_status = Column(String, nullable=False, default="PENDING")
+    entry_debug_json = Column(JSON, nullable=True)
+
+    closing_odds = Column(Float, nullable=True)
+    closing_devig_implied_prob = Column(Float, nullable=True)
+    closing_snapshot_at = Column(DateTime, nullable=True)
+    closing_status = Column(String, nullable=False, default="PENDING")
+    closing_debug_json = Column(JSON, nullable=True)
+
+    settlement_status = Column(String, nullable=False, default="PENDING")
+    settlement_result = Column(String, nullable=True)  # WIN | HALF_WIN | PUSH | HALF_LOSS | LOSS | VOID
+    profit_units = Column(Float, nullable=True)  # Flat 1u at entry odds
+    actual_home_score = Column(Integer, nullable=True)
+    actual_away_score = Column(Integer, nullable=True)
+    settled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("direction IN ('Over', 'Under')", name="ck_ou_forward_eval_direction"),
+        CheckConstraint("line > 0", name="ck_ou_forward_eval_line_positive"),
+        Index("ix_ou_forward_eval_match_pending", "match_id", "closing_status", "settlement_status"),
+        Index("ix_ou_forward_eval_entry_status", "entry_status", "created_at"),
+        Index("ix_ou_forward_eval_line_direction", "line", "direction"),
+    )
+
+
+class BacktestRun(Base):
+    """Isolated, resumable Python-only historical recalculation run."""
+
+    __tablename__ = "backtest_runs"
+
+    id = Column(String(48), primary_key=True)
+    contract_version = Column(Text, nullable=False)
+    mode = Column(Text, nullable=False)  # python_only_pit_safe
+    seasons_json = Column(JSON, nullable=False)
+    config_hash = Column(String(64), nullable=False, index=True)
+    status = Column(Text, nullable=False, default="PENDING")  # PENDING|RUNNING|PARTIAL|COMPLETE|FAILED
+    requested_matches = Column(Integer, nullable=False, default=0)
+    processed_matches = Column(Integer, nullable=False, default=0)
+    skipped_matches = Column(Integer, nullable=False, default=0)
+    error_matches = Column(Integer, nullable=False, default=0)
+    aggregate_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("length(trim(contract_version)) > 0", name="ck_backtest_runs_contract"),
+        CheckConstraint("length(trim(mode)) > 0", name="ck_backtest_runs_mode"),
+        Index("ix_backtest_runs_status_created", "status", "created_at"),
+    )
+
+
+class BacktestRunMatch(Base):
+    """One immutable result (or explicit skip/error) per match in a backtest run."""
+
+    __tablename__ = "backtest_run_matches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(48), ForeignKey("backtest_runs.id", ondelete="RESTRICT"), nullable=False)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
+    status = Column(Text, nullable=False)  # PROCESSED|SKIPPED|ERROR
+    reason_code = Column(Text, nullable=True)
+    season = Column(Text, nullable=False)
+    league = Column(Text, nullable=False)
+    kickoff_at = Column(DateTime, nullable=True)
+    actual_home_score = Column(Integer, nullable=True)
+    actual_away_score = Column(Integer, nullable=True)
+    prediction_mode = Column(Text, nullable=False, default="python_only")
+    result_json = Column(JSON, nullable=True)
+    provenance_json = Column(JSON, nullable=True)
+    runtime_ms = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("run_id", "match_id", name="uq_backtest_run_matches_run_match"),
+        CheckConstraint("status IN ('PROCESSED', 'SKIPPED', 'ERROR')", name="ck_backtest_run_matches_status"),
+        Index("ix_backtest_run_matches_run_status", "run_id", "status"),
+        Index("ix_backtest_run_matches_season_league", "season", "league"),
+    )
 
 
 class MatchOdds(Base):
@@ -1681,6 +1845,7 @@ class ForwardEvalSnapshot(Base):
       FORWARD_VALID_WHOSCORED_CANDIDATE  — pre-kickoff + WhoScored data available
       BACKFILL_DIAGNOSTIC_ONLY           — post-kickoff (no CLV)
       WS_DATA_UNAVAILABLE                — WhoScored canonical stats not found in ws_cache
+      FORWARD_INVALID_LAMBDA_PROB_MISMATCH — legacy row excluded from metrics
 
     Close snapshot labels (updated after match / by close-batch endpoint):
       CLOSE_SNAPSHOT_MISSING             — no odds_at_close captured
@@ -1701,7 +1866,8 @@ class ForwardEvalSnapshot(Base):
     validity_label  = Column(String, nullable=True)
     close_snapshot_status = Column(String, nullable=True)  # MISSING | VALID (updated later)
 
-    # Lambda at prediction time (final adj_lambda after all pipeline stages)
+    # Lambda represented by the persisted ensemble probabilities.  Diagnostic
+    # pre-ensemble lambda is retained only in guard_debug.
     lambda_home     = Column(Float, nullable=True)
     lambda_away     = Column(Float, nullable=True)
 

@@ -18,6 +18,7 @@ from backend.core.config import (
     _NT_COMPETITIONS,
 )
 from backend.core.math.ensemble import _compute_ensemble_markets
+from backend.core.math.knockout import knockout_lambda_factor
 from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.formatters.team import _format_team_section
 from backend.core.formatters.lineup import _format_lineup_section, _format_player_stats_section
@@ -621,6 +622,18 @@ def _react_predict(
 
         _t1_obj: dict | None = None
         _t1_dist: dict | None = None
+        # ── Observabilitas arm Turn 1 (2026-08-01) ───────────────────────────
+        # Jalur Turn 1 bisa TURUN DIAM-DIAM: structured gagal (API menolak sebuah
+        # parameter) → fallback legacy regex, output tetap keluar, tak ada jejak
+        # apa pun di korpus. Ketemu saat cutover gpt-4o-mini→gpt-5.4-mini: model
+        # baru menolak `max_tokens` dan `top_logprobs>5` dengan HTTP 400, dan blok
+        # retry-tanpa-logprobs MENELAN error kedua (pesannya memuat "logprob")
+        # sehingga conviction diam-diam turun ke self-report. Tanpa penanda ini,
+        # A/B model apa pun akan menyalahkan/memuji model untuk efek yang
+        # sebenarnya berasal dari arm yang berbeda.
+        _t1_arm = "structured" if _structured_on else "legacy"
+        _t1_struct_failed = False
+        _conv_src = "none"
         if _structured_on:
             try:
                 _content, _lp = chat_structured_logprobs(
@@ -639,6 +652,7 @@ def _react_predict(
                 logger.warning(f"[Turn1-Structured] gagal ({_se}) → fallback legacy streaming")
                 _t1_obj = None
                 _t1_dist = None
+                _t1_struct_failed = True
 
         if _t1_obj is not None:
             # Rebuild t1 text format legacy — kompat hilir: logging line-by-line,
@@ -708,6 +722,10 @@ def _react_predict(
             else:
                 t1_1x2_conv = _conv_self
                 _conv_src = "self_report"
+            # Arm final: bedakan structured yang benar-benar dapat distribusi
+            # logprobs dari yang tidak (API menolak / provider tak mendukung) —
+            # keduanya "structured" tapi kualitas sinyal conviction-nya beda.
+            _t1_arm = "structured+logprobs" if _t1_dist is not None else "structured"
             # Shadow: simpan distribusi mentah → poisson_probs (persist) utk refit
             # threshold p→conviction & eval "p_pick empiris vs self-report".
             poisson_data["llm_dir_probs"] = {
@@ -735,6 +753,18 @@ def _react_predict(
             t1_ah_side  = _extract_turn1_ah(t1)
             t1_1x2_conv = _extract_turn1_conviction(t1, "1x2")
             t1_ah_conv  = _extract_turn1_conviction(t1, "ah")
+            # `legacy_fallback` = structured DICOBA lalu GAGAL. Ini kelas yang harus
+            # bisa dibedakan dari `legacy` (TURN1_STRUCTURED=0 / reasoning model =
+            # pilihan sadar): yang pertama adalah degradasi tak disengaja.
+            _t1_arm = "legacy_fallback" if _t1_struct_failed else "legacy"
+            _conv_src = "regex"
+            poisson_data["llm_dir_probs"] = {
+                "pick": t1_1x2, "conv_emp": None, "conv_applied": t1_1x2_conv,
+                "conv_self": t1_1x2_conv, "source": _conv_src, "structured": False,
+            }
+            logger.info(
+                f"[Turn1-Legacy] arm={_t1_arm} conv_applied={t1_1x2_conv or '-'} source={_conv_src}"
+            )
     else:
         # Bypass LLM — Python pipeline runs standalone (no direction override)
         logger.info("[ReAct] Turn 1 SKIPPED (use_llm_turn1=False) — Python-only mode")
@@ -743,6 +773,12 @@ def _react_predict(
         t1 = "llm_skipped"
         t1_verdict = t1_1x2 = t1_ou = t1_ou_conv = t1_ah_side = ""
         t1_1x2_conv = t1_ah_conv = ""
+        # `off` mencakup dua sebab yang sengaja TAK dibedakan di sini karena
+        # keduanya keputusan sadar caller: _SKIP_LLM_LEAGUES dan use_llm_turn1=False
+        # (backtest LLM-off). Yang penting terbaca: arah 1x2 pada baris ini BUKAN
+        # dari LLM sama sekali → jangan dihitung sebagai bukti kualitas model.
+        _t1_arm = "off"
+        _conv_src = "none"
     logger.info(
         f"[ReAct] Turn 1 extracts: verdict='{t1_verdict}' "
         f"1x2='{t1_1x2}'({t1_1x2_conv or '-'}) "
@@ -780,6 +816,14 @@ def _react_predict(
     # ekstrem (mis. Tunisia avg_ga=0.12 padahal xGA WC riil ≈2.0) → no-xGA gate
     # release dengan benar. NON-gate (lambda Poisson) TIDAK disentuh — tetap proxy lama.
     def _resolve_xga(stats: dict, venue_key: str) -> tuple[float, str]:
+        if float(stats.get("xg_estimate_confidence_haircut") or 0.0) > 0:
+            # A calibrated prior-season estimate is valid for λ, but must not
+            # silently pass the native-xGA BTTS gate as an event/provider model.
+            value = stats.get(venue_key) or stats.get("xga_per_match")
+            try:
+                return float(value), "estimated_non_goal"
+            except (TypeError, ValueError):
+                return 0.0, "estimated_non_goal"
         ws      = stats.get("ws_xga_per_match")
         ws_apps = stats.get("ws_xg_apps") or 0
         ws_comp = stats.get("ws_xg_competition")
@@ -875,6 +919,8 @@ def _react_predict(
         turn1_ah_side=t1_ah_side,
         turn1_1x2_conv=t1_1x2_conv,
         turn1_ah_conv=t1_ah_conv,
+        turn1_arm=_t1_arm,
+        turn1_conv_src=_conv_src,
         home_off_mom=_home_off_mom,
         home_def_mom=_home_def_mom,
         away_off_mom=_away_off_mom,
@@ -928,6 +974,24 @@ def _react_predict(
     _bb_mkt = _bb_result.get("market")
     if _bb_mkt and _bb_mkt in result:
         result["best_bet"]["confidence"] = result[_bb_mkt].get("confidence", result["best_bet"]["confidence"])
+
+    # A prior-season non-goal estimate is intentionally usable in production,
+    # but never carries the same certainty as provider-native xG.  Apply the
+    # declared haircut only after every market/gate has made its normal choice,
+    # keeping pick/edge semantics intact while making the uncertainty visible.
+    _xg_estimate_haircut = max(
+        float(home_stats.get("xg_estimate_confidence_haircut") or 0.0),
+        float(away_stats.get("xg_estimate_confidence_haircut") or 0.0),
+    )
+    if _xg_estimate_haircut > 0:
+        for _market, _data in result.items():
+            if isinstance(_data, dict) and isinstance(_data.get("confidence"), (float, int)):
+                _data["confidence"] = round(max(0.40, float(_data["confidence"]) - _xg_estimate_haircut), 3)
+        _bb_mkt = (result.get("best_bet") or {}).get("market")
+        if _bb_mkt and _bb_mkt in result:
+            result["best_bet"]["confidence"] = result[_bb_mkt].get("confidence")
+        result["xg_estimate_confidence_haircut"] = _xg_estimate_haircut
+        logger.info("[PriorXG] non-goal estimate haircut applied: -%.2f confidence", _xg_estimate_haircut)
 
     total = time.time() - t_react_start
     logger.info(f"[ReAct] Python markets ✓ {total:.1f}s | mode=python_select")
@@ -1253,21 +1317,28 @@ def predict_match(
     away_btts_rate: float | None = None,
     ws_features: dict | None = None,
 ) -> dict:
+    def _recent_xg_ready(stats: dict) -> bool:
+        recent = (stats.get("seasonal_blend") or {}).get("recent_xg")
+        return True if recent is None else bool(recent.get("available"))
+
+    _home_l5_ready = _recent_xg_ready(home_stats)
+    _away_l5_ready = _recent_xg_ready(away_stats)
+
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
     # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
     lam_home_raw = float(_first_not_none(
         home_stats.get("adj_lambda"),
-        home_stats.get("xg_home_last5"),
+        home_stats.get("xg_home_last5") if _home_l5_ready else None,
         home_stats.get("xg_home_pm"),
-        home_stats.get("xg_last5"),
+        home_stats.get("xg_last5") if _home_l5_ready else None,
         home_stats.get("xg_per_match"),
         1.3,
     ))
     lam_away_raw = float(_first_not_none(
         away_stats.get("adj_lambda"),
-        away_stats.get("xg_away_last5"),
+        away_stats.get("xg_away_last5") if _away_l5_ready else None,
         away_stats.get("xg_away_pm"),
-        away_stats.get("xg_last5"),
+        away_stats.get("xg_last5") if _away_l5_ready else None,
         away_stats.get("xg_per_match"),
         1.3,
     ))
@@ -1367,14 +1438,20 @@ def predict_match(
     # → captures manager changes, rotation, recent form swings (Path C)
     _high_variance_leagues = {"Premier League", "Serie A", "La Liga"}
     _l5_w = 0.0 if _abl("l5_momentum") else (0.50 if match_league in _high_variance_leagues else 0.30)
+
     lam_home = _apply_l5_momentum(
         lam_home_raw, home_stats.get("xg_home_last5"), home_stats.get("xg_home_pm"),
-        l5_weight=_l5_w,
+        l5_weight=_l5_w if _home_l5_ready else 0.0,
     )
     lam_away = _apply_l5_momentum(
         lam_away_raw, away_stats.get("xg_away_last5"), away_stats.get("xg_away_pm"),
-        l5_weight=_l5_w,
+        l5_weight=_l5_w if _away_l5_ready else 0.0,
     )
+    if not _home_l5_ready or not _away_l5_ready:
+        logger.info(
+            "[L5Momentum] disabled by current-season xG coverage: home=%s away=%s",
+            _home_l5_ready, _away_l5_ready,
+        )
     if lam_home != lam_home_raw or lam_away != lam_away_raw:
         logger.info(
             f"[L5Momentum] λ home {lam_home_raw:.3f}→{lam_home:.3f} | "
@@ -1387,8 +1464,10 @@ def predict_match(
     # disimpan. Belum terbukti naikkan akurasi — forward eval wajib.
     _l5def = {"enabled": False, "home_mult": 1.0, "away_mult": 1.0,
               "lam_home_before": lam_home, "lam_away_before": lam_away,
-              "lam_home_after": lam_home, "lam_away_after": lam_away}
-    if os.getenv("L5_DEF_MOMENTUM_ENABLED", "true").lower() in ("1", "true", "yes"):
+              "lam_home_after": lam_home, "lam_away_after": lam_away,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG" if not (_home_l5_ready or _away_l5_ready) else None}
+    if (os.getenv("L5_DEF_MOMENTUM_ENABLED", "true").lower() in ("1", "true", "yes")
+            and (_home_l5_ready or _away_l5_ready)):
         _is_nt_l5 = bool(match_league and match_league in _NT_COMPETITIONS)
         _cap = float(os.getenv("L5_DEF_MOMENTUM_NT_CAP", "0.02") if _is_nt_l5
                      else os.getenv("L5_DEF_MOMENTUM_CAP", "0.03"))
@@ -1464,14 +1543,48 @@ def predict_match(
                 _dc_w = min(0.85, _dc_w + 0.10)
                 logger.info(f"[DC-AdaptiveW] NT large gap dc_ratio={_dc_ratio_nt:.2f} ≥ 3.0 → w={_dc_w:.2f}")
 
+    _dc_guard_trace = {
+        "mode": _dcr.DC_LEAGUE_GUARD_MODE,
+        "eligible": False,
+        "used_guarded": False,
+    }
     if _dc_w > 0 and _dc_lh and _dc_la:
         _pre_h, _pre_a = lam_home, lam_away
-        lam_home = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
-        lam_away = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)
+        _legacy_h = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
+        _legacy_a = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)
+        _dc_guard_trace["legacy_lambda"] = {"home": _legacy_h, "away": _legacy_a}
+        if home_stats.get("dc_source") == "league" and _dcr.DC_LEAGUE_GUARD_MODE != "legacy":
+            _guarded_h, _guarded_a, _guard_meta = _dcr.guard_dc_lambdas(
+                lam_home,
+                lam_away,
+                float(_dc_lh),
+                float(_dc_la),
+                int(home_stats.get("dc_apps") or 0),
+                int(away_stats.get("dc_apps") or 0),
+                float(_dc_w),
+            )
+            _dc_guard_trace.update(
+                eligible=True,
+                guarded_lambda={"home": _guarded_h, "away": _guarded_a},
+                diagnostics=_guard_meta,
+            )
+            if _dcr.DC_LEAGUE_GUARD_MODE == "on":
+                lam_home, lam_away = _guarded_h, _guarded_a
+                _dc_guard_trace["used_guarded"] = True
+            else:
+                lam_home, lam_away = _legacy_h, _legacy_a
+        else:
+            lam_home, lam_away = _legacy_h, _legacy_a
         logger.info(
             f"[DC-Ratings] λ blend w={_dc_w}: home {_pre_h:.3f}→{lam_home:.3f} "
             f"(dc={_dc_lh}) | away {_pre_a:.3f}→{lam_away:.3f} (dc={_dc_la})"
         )
+        if _dc_guard_trace["eligible"]:
+            logger.info(
+                f"[DC-Guard] mode={_dc_guard_trace['mode']} "
+                f"guarded={_dc_guard_trace['guarded_lambda']} "
+                f"diagnostics={_dc_guard_trace['diagnostics']}"
+            )
 
     # ── NT x-confed market-λ anchor (audit 15769, cacat #1) ──────────────────
     # Ganti pendekatan lama "flip label 1x2 di market_service" (cuma menambal arah
@@ -1640,6 +1753,23 @@ def predict_match(
     )
 
     _is_cup_match = bool(cup_context)
+    _knockout_factor = 1.0
+    if cup_context and cup_context.get("first_leg") is not None:
+        _aggregate = cup_context.get("aggregate") or {}
+        _knockout_factor = knockout_lambda_factor(
+            match_league,
+            _aggregate.get("leader"),
+        )
+        if _knockout_factor != 1.0:
+            _pre_ko_lam = (lam_home, lam_away)
+            lam_home = round(lam_home * _knockout_factor, 3)
+            lam_away = round(lam_away * _knockout_factor, 3)
+            logger.info(
+                f"[Knockout] λ home {_pre_ko_lam[0]:.3f}→{lam_home:.3f} | "
+                f"away {_pre_ko_lam[1]:.3f}→{lam_away:.3f} "
+                f"(factor={_knockout_factor:.3f}, leader={_aggregate.get('leader')}, "
+                f"{match_league})"
+            )
     _is_nt_match = bool(match_league and match_league in _NT_COMPETITIONS)
     poisson_data = _compute_ensemble_markets(
         lam_home, lam_away, var_home, var_away,
@@ -1652,6 +1782,8 @@ def predict_match(
     if _dc_w > 0 and _dc_lh and _dc_la:
         poisson_data["dc_source"] = home_stats.get("dc_source")
     poisson_data["nt_market_anchored"] = _nt_market_anchored
+    poisson_data["knockout_lambda_factor"] = _knockout_factor
+    poisson_data["dc_guard"] = _dc_guard_trace
     poisson_data["anchor_compression"] = _anchor_comp   # #8 SINGLE_BOOK observasi
     poisson_data["l5_def"] = _l5def                       # L5 defensive xGA momentum (shadow before/after)
     poisson_data["l5_adjusted"] = {"home": home_stats.get("l5_adjusted"),
@@ -1910,6 +2042,12 @@ def predict_match(
                     turn1_ou="",
                     turn1_ou_conv="",
                     turn1_ah_side="",
+                    # Jalur single-shot: arah 1x2 datang dari JSON single-shot,
+                    # BUKAN Turn 1 ReAct — dan tak ada conviction sama sekali.
+                    # Harus terbedakan dari `off` (tak ada arah LLM) maupun dari
+                    # arm ReAct mana pun saat mengaudit korpus.
+                    turn1_arm="single_shot",
+                    turn1_conv_src="none",
                     home_off_mom=_ss_h_off,
                     home_def_mom=_ss_h_def,
                     away_off_mom=_ss_a_off,

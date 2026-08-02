@@ -1755,8 +1755,8 @@ def fetch_closing_odds_endpoint(match_id: int, db: Session = Depends(get_db)):
 
 @router.post("/odds/close-batch")
 def fetch_closing_odds_batch(
-    window_back_h: float = 2.0,
-    window_fwd_h: float = 1.0,
+    window_back_h: float = 0.25,
+    window_fwd_h: float = 5.0 / 60.0,
     limit: int = 30,
     db: Session = Depends(get_db),
 ):
@@ -1764,9 +1764,9 @@ def fetch_closing_odds_batch(
     [now − window_back_h, now + window_fwd_h] dan punya prediksi ber-odds_at_prediction
     tapi belum punya odds_at_close.
 
-    Odds pre-match Sofascore/bet365 di-freeze saat kickoff, jadi capture sesaat
-    SETELAH kickoff tetap = closing line. Panggil manual menjelang jam-jam kickoff
-    (atau via cron eksternal). Abort batch saat IP ke-flag (SofascoreChallengeError).
+    Window default adalah T−15 sampai T+5 menit agar exact-line O/U evaluator
+    hanya menerima snapshot yang layak disebut closing. Jalankan tiap lima menit
+    melalui cron eksternal. Abort batch saat IP ke-flag (SofascoreChallengeError).
     """
     from backend.services.odds_service import fetch_closing_odds
     now = datetime.utcnow()
@@ -7477,6 +7477,8 @@ def _save_sofascore_team_stats(
     season: str | None = None,
     sofa_season_id: int | None = None,
     scrape_job_id: int | None = None,
+    strict_roster_match: bool = False,
+    allow_verified_provider_roster_create: bool = False,
 ):
     """Scrape + upsert Sofascore team stats ke TeamStats yang sudah ada di DB.
 
@@ -7486,6 +7488,15 @@ def _save_sofascore_team_stats(
     perlu saat close-season gap (auto-detect bisa pilih musim yg belum mulai,
     lihat docstring `_scrape` di sofascore_team_stats.py).
     Raise SofascoreChallengeError bila API nge-flag — caller harus abort batch.
+
+    ``strict_roster_match`` is used by historical replays so a stale provider
+    roster cannot silently create a row for the wrong competition.  When the
+    caller has first ingested the exact, season-scoped SofaScore fixture list,
+    it may set ``allow_verified_provider_roster_create``.  In that narrow
+    case the provider roster is independently proven to belong to the target
+    league/season and creating a provider-named row is safe.  This is useful
+    when the old local ESPN spelling is not known yet; it is never enabled by
+    the normal current-season dashboard scrape.
     """
     from difflib import SequenceMatcher
     from backend.models.database import SessionLocal
@@ -7566,29 +7577,57 @@ def _save_sofascore_team_stats(
         }
 
         saved = 0
+        strict_unmapped: list[str] = []
         for s in stats_list:
             sc_name = s.get("sofascore_team_name", "")
 
             # Prioritas: cocokkan via sofascore_team_id cache dulu
             best_row = None
             if s.get("sofascore_team_id"):
-                best_row = next(
+                by_provider_id = next(
                     (r for r in existing_rows if getattr(r, "sofascore_team_id", None) == s["sofascore_team_id"]),
                     None,
                 )
+                # Historical strict mode must repair a legacy bad fuzzy match
+                # rather than perpetuate it.  A provider ID is authoritative
+                # only when its display name still agrees with the stored row;
+                # otherwise let the exact-name path create/re-point safely.
+                provider_name_agrees = (
+                    by_provider_id is not None
+                    and _ws_norm_team(by_provider_id.team_name) == _ws_norm_team(sc_name)
+                )
+                if by_provider_id is not None and (
+                    not (strict_roster_match and allow_verified_provider_roster_create)
+                    or provider_name_agrees
+                ):
+                    best_row = by_provider_id
 
             # Fallback: fuzzy match ke existing TeamStats rows
             if not best_row:
                 existing_names = [r.team_name for r in existing_rows]
                 # Alias lintas-negara hanya valid bila target ada di roster liga ini.
-                mapped_sc = _roster_scoped_team_name(sc_name, existing_names)
-                matched_name = _fuzzy_best(mapped_sc, existing_names, threshold=0.82)
-                if not matched_name and mapped_sc != sc_name:
+                # A historical provider roster is already the authority.  Do
+                # not apply the broad legacy alias table here: a mapping such
+                # as Athletic Club→Athletico can otherwise overwrite a real,
+                # distinct club in the same season.
+                mapped_sc = (
+                    sc_name
+                    if (strict_roster_match and allow_verified_provider_roster_create)
+                    else _roster_scoped_team_name(sc_name, existing_names)
+                )
+                matched_name = (
+                    mapped_sc if mapped_sc in existing_names else None
+                ) if (strict_roster_match and allow_verified_provider_roster_create) else _fuzzy_best(
+                    mapped_sc, existing_names, threshold=0.82
+                )
+                if not matched_name and mapped_sc != sc_name and not (
+                    strict_roster_match and allow_verified_provider_roster_create
+                ):
                     matched_name = _fuzzy_best(sc_name, existing_names, threshold=0.82)
                 if matched_name:
                     best_row = next(r for r in existing_rows if r.team_name == matched_name)
                 else:
-                    logger.warning(f"[SofaStats] No match for '{sc_name}' in {league} — will create new row")
+                    logger.warning(f"[SofaStats] No match for '{sc_name}' in {league}")
 
             if best_row:
                 for field in SOFASCORE_FIELDS:
@@ -7602,9 +7641,30 @@ def _save_sofascore_team_stats(
                 # Tidak ada row existing → buat baru
                 # Resolve hanya terhadap nama tim dari match di liga yang sama.
                 roster_names = espn_names + [r.team_name for r in existing_rows]
-                espn_name = _roster_scoped_team_name(sc_name, roster_names)
+                espn_name = (
+                    sc_name
+                    if (strict_roster_match and allow_verified_provider_roster_create)
+                    else _roster_scoped_team_name(sc_name, roster_names)
+                )
                 roster_folded = {name.casefold() for name in roster_names if name}
-                if espn_name.casefold() not in roster_folded:
+                if (
+                    strict_roster_match
+                    and not allow_verified_provider_roster_create
+                    and espn_name.casefold() not in roster_folded
+                ):
+                    logger.warning(
+                        "[SofaStats] Strict historical mapping rejected '%s' in %s; "
+                        "no exact/alias roster match",
+                        sc_name,
+                        league,
+                    )
+                    s["_mapping_status"] = "UNMAPPED_STRICT"
+                    strict_unmapped.append(sc_name)
+                    continue
+                if (
+                    espn_name.casefold() not in roster_folded
+                    and not (strict_roster_match and allow_verified_provider_roster_create)
+                ):
                     espn_name = _fuzzy_best(sc_name, espn_names, threshold=0.6) or sc_name
                 if espn_name != sc_name:
                     logger.info(f"[SofaStats] Name resolved: '{sc_name}' → '{espn_name}' (ESPN)")
@@ -7635,7 +7695,7 @@ def _save_sofascore_team_stats(
 
             snapshot_result = persist_sofascore_snapshots(
                 db,
-                stats_list,
+                [item for item in stats_list if item.get("_mapping_status") != "UNMAPPED_STRICT"],
                 league=league,
                 season=season,
                 ingestion_run_id=f"sofascore:{league}:{uuid4().hex}",
@@ -7677,6 +7737,7 @@ def _save_sofascore_team_stats(
         "fetched_teams": len(stats_list),
         "saved_teams": saved,
         "coverage": round(len(stats_list) / expected, 4) if expected else 0.0,
+        "unmapped": sorted(set(strict_unmapped)),
     }
 
 
@@ -8683,7 +8744,11 @@ def fwd_eval_summary(
     db: Session = Depends(get_db),
 ):
     """
-    Aggregate comparison: production_current vs whoscored_candidate.
+    Legacy-only comparison: production_current vs whoscored_candidate.
+
+    Provider-neutral production shadow evaluation uses source-arbitration
+    snapshots instead; use this endpoint only when the explicit legacy
+    WhoScored diagnostic has been enabled.
 
     Includes:
       - Per-snapshot-type log loss, Brier score, hit rate
@@ -8695,7 +8760,7 @@ def fwd_eval_summary(
     Query params:
       lookback_days: window for snapshots (default 90)
       min_samples:   threshold for "enough data" recommendation (default 5)
-      validity:      validity label to filter candidate rows (default FORWARD_VALID_WHOSCORED_CANDIDATE)
+      validity:      legacy candidate validity filter (default FORWARD_VALID_WHOSCORED_CANDIDATE)
     """
     from backend.core.eval.forward_eval_metrics import get_forward_eval_summary
     return get_forward_eval_summary(
@@ -8783,8 +8848,8 @@ def fwd_eval_config():
         "WS_BLEND_ALPHA":                     WS_BLEND_ALPHA,
         "TEAM_STATS_PROVIDER":                TEAM_STATS_PROVIDER,
         "safety_note": (
-            "WHOSCORED_PRODUCTION_WIRE_ENABLED must remain false until "
-            "forward eval summary shows READY_TO_PROMOTE"
+            "WhoScored forward eval is legacy-only. Source-arbitration "
+            "snapshots are the authoritative provider-neutral shadow record."
         ),
     }
 

@@ -1,0 +1,3041 @@
+{
+  "apply": true,
+  "targets": {
+    "2024": {
+      "replay_season": "2025",
+      "leagues": [
+        "Allsvenskan",
+        "Brasileirão Série A",
+        "Chilean Primera División",
+        "Chinese Super League",
+        "Eliteserien",
+        "J1 League",
+        "K League 1",
+        "Liga 1",
+        "Liga 1 Peru",
+        "LigaPro Ecuador",
+        "MLS",
+        "Thai League 1",
+        "Uruguayan Primera",
+        "Venezuelan Primera División"
+      ],
+      "backfill": {
+        "mode": "APPLY",
+        "manifest": {
+          "generated_at": "2026-08-02T08:32:34.289735Z",
+          "target": "2024",
+          "items": [
+            {
+              "league": "Allsvenskan",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57284,
+              "sofascore_season_name": "Allsvenskan 2024",
+              "provider_matches": 1,
+              "provider_team_count": 17,
+              "status": "READY",
+              "team_stats_rows": 17,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0
+            },
+            {
+              "league": "Brasileirão Série A",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 58766,
+              "sofascore_season_name": "Brasileirão Betano 2024",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Chilean Primera División",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57883,
+              "sofascore_season_name": "Primera División 2024",
+              "provider_matches": 1,
+              "provider_team_count": 16,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Chinese Super League",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 58388,
+              "sofascore_season_name": "Chinese Super League 2024",
+              "provider_matches": 1,
+              "provider_team_count": 16,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Eliteserien",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57322,
+              "sofascore_season_name": "Eliteserien 2024",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "J1 League",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57353,
+              "sofascore_season_name": "J.League 2024",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "K League 1",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57878,
+              "sofascore_season_name": "K-League 1 2024",
+              "provider_matches": 1,
+              "provider_team_count": 16,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Liga 1",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 65049,
+              "sofascore_season_name": "Liga 1 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 18,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Liga 1 Peru",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57741,
+              "sofascore_season_name": "Liga 1 2024",
+              "provider_matches": 1,
+              "provider_team_count": 18,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "LigaPro Ecuador",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 58043,
+              "sofascore_season_name": "LigaPro Primera A 2024",
+              "provider_matches": 1,
+              "provider_team_count": 16,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "MLS",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57317,
+              "sofascore_season_name": "MLS 2024",
+              "provider_matches": 1,
+              "provider_team_count": 29,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Thai League 1",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 63500,
+              "sofascore_season_name": "Thai League 1 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 16,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Uruguayan Primera",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 58264,
+              "sofascore_season_name": "Primera Division 2024",
+              "provider_matches": 1,
+              "provider_team_count": 17,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Venezuelan Primera División",
+              "current_season": "2026",
+              "target_season": "2024",
+              "sofascore_season_id": 57694,
+              "sofascore_season_name": "Primera Division 2024",
+              "provider_matches": 1,
+              "provider_team_count": 14,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            }
+          ],
+          "summary": {
+            "leagues": 14,
+            "complete": 0,
+            "ready": 14,
+            "blocked": 0
+          }
+        },
+        "result": {
+          "run_id": "prior-season-sofascore:46928cab8f6845bc94f280f6ac576e70",
+          "items": [
+            {
+              "league": "Allsvenskan",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Allsvenskan",
+                "expected_teams": 17,
+                "fetched_teams": 17,
+                "saved_teams": 0,
+                "coverage": 1.0,
+                "unmapped": [],
+                "status": "SKIPPED_TEAM_STATS_ALREADY_COMPLETE"
+              },
+              "fixture_ingest": {
+                "provider_events": 242,
+                "provider_active_teams": 17,
+                "inserted_matches": 0,
+                "updated_matches": 242,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 17,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Brasileirão Série A",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Brasileirão Série A",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 380,
+                "provider_active_teams": 20,
+                "inserted_matches": 380,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Chilean Primera División",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Chilean Primera División",
+                "expected_teams": 16,
+                "fetched_teams": 16,
+                "saved_teams": 14,
+                "coverage": 1.0,
+                "unmapped": [
+                  "CD Cobreloa",
+                  "Deportes Copiapó"
+                ]
+              },
+              "fixture_ingest": {
+                "provider_events": 0,
+                "provider_active_teams": 0,
+                "inserted_matches": 0,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 14,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0
+            },
+            {
+              "league": "Chinese Super League",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Chinese Super League",
+                "expected_teams": 16,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 240,
+                "provider_active_teams": 16,
+                "inserted_matches": 240,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 16,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Eliteserien",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Eliteserien",
+                "expected_teams": 20,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 0.8,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 245,
+                "provider_active_teams": 20,
+                "inserted_matches": 245,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "Egersund",
+                  "Kongsvinger",
+                  "Lyn FK",
+                  "Moss FK"
+                ],
+                "created_count": 4
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "J1 League",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "J1 League",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 380,
+                "provider_active_teams": 20,
+                "inserted_matches": 380,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "K League 1",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "K League 1",
+                "expected_teams": 16,
+                "fetched_teams": 12,
+                "saved_teams": 12,
+                "coverage": 0.75,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 234,
+                "provider_active_teams": 16,
+                "inserted_matches": 234,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "Busan I Park",
+                  "Chungnam Asan FC",
+                  "Jeonnam Dragons",
+                  "Seoul E-Land FC"
+                ],
+                "created_count": 4
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 16,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Liga 1",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Liga 1",
+                "expected_teams": 18,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 306,
+                "provider_active_teams": 18,
+                "inserted_matches": 306,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 18,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Liga 1 Peru",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Liga 1 Peru",
+                "expected_teams": 18,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 306,
+                "provider_active_teams": 18,
+                "inserted_matches": 306,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 18,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "LigaPro Ecuador",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "LigaPro Ecuador",
+                "expected_teams": 16,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 242,
+                "provider_active_teams": 16,
+                "inserted_matches": 242,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 16,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "MLS",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "MLS",
+                "expected_teams": 29,
+                "fetched_teams": 29,
+                "saved_teams": 29,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 522,
+                "provider_active_teams": 29,
+                "inserted_matches": 522,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 29,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Thai League 1",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Thai League 1",
+                "expected_teams": 16,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 240,
+                "provider_active_teams": 16,
+                "inserted_matches": 240,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 16,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Uruguayan Primera",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Uruguayan Primera",
+                "expected_teams": 17,
+                "fetched_teams": 17,
+                "saved_teams": 17,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 297,
+                "provider_active_teams": 16,
+                "inserted_matches": 297,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 16,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Venezuelan Primera División",
+              "target_season": "2024",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Venezuelan Primera División",
+                "expected_teams": 14,
+                "fetched_teams": 14,
+                "saved_teams": 14,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 233,
+                "provider_active_teams": 14,
+                "inserted_matches": 233,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 14,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            }
+          ]
+        },
+        "coverage_summary": {
+          "run_status_counts": {
+            "PARTIAL": 14
+          },
+          "provider_active_teams": 236,
+          "team_stats_rows": 250,
+          "team_stats_coverage": 1.0593,
+          "native_xg_rows": 0,
+          "native_xg_coverage": 0.0,
+          "native_xga_rows": 0,
+          "native_xga_coverage": 0.0,
+          "season_unavailable": [],
+          "still_partial": [
+            "Allsvenskan",
+            "Brasileirão Série A",
+            "Chilean Primera División",
+            "Chinese Super League",
+            "Eliteserien",
+            "J1 League",
+            "K League 1",
+            "Liga 1",
+            "Liga 1 Peru",
+            "LigaPro Ecuador",
+            "MLS",
+            "Thai League 1",
+            "Uruguayan Primera",
+            "Venezuelan Primera División"
+          ]
+        }
+      },
+      "estimate_materialization": {
+        "targets": 251,
+        "native": 0,
+        "created": 251,
+        "updated": 0,
+        "calibrated": 0,
+        "intercept": 251
+      },
+      "coverage": {
+        "team_rows": 251,
+        "native_xg_rows": 0,
+        "estimated_xg_rows": 251,
+        "usable_xg_rows": 251,
+        "usable_xg_coverage": 1.0
+      }
+    },
+    "2024-2025": {
+      "replay_season": "2025-2026",
+      "leagues": [
+        "2. Bundesliga",
+        "A-League Men",
+        "Arabian Gulf League",
+        "Austrian Bundesliga",
+        "Brasileirão Série A",
+        "Brasileirão Série B",
+        "Bundesliga",
+        "Championship",
+        "Danish Superliga",
+        "Eerste Divisie",
+        "Eredivisie",
+        "HNL",
+        "ISL",
+        "Israeli Premier League",
+        "J1 League",
+        "La Liga",
+        "La Liga 2",
+        "League One",
+        "League Two",
+        "Liga 1 Peru",
+        "Liga BetPlay",
+        "Liga Profesional",
+        "Ligue 1",
+        "Ligue 2",
+        "Premier League",
+        "Primeira Liga",
+        "Pro League",
+        "Qatar Stars League",
+        "Romanian Superliga",
+        "Russian Premier League",
+        "Saudi Pro League",
+        "Scottish Premiership",
+        "Serie A",
+        "Serie B",
+        "Super League",
+        "SuperLiga",
+        "Swiss Super League",
+        "Süper Lig",
+        "Uruguayan Primera"
+      ],
+      "backfill": {
+        "mode": "APPLY",
+        "manifest": {
+          "generated_at": "2026-08-02T08:47:17.220507Z",
+          "target": "2024-2025",
+          "items": [
+            {
+              "league": "2. Bundesliga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63514,
+              "sofascore_season_name": "2. Bundesliga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 19,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "A-League Men",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 64864,
+              "sofascore_season_name": "A-League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 13,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Arabian Gulf League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 64629,
+              "sofascore_season_name": "Arabian Gulf League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 14,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Austrian Bundesliga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 62629,
+              "sofascore_season_name": "Bundesliga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 12,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Brasileirão Série A",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Brasileirão Série B",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Bundesliga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63516,
+              "sofascore_season_name": "Bundesliga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 19,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Championship",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61961,
+              "sofascore_season_name": "Championship 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 24,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Danish Superliga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61326,
+              "sofascore_season_name": "Superliga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 12,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Eerste Divisie",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61667,
+              "sofascore_season_name": "Eerste Divisie 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Eredivisie",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61666,
+              "sofascore_season_name": "Eredivisie 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 24,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "HNL",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61243,
+              "sofascore_season_name": "HNL 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 10,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "ISL",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 65961,
+              "sofascore_season_name": "Indian Super League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 13,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Israeli Premier League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61932,
+              "sofascore_season_name": "Premier League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 14,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "J1 League",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "La Liga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61643,
+              "sofascore_season_name": "LaLiga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "La Liga 2",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 62048,
+              "sofascore_season_name": "LaLiga 2 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 23,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "League One",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61959,
+              "sofascore_season_name": "League One 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 24,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "League Two",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61960,
+              "sofascore_season_name": "League Two 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 24,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Liga 1 Peru",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Liga BetPlay",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Liga Profesional",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Ligue 1",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61736,
+              "sofascore_season_name": "Ligue 1 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 21,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Ligue 2",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61737,
+              "sofascore_season_name": "Ligue 2 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Premier League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61627,
+              "sofascore_season_name": "Premier League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Primeira Liga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63670,
+              "sofascore_season_name": "Liga Portugal 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 19,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Pro League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61459,
+              "sofascore_season_name": "Pro League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Qatar Stars League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63717,
+              "sofascore_season_name": "Stars League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 13,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Romanian Superliga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 62837,
+              "sofascore_season_name": "Superliga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 18,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Russian Premier League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61712,
+              "sofascore_season_name": "Premier League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 18,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Saudi Pro League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63998,
+              "sofascore_season_name": "Saudi Pro League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 18,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Scottish Premiership",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 62408,
+              "sofascore_season_name": "Premiership 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 15,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Serie A",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63515,
+              "sofascore_season_name": "Serie A 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 20,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Serie B",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63812,
+              "sofascore_season_name": "Serie B 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 24,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Super League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 64052,
+              "sofascore_season_name": "Super League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 14,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "SuperLiga",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61448,
+              "sofascore_season_name": "Superliga 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 18,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Swiss Super League",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 61658,
+              "sofascore_season_name": "Super League 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 13,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Süper Lig",
+              "current_season": "2026-2027",
+              "target_season": "2024-2025",
+              "sofascore_season_id": 63814,
+              "sofascore_season_name": "Super Lig 24/25",
+              "provider_matches": 1,
+              "provider_team_count": 19,
+              "status": "READY",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            },
+            {
+              "league": "Uruguayan Primera",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null
+            }
+          ],
+          "summary": {
+            "leagues": 39,
+            "complete": 0,
+            "ready": 32,
+            "blocked": 7
+          }
+        },
+        "result": {
+          "run_id": "prior-season-sofascore:8d5aeeba11a54ed696f7b63e6b013776",
+          "items": [
+            {
+              "league": "2. Bundesliga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "2. Bundesliga",
+                "expected_teams": 19,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 0.9474,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 308,
+                "provider_active_teams": 19,
+                "inserted_matches": 308,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "1. FC Saarbrücken"
+                ],
+                "created_count": 1
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 19,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "A-League Men",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "A-League Men",
+                "expected_teams": 13,
+                "fetched_teams": 13,
+                "saved_teams": 13,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 176,
+                "provider_active_teams": 13,
+                "inserted_matches": 176,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 13,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Arabian Gulf League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Arabian Gulf League",
+                "expected_teams": 14,
+                "fetched_teams": 14,
+                "saved_teams": 14,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 182,
+                "provider_active_teams": 14,
+                "inserted_matches": 182,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 14,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Austrian Bundesliga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Austrian Bundesliga",
+                "expected_teams": 12,
+                "fetched_teams": 12,
+                "saved_teams": 12,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 195,
+                "provider_active_teams": 12,
+                "inserted_matches": 195,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 12,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Brasileirão Série A",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            },
+            {
+              "league": "Brasileirão Série B",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            },
+            {
+              "league": "Bundesliga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Bundesliga",
+                "expected_teams": 19,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 0.9474,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 308,
+                "provider_active_teams": 19,
+                "inserted_matches": 308,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "SV 07 Elversberg"
+                ],
+                "created_count": 1
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 19,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Championship",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Championship",
+                "expected_teams": 24,
+                "fetched_teams": 24,
+                "saved_teams": 24,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 557,
+                "provider_active_teams": 24,
+                "inserted_matches": 557,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 24,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Danish Superliga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Danish Superliga",
+                "expected_teams": 12,
+                "fetched_teams": 12,
+                "saved_teams": 12,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 193,
+                "provider_active_teams": 12,
+                "inserted_matches": 193,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 12,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Eerste Divisie",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Eerste Divisie",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 380,
+                "provider_active_teams": 20,
+                "inserted_matches": 380,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Eredivisie",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Eredivisie",
+                "expected_teams": 24,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 0.75,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 321,
+                "provider_active_teams": 24,
+                "inserted_matches": 321,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "ADO Den Haag",
+                  "De Graafschap",
+                  "FC Den Bosch",
+                  "FC Dordrecht",
+                  "SC Cambuur",
+                  "SC Telstar"
+                ],
+                "created_count": 6
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 24,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "HNL",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "HNL",
+                "expected_teams": 10,
+                "fetched_teams": 10,
+                "saved_teams": 10,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 180,
+                "provider_active_teams": 10,
+                "inserted_matches": 180,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 10,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "ISL",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "ISL",
+                "expected_teams": 13,
+                "fetched_teams": 13,
+                "saved_teams": 13,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 163,
+                "provider_active_teams": 13,
+                "inserted_matches": 163,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 13,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Israeli Premier League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Israeli Premier League",
+                "expected_teams": 14,
+                "fetched_teams": 14,
+                "saved_teams": 14,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 238,
+                "provider_active_teams": 14,
+                "inserted_matches": 238,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 14,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "J1 League",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            },
+            {
+              "league": "La Liga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "La Liga",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 380,
+                "provider_active_teams": 20,
+                "inserted_matches": 380,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "La Liga 2",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "La Liga 2",
+                "expected_teams": 23,
+                "fetched_teams": 22,
+                "saved_teams": 22,
+                "coverage": 0.9565,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 468,
+                "provider_active_teams": 22,
+                "inserted_matches": 468,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 22,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "League One",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "League One",
+                "expected_teams": 24,
+                "fetched_teams": 24,
+                "saved_teams": 24,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 557,
+                "provider_active_teams": 24,
+                "inserted_matches": 557,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 24,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "League Two",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "League Two",
+                "expected_teams": 24,
+                "fetched_teams": 24,
+                "saved_teams": 24,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 557,
+                "provider_active_teams": 24,
+                "inserted_matches": 557,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 24,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Liga 1 Peru",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            },
+            {
+              "league": "Liga BetPlay",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            },
+            {
+              "league": "Liga Profesional",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            },
+            {
+              "league": "Ligue 1",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Ligue 1",
+                "expected_teams": 21,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 0.8571,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 310,
+                "provider_active_teams": 21,
+                "inserted_matches": 310,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "Guingamp",
+                  "Metz",
+                  "USL Dunkerque"
+                ],
+                "created_count": 3
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 21,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Ligue 2",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Ligue 2",
+                "expected_teams": 20,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 0.9,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 308,
+                "provider_active_teams": 19,
+                "inserted_matches": 308,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "US Boulogne Côte-d'Opale"
+                ],
+                "created_count": 1
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 19,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Premier League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Premier League",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 380,
+                "provider_active_teams": 20,
+                "inserted_matches": 380,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 20,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 20,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 1.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Primeira Liga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Primeira Liga",
+                "expected_teams": 19,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 0.9474,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 308,
+                "provider_active_teams": 19,
+                "inserted_matches": 308,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "Vizela"
+                ],
+                "created_count": 1
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 19,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Pro League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Pro League",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 320,
+                "provider_active_teams": 20,
+                "inserted_matches": 320,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Qatar Stars League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Qatar Stars League",
+                "expected_teams": 13,
+                "fetched_teams": 12,
+                "saved_teams": 12,
+                "coverage": 0.9231,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 133,
+                "provider_active_teams": 13,
+                "inserted_matches": 133,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "Al Markhiya"
+                ],
+                "created_count": 1
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 13,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Romanian Superliga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Romanian Superliga",
+                "expected_teams": 18,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 0.8889,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 319,
+                "provider_active_teams": 18,
+                "inserted_matches": 319,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "FC Metaloglobus București",
+                  "FC Voluntari"
+                ],
+                "created_count": 2
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 18,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Russian Premier League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Russian Premier League",
+                "expected_teams": 18,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 0.8889,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 244,
+                "provider_active_teams": 18,
+                "inserted_matches": 244,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "FC Sochi",
+                  "Ural Yekaterinburg"
+                ],
+                "created_count": 2
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 18,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Saudi Pro League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Saudi Pro League",
+                "expected_teams": 18,
+                "fetched_teams": 18,
+                "saved_teams": 18,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 306,
+                "provider_active_teams": 18,
+                "inserted_matches": 306,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 18,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Scottish Premiership",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Scottish Premiership",
+                "expected_teams": 15,
+                "fetched_teams": 15,
+                "saved_teams": 15,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 234,
+                "provider_active_teams": 15,
+                "inserted_matches": 234,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 15,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Serie A",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Serie A",
+                "expected_teams": 20,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 380,
+                "provider_active_teams": 20,
+                "inserted_matches": 380,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Serie B",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Serie B",
+                "expected_teams": 24,
+                "fetched_teams": 20,
+                "saved_teams": 20,
+                "coverage": 0.8333,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 389,
+                "provider_active_teams": 20,
+                "inserted_matches": 389,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 20,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Super League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Super League",
+                "expected_teams": 14,
+                "fetched_teams": 14,
+                "saved_teams": 14,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 236,
+                "provider_active_teams": 14,
+                "inserted_matches": 236,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 14,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "SuperLiga",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "SuperLiga",
+                "expected_teams": 18,
+                "fetched_teams": 16,
+                "saved_teams": 16,
+                "coverage": 0.8889,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 299,
+                "provider_active_teams": 18,
+                "inserted_matches": 299,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [
+                  "FK Mačva Šabac",
+                  "FK Mladost GAT Novi Sad"
+                ],
+                "created_count": 2
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 18,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Swiss Super League",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Swiss Super League",
+                "expected_teams": 13,
+                "fetched_teams": 13,
+                "saved_teams": 13,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 230,
+                "provider_active_teams": 13,
+                "inserted_matches": 230,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 13,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Süper Lig",
+              "target_season": "2024-2025",
+              "run_status": "PARTIAL",
+              "team_stats": {
+                "league": "Süper Lig",
+                "expected_teams": 19,
+                "fetched_teams": 19,
+                "saved_teams": 19,
+                "coverage": 1.0,
+                "unmapped": []
+              },
+              "fixture_ingest": {
+                "provider_events": 342,
+                "provider_active_teams": 19,
+                "inserted_matches": 342,
+                "updated_matches": 0,
+                "skipped_events": 0
+              },
+              "fixture_baseline": {
+                "created": [],
+                "created_count": 0
+              },
+              "match_xg": {
+                "pending_matches": 0,
+                "resolved_matches": 0,
+                "teams_updated": 0,
+                "status": "DEFERRED_TO_EVENT_XG_PHASE"
+              },
+              "team_stats_rows": 19,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": 0.0,
+              "xga_coverage": 0.0,
+              "duplicate_alias_rows": 0
+            },
+            {
+              "league": "Uruguayan Primera",
+              "current_season": "2026",
+              "target_season": "2024-2025",
+              "sofascore_season_id": null,
+              "sofascore_season_name": null,
+              "provider_matches": 0,
+              "provider_team_count": 0,
+              "status": "SEASON_ID_DISCOVERY_REQUIRED",
+              "team_stats_rows": 0,
+              "xg_rows": 0,
+              "xga_rows": 0,
+              "sofascore_xg_rows": 0,
+              "sofascore_xga_rows": 0,
+              "xg_coverage": null,
+              "xga_coverage": null,
+              "run_status": "SKIPPED_NO_EXACT_PROVIDER_SEASON"
+            }
+          ]
+        },
+        "coverage_summary": {
+          "run_status_counts": {
+            "PARTIAL": 32,
+            "SKIPPED_NO_EXACT_PROVIDER_SEASON": 7
+          },
+          "provider_active_teams": 569,
+          "team_stats_rows": 569,
+          "team_stats_coverage": 1.0,
+          "native_xg_rows": 20,
+          "native_xg_coverage": 0.0351,
+          "native_xga_rows": 0,
+          "native_xga_coverage": 0.0,
+          "season_unavailable": [
+            "Brasileirão Série A",
+            "Brasileirão Série B",
+            "J1 League",
+            "Liga 1 Peru",
+            "Liga BetPlay",
+            "Liga Profesional",
+            "Uruguayan Primera"
+          ],
+          "still_partial": [
+            "2. Bundesliga",
+            "A-League Men",
+            "Arabian Gulf League",
+            "Austrian Bundesliga",
+            "Bundesliga",
+            "Championship",
+            "Danish Superliga",
+            "Eerste Divisie",
+            "Eredivisie",
+            "HNL",
+            "ISL",
+            "Israeli Premier League",
+            "La Liga",
+            "La Liga 2",
+            "League One",
+            "League Two",
+            "Ligue 1",
+            "Ligue 2",
+            "Premier League",
+            "Primeira Liga",
+            "Pro League",
+            "Qatar Stars League",
+            "Romanian Superliga",
+            "Russian Premier League",
+            "Saudi Pro League",
+            "Scottish Premiership",
+            "Serie A",
+            "Serie B",
+            "Super League",
+            "SuperLiga",
+            "Swiss Super League",
+            "Süper Lig"
+          ]
+        }
+      },
+      "estimate_materialization": {
+        "targets": 569,
+        "native": 0,
+        "created": 569,
+        "updated": 0,
+        "calibrated": 0,
+        "intercept": 569
+      },
+      "coverage": {
+        "team_rows": 569,
+        "native_xg_rows": 0,
+        "estimated_xg_rows": 569,
+        "usable_xg_rows": 569,
+        "usable_xg_coverage": 1.0
+      }
+    }
+  }
+}

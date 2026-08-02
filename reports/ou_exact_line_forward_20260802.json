@@ -1,0 +1,48 @@
+{
+  "mode": "FORWARD_ONLY_1XBET_BOOK_CLV",
+  "include_gated": false,
+  "note": "Historical odds without verified entry/close exact-line snapshots are excluded.",
+  "status_counts": {
+    "entry": {},
+    "closing": {},
+    "settlement": {}
+  },
+  "eligible_settled": 0,
+  "overall": {
+    "n": 0,
+    "settlement": {},
+    "roi_flat_stake": null,
+    "total_pnl_units": null,
+    "roi_bootstrap_ci95_low": null,
+    "avg_entry_odds": null,
+    "book_clv_mean_pp": null,
+    "book_clv_median_pp": null,
+    "book_clv_positive_rate": null,
+    "book_clv_bootstrap_ci95_low": null,
+    "log_odds_clv_mean": null,
+    "probability_n": 0,
+    "brier_exact_line": null,
+    "logloss_exact_line": null,
+    "calibration_bias": null,
+    "ece_10_bins": null
+  },
+  "by_direction_line": {},
+  "by_league": {},
+  "activation": {
+    "ready": false,
+    "checks": {
+      "min_settled": false,
+      "min_standard_strata": false,
+      "positive_book_clv_ci": false,
+      "nonnegative_roi_ci": false,
+      "league_concentration_ok": true
+    },
+    "missing_standard_strata": [
+      "Over 2.5",
+      "Under 2.5",
+      "Over 3.5",
+      "Under 3.5"
+    ],
+    "max_league_share": 0.0
+  }
+}

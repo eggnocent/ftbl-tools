@@ -37,6 +37,7 @@ _LEAGUE_SLUG: dict[str, str] = {
     "la liga":       "esp.1",
     "serie a":       "ita.1",
     "ligue 1":       "fra.1",
+    "austrian bundesliga": "aut.1",
 }
 
 # ESPN team name → WhoScored team name (same as forward_eval._TEAM_NAME_ALIAS)

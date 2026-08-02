@@ -1,0 +1,2125 @@
+/home/egnooc/Documents/footballTools/backend/tools/recalculate_python_only_historical.py:295: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  backtest.started_at = backtest.started_at or datetime.utcnow()
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.6% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+22.3% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+20.1% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.6% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+21.8% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+21.7% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=+26.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+25.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.3% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=+30.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+33.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+23.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=-22.8% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=+24.1% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+22.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+25.0% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+21.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.4% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+21.4% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+27.0% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=-22.1% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=+21.3% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=-21.1% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=+35.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+53.9% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+21.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+28.1% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+36.6% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+23.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+37.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.9% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+25.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+31.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+28.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+41.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+40.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+36.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+45.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.2% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+29.1% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+33.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+35.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+24.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+29.7% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+25.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+29.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+36.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+25.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.4% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+24.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+44.5% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+38.4% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+24.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+27.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+38.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.5% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+26.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+40.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+29.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.6% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+37.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+22.3% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.1% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+33.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+29.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+30.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+42.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=-20.2% > 20.0% → confidence capped 0.57 → 0.55
+[EdgeCap] btts edge=+29.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+29.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+31.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+27.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+27.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+27.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.0% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+30.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+31.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+22.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+29.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+36.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+39.4% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+26.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+30.4% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+20.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.2% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+32.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.9% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+31.6% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+28.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+32.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.0% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+25.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+21.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+25.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+34.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.2% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+28.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+35.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+35.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+37.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+25.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+34.9% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+20.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+27.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.1% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+33.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+31.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.6% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+27.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+27.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+29.5% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+28.5% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+24.9% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+27.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.8% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+22.1% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+20.1% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.3% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+24.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+35.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+22.2% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.8% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+21.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.0% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+20.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+30.6% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+26.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+23.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+25.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+30.1% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+27.2% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+20.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.8% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+38.6% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.4% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+29.4% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+29.9% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+22.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+26.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.4% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+21.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+28.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+21.0% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.2% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+24.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.1% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+30.0% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+26.8% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+23.2% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+31.9% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+25.9% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+22.1% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.8% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+24.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+22.2% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+29.2% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.2% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.3% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+29.2% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+26.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+34.7% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+23.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+23.6% > 20.0% → confidence capped 0.64 → 0.55
+[EdgeCap] btts edge=+26.9% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.3% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+27.1% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.5% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+24.5% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+24.8% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+27.7% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+23.2% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+20.9% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+23.2% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+23.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.8% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+24.8% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+22.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+27.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+30.1% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+21.1% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+22.7% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+38.3% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+27.4% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+20.7% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+23.0% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+28.5% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+21.4% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+23.7% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+21.5% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+20.8% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+20.8% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+32.5% > 20.0% → confidence capped 0.6 → 0.55
+[EdgeCap] btts edge=+21.4% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+20.7% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+28.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+21.9% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.0% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+22.2% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.9% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+33.6% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+25.0% > 20.0% → confidence capped 0.65 → 0.55
+[EdgeCap] btts edge=+23.1% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+24.7% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+34.2% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+24.5% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+22.6% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+26.5% > 20.0% → confidence capped 0.65 → 0.55
+[EdgeCap] btts edge=+30.2% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+26.2% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+20.1% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+27.2% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+20.5% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+35.4% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+27.6% > 20.0% → confidence capped 0.64 → 0.55
+[EdgeCap] btts edge=+28.7% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+21.6% > 20.0% → confidence capped 0.7 → 0.55
+[EdgeCap] btts edge=+25.1% > 20.0% → confidence capped 0.67 → 0.55
+[EdgeCap] btts edge=+27.9% > 20.0% → confidence capped 0.76 → 0.55
+[EdgeCap] btts edge=+22.4% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+23.0% > 20.0% → confidence capped 0.62 → 0.55
+[EdgeCap] btts edge=+23.0% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+21.0% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+37.4% > 20.0% → confidence capped 0.73 → 0.55
+[EdgeCap] btts edge=+22.8% > 20.0% → confidence capped 0.76 → 0.55
+/home/egnooc/Documents/footballTools/backend/tools/recalculate_python_only_historical.py:323: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  backtest.completed_at = datetime.utcnow() if backtest.status == "COMPLETE" else None
+{
+  "metrics": {
+    "by_league": {
+      "2. Bundesliga": {
+        "1x2": {
+          "brier": 0.66132,
+          "hit_rate": 0.401015,
+          "logloss": 1.089057,
+          "n": 197
+        },
+        "btts": {
+          "brier": 0.255082,
+          "calibration_bias": -0.004213,
+          "hit_rate": 0.517766,
+          "logloss": 0.703616,
+          "n": 197
+        },
+        "over_under_2_5": {
+          "brier": 0.251292,
+          "calibration_bias": -0.038716,
+          "hit_rate": 0.538071,
+          "logloss": 0.697253,
+          "n": 197
+        }
+      },
+      "A-League Men": {
+        "1x2": {
+          "brier": 0.710508,
+          "hit_rate": 0.329545,
+          "logloss": 1.157879,
+          "n": 88
+        },
+        "btts": {
+          "brier": 0.237123,
+          "calibration_bias": -0.089841,
+          "hit_rate": 0.590909,
+          "logloss": 0.673165,
+          "n": 88
+        },
+        "over_under_2_5": {
+          "brier": 0.254614,
+          "calibration_bias": -0.000341,
+          "hit_rate": 0.522727,
+          "logloss": 0.718054,
+          "n": 88
+        }
+      },
+      "AFC Champions League Elite": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "AFC WC Qualifiers": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Allsvenskan": {
+        "1x2": {
+          "brier": 0.65688,
+          "hit_rate": 0.434066,
+          "logloss": 1.095747,
+          "n": 182
+        },
+        "btts": {
+          "brier": 0.270137,
+          "calibration_bias": 0.0035,
+          "hit_rate": 0.505495,
+          "logloss": 0.74043,
+          "n": 182
+        },
+        "over_under_2_5": {
+          "brier": 0.271032,
+          "calibration_bias": 0.025456,
+          "hit_rate": 0.582418,
+          "logloss": 0.746677,
+          "n": 182
+        }
+      },
+      "Arabian Gulf League": {
+        "1x2": {
+          "brier": 0.677374,
+          "hit_rate": 0.326923,
+          "logloss": 1.115061,
+          "n": 52
+        },
+        "btts": {
+          "brier": 0.239653,
+          "calibration_bias": -0.108635,
+          "hit_rate": 0.576923,
+          "logloss": 0.672422,
+          "n": 52
+        },
+        "over_under_2_5": {
+          "brier": 0.244968,
+          "calibration_bias": 0.000404,
+          "hit_rate": 0.596154,
+          "logloss": 0.68316,
+          "n": 52
+        }
+      },
+      "Austrian Bundesliga": {
+        "1x2": {
+          "brier": 0.70924,
+          "hit_rate": 0.4,
+          "logloss": 1.138124,
+          "n": 20
+        },
+        "btts": {
+          "brier": 0.227202,
+          "calibration_bias": -0.1011,
+          "hit_rate": 0.5,
+          "logloss": 0.649439,
+          "n": 20
+        },
+        "over_under_2_5": {
+          "brier": 0.266283,
+          "calibration_bias": -0.0023,
+          "hit_rate": 0.55,
+          "logloss": 0.744086,
+          "n": 20
+        }
+      },
+      "Brasileir\u00e3o S\u00e9rie A": {
+        "1x2": {
+          "brier": 0.599897,
+          "hit_rate": 0.504167,
+          "logloss": 1.001332,
+          "n": 240
+        },
+        "btts": {
+          "brier": 0.276424,
+          "calibration_bias": 0.008392,
+          "hit_rate": 0.483333,
+          "logloss": 0.751795,
+          "n": 240
+        },
+        "over_under_2_5": {
+          "brier": 0.288204,
+          "calibration_bias": -0.005642,
+          "hit_rate": 0.454167,
+          "logloss": 0.778671,
+          "n": 240
+        }
+      },
+      "Brasileir\u00e3o S\u00e9rie B": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Brazilian Serie B": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Bundesliga": {
+        "1x2": {
+          "brier": 0.620638,
+          "hit_rate": 0.488095,
+          "logloss": 1.032499,
+          "n": 252
+        },
+        "btts": {
+          "brier": 0.255953,
+          "calibration_bias": -0.017091,
+          "hit_rate": 0.527778,
+          "logloss": 0.709107,
+          "n": 252
+        },
+        "over_under_2_5": {
+          "brier": 0.250054,
+          "calibration_bias": -0.090956,
+          "hit_rate": 0.59127,
+          "logloss": 0.701291,
+          "n": 252
+        }
+      },
+      "CAF WC Qualifiers": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "CONCACAF WC Qualifiers": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "CONMEBOL Libertadores": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "CONMEBOL Sudamericana": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "CONMEBOL WC Qualifiers": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Carabao Cup": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Champions League": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Championship": {
+        "1x2": {
+          "brier": 0.66338,
+          "hit_rate": 0.414286,
+          "logloss": 1.100833,
+          "n": 140
+        },
+        "btts": {
+          "brier": 0.276281,
+          "calibration_bias": -0.06575,
+          "hit_rate": 0.478571,
+          "logloss": 0.757895,
+          "n": 140
+        },
+        "over_under_2_5": {
+          "brier": 0.284399,
+          "calibration_bias": -0.043186,
+          "hit_rate": 0.521429,
+          "logloss": 0.790833,
+          "n": 140
+        }
+      },
+      "Chilean Primera Divisi\u00f3n": {
+        "1x2": {
+          "brier": 0.61573,
+          "hit_rate": 0.461538,
+          "logloss": 1.025151,
+          "n": 182
+        },
+        "btts": {
+          "brier": 0.269545,
+          "calibration_bias": 0.036005,
+          "hit_rate": 0.483516,
+          "logloss": 0.734765,
+          "n": 182
+        },
+        "over_under_2_5": {
+          "brier": 0.292771,
+          "calibration_bias": 0.026176,
+          "hit_rate": 0.483516,
+          "logloss": 0.791699,
+          "n": 182
+        }
+      },
+      "Chinese Super League": {
+        "1x2": {
+          "brier": 0.620201,
+          "hit_rate": 0.478022,
+          "logloss": 1.034232,
+          "n": 182
+        },
+        "btts": {
+          "brier": 0.227524,
+          "calibration_bias": -0.076621,
+          "hit_rate": 0.664835,
+          "logloss": 0.647469,
+          "n": 182
+        },
+        "over_under_2_5": {
+          "brier": 0.226124,
+          "calibration_bias": -0.117264,
+          "hit_rate": 0.664835,
+          "logloss": 0.644502,
+          "n": 182
+        }
+      },
+      "Colombian Primera A": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Colombian Primera B": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Concacaf Champions Cup": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Conference League": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Copa Argentina": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Copa del Rey": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Coppa Italia": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Coupe de France": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "DFB-Pokal": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Danish Superliga": {
+        "1x2": {
+          "brier": 0.681751,
+          "hit_rate": 0.380952,
+          "logloss": 1.126097,
+          "n": 42
+        },
+        "btts": {
+          "brier": 0.2418,
+          "calibration_bias": 0.059429,
+          "hit_rate": 0.642857,
+          "logloss": 0.679976,
+          "n": 42
+        },
+        "over_under_2_5": {
+          "brier": 0.299259,
+          "calibration_bias": 0.109714,
+          "hit_rate": 0.452381,
+          "logloss": 0.81837,
+          "n": 42
+        }
+      },
+      "Eerste Divisie": {
+        "1x2": {
+          "brier": 0.641953,
+          "hit_rate": 0.43787,
+          "logloss": 1.062855,
+          "n": 169
+        },
+        "btts": {
+          "brier": 0.265848,
+          "calibration_bias": -0.008071,
+          "hit_rate": 0.573964,
+          "logloss": 0.733734,
+          "n": 169
+        },
+        "over_under_2_5": {
+          "brier": 0.249289,
+          "calibration_bias": -0.009657,
+          "hit_rate": 0.56213,
+          "logloss": 0.703573,
+          "n": 169
+        }
+      },
+      "Eliteserien": {
+        "1x2": {
+          "brier": 0.610782,
+          "hit_rate": 0.521978,
+          "logloss": 1.017561,
+          "n": 182
+        },
+        "btts": {
+          "brier": 0.248307,
+          "calibration_bias": 0.016868,
+          "hit_rate": 0.532967,
+          "logloss": 0.689853,
+          "n": 182
+        },
+        "over_under_2_5": {
+          "brier": 0.244362,
+          "calibration_bias": -0.081615,
+          "hit_rate": 0.576923,
+          "logloss": 0.681609,
+          "n": 182
+        }
+      },
+      "Eredivisie": {
+        "1x2": {
+          "brier": 0.636521,
+          "hit_rate": 0.458333,
+          "logloss": 1.059238,
+          "n": 264
+        },
+        "btts": {
+          "brier": 0.235678,
+          "calibration_bias": -0.045924,
+          "hit_rate": 0.617424,
+          "logloss": 0.6639,
+          "n": 264
+        },
+        "over_under_2_5": {
+          "brier": 0.242221,
+          "calibration_bias": -0.03842,
+          "hit_rate": 0.598485,
+          "logloss": 0.677063,
+          "n": 264
+        }
+      },
+      "Europa League": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "FA Cup": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "FIFA Friendlies": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "FIFA World Cup": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "HNL": {
+        "1x2": {
+          "brier": 0.64765,
+          "hit_rate": 0.470588,
+          "logloss": 1.072221,
+          "n": 68
+        },
+        "btts": {
+          "brier": 0.25577,
+          "calibration_bias": 0.087324,
+          "hit_rate": 0.558824,
+          "logloss": 0.708882,
+          "n": 68
+        },
+        "over_under_2_5": {
+          "brier": 0.24453,
+          "calibration_bias": 0.071,
+          "hit_rate": 0.529412,
+          "logloss": 0.690773,
+          "n": 68
+        }
+      },
+      "I-League": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "ISL": {
+        "1x2": {
+          "brier": 0.643766,
+          "hit_rate": 0.439394,
+          "logloss": 1.059181,
+          "n": 66
+        },
+        "btts": {
+          "brier": 0.310503,
+          "calibration_bias": -0.068879,
+          "hit_rate": 0.424242,
+          "logloss": 0.84735,
+          "n": 66
+        },
+        "over_under_2_5": {
+          "brier": 0.290761,
+          "calibration_bias": 0.094167,
+          "hit_rate": 0.560606,
+          "logloss": 0.801185,
+          "n": 66
+        }
+      },
+      "Israeli Premier League": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "J1 League": {
+        "1x2": {
+          "brier": 0.659049,
+          "hit_rate": 0.411765,
+          "logloss": 1.087695,
+          "n": 272
+        },
+        "btts": {
+          "brier": 0.26646,
+          "calibration_bias": 0.01482,
+          "hit_rate": 0.477941,
+          "logloss": 0.728876,
+          "n": 272
+        },
+        "over_under_2_5": {
+          "brier": 0.276206,
+          "calibration_bias": 0.008489,
+          "hit_rate": 0.492647,
+          "logloss": 0.754098,
+          "n": 272
+        }
+      },
+      "K League 1": {
+        "1x2": {
+          "brier": 0.660937,
+          "hit_rate": 0.389474,
+          "logloss": 1.089758,
+          "n": 190
+        },
+        "btts": {
+          "brier": 0.250635,
+          "calibration_bias": -0.031611,
+          "hit_rate": 0.484211,
+          "logloss": 0.69442,
+          "n": 190
+        },
+        "over_under_2_5": {
+          "brier": 0.250381,
+          "calibration_bias": 0.005363,
+          "hit_rate": 0.510526,
+          "logloss": 0.693969,
+          "n": 190
+        }
+      },
+      "KNVB Cup": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "La Liga": {
+        "1x2": {
+          "brier": 0.71004,
+          "hit_rate": 0.362745,
+          "logloss": 1.175866,
+          "n": 102
+        },
+        "btts": {
+          "brier": 0.245648,
+          "calibration_bias": -0.100294,
+          "hit_rate": 0.519608,
+          "logloss": 0.687946,
+          "n": 102
+        },
+        "over_under_2_5": {
+          "brier": 0.267247,
+          "calibration_bias": -0.009078,
+          "hit_rate": 0.529412,
+          "logloss": 0.742283,
+          "n": 102
+        }
+      },
+      "La Liga 2": {
+        "1x2": {
+          "brier": 0.570077,
+          "hit_rate": 0.557692,
+          "logloss": 0.956957,
+          "n": 52
+        },
+        "btts": {
+          "brier": 0.249435,
+          "calibration_bias": -0.120077,
+          "hit_rate": 0.557692,
+          "logloss": 0.691213,
+          "n": 52
+        },
+        "over_under_2_5": {
+          "brier": 0.250781,
+          "calibration_bias": -0.106673,
+          "hit_rate": 0.5,
+          "logloss": 0.694244,
+          "n": 52
+        }
+      },
+      "League One": {
+        "1x2": {
+          "brier": 0.651624,
+          "hit_rate": 0.390977,
+          "logloss": 1.074474,
+          "n": 133
+        },
+        "btts": {
+          "brier": 0.260144,
+          "calibration_bias": -0.070316,
+          "hit_rate": 0.533835,
+          "logloss": 0.72156,
+          "n": 133
+        },
+        "over_under_2_5": {
+          "brier": 0.261486,
+          "calibration_bias": -0.050759,
+          "hit_rate": 0.533835,
+          "logloss": 0.72594,
+          "n": 133
+        }
+      },
+      "League Two": {
+        "1x2": {
+          "brier": 0.626288,
+          "hit_rate": 0.507576,
+          "logloss": 1.045712,
+          "n": 132
+        },
+        "btts": {
+          "brier": 0.262825,
+          "calibration_bias": -0.031242,
+          "hit_rate": 0.545455,
+          "logloss": 0.722181,
+          "n": 132
+        },
+        "over_under_2_5": {
+          "brier": 0.274517,
+          "calibration_bias": -0.020864,
+          "hit_rate": 0.55303,
+          "logloss": 0.752551,
+          "n": 132
+        }
+      },
+      "Liga 1": {
+        "1x2": {
+          "brier": 0.601474,
+          "hit_rate": 0.528571,
+          "logloss": 1.003959,
+          "n": 210
+        },
+        "btts": {
+          "brier": 0.257435,
+          "calibration_bias": 0.009433,
+          "hit_rate": 0.5,
+          "logloss": 0.708749,
+          "n": 210
+        },
+        "over_under_2_5": {
+          "brier": 0.265515,
+          "calibration_bias": -0.024229,
+          "hit_rate": 0.447619,
+          "logloss": 0.728482,
+          "n": 210
+        }
+      },
+      "Liga 1 Peru": {
+        "1x2": {
+          "brier": 0.643115,
+          "hit_rate": 0.401869,
+          "logloss": 1.064527,
+          "n": 214
+        },
+        "btts": {
+          "brier": 0.256719,
+          "calibration_bias": 0.048654,
+          "hit_rate": 0.560748,
+          "logloss": 0.707151,
+          "n": 214
+        },
+        "over_under_2_5": {
+          "brier": 0.257055,
+          "calibration_bias": 0.055047,
+          "hit_rate": 0.537383,
+          "logloss": 0.707826,
+          "n": 214
+        }
+      },
+      "Liga BetPlay": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Liga Profesional": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "LigaPro Ecuador": {
+        "1x2": {
+          "brier": 0.651202,
+          "hit_rate": 0.436214,
+          "logloss": 1.077032,
+          "n": 243
+        },
+        "btts": {
+          "brier": 0.245609,
+          "calibration_bias": 0.027136,
+          "hit_rate": 0.518519,
+          "logloss": 0.684394,
+          "n": 243
+        },
+        "over_under_2_5": {
+          "brier": 0.252677,
+          "calibration_bias": 0.061909,
+          "hit_rate": 0.506173,
+          "logloss": 0.698791,
+          "n": 243
+        }
+      },
+      "Ligue 1": {
+        "1x2": {
+          "brier": 0.61026,
+          "hit_rate": 0.458955,
+          "logloss": 1.014884,
+          "n": 268
+        },
+        "btts": {
+          "brier": 0.264833,
+          "calibration_bias": 0.042709,
+          "hit_rate": 0.488806,
+          "logloss": 0.725622,
+          "n": 268
+        },
+        "over_under_2_5": {
+          "brier": 0.25372,
+          "calibration_bias": 0.004552,
+          "hit_rate": 0.485075,
+          "logloss": 0.705096,
+          "n": 268
+        }
+      },
+      "Ligue 2": {
+        "1x2": {
+          "brier": 0.646482,
+          "hit_rate": 0.420732,
+          "logloss": 1.069169,
+          "n": 164
+        },
+        "btts": {
+          "brier": 0.251843,
+          "calibration_bias": -0.016494,
+          "hit_rate": 0.542683,
+          "logloss": 0.697033,
+          "n": 164
+        },
+        "over_under_2_5": {
+          "brier": 0.250995,
+          "calibration_bias": -0.00972,
+          "hit_rate": 0.481707,
+          "logloss": 0.695126,
+          "n": 164
+        }
+      },
+      "MLS": {
+        "1x2": {
+          "brier": 0.641958,
+          "hit_rate": 0.431138,
+          "logloss": 1.06183,
+          "n": 501
+        },
+        "btts": {
+          "brier": 0.240492,
+          "calibration_bias": -0.041333,
+          "hit_rate": 0.592814,
+          "logloss": 0.674066,
+          "n": 501
+        },
+        "over_under_2_5": {
+          "brier": 0.238368,
+          "calibration_bias": -0.047579,
+          "hit_rate": 0.598802,
+          "logloss": 0.669518,
+          "n": 501
+        }
+      },
+      "Mexican Liga BBVA MX": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Mexican Liga de Expansi\u00f3n MX": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Premier League": {
+        "1x2": {
+          "brier": 0.641148,
+          "hit_rate": 0.447917,
+          "logloss": 1.062945,
+          "n": 96
+        },
+        "btts": {
+          "brier": 0.263759,
+          "calibration_bias": -0.055177,
+          "hit_rate": 0.583333,
+          "logloss": 0.725471,
+          "n": 96
+        },
+        "over_under_2_5": {
+          "brier": 0.253197,
+          "calibration_bias": -0.089885,
+          "hit_rate": 0.364583,
+          "logloss": 0.711762,
+          "n": 96
+        }
+      },
+      "Primeira Liga": {
+        "1x2": {
+          "brier": 0.63039,
+          "hit_rate": 0.484496,
+          "logloss": 1.050714,
+          "n": 258
+        },
+        "btts": {
+          "brier": 0.247026,
+          "calibration_bias": 0.034326,
+          "hit_rate": 0.515504,
+          "logloss": 0.688076,
+          "n": 258
+        },
+        "over_under_2_5": {
+          "brier": 0.237628,
+          "calibration_bias": -0.029438,
+          "hit_rate": 0.573643,
+          "logloss": 0.669296,
+          "n": 258
+        }
+      },
+      "Primera Nacional": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Pro League": {
+        "1x2": {
+          "brier": 0.642124,
+          "hit_rate": 0.421053,
+          "logloss": 1.062369,
+          "n": 247
+        },
+        "btts": {
+          "brier": 0.259124,
+          "calibration_bias": 0.00568,
+          "hit_rate": 0.522267,
+          "logloss": 0.712513,
+          "n": 247
+        },
+        "over_under_2_5": {
+          "brier": 0.267017,
+          "calibration_bias": 0.022684,
+          "hit_rate": 0.449393,
+          "logloss": 0.72853,
+          "n": 247
+        }
+      },
+      "Qatar Stars League": {
+        "1x2": {
+          "brier": 0.633554,
+          "hit_rate": 0.365854,
+          "logloss": 1.049796,
+          "n": 41
+        },
+        "btts": {
+          "brier": 0.226113,
+          "calibration_bias": -0.010732,
+          "hit_rate": 0.585366,
+          "logloss": 0.644273,
+          "n": 41
+        },
+        "over_under_2_5": {
+          "brier": 0.234003,
+          "calibration_bias": 0.030439,
+          "hit_rate": 0.560976,
+          "logloss": 0.660566,
+          "n": 41
+        }
+      },
+      "Romanian Superliga": {
+        "1x2": {
+          "brier": 0.639696,
+          "hit_rate": 0.45749,
+          "logloss": 1.061683,
+          "n": 247
+        },
+        "btts": {
+          "brier": 0.255152,
+          "calibration_bias": 0.001777,
+          "hit_rate": 0.489879,
+          "logloss": 0.703916,
+          "n": 247
+        },
+        "over_under_2_5": {
+          "brier": 0.265452,
+          "calibration_bias": 0.034449,
+          "hit_rate": 0.45749,
+          "logloss": 0.725482,
+          "n": 247
+        }
+      },
+      "Russian Premier League": {
+        "1x2": {
+          "brier": 0.634414,
+          "hit_rate": 0.423387,
+          "logloss": 1.053461,
+          "n": 248
+        },
+        "btts": {
+          "brier": 0.249371,
+          "calibration_bias": -0.031637,
+          "hit_rate": 0.516129,
+          "logloss": 0.692222,
+          "n": 248
+        },
+        "over_under_2_5": {
+          "brier": 0.254177,
+          "calibration_bias": 0.035218,
+          "hit_rate": 0.516129,
+          "logloss": 0.70594,
+          "n": 248
+        }
+      },
+      "Saudi Pro League": {
+        "1x2": {
+          "brier": 0.562816,
+          "hit_rate": 0.553459,
+          "logloss": 0.944928,
+          "n": 159
+        },
+        "btts": {
+          "brier": 0.261786,
+          "calibration_bias": -0.03083,
+          "hit_rate": 0.534591,
+          "logloss": 0.721892,
+          "n": 159
+        },
+        "over_under_2_5": {
+          "brier": 0.260667,
+          "calibration_bias": 0.031855,
+          "hit_rate": 0.591195,
+          "logloss": 0.74324,
+          "n": 159
+        }
+      },
+      "Scottish Championship": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Scottish Premiership": {
+        "1x2": {
+          "brier": 0.642351,
+          "hit_rate": 0.447115,
+          "logloss": 1.068638,
+          "n": 208
+        },
+        "btts": {
+          "brier": 0.257277,
+          "calibration_bias": 0.009813,
+          "hit_rate": 0.5,
+          "logloss": 0.710528,
+          "n": 208
+        },
+        "over_under_2_5": {
+          "brier": 0.259204,
+          "calibration_bias": -0.018,
+          "hit_rate": 0.528846,
+          "logloss": 0.713667,
+          "n": 208
+        }
+      },
+      "Serie A": {
+        "1x2": {
+          "brier": 0.677587,
+          "hit_rate": 0.412281,
+          "logloss": 1.127781,
+          "n": 114
+        },
+        "btts": {
+          "brier": 0.262336,
+          "calibration_bias": 0.038246,
+          "hit_rate": 0.578947,
+          "logloss": 0.721511,
+          "n": 114
+        },
+        "over_under_2_5": {
+          "brier": 0.288281,
+          "calibration_bias": 0.037623,
+          "hit_rate": 0.482456,
+          "logloss": 0.790056,
+          "n": 114
+        }
+      },
+      "Serie B": {
+        "1x2": {
+          "brier": 0.658149,
+          "hit_rate": 0.458716,
+          "logloss": 1.089525,
+          "n": 109
+        },
+        "btts": {
+          "brier": 0.251589,
+          "calibration_bias": -0.008688,
+          "hit_rate": 0.577982,
+          "logloss": 0.697559,
+          "n": 109
+        },
+        "over_under_2_5": {
+          "brier": 0.269941,
+          "calibration_bias": 0.01789,
+          "hit_rate": 0.550459,
+          "logloss": 0.744307,
+          "n": 109
+        }
+      },
+      "Super League": {
+        "1x2": {
+          "brier": 0.777119,
+          "hit_rate": 0.25,
+          "logloss": 1.270641,
+          "n": 4
+        },
+        "btts": {
+          "brier": 0.231594,
+          "calibration_bias": -0.013,
+          "hit_rate": 0.75,
+          "logloss": 0.656238,
+          "n": 4
+        },
+        "over_under_2_5": {
+          "brier": 0.254733,
+          "calibration_bias": 0.2025,
+          "hit_rate": 0.5,
+          "logloss": 0.702781,
+          "n": 4
+        }
+      },
+      "SuperLiga": {
+        "1x2": {
+          "brier": 0.661203,
+          "hit_rate": 0.415929,
+          "logloss": 1.092098,
+          "n": 113
+        },
+        "btts": {
+          "brier": 0.249183,
+          "calibration_bias": -0.072018,
+          "hit_rate": 0.504425,
+          "logloss": 0.692892,
+          "n": 113
+        },
+        "over_under_2_5": {
+          "brier": 0.257793,
+          "calibration_bias": -0.009788,
+          "hit_rate": 0.539823,
+          "logloss": 0.713756,
+          "n": 113
+        }
+      },
+      "Swiss Super League": {
+        "1x2": {
+          "brier": 0.660764,
+          "hit_rate": 0.40099,
+          "logloss": 1.090276,
+          "n": 202
+        },
+        "btts": {
+          "brier": 0.23933,
+          "calibration_bias": -0.061624,
+          "hit_rate": 0.618812,
+          "logloss": 0.672139,
+          "n": 202
+        },
+        "over_under_2_5": {
+          "brier": 0.241959,
+          "calibration_bias": -0.078946,
+          "hit_rate": 0.589109,
+          "logloss": 0.67835,
+          "n": 202
+        }
+      },
+      "S\u00fcper Lig": {
+        "1x2": {
+          "brier": 0.60169,
+          "hit_rate": 0.439394,
+          "logloss": 1.003629,
+          "n": 66
+        },
+        "btts": {
+          "brier": 0.247336,
+          "calibration_bias": -0.147545,
+          "hit_rate": 0.439394,
+          "logloss": 0.690209,
+          "n": 66
+        },
+        "over_under_2_5": {
+          "brier": 0.268512,
+          "calibration_bias": -0.163364,
+          "hit_rate": 0.5,
+          "logloss": 0.740131,
+          "n": 66
+        }
+      },
+      "Thai League 1": {
+        "1x2": {
+          "brier": 0.63966,
+          "hit_rate": 0.455128,
+          "logloss": 1.063398,
+          "n": 156
+        },
+        "btts": {
+          "brier": 0.252001,
+          "calibration_bias": 0.026897,
+          "hit_rate": 0.538462,
+          "logloss": 0.697487,
+          "n": 156
+        },
+        "over_under_2_5": {
+          "brier": 0.26212,
+          "calibration_bias": 0.095897,
+          "hit_rate": 0.519231,
+          "logloss": 0.71819,
+          "n": 156
+        }
+      },
+      "UEFA Nations League": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "UEFA WC Qualifiers": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "US Open Cup": {
+        "1x2": {
+          "brier": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "btts": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        },
+        "over_under_2_5": {
+          "brier": null,
+          "calibration_bias": null,
+          "hit_rate": null,
+          "logloss": null,
+          "n": 0
+        }
+      },
+      "Uruguayan Primera": {
+        "1x2": {
+          "brier": 0.632266,
+          "hit_rate": 0.438596,
+          "logloss": 1.051108,
+          "n": 228
+        },
+        "btts": {
+          "brier": 0.251801,
+          "calibration_bias": 0.020412,
+          "hit_rate": 0.5,
+          "logloss": 0.696802,
+          "n": 228
+        },
+        "over_under_2_5": {
+          "brier": 0.245425,
+          "calibration_bias": 0.019917,
+          "hit_rate": 0.54386,
+          "logloss": 0.68387,
+          "n": 228
+        }
+      },
+      "Venezuelan Primera Divisi\u00f3n": {
+        "1x2": {
+          "brier": 0.653627,
+          "hit_rate": 0.39548,
+          "logloss": 1.079246,
+          "n": 177
+        },
+        "btts": {
+          "brier": 0.252387,
+          "calibration_bias": 0.045,
+          "hit_rate": 0.519774,
+          "logloss": 0.697996,
+          "n": 177
+        },
+        "over_under_2_5": {
+          "brier": 0.253767,
+          "calibration_bias": 0.047859,
+          "hit_rate": 0.497175,
+          "logloss": 0.700859,
+          "n": 177
+        }
+      }
+    },
+    "overall": {
+      "1x2": {
+        "brier": 0.638939,
+        "hit_rate": 0.443316,
+        "logloss": 1.059796,
+        "n": 7480
+      },
+      "btts": {
+        "brier": 0.254188,
+        "calibration_bias": -0.010961,
+        "hit_rate": 0.533289,
+        "logloss": 0.703861,
+        "n": 7480
+      },
+      "over_under_2_5": {
+        "brier": 0.257402,
+        "calibration_bias": -0.007978,
+        "hit_rate": 0.530882,
+        "logloss": 0.71354,
+        "n": 7480
+      }
+    },
+    "probability_source": "persisted_poisson_ensemble_pre_market_caps"
+  },
+  "reason_counts": {
+    "PIT_PRIOR_TEAM_STATS_MISSING": 8454,
+    "SKIPPED_PIT_PRIOR_SEASON_NOT_COMPLETE": 1663
+  },
+  "requested": 17597,
+  "run_id": "bt-e28a347666b7468b8e31",
+  "status": "COMPLETE",
+  "status_counts": {
+    "PROCESSED": 7480,
+    "SKIPPED": 10117
+  }
+}

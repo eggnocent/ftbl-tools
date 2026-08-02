@@ -1,0 +1,49 @@
+{
+  "mode": "DRY_RUN",
+  "manifest": {
+    "generated_at": "2026-08-02T06:38:52.272169Z",
+    "target": "immediately_previous_canonical_season",
+    "items": [
+      {
+        "league": "ISL",
+        "current_season": "2026-2027",
+        "target_season": "2025-2026",
+        "sofascore_season_id": null,
+        "sofascore_season_name": null,
+        "provider_matches": 0,
+        "provider_team_count": 0,
+        "status": "SEASON_ID_DISCOVERY_REQUIRED",
+        "team_stats_rows": 14,
+        "xg_rows": 14,
+        "xga_rows": 14,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 1.0,
+        "xga_coverage": 1.0
+      },
+      {
+        "league": "Liga Profesional",
+        "current_season": "2026",
+        "target_season": "2025",
+        "sofascore_season_id": null,
+        "sofascore_season_name": null,
+        "provider_matches": 0,
+        "provider_team_count": 0,
+        "status": "SEASON_ID_DISCOVERY_REQUIRED",
+        "team_stats_rows": 0,
+        "xg_rows": 0,
+        "xga_rows": 0,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": null,
+        "xga_coverage": null
+      }
+    ],
+    "summary": {
+      "leagues": 2,
+      "complete": 0,
+      "ready": 0,
+      "blocked": 2
+    }
+  }
+}

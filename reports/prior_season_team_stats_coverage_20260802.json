@@ -1,0 +1,19 @@
+{
+  "generated_at": "2026-08-02T07:37:00Z",
+  "scope": "prior-season SofaScore phase-1 applied leagues with season-scoped finished events",
+  "coverage_definition": "one TeamStats baseline per active SofaScore team ID; legacy aliases are deduplicated",
+  "provider_active_teams": 552,
+  "team_stats_rows": 552,
+  "team_stats_coverage": 1.0,
+  "native_xg_rows": 284,
+  "native_xg_coverage": 0.5145,
+  "native_xga_rows": 284,
+  "native_xga_coverage": 0.5145,
+  "duplicate_alias_rows": 0,
+  "uncovered_active_teams": [],
+  "notes": [
+    "Fixture-derived baselines contain appearances and goal rates only; they do not fabricate xG or xGA.",
+    "ISL 2025-2026 and Liga Profesional 2025 remain excluded because SofaScore currently exposes no exact provider season for those targets.",
+    "Event-xG enrichment is a separate resumable phase and only writes explicit provider xG."
+  ]
+}

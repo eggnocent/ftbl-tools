@@ -29,6 +29,19 @@ logger = logging.getLogger(__name__)
 _GRAPH_FEATURE_MODE: str = os.environ.get("PLAYER_GRAPH_FEATURE_MODE", "shadow").lower()
 _PROVIDER_EXACT_THRESHOLD: float = float(os.environ.get("PLAYER_PROVIDER_EXACT_THRESHOLD", "0.80"))
 
+# Strict graph audit is intentionally broader than the prediction data path: it
+# audits optional enrichment providers such as WhoScored and FIFA as well.  The
+# raw strict result remains evidence for ingestion work, while this policy
+# answers the different question: can a production prediction safely use its
+# own core inputs?
+_PREDICTION_AUDIT_POLICY_VERSION = "prediction_relevance_v1"
+_PREDICTION_BLOCKING_AUDIT_PREFIXES = (
+    "HOME_CANONICAL_TEAM_MISSING",
+    "AWAY_CANONICAL_TEAM_MISSING",
+    "STRICT_HOME_CANONICAL_ID_NULL",
+    "STRICT_AWAY_CANONICAL_ID_NULL",
+)
+
 _NT_COMPETITIONS: set[str] = set()   # populated lazily from espn.py sentinel
 
 
@@ -200,6 +213,7 @@ def _team_stats_section(stats: dict, side: str) -> dict:
         "field_completeness": stats.get("field_completeness"),
         "provider_confidence": stats.get("provider_confidence"),
         "stats_source": stats.get("stats_source"),
+        "seasonal_blend": stats.get("seasonal_blend"),
         "source_arbitration": stats.get("_source_arbitration"),
     }
 
@@ -776,6 +790,28 @@ def build_feature_snapshot(
 
 
 # ── Audit snapshot ────────────────────────────────────────────────────────────
+def _prediction_audit_classification(
+    raw_result: str | None,
+    failures: list[str],
+) -> tuple[str, list[str], list[str]]:
+    """Classify strict graph evidence by its relevance to prediction safety."""
+    blocking = [
+        failure for failure in failures
+        if failure.startswith(_PREDICTION_BLOCKING_AUDIT_PREFIXES)
+    ]
+    advisory = [failure for failure in failures if failure not in blocking]
+    if raw_result == "UNAVAILABLE":
+        return "UNAVAILABLE", blocking, advisory
+    if blocking:
+        return "FAIL", blocking, advisory
+    # A strict FAIL caused only by optional/provider-context evidence must not
+    # masquerade as a production model failure.  Preserve it in
+    # graph_audit_result + failures, but expose a prediction-relevant WARN.
+    if raw_result in {"FAIL", "WARN"} or advisory:
+        return "WARN", blocking, advisory
+    return "PASS", blocking, advisory
+
+
 def build_audit_snapshot(db: "Session", match_id: int) -> dict:
     """Pull graph integrity audit result if available."""
     try:
@@ -784,12 +820,24 @@ def build_audit_snapshot(db: "Session", match_id: int) -> dict:
             audit_match_graph,
         )
         result = audit_match_graph(db, int(match_id), strict=True)
+        raw_result = result.get("result", "UNKNOWN")
+        failures = list(result.get("failures", []))
+        prediction_result, blocking, advisory = _prediction_audit_classification(
+            raw_result,
+            failures,
+        )
         return {
-            "graph_audit_result": result.get("result", "UNKNOWN"),
+            # Strict/raw graph evidence: never overwritten by the relevance
+            # policy, so data-quality investigations retain complete context.
+            "graph_audit_result": raw_result,
             "graph_audit_reason": None,
-            "failures": result.get("failures", []),
-            "hard_failures": result.get("failures", []),
+            "failures": failures,
+            "hard_failures": failures,
             "warnings": result.get("warnings", []),
+            "prediction_audit_result": prediction_result,
+            "prediction_audit_policy": _PREDICTION_AUDIT_POLICY_VERSION,
+            "blocking_failures": blocking,
+            "advisory_failures": advisory,
             "ready_for_ui": result.get("ready_for_ui", False),
             "ready_for_prematch_analysis": result.get("ready_for_prematch_analysis", False),
             "ready_for_prediction_data_layer": result.get("ready_for_prediction_data_layer", False),
@@ -804,6 +852,10 @@ def build_audit_snapshot(db: "Session", match_id: int) -> dict:
             "failures": [],
             "hard_failures": [],
             "warnings": [],
+            "prediction_audit_result": "UNAVAILABLE",
+            "prediction_audit_policy": _PREDICTION_AUDIT_POLICY_VERSION,
+            "blocking_failures": [],
+            "advisory_failures": [],
             "error": str(e)[:240],
             "ready_for_ui": None,
             "ready_for_prematch_analysis": None,
@@ -818,6 +870,10 @@ def build_audit_snapshot(db: "Session", match_id: int) -> dict:
             "failures": [],
             "hard_failures": [],
             "warnings": [],
+            "prediction_audit_result": "UNAVAILABLE",
+            "prediction_audit_policy": _PREDICTION_AUDIT_POLICY_VERSION,
+            "blocking_failures": [],
+            "advisory_failures": [],
             "error": str(e)[:240],
             "ready_for_ui": None,
             "ready_for_prematch_analysis": None,

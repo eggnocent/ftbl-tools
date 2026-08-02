@@ -2,6 +2,8 @@ import re
 import requests
 import time
 import logging
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from datetime import datetime, date, timedelta, timezone, UTC
 from zoneinfo import ZoneInfo
 
@@ -413,10 +415,44 @@ HEADERS = {
 
 REQUEST_DELAY = 0.5
 
+# Connect timeout sengaja pendek: SYN yang di-drop NAT VM harus gagal cepat lalu
+# di-retry, bukan menggantung 30 detik. Read timeout tetap longgar.
+_CONNECT_TIMEOUT = 5
+_READ_TIMEOUT = 30
+
+
+def _make_session() -> requests.Session:
+    """
+    Session ber-keep-alive + retry di level koneksi.
+
+    Tanpa ini tiap `_get` membuka TCP baru; di jaringan lossy (NAT VirtualBox)
+    SYN sering hilang → satu scrape penuh (~161 liga × 3 endpoint) menghabiskan
+    puluhan menit di connect yang gagal. Terukur di mesin ini: 12 request tanpa
+    session = 7 sukses / 63,5 detik; dengan session = 12 sukses / 1,7 detik.
+    """
+    sess = requests.Session()
+    sess.headers.update(HEADERS)
+    retry = Retry(
+        total=4,
+        connect=4,
+        read=2,
+        backoff_factor=1.0,          # 0s, 1s, 2s, 4s
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset(["GET"]),
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry, pool_connections=4, pool_maxsize=8)
+    sess.mount("https://", adapter)
+    sess.mount("http://", adapter)
+    return sess
+
+
+_SESSION = _make_session()
+
 
 def _get(url: str, params: dict | None = None) -> dict | None:
     try:
-        resp = requests.get(url, headers=HEADERS, params=params, timeout=30)
+        resp = _SESSION.get(url, params=params, timeout=(_CONNECT_TIMEOUT, _READ_TIMEOUT))
         resp.raise_for_status()
         time.sleep(REQUEST_DELAY)
         return resp.json()

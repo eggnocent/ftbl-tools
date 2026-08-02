@@ -1,0 +1,63 @@
+{
+  "mode": "APPLY",
+  "manifest": {
+    "generated_at": "2026-08-02T05:21:53.305405Z",
+    "target": "immediately_previous_canonical_season",
+    "items": [
+      {
+        "league": "2. Bundesliga",
+        "current_season": "2026-2027",
+        "target_season": "2025-2026",
+        "sofascore_season_id": 77354,
+        "sofascore_season_name": "2. Bundesliga 25/26",
+        "provider_matches": 1,
+        "provider_team_count": 19,
+        "status": "READY",
+        "team_stats_rows": 18,
+        "xg_rows": 18,
+        "xga_rows": 18,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 1.0,
+        "xga_coverage": 1.0
+      }
+    ],
+    "summary": {
+      "leagues": 1,
+      "complete": 0,
+      "ready": 1,
+      "blocked": 0
+    }
+  },
+  "result": {
+    "run_id": "prior-season-sofascore:df3b0d9353b54531a9b7b455e3ac877b",
+    "items": [
+      {
+        "league": "2. Bundesliga",
+        "target_season": "2025-2026",
+        "run_status": "PARTIAL",
+        "team_stats": {
+          "league": "2. Bundesliga",
+          "expected_teams": 19,
+          "fetched_teams": 18,
+          "saved_teams": 18,
+          "coverage": 0.9474,
+          "unmapped": []
+        },
+        "match_xg": {
+          "pending_matches": 0,
+          "resolved_matches": 0,
+          "teams_updated": 0,
+          "status": "SKIPPED_XG_ALREADY_COMPLETE"
+        },
+        "team_stats_rows": 18,
+        "xg_rows": 18,
+        "xga_rows": 18,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 1.0,
+        "xga_coverage": 1.0
+      }
+    ]
+  }
+}
