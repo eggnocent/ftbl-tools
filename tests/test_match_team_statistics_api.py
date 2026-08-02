@@ -12,6 +12,7 @@ from backend.api.routes import router
 from backend.models.database import (
     Base,
     Match,
+    TeamStats,
     TeamProviderId,
     WhoScoredTeamStatsCanonical,
     get_db,
@@ -143,5 +144,51 @@ def test_match_team_statistics_endpoint_not_available_for_stage():
         assert payload["reason"] == "WHOSCORED_TEAM_STATISTICS_NOT_AVAILABLE_FOR_STAGE"
         assert payload["home"]["stats"] == {}
         assert payload["away"]["stats"] == {}
+    finally:
+        db.close()
+
+
+def test_tier_b_team_statistics_exposes_sofascore_xg_fields():
+    api, db = _client()
+    try:
+        db.add(
+            Match(
+                id=23005,
+                home_team="RB Salzburg",
+                away_team="TSV Hartberg",
+                league="Austrian Bundesliga",
+                season="2026-2027",
+            )
+        )
+        db.add_all(
+            [
+                TeamStats(
+                    team_name="RB Salzburg",
+                    league="Austrian Bundesliga",
+                    season="2026-2027",
+                    matches_played=1,
+                    sc_xg_per_match=4.23,
+                    sc_xga_per_match=0.70,
+                ),
+                TeamStats(
+                    team_name="TSV Hartberg",
+                    league="Austrian Bundesliga",
+                    season="2026-2027",
+                    matches_played=1,
+                    sc_xg_per_match=0.70,
+                    sc_xga_per_match=4.23,
+                ),
+            ]
+        )
+        db.commit()
+
+        payload = api.get("/api/matches/23005/team-statistics").json()
+
+        assert payload["status"] == "AVAILABLE"
+        assert payload["source"] == "sofascore_team_stats"
+        assert payload["home"]["stats"]["xg_for"] == 4.23
+        assert payload["home"]["stats"]["xg_against"] == 0.70
+        assert payload["away"]["stats"]["xg_for"] == 0.70
+        assert payload["away"]["stats"]["xg_against"] == 4.23
     finally:
         db.close()

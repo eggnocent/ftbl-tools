@@ -787,10 +787,11 @@ def _sofascore_stats_payload(row: TeamStats | None) -> dict:
     IDENTIK dgn _ws_stats_payload agar tab Statistik frontend render tanpa ubahan."""
     if row is None:
         return {}
-    # xG: prefer WhoScored team-level (ws_*, Tier A) → TSDL/Understat (xg_per_match)
+    # xG: prefer WhoScored team-level (Tier A), then Sofascore event/season
+    # materialization (Tier B), then generic TSDL/Understat fields.
     return {
-        "xg_for": row.ws_xg_per_match or row.xg_per_match,
-        "xg_against": row.ws_xga_per_match or row.xga_per_match,
+        "xg_for": row.ws_xg_per_match or row.sc_xg_per_match or row.xg_per_match,
+        "xg_against": row.ws_xga_per_match or row.sc_xga_per_match or row.xga_per_match,
         "goals_for": row.avg_goals_for,
         "goals_against": row.avg_goals_against,
         "shots": row.avg_shots,
@@ -7534,6 +7535,7 @@ def _save_sofascore_team_stats(
             "matches_played", "goals_for", "goals_against", "avg_goals_for", "avg_goals_against",
             # Ringkasan
             "sc_avg_rating", "sc_assists_pm",
+            "sc_xg_per_match", "sc_xga_per_match",
             # Serangan
             "avg_possession", "avg_shots", "avg_shots_on_target", "avg_corners",
             "avg_yellow_cards", "avg_red_cards",

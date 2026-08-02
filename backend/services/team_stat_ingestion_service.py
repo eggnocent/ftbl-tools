@@ -359,11 +359,12 @@ def persist_sofascore_match_xg_snapshots(
 ) -> dict[str, Any]:
     """Persist SofaScore xG derived from finished match-statistics.
 
-    SofaScore's season ``/statistics/overall`` endpoint does not expose team
-    xG.  The event ``/statistics`` endpoint does, so the match-statistics
-    aggregator materializes a second, append-only snapshot containing only
-    source-owned xG/xGA.  This deliberately does not read another provider's
-    xG or average provider values.
+    SofaScore's season ``/statistics/overall`` endpoint may expose team xG
+    (``expectedGoals``), but xGA and venue/PIT-safe values still come from the
+    event ``/statistics`` endpoint. The match-statistics aggregator therefore
+    materializes a second, append-only snapshot containing only source-owned
+    xG/xGA. This deliberately does not read another provider's xG or average
+    provider values.
     """
     from backend.models.database import Match, MatchStatistics, TeamStats
 

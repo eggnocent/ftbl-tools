@@ -11,7 +11,6 @@ Flow:
 """
 
 import logging
-import os
 import re
 from difflib import SequenceMatcher
 
@@ -74,51 +73,33 @@ def _season_year(s: dict) -> tuple:
     return (0, s["id"])
 
 
-# Ambang kematangan musim (jumlah event finished/in-progress di page-0, jenuh
-# ~30). Musim baru diadopsi hanya bila ≥ ambang ini; di bawahnya (thin, 1-2
-# game) tetap pakai musim sebelumnya yang matang — cegah asimetri intra-liga +
-# xG/NB kosong demi 1-2 pertandingan. ~20 ev ≈ 2-3 game/tim (varies ukuran
-# liga). Observasi: Romania 26/27=12ev / Danish=2ev (thin → fallback) vs semua
-# musim matang jenuh di 30. Env-tunable.
-_MIN_MATURE_EVENTS = int(os.environ.get("SOFA_SEASON_MIN_EVENTS", "20"))
-
-
 def _season_event_count(session, tournament_id: int, season_id: int) -> int:
     """Jumlah event finished/in-progress di season (page-0, jenuh di ~30).
 
     Sinyal 1-call SEASON-scoped: /season/{sid}/events/last/0 (tournament-level
     events/last sering 404 di off-season). 0 = belum kickoff; kecil = thin;
-    ~30 (page penuh) = matang. Dipakai untuk gate kematangan pemilihan musim.
+    ~30 (page penuh) = musim matang, tetapi jumlah event tidak lagi menjadi
+    syarat untuk memilih musim terbaru.
     """
     d = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/events/last/0")
     return len((d or {}).get("events", []))
 
 
 def _pick_reporting_season(session, tournament_id: int) -> tuple[int | None, str | None]:
-    """Pilih season untuk scrape, sadar-kematangan (newest → oldest by year):
+    """Pilih musim terbaru yang sudah memiliki minimal satu event.
 
-    1. Musim tahun-TERTINGGI yang MATANG (≥ _MIN_MATURE_EVENTS event) → pakai.
-    2. Musim terbaru sudah mulai tapi THIN (1..MIN-1) → INGAT, tapi terus cek
-       musim lebih tua; bila ada yang MATANG → pakai yang matang (jangan buang
-       data lengkap demi 1-2 game). Ini gate kematangan.
-    3. Tak ada yang matang → musim thin terbaru (lebih baik dari kosong).
-    4. Tak ada yang started sama sekali → newest by year (last-resort, jangan
-       return kosong).
+    Statistik musim awal tetap berguna untuk ingestion dan shadow evaluation.
+    Pengamanan point-in-time ditangani oleh cutoff snapshot/evaluasi, bukan
+    dengan mengganti musim terbaru secara diam-diam ke musim lama.
     """
     d = api_get(session, f"/unique-tournament/{tournament_id}/seasons")
     seasons = (d or {}).get("seasons", [])
     if not seasons:
         return None, None
-    thin = None   # (id, name) musim started-tapi-thin TERBARU
     for s in sorted(seasons, key=_season_year, reverse=True):
         ec = _season_event_count(session, tournament_id, s["id"])
-        if ec >= _MIN_MATURE_EVENTS:
-            return s["id"], s.get("name", str(s["id"]))        # newest matang
-        if ec >= 1 and thin is None:
-            thin = (s["id"], s.get("name", str(s["id"])))      # thin terbaru
-        # ec == 0 (belum kickoff) → lewati, cek musim lebih tua
-    if thin:
-        return thin
+        if ec >= 1:
+            return s["id"], s.get("name", str(s["id"]))
     s = max(seasons, key=_season_year)
     return s["id"], s.get("name", str(s["id"]))
 
@@ -134,12 +115,9 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
     kelar, musim baru belum ada event). Override DIHORMATI apa adanya (tak
     di-gate kematangan).
 
-    Season-detect maturity-aware (2026-07, `_pick_reporting_season`): pilih
-    musim tahun-tertinggi yang MATANG (≥ _MIN_MATURE_EVENTS event finished);
-    musim baru yang sudah mulai tapi THIN (1-2 game) → tetap pakai musim lama
-    yang matang (cegah asimetri intra-liga + xG/NB kosong). Musim 0-game
-    (belum kickoff) dilewati. Menggantikan auto-detect events/last-tournament
-    lama (sering 404 off-season) + guard started sebelumnya.
+    Season detection memilih musim tahun-tertinggi yang sudah kickoff. Musim
+    tanpa event dilewati; tidak ada lagi ambang minimum event yang membuat
+    musim terbaru diam-diam diganti musim lama.
     """
     results: list[dict] = []
     season_name = None
@@ -152,7 +130,7 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
         if not season_id:
             logger.error(f"[SofaStats] Tidak dapat seasons untuk tournament {tournament_id}")
             return []
-        logger.info(f"[SofaStats] Tournament {tournament_id} → season (maturity-aware): {season_name} (id={season_id})")
+        logger.info(f"[SofaStats] Tournament {tournament_id} → season (latest-started): {season_name} (id={season_id})")
 
     # 2. Daftar tim dalam liga ini
     teams_data = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")
@@ -192,6 +170,16 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
                     "goals_against":          s.get("goalsConceded"),
                     "avg_goals_for":          _div(s.get("goalsScored"),   mp),
                     "avg_goals_against":      _div(s.get("goalsConceded"), mp),
+
+                    # Sofascore kini mengekspos xG di endpoint season-level.
+                    # xGA hanya diisi jika provider mengirim field eksplisit;
+                    # fallback xGA yang aman tetap berasal dari event statistics.
+                    "sc_xg_per_match":        _div(s.get("expectedGoals"), mp),
+                    "sc_xga_per_match":       _div(
+                        s.get("expectedGoalsAgainst")
+                        or s.get("expectedGoalsConceded"),
+                        mp,
+                    ),
 
                     # ─ Ringkasan ─
                     "sc_avg_rating":          _f(s.get("avgRating")),
@@ -269,12 +257,6 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
                     "sc_goal_kicks_pm":       _div(s.get("goalKicks"),       mp),
                     "sc_offsides_pm":         _div(s.get("offsides"),        mp),
 
-                    # ─ xG ─
-                    # Season-level team statistics does not expose xG on
-                    # Sofascore. These fields are filled later from the
-                    # event /statistics match-statistics aggregation.
-                    "sc_xg_per_match":        None,
-                    "sc_xga_per_match":       None,
         }
 
         results.append(entry)
