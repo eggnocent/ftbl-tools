@@ -1523,10 +1523,26 @@ def _python_select_markets(
         _spt_total = h_boost + a_boost
         if _spt_total > 0:
             _old_btts = conf_btts
-            conf_btts = min(conf_btts + _spt_total, 0.70)
+            # Cap 0.70 membatasi SEBERAPA JAUH boost boleh mendorong, BUKAN nilai
+            # akhirnya. Dulu `min(conf + boost, 0.70)` dikenakan ke HASIL
+            # penjumlahan → begitu conf sudah di atas 0.70, cabang ini justru
+            # MEMOTONG: terukur 2026-08-02 (match 23565) `0.760 + 0.024 → 0.700`,
+            # net **−0.06**. Artinya fitur set-piece MENGHUKUM justru match yang
+            # ancaman bola matinya kuat — kebalikan maksudnya, dan match identik
+            # tanpa data SPT malah keluar lebih percaya diri (0.760).
+            # Catatan: 0.70 di sini BUKAN plafon umum BTTS — cap BTTS lain di file
+            # ini 0.57/0.60/0.62/`_nt_cap`, dan 0.70 hanya muncul di baris ini.
+            conf_btts = max(conf_btts, min(conf_btts + _spt_total, 0.70))
+            _spt_applied = round(conf_btts - _old_btts, 4)
             logger.info(
                 f"[SC-SPT] BTTS Yes boost: H_spt={h_spt} A_spt={a_spt} "
-                f"→ conf {_old_btts:.3f}→{conf_btts:.3f} (+{_spt_total:.3f})"
+                f"→ conf {_old_btts:.3f}→{conf_btts:.3f} "
+                # Laporkan boost yang DIMAKSUD dan yang BENAR-BENAR mendarat —
+                # versi lama hanya mencetak `+{_spt_total}` sehingga log berbunyi
+                # "+0.024" sambil menampilkan angka yang turun.
+                f"(boost={_spt_total:+.3f} diterapkan={_spt_applied:+.3f}"
+                + ("; di-cap 0.70" if _spt_applied + 1e-9 < _spt_total else "")
+                + ")"
             )
 
     # #2: BTTS submodel-disagreement flag + haircut (Ensemble vs GAP-BTTS)
@@ -2370,12 +2386,29 @@ def _python_select_markets(
 
     # ── SDM: Log L* vs margin-based direction ──────────────────────────────
     if _sdm_L_star is not None:
-        _sdm_agree = (_sdm_direction == ah_side)
+        # Bandingkan HAL YANG SAMA. `_sdm_direction` = siapa yang LEBIH KUAT
+        # menurut L* (L*<0 → Home). Pembandingnya harus arah-kekuatan versi
+        # margin, BUKAN `ah_side`: `ah_side` adalah sisi yang DITARUHI, dan
+        # cabang draw-safety (`|margin| < 0.5`) SENGAJA memilih underdog.
+        # Versi lama menyamakan keduanya → setiap kali draw-safety fire, SDM
+        # melapor CONFLICT walau L* dan margin sebenarnya SEPAKAT. Terukur
+        # 2026-08-02 (match 23565): `L*=-0.436` dan `margin=+0.451` dua-duanya
+        # menunjuk Home, tapi tercetak `CONFLICT` — dan barisnya kontradiktif di
+        # permukaan (`Margin_dir=Away (margin=+0.451)`).
+        # Ini metrik SHADOW yang tujuannya "validasi apakah L* lebih sering benar
+        # daripada arah LLM" (lihat komentar Phase 1 di atas) → salah hitung di
+        # sini membuat evaluasinya tak bisa dipakai sama sekali.
+        _margin_dir = ("Home" if _exp_margin > 0
+                       else ("Away" if _exp_margin < 0 else "Draw"))
+        _sdm_agree = (_sdm_direction == _margin_dir)
         _sdm_tag = "AGREE" if _sdm_agree else "CONFLICT"
         logger.info(
             f"[SDM] {home_team} vs {away_team} | "
             f"L*={_sdm_L_star:+.3f} → SDM_dir={_sdm_direction} | "
-            f"Margin_dir={ah_side} (margin={_exp_margin:+.3f}) | {_sdm_tag}"
+            f"Margin_dir={_margin_dir} (margin={_exp_margin:+.3f}) | {_sdm_tag}"
+            # Sisi taruhan tetap dicetak, tapi TERPISAH dan berlabel jelas —
+            # tanpa ini, membaca ulang log lama akan mengira keduanya sinonim.
+            f" | AH_bet_side={ah_side}"
         )
     else:
         logger.info("[SDM] L* computation failed (no 50% crossover in ah_table)")
@@ -3418,6 +3451,24 @@ def _python_select_markets(
     # best_bet konsisten dgn confidence yang dilaporkan sejak awal.
     _EDGE_OVERCONF_THRESHOLD = 20.0
     _eu_edge_capped = False   # audit kelas-2: dipakai guard rescue EU (loophole 0.55)
+
+    # ── Plafon PER-MARKET yang wajib bertahan melewati Platt ──────────────────
+    # Blok re-enforce pasca-Platt di bawah dulu HANYA memulihkan cap GLOBAL
+    # (NT / data-poor / early-season). EdgeCap & Cup-E adalah cap PER-MARKET dan
+    # tak ikut terdaftar → Platt meregangkannya kembali dan capnya lenyap dari
+    # angka yang DILAPORKAN. Terukur 2026-08-02 (match 23565): EdgeCap men-set
+    # O/U 0.60→0.55, lalu `Platt_OU(0.55)=0.6279` dan `Platt_OU(0.60)=0.6521`
+    # sama-sama di-clamp cap early-season 0.60 → hasil akhir IDENTIK, jadi
+    # EdgeCap benar-benar nol pengaruh pada nilai yang ditampilkan.
+    # Dicatat DI TITIK PENERAPAN (bukan dihitung ulang di bawah) supaya syarat
+    # capnya tidak pernah ada dalam dua salinan yang bisa drift — pelajaran
+    # `_XGA_LEAGUES` dan `_lam_source`.
+    _post_platt_market_caps: dict[str, float] = {}
+
+    def _record_market_cap(_m: str, _c: float) -> None:
+        _prev = _post_platt_market_caps.get(_m)
+        _post_platt_market_caps[_m] = _c if _prev is None else min(_prev, _c)
+
     for _mkt, _edge in [
         ("over_under",     edge_ou),
         ("btts",           edge_btts),
@@ -3426,7 +3477,14 @@ def _python_select_markets(
     ]:
         _cur_conf = {"over_under": conf_ou, "btts": conf_btts,
                      "asian_handicap": conf_ah, "eu_handicap": conf_eu}[_mkt]
-        if abs(_edge) > _EDGE_OVERCONF_THRESHOLD and _cur_conf > 0.55:
+        if abs(_edge) <= _EDGE_OVERCONF_THRESHOLD:
+            continue
+        # Plafon dicatat selama KONDISINYA berlaku (edge ekstrem), terlepas dari
+        # apakah conf saat ini sudah di bawahnya — Platt bisa mengangkatnya nanti.
+        # Ini menyamakan perilakunya dengan cap global (NT/data-poor/early-season)
+        # yang memang di-re-apply pasca-Platt tanpa peduli apakah tadinya mengikat.
+        _record_market_cap(_mkt, 0.55)
+        if _cur_conf > 0.55:
             logger.warning(
                 f"[EdgeCap] {_mkt} edge={_edge:+.1f}% > {_EDGE_OVERCONF_THRESHOLD}% "
                 f"→ confidence capped {_cur_conf} → 0.55"
@@ -3458,6 +3516,9 @@ def _python_select_markets(
             # asian_handicap: 67% → tidak di-cap (biarkan natural)
         }
         for _mkt, _cap in _cup_conf_caps.items():
+            # Plafon cup berlaku sepanjang match ini cup — dicatat unconditional
+            # (bukan hanya saat mengikat sekarang) agar tak dibatalkan Platt.
+            _record_market_cap(_mkt, _cap)
             _cur_conf = {"1x2": conf_1x2, "eu_handicap": conf_eu,
                          "over_under": conf_ou, "btts": conf_btts}[_mkt]
             if _cur_conf > _cap:
@@ -4242,6 +4303,31 @@ def _python_select_markets(
         if best_bet and best_bet.get("confidence", 0) > _hard_cap_val:
             best_bet["confidence"] = _hard_cap_val
         logger.debug(f"[HardCap] Post-Platt re-enforce cap={_hard_cap_val} for '{match_league}'")
+
+    # Plafon PER-MARKET (EdgeCap, Cup-E) — dulu TIDAK ikut di-re-apply di sini,
+    # sehingga Platt meregangkannya kembali dan capnya lenyap dari angka yang
+    # dilaporkan (lihat catatan di titik pencatatannya). BB tak terpengaruh:
+    # best_bet di-skor PRA-Platt dari conf_* yang sudah ter-cap (audit #7), jadi
+    # perubahan ini menyentuh nilai yang DITAMPILKAN/DISIMPAN saja.
+    _mkt_result_map = {
+        "1x2": result_1x2, "over_under": result_ou, "asian_handicap": result_ah,
+        "eu_handicap": result_eu, "btts": result_btts,
+        "double_chance": result_double_chance,
+    }
+    for _cm, _cv in _post_platt_market_caps.items():
+        _cres = _mkt_result_map.get(_cm)
+        if _cres is not None and _cres.get("confidence", 0) > _cv:
+            logger.info(
+                f"[MarketCap] Post-Platt re-enforce {_cm}: "
+                f"{_cres['confidence']:.3f} → {_cv:.2f}"
+            )
+            _cres["confidence"] = _cv
+        # best_bet menyimpan SALINAN confidence (bukan referensi) → ikut di-clamp
+        # supaya `best_bet.confidence` tak pernah melebihi `markets.<mkt>.confidence`
+        # untuk market yang sama; ketidaksinkronan itu persis cacat audit #7.
+        if (best_bet and best_bet.get("market") == _cm
+                and best_bet.get("confidence", 0) > _cv):
+            best_bet["confidence"] = _cv
 
     # ── Global confidence floor ──────────────────────────────────────────────
     # Phase D validation (980 match): conf<0.50 won 61% — systematic under-confidence.

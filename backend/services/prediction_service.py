@@ -210,6 +210,34 @@ def _xg_or_none(value):
     return value if value is not None and value > 0 else None
 
 
+def _season_start_year(season: str | None) -> int:
+    """Tahun MULAI musim sebagai int — pembanding recency lintas format.
+
+    Canonical season punya dua bentuk: "YYYY-YYYY" (liga Eropa, split Jul–Jun)
+    dan "YYYY" (liga kalender). Membandingkannya sebagai STRING salah begitu
+    kedua format bercampur di satu tim, dan sentinel non-numerik ("NT") tak
+    boleh ikut terurut sebagai musim. Tak dikenali → -1 (paling rendah).
+    """
+    if not season:
+        return -1
+    head = str(season).split("-", 1)[0].strip()
+    return int(head) if head.isdigit() else -1
+
+
+def _row_has_real_xg(row) -> bool:
+    """Baris TeamStats punya xG RIIL di salah satu kolom keluarga xG.
+
+    Memakai `_LEGACY_ZERO_SENTINEL_XG_KEYS` yang sama dengan sanitizer, bukan
+    daftar sendiri — dua daftar paralel untuk konsep yang sama sudah dua kali
+    jadi sumber bug di repo ini (`_XGA_LEAGUES`, lalu tag ws-vs-proxy).
+    Doktrin zero-sentinel: 0.0 = "kolom kosong", jadi syaratnya > 0.
+    """
+    for key in _LEGACY_ZERO_SENTINEL_XG_KEYS:
+        if _xg_or_none(getattr(row, key, None)) is not None:
+            return True
+    return False
+
+
 class PredictionService:
     # model=None → ikut DEFAULT_MODEL (LLM_PROVIDER, default openai/gpt-4o-mini).
     # Dulu default kelas di-hardcode "qwen3.5:4b" → caller yang tak pass model
@@ -2213,7 +2241,55 @@ class PredictionService:
         # matches_played-nya lebih banyak); fallback ke semua kalau kosong.
         seasoned = [r for r in domestic if r.season == self._resolve_season(r.league)]
         pool = seasoned or domestic
-        return max(pool, key=lambda r: r.matches_played or 0)
+        return max(pool, key=self._domestic_row_rank)
+
+    @staticmethod
+    def _domestic_row_rank(row) -> tuple:
+        """Peringkat baris domestik — makin besar makin dipilih.
+
+        Dulu peringkatnya HANYA `matches_played`. Itu benar selama `seasoned`
+        terisi, tapi saat musim berjalan BELUM punya baris (jendela rollover,
+        mis. awal Agustus untuk liga Eropa) `seasoned` kosong dan tie-break
+        berubah diam-diam jadi "paling banyak main SEPANJANG SEJARAH" — yang
+        sistematis memilih musim lama dan divisi lama. Terukur 2026-08-02:
+          • Lazio  → Serie A 24/25 (mp 38, xg 0.0 sentinel) MENGALAHKAN
+                     Serie A 25/26 (mp 35, xg 1.22 RIIL)
+          • Burnley→ Championship 24/25 (mp 46, xg 0.0) MENGALAHKAN
+                     Premier League 25/26 (mp 35, xg 0.97) — prediksi cup tim
+                     Premier League memakai gol divisi bawah musim lalu.
+        Selama proxy goals→xG masih ada, cacat ini tak terlihat: λ tetap terisi
+        dari `avg_goals_for` sehingga angkanya "masuk akal". Setelah proxy itu
+        dihapus (commit 75c1ced, "never fabricate xG from goals"), baris basi
+        ber-sentinel menghasilkan λ default 1.3 FLAT — jadi cacatnya muncul ke
+        permukaan, persis seperti yang dimaksud penghapusan proxy tersebut.
+
+        Urutan kunci, dan alasan tiap tingkat:
+        1. MATANG (`matches_played` ≥ ambang) — baris tipis musim terbaru tak
+           boleh mengalahkan musim penuh sebelumnya. Memakai ambang yang SUDAH
+           ada (`_MIN_MATCHES_FOR_COMPETITION_STATS`), bukan knob baru.
+        2. MUSIM TERBARU — menyelaraskan dengan konvensi yang sudah dipakai
+           `team_identity_service.resolve_team_stats_row` (`sorted(season,
+           reverse=True)`); `_find_domestic_league_stats` selama ini satu-satunya
+           yang menyimpang.
+        3. PUNYA xG RIIL — tie-break antar baris SEMUSIM (bisa terjadi saat satu
+           tim punya baris di dua liga di musim yang sama, mis. artefak
+           split-brain rollover). Sengaja DI BAWAH recency: memilih xG berumur
+           2-3 musim di atas data musim lalu menukar satu bias dengan bias lain
+           yang lebih buruk (rotasi skuad, promosi/degradasi).
+        4. `matches_played` — tie-break terakhir, maksud aslinya dipertahankan.
+
+        Konsekuensi jujur: bila baris musim TERBARU memang tak ber-xG sementara
+        baris lebih lama punya, peringkat ini tetap memilih yang terbaru → λ
+        default 1.3. Itu coverage gap yang harus ditutup di sisi DATA (scrape),
+        bukan disamarkan lagi dengan proxy gol.
+        """
+        mp = row.matches_played or 0
+        return (
+            1 if mp >= _MIN_MATCHES_FOR_COMPETITION_STATS else 0,
+            _season_start_year(row.season),
+            1 if _row_has_real_xg(row) else 0,
+            mp,
+        )
 
     def _join_lineup_player_stats_id_first(
         self,
@@ -3303,17 +3379,54 @@ class PredictionService:
         issues: list[str] = []
 
         def _lam_source(st: dict, side: str) -> str:
-            if st.get("dc_lambda"):
-                return "dc_ratings"
-            if st.get("adj_lambda"):
-                return "opponent_adj"
-            for k in (f"xg_{side}_last5", f"xg_{side}_pm", "xg_last5", "xg_per_match"):
-                if st.get(k):
-                    return k
-            return "DEFAULT_1.3"
+            """Sumber λ SEBENARNYA, mengikuti rantai produksi (`llm_service`:1329):
+              adj_lambda → xg_{side}_last5 → xg_{side}_pm → xg_last5 → xg_per_match → 1.3
+
+            Dua koreksi terhadap versi lama, keduanya kelas "label melaundry
+            default jadi sesuatu yang terdengar canggih":
+
+            **`dc_lambda` BUKAN sumber λ.** Ia tidak ada di rantai seleksi sama
+            sekali — DC di-BLEND setelahnya (`λ = (1−w)·λ_lama + w·λ_dc`).
+            Melaporkannya sebagai sumber membuat baris ber-λ placeholder tampak
+            beralaskan DC-ratings padahal separuh λ-nya konstanta hardcoded.
+
+            **`adj_lambda` bukan sumber INDEPENDEN.** Kedua penulisnya
+            (`_compute_adjusted_lambdas` :2073 dan `[AdjSkip-DC]` :718) memakai
+            rantai xG yang sama dengan terminal `1.3`. Jadi bila TAK SATU PUN
+            kunci xG terisi, nilai yang tersimpan di `adj_lambda` PASTI turunan
+            placeholder. Terukur 2026-08-02 di match 23564/23571 (Liga BetPlay):
+            sisi tanpa xG melaporkan `opponent_adj`, dan tier hanya jadi LOW
+            karena kebetulan `matches_played=2` — di atas ambang itu placeholder
+            akan lolos tanpa tanda sama sekali.
+
+            Deteksinya sengaja lewat PROPERTI DATA (rantai xG kosong atau tidak),
+            bukan dengan menambah flag yang harus diingat penulis λ — dua kali
+            sebelumnya di repo ini cacatnya justru daftar/enum yang harus
+            dirawat manusia (`_XGA_LEAGUES`, tag ws-vs-proxy).
+            """
+            chain = (f"xg_{side}_last5", f"xg_{side}_pm", "xg_last5", "xg_per_match")
+            first_xg = next((k for k in chain if st.get(k)), None)
+            if st.get("adj_lambda") is not None:
+                return "opponent_adj" if first_xg else "DEFAULT_1.3"
+            return first_xg or "DEFAULT_1.3"
 
         src_h = _lam_source(home_stats, "home")
         src_a = _lam_source(away_stats, "away")
+        # Sisi mana yang λ-nya placeholder, dan apakah blend DC-ratings memberi
+        # sinyal NYATA di sisi itu. DC = MLE opponent-adjusted dari hasil riil,
+        # jadi placeholder + DC ≠ placeholder telanjang: λ finalnya separuh
+        # ter-informasi. Dibedakan supaya tier tetap bermakna — mem-LOW-kan
+        # keduanya membuat 94 sisi upcoming berlabel sama dan tandanya kehilangan
+        # daya beda (alarm fatigue = cara lain sebuah peringatan gagal).
+        _placeholder_sides = [
+            (side, st) for side, st, src in
+            (("home", home_stats, src_h), ("away", away_stats, src_a))
+            if src == "DEFAULT_1.3"
+        ]
+        _lam_placeholder = bool(_placeholder_sides)
+        _dc_rescued = _lam_placeholder and all(
+            st.get("dc_lambda") for _, st in _placeholder_sides
+        )
         mp_min = min(home_stats.get("matches_played") or 0, away_stats.get("matches_played") or 0)
         has_xg = bool(home_stats.get("xg_per_match")) and bool(away_stats.get("xg_per_match"))
         xg_proxy = has_xg and (
@@ -3327,13 +3440,23 @@ class PredictionService:
                        (away_stats.get("stats_source") not in (None, "", league))
 
         tier = "high"
-        if "DEFAULT_1.3" in (src_h, src_a):
-            issues.append("λ pakai default 1.3 (stats tim absen)")
+        if _lam_placeholder and not _dc_rescued:
+            issues.append(
+                "λ pakai default 1.3 (rantai xG kosong, tanpa penyelamat DC-ratings) — "
+                f"sisi: {', '.join(s for s, _ in _placeholder_sides)}"
+            )
             tier = "low"
         if mp_min < 5:
             issues.append(f"sampel sangat kecil (min matches_played={mp_min})")
             tier = "low"
         if tier != "low":
+            if _lam_placeholder and _dc_rescued:
+                issues.append(
+                    "λ mentah = placeholder 1.3 (rantai xG kosong); hanya blend "
+                    "DC-ratings yang membawa sinyal — "
+                    f"sisi: {', '.join(s for s, _ in _placeholder_sides)}"
+                )
+                tier = "medium"
             if not has_odds:
                 issues.append("tanpa odds pasar — edge berbasis konstanta/league-avg")
                 tier = "medium"
@@ -3341,7 +3464,13 @@ class PredictionService:
                 issues.append("xG absen")
                 tier = "medium"
             elif xg_proxy:
-                issues.append("xG = goals proxy legacy (bukan xG riil)")
+                # Sejak 75c1ced `_apply_goals_fallback` TAK LAGI menyalin gol ke
+                # kolom xG, jadi kesamaan nilai ini bukan lagi jejak jalur baca —
+                # sumbernya sekarang DB/scraper yang menulis gol ke kolom xG
+                # (mis. `nt_service` menulis `xga_per_match = avg_goals_against`
+                # secara harfiah). Deteksinya tetap berguna: doktrin
+                # no-fabrication berlaku dari mana pun proxy itu berasal.
+                issues.append("xG identik dengan rata-rata gol (proxy di level data, bukan xG riil)")
                 tier = "medium"
             elif max(
                 float(home_stats.get("xg_estimate_confidence_haircut") or 0.0),
@@ -3374,6 +3503,13 @@ class PredictionService:
         return {
             "tier": tier,
             "lambda_source": {"home": src_h, "away": src_a},
+            # Dipisah dari `lambda_source` dengan sengaja: `lambda_source` menjawab
+            # "λ mentah diambil dari kunci mana", sedangkan dua field ini menjawab
+            # "apakah λ itu placeholder, dan apakah ada yang menyelamatkannya".
+            # Menjejalkan DC ke dalam `lambda_source` (perilaku lama, "dc_ratings")
+            # justru yang membuat placeholder tak terlihat.
+            "lambda_placeholder": _lam_placeholder,
+            "dc_blend_active": bool(home_stats.get("dc_lambda") or away_stats.get("dc_lambda")),
             "min_matches": mp_min,
             "has_odds": has_odds,
             "has_xg": has_xg and not xg_proxy,
