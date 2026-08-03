@@ -1,0 +1,61 @@
+{
+  "mode": "APPLY",
+  "manifest": {
+    "generated_at": "2026-08-03T07:38:36.942283Z",
+    "target": "2025-2026",
+    "items": [
+      {
+        "league": "Primera Nacional",
+        "current_season": "2026-2027",
+        "target_season": "2025-2026",
+        "sofascore_season_id": 71009,
+        "sofascore_season_name": "Primera Nacional 2025",
+        "provider_matches": 1,
+        "provider_team_count": 36,
+        "status": "READY",
+        "team_stats_rows": 36,
+        "xg_rows": 0,
+        "xga_rows": 0,
+        "sofascore_xg_rows": 0,
+        "sofascore_xga_rows": 0,
+        "xg_coverage": 0.0,
+        "xga_coverage": 0.0,
+        "routine_refresh_eligible": false,
+        "routine_refresh_gate_reason": "NATIVE_XG_INCOMPLETE"
+      }
+    ],
+    "summary": {
+      "leagues": 1,
+      "complete": 0,
+      "ready": 1,
+      "blocked": 0
+    }
+  },
+  "result": {
+    "run_id": "prior-season-sofascore:c9c02de6598c4b7e88f33c553b0d1151",
+    "items": [
+      {
+        "league": "Primera Nacional",
+        "target_season": "2025-2026",
+        "run_status": "FAILED",
+        "error": "name 'complete' is not defined"
+      }
+    ]
+  },
+  "coverage_summary": {
+    "run_status_counts": {
+      "FAILED": 1
+    },
+    "provider_active_teams": 0,
+    "team_stats_rows": 0,
+    "team_stats_coverage": null,
+    "native_xg_rows": 0,
+    "native_xg_coverage": null,
+    "native_xga_rows": 0,
+    "native_xga_coverage": null,
+    "season_unavailable": [],
+    "still_partial": [
+      "Primera Nacional"
+    ]
+  }
+}

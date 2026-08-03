@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match
 from backend.services.team_identity_service import TeamIdentityService
+from backend.scraper.team_alias import team_fuzzy
 
 
 @pytest.fixture
@@ -135,3 +136,20 @@ def test_manual_approved_used_for_production_dependency(session):
     assert deps["status"] == "READY"
     assert deps["home"]["fotmob_team_id"] == "hf"
 
+
+def test_merged_canonical_is_excluded_from_future_name_resolution(session):
+    svc = TeamIdentityService(session)
+    active = svc.upsert_canonical_team("Vejle Boldklub")
+    svc.upsert_alias(active.id, "Vejle", provider="espn", source="identity_merge")
+    merged = svc.upsert_canonical_team("Vejle")
+    merged.status = "MERGED"
+    session.commit()
+
+    result = TeamIdentityService(session).resolve_team_by_name("espn", "Vejle")
+
+    assert len(result) == 1
+    assert result[0].canonical_team_id == active.id
+
+
+def test_danish_odense_alias_matches_fotmob_abbreviation():
+    assert team_fuzzy("Odense Boldklub", "OB") >= 0.92

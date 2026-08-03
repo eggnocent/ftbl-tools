@@ -47,6 +47,11 @@ _TEAM_STATS_TO_MATCH_LEAGUE = {
     "Brasileirão Série B": "Brazilian Serie B",
 }
 
+# These competitions are deliberately handled through the audited historical
+# backfill path first.  They must not be promoted to the routine Tier-B refresh
+# until an applied run proves complete native xG *and* xGA coverage.
+PRIOR_XG_BACKFILL_CANDIDATES = ("Primera Nacional",)
+
 
 def domestic_sofascore_leagues() -> list[str]:
     """Production prediction leagues with verified domestic scope.
@@ -55,10 +60,19 @@ def domestic_sofascore_leagues() -> list[str]:
     (for example a label currently pointing at a Croatian amateur league). The
     prediction tier list is the safe operational boundary for an apply run.
     """
-    return sorted(
+    verified = {
         league for league in TIERED_LEAGUES
         if league in SOFASCORE_LEAGUES and league not in _INTERNATIONAL_OR_CUP
+    }
+    # Candidate leagues remain outside TIER_B_LEAGUES/REFRESH_LEAGUES until
+    # their coverage gate is met; including them here makes the safe CLI
+    # backfill discoverable and repeatable without silently changing production
+    # refresh behaviour.
+    verified.update(
+        league for league in PRIOR_XG_BACKFILL_CANDIDATES
+        if league in SOFASCORE_LEAGUES
     )
+    return sorted(verified)
 
 
 def _safe_ratio(numerator: int, denominator: int) -> float | None:
@@ -92,6 +106,26 @@ def _coverage(rows: Iterable[TeamStats]) -> dict[str, Any]:
         "xg_coverage": _safe_ratio(xg, total),
         "xga_coverage": _safe_ratio(xga, total),
     }
+
+
+def _routine_refresh_gate(
+    coverage: dict[str, Any],
+    *,
+    provider_team_count: int,
+    unmapped: Iterable[str] = (),
+) -> tuple[bool, str]:
+    """Return the explicit promotion decision for an audited candidate league."""
+    if provider_team_count <= 0:
+        return False, "NO_ACTIVE_PROVIDER_TEAMS"
+    if coverage["team_stats_rows"] != provider_team_count:
+        return False, "TEAM_MAPPING_INCOMPLETE"
+    if coverage["xg_rows"] != coverage["team_stats_rows"]:
+        return False, "NATIVE_XG_INCOMPLETE"
+    if coverage["xga_rows"] != coverage["team_stats_rows"]:
+        return False, "NATIVE_XGA_INCOMPLETE"
+    if list(unmapped):
+        return False, "UNMAPPED_PROVIDER_TEAMS"
+    return True, "ELIGIBLE"
 
 
 def _event_datetime(event: dict[str, Any]) -> datetime | None:
@@ -414,12 +448,13 @@ def build_prior_season_manifest(
             "status": status,
             **_coverage(rows),
         }
-        if (
-            status == "READY"
-            and item["provider_team_count"]
-            and item["team_stats_rows"] == item["provider_team_count"]
-            and item["xga_rows"] == item["team_stats_rows"]
-        ):
+        eligible, reason = _routine_refresh_gate(
+            item,
+            provider_team_count=item["provider_team_count"],
+        )
+        item["routine_refresh_eligible"] = eligible
+        item["routine_refresh_gate_reason"] = reason
+        if status == "READY" and eligible:
             item["status"] = "COMPLETE"
         items.append(item)
     return {
@@ -657,11 +692,10 @@ def run_prior_season_backfill(
                 active_team_names=active_team_names,
                 active_team_id_by_name=active_team_id_by_name,
             ) if active_team_ids else _coverage(rows)
-            complete = (
-                fixture_ingest["provider_active_teams"] > 0
-                and coverage["team_stats_rows"] == fixture_ingest["provider_active_teams"]
-                and coverage["xga_rows"] == coverage["team_stats_rows"]
-                and not saved.get("unmapped")
+            eligible, gate_reason = _routine_refresh_gate(
+                coverage,
+                provider_team_count=fixture_ingest["provider_active_teams"],
+                unmapped=saved.get("unmapped") or (),
             )
             results.append({
                 "league": league,
@@ -671,6 +705,8 @@ def run_prior_season_backfill(
                 "fixture_ingest": fixture_ingest,
                 "fixture_baseline": fixture_baseline,
                 "match_xg": xg,
+                "routine_refresh_eligible": eligible,
+                "routine_refresh_gate_reason": gate_reason,
                 **coverage,
             })
         except SofascoreChallengeError:
@@ -691,5 +727,6 @@ __all__ = [
     "backfill_match_xg_for_season",
     "build_prior_season_manifest",
     "domestic_sofascore_leagues",
+    "PRIOR_XG_BACKFILL_CANDIDATES",
     "run_prior_season_backfill",
 ]

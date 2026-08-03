@@ -7,10 +7,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from backend.models.database import Base, Match, MatchStatistics, TeamStats
+from backend.models.database import Base, Match, MatchStatistics, TeamStats, TeamXgEstimate
 from backend.models import database as database_module
 from backend.services import prior_season_sofascore_backfill as backfill
 from backend.api import routes
+from backend.core.prediction.prior_xg_resolver import MODEL_VERSION
 
 
 @pytest.fixture()
@@ -51,6 +52,62 @@ def test_manifest_requires_exact_provider_season_and_reports_local_coverage(monk
     assert item["team_stats_rows"] == 2
     assert item["xg_rows"] == 2
     assert item["xga_rows"] == 1
+    assert item["routine_refresh_eligible"] is False
+    assert item["routine_refresh_gate_reason"] == "NATIVE_XGA_INCOMPLETE"
+
+
+def test_prior_xg_backfill_candidates_include_primera_without_promoting_refresh() -> None:
+    assert "Primera Nacional" in backfill.PRIOR_XG_BACKFILL_CANDIDATES
+    assert "Primera Nacional" in backfill.domestic_sofascore_leagues()
+
+
+def test_primera_historical_alias_only_resolves_inside_active_roster() -> None:
+    assert routes._roster_scoped_team_name(
+        "Agropecuario Argentino", ["Agropecuario", "Central Norte"]
+    ) == "Agropecuario"
+    assert routes._roster_scoped_team_name(
+        "Agropecuario Argentino", ["Central Norte"]
+    ) == "Agropecuario Argentino"
+
+
+def test_sofascore_payload_labels_materialized_estimate_without_mutating_native(db) -> None:
+    row = TeamStats(team_name="Central Norte", league="Primera Nacional", season="2025-2026", matches_played=20)
+    db.add(row)
+    db.flush()
+    db.add(TeamXgEstimate(
+        team_stats_id=row.id,
+        league=row.league,
+        season=row.season,
+        team_name=row.team_name,
+        xg_per_match=1.0734,
+        xga_per_match=2.1687,
+        xg_home_pm=1.2,
+        xga_home_pm=2.0,
+        xg_away_pm=0.9,
+        xga_away_pm=2.3,
+        source="calibrated_non_goal_v1",
+        confidence_haircut=0.08,
+        model_version=MODEL_VERSION,
+        training_cutoff_season="2026-2027",
+        training_rows=721,
+        feature_coverage=0.375,
+        provenance_json={"policy": "non_goal_prior_xg_v1"},
+    ))
+    db.commit()
+
+    payload = routes._sofascore_stats_payload(db, row)
+
+    assert payload["xg_for"] == 1.0734
+    assert payload["xg_against"] == 2.1687
+    assert payload["xg_home"] == 1.2
+    assert payload["xg_provenance"] == {
+        "kind": "estimated",
+        "source": "calibrated_non_goal_v1",
+        "season": "2025-2026",
+        "confidence_haircut": 0.08,
+    }
+    assert row.sc_xg_per_match is None
+    assert row.sc_xga_per_match is None
 
 
 def test_manifest_rejects_ambiguous_provider_season(monkeypatch, db) -> None:

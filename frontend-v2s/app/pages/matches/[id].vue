@@ -471,6 +471,12 @@ interface MatchTeamStatisticsSide {
   canonical_team_id?: number | null
   whoscored_team_id?: string | null
   stats?: Record<string, number | string | null | undefined>
+  xg_provenance?: {
+    kind?: 'native' | 'estimated' | 'partial_native' | 'unavailable'
+    source?: string | null
+    season?: string | null
+    confidence_haircut?: number | null
+  } | null
 }
 
 interface AllFieldsField {
@@ -696,6 +702,13 @@ const teamStatsSourceLabel = computed(() => {
   const src = (teamStatistics.value as { source?: string } | null)?.source
   if (src === 'sofascore_team_stats') return 'Sofascore TeamStats'
   return 'WhoScored TeamStatistics'
+})
+const estimatedXgLabel = computed(() => {
+  const provenance = [teamStatistics.value?.home?.xg_provenance, teamStatistics.value?.away?.xg_provenance]
+    .filter((value) => value?.kind === 'estimated')
+  if (!provenance.length) return null
+  const seasons = [...new Set(provenance.map((value) => value?.season).filter(Boolean))]
+  return `Estimated xG · ${seasons.join(' / ')} — baseline non-goal, bukan data native provider.`
 })
 const wsStatsMode = ref<'summary' | 'all_fields'>('summary')
 const allFieldsLoading = ref(false)
@@ -2568,7 +2581,7 @@ onUnmounted(() => {
             >
               <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center justify-between gap-4">
                 <div>
-                  <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">WhoScored Team Statistics</p>
+                  <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{{ teamStatsSourceLabel }}</p>
                   <p class="text-[11px] text-muted-foreground mt-0.5">
                     {{ teamStatistics.metadata?.competition ?? teamStatistics.metadata?.stage_id ?? 'TeamStatistics' }}
                   </p>
@@ -2609,6 +2622,9 @@ onUnmounted(() => {
 
               <!-- Summary mode -->
               <div v-else-if="wsStatsMode === 'summary'" class="divide-y divide-border">
+                <div v-if="estimatedXgLabel" class="px-5 py-3 bg-amber-50/70 text-xs text-amber-800 border-b border-amber-200">
+                  {{ estimatedXgLabel }}
+                </div>
                 <div
                   v-for="section in [
                     { title: 'Dasar', rows: teamStatRows([

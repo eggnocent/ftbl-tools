@@ -52,7 +52,7 @@ def _build_exact_maps(db) -> tuple[dict[str, set[int]], dict[str, set[int]]]:
     for alias in db.query(TeamAliasCanonical).all():
         alias_map.setdefault(normalize_team_name(alias.alias), set()).add(alias.canonical_team_id)
     name_map: dict[str, set[int]] = {}
-    for team in db.query(TeamCanonical).all():
+    for team in db.query(TeamCanonical).filter(TeamCanonical.status != "MERGED").all():
         name_map.setdefault(normalize_team_name(team.canonical_name), set()).add(team.id)
     return alias_map, name_map
 

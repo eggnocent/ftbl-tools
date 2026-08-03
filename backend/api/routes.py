@@ -73,6 +73,7 @@ from backend.scraper.espn import (
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import TeamIdentityService, resolve_team_stats_row
+from backend.core.prediction.prior_xg_resolver import resolve_prior_xg
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.services.fifa_ranking_service import (
@@ -782,16 +783,55 @@ def _build_all_fields_payload(
     }
 
 
-def _sofascore_stats_payload(row: TeamStats | None) -> dict:
+def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
     """Payload stats dari TeamStats (Sofascore sc_* + TSDL xG) — bentuk key
     IDENTIK dgn _ws_stats_payload agar tab Statistik frontend render tanpa ubahan."""
     if row is None:
         return {}
-    # xG: prefer WhoScored team-level (Tier A), then Sofascore event/season
-    # materialization (Tier B), then generic TSDL/Understat fields.
+    # Keep the legacy native-source precedence intact.  The prior-season
+    # estimate is a labelled display fallback only; it is never written into
+    # TeamStats and never presented as provider-native xG.
+    xg_for = row.ws_xg_per_match or row.sc_xg_per_match or row.xg_per_match
+    xg_against = row.ws_xga_per_match or row.sc_xga_per_match or row.xga_per_match
+    xg_home = row.xg_home_pm
+    xga_home = row.xga_home_pm
+    xg_away = row.xg_away_pm
+    xga_away = row.xga_away_pm
+    provenance: dict[str, object]
+    if xg_for is not None and xg_against is not None:
+        provenance = {
+            "kind": "native",
+            "source": (
+                "whoscored" if row.ws_xg_per_match and row.ws_xga_per_match else
+                "sofascore" if row.sc_xg_per_match and row.sc_xga_per_match else
+                "generic"
+            ),
+            "season": row.season,
+            "confidence_haircut": 0.0,
+        }
+    elif xg_for is None and xg_against is None:
+        estimated, estimate_meta = resolve_prior_xg(db, row)
+        if estimated and estimate_meta.get("estimated"):
+            xg_for = estimated["xg_per_match"]
+            xg_against = estimated["xga_per_match"]
+            xg_home = estimated["xg_home_pm"]
+            xga_home = estimated["xga_home_pm"]
+            xg_away = estimated["xg_away_pm"]
+            xga_away = estimated["xga_away_pm"]
+            provenance = {
+                "kind": "estimated",
+                "source": estimate_meta.get("source"),
+                "season": row.season,
+                "confidence_haircut": estimate_meta.get("confidence_haircut", 0.0),
+            }
+        else:
+            provenance = {"kind": "unavailable", "source": "unavailable", "season": row.season}
+    else:
+        provenance = {"kind": "partial_native", "source": "incomplete", "season": row.season}
+
     return {
-        "xg_for": row.ws_xg_per_match or row.sc_xg_per_match or row.xg_per_match,
-        "xg_against": row.ws_xga_per_match or row.sc_xga_per_match or row.xga_per_match,
+        "xg_for": xg_for,
+        "xg_against": xg_against,
         "goals_for": row.avg_goals_for,
         "goals_against": row.avg_goals_against,
         "shots": row.avg_shots,
@@ -815,10 +855,11 @@ def _sofascore_stats_payload(row: TeamStats | None) -> dict:
         "fouls": row.fouls_pm,
         "yellow_cards": row.avg_yellow_cards,
         "red_cards": row.avg_red_cards,
-        "xg_home": row.xg_home_pm,
-        "xga_home": row.xga_home_pm,
-        "xg_away": row.xg_away_pm,
-        "xga_away": row.xga_away_pm,
+        "xg_home": xg_home,
+        "xga_home": xga_home,
+        "xg_away": xg_away,
+        "xga_away": xga_away,
+        "xg_provenance": provenance,
     }
 
 
@@ -844,6 +885,7 @@ def _sofascore_team_statistics_response(db: Session, match: Match, match_id: int
         return None
 
     def _side(row, team_name, canonical_id):
+        stats = _sofascore_stats_payload(db, row)
         return {
             "team_name": team_name,
             "canonical_team_id": canonical_id,
@@ -853,7 +895,8 @@ def _sofascore_team_statistics_response(db: Session, match: Match, match_id: int
             "provider_confidence": None,
             "field_completeness": None,
             "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
-            "stats": _sofascore_stats_payload(row),
+            "stats": stats,
+            "xg_provenance": stats.pop("xg_provenance", None),
         }
 
     return {
@@ -6710,6 +6753,11 @@ _TEAM_NAME_MAP = {
     "Verona":                "Hellas Verona",
     "Inter":                 "Internazionale",
     "Parma Calcio 1913":     "Parma",
+    # Primera Nacional (SofaScore historical roster → local ESPN labels).
+    # `_roster_scoped_team_name` applies these only if the target exists in
+    # the exact league-season roster.
+    "Agropecuario Argentino": "Agropecuario",
+    "Central Norte de Salta": "Central Norte",
     # Ligue 1
     "Auxerre":               "AJ Auxerre",
     "Monaco":                "AS Monaco",
@@ -7610,11 +7658,7 @@ def _save_sofascore_team_stats(
                 # not apply the broad legacy alias table here: a mapping such
                 # as Athletic Club→Athletico can otherwise overwrite a real,
                 # distinct club in the same season.
-                mapped_sc = (
-                    sc_name
-                    if (strict_roster_match and allow_verified_provider_roster_create)
-                    else _roster_scoped_team_name(sc_name, existing_names)
-                )
+                mapped_sc = _roster_scoped_team_name(sc_name, existing_names)
                 matched_name = (
                     mapped_sc if mapped_sc in existing_names else None
                 ) if (strict_roster_match and allow_verified_provider_roster_create) else _fuzzy_best(

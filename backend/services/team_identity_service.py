@@ -152,7 +152,12 @@ class TeamIdentityService:
 
     def _teams(self) -> list[TeamCanonical]:
         if self._team_cache is None:
-            self._team_cache = self.db.query(TeamCanonical).all()
+            # Merged identities are retained for audit/history but must never
+            # participate in a fresh name resolution, otherwise an ESPN alias
+            # can recreate the very duplicate canonical we just reconciled.
+            self._team_cache = self.db.query(TeamCanonical).filter(
+                TeamCanonical.status != "MERGED"
+            ).all()
         return self._team_cache
 
     def _alias_team_rows(self) -> list[tuple[TeamAliasCanonical, TeamCanonical]]:
@@ -160,6 +165,7 @@ class TeamIdentityService:
             self._alias_team_cache = (
                 self.db.query(TeamAliasCanonical, TeamCanonical)
                 .join(TeamCanonical, TeamCanonical.id == TeamAliasCanonical.canonical_team_id)
+                .filter(TeamCanonical.status != "MERGED")
                 .all()
             )
         return self._alias_team_cache
@@ -316,7 +322,8 @@ class TeamIdentityService:
         country_norm = normalize_team_name(country)
         row = None
         for existing in self.db.query(TeamCanonical).filter(
-            TeamCanonical.is_national_team == bool(is_national_team)
+            TeamCanonical.is_national_team == bool(is_national_team),
+            TeamCanonical.status != "MERGED",
         ).all():
             if (
                 normalize_team_name(existing.canonical_name) == name_norm

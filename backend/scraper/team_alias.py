@@ -35,6 +35,11 @@ _ALIASES = {
     "cape verde": "cabo verde",
     "republic of ireland": "ireland",
     "uae": "united arab emirates",
+    # Danish Superliga — FotMob uses club abbreviations in fixture search.
+    # Without these, `Odense Boldklub` is fuzzy-matched to Vejle (0.76) and
+    # must be rejected by the provider-ID ownership guard.
+    "odense boldklub": "ob",
+    "ob": "ob",
 }
 
 
