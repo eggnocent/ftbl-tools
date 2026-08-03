@@ -177,7 +177,12 @@
       "Bash(tee /tmp/claude-1000/-home-egnooc-Documents-footballTools/9012d32b-6f3c-4fd8-8205-970d1b4534b8/scratchpad/brazil_out.log)",
       "Bash(tee /tmp/claude-1000/-home-egnooc-Documents-footballTools/9012d32b-6f3c-4fd8-8205-970d1b4534b8/scratchpad/enrich3_out.log)",
       "Bash(DRY_RUN=0 venv/bin/python -u /tmp/claude-1000/-home-egnooc-Documents-footballTools/f8b45d1a-5be2-4cc2-ad2b-941ee2861930/scratchpad/tier2_backfill.py)",
-      "Bash(disown)"
+      "Bash(disown)",
+      "Bash(nohup venv/bin/uvicorn backend.main:app --port 8001)",
+      "Bash(npx nuxi *)",
+      "Bash(npx vue-tsc *)",
+      "Bash(ABL_DC0=1 venv/bin/python -u /home/egnooc/.claude/jobs/c9c63657/tmp/ablate_adj_lambda.py)",
+      "Read(//home/egnooc/.claude/jobs/c9c63657/tmp/**)"
     ]
   }
 }
