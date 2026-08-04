@@ -446,3 +446,141 @@ def _float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+# ─── Read path untuk pipeline prediksi ────────────────────────────────────────
+# Lineup di sistem ini FotMob-only. Tabel legacy `match_lineups` (Sofascore) sudah
+# berhenti diisi lineup asli — terukur 2026-08-05: bulan Agustus 0 baris ber-starting
+# vs 657 baris STUB (stub = cuma `sofascore_event_id` hasil odds-resolve, tanpa data
+# lineup). Tapi `prediction_service` hanya membaca tabel itu, sehingga 111 match
+# (17 di antaranya UPCOMING) punya lineup ter-scrape yang tak pernah terlihat pipeline:
+# prompt Turn 1 tanpa lineup, Player Module tanpa XI, dan kanal absensi
+# (`missing_att_loss`/`gk_absence`) mati — persis yang tercatat di CLAUDE.md sebagai
+# "mati karena data", padahal datanya ada di tabel lain.
+
+_MISSING_REASON_LABEL = {"injury": "cedera", "suspension": "suspensi"}
+
+
+def _formation_groups(formation: str | None, n_outfield: int) -> list[str]:
+    """Label posisi per pemain outfield (urut belakang→depan) dari string formasi.
+
+    FotMob menyimpan posisi sebagai KODE GRID numerik ("11", "32", "72", "104"),
+    BUKAN label — dan `_pos_group` di formatter/player_module mengharap "GK"/"D…"/
+    "F…", sehingga kode mentah akan mengklasifikasi SEMUA pemain jadi MID.
+
+    Pemetaan diturunkan dari FORMASI, bukan dari menebak semantik grid FotMob:
+    urutkan kode menaik → yang terkecil GK, sisanya dipotong menurut angka formasi.
+    Terverifikasi di dua formasi berbeda (match 23565): "4-4-2" → 11 | 32,34,36,38 |
+    72,74,76,78 | 104,106 dan "3-4-2-1" → 11 | 33,35,37 | 62,64,66,68 | 84,86 | 105.
+    Baris pertama = DEF, baris terakhir = FWD, sisanya MID.
+    """
+    lines = [int(x) for x in str(formation or "").split("-") if x.strip().isdigit()]
+    if not lines or sum(lines) != n_outfield:
+        # Formasi absen/tak konsisten → jangan menebak. "" membuat `_pos_group`
+        # jatuh ke MID untuk semua; itu jujur "tak diketahui", bukan klaim salah.
+        return [""] * n_outfield
+    groups: list[str] = []
+    for idx, count in enumerate(lines):
+        if idx == 0:
+            label = "D"
+        elif idx == len(lines) - 1:
+            label = "F"
+        else:
+            label = "M"
+        groups.extend([label] * count)
+    return groups
+
+
+def _grid_sort_key(player: FotMobMatchLineupPlayer) -> tuple[int, str]:
+    raw = (player.position or "").strip()
+    return (int(raw) if raw.isdigit() else 10**6, player.player_name or "")
+
+
+def load_prediction_lineup(db: Session, match_id: int | str) -> tuple[dict | None, dict | None]:
+    """Lineup FotMob → bentuk yang dipakai `prediction_service`/formatter.
+
+    Return (home_lineup, away_lineup) dengan bentuk IDENTIK jalur legacy:
+        {"formation": str|None, "starting": [{"name","position","number","player_id"}],
+         "bench": [...sama...], "missing": [{"name","type","reason"}]}
+    supaya seluruh hilir (prompt Turn 1, Player Module, gate absensi) tak perlu tahu
+    sumbernya. (None, None) bila tak ada baris starter — pemanggil lalu fallback ke
+    `match_lineups` legacy untuk match historis.
+
+    `player_id` diisi `fotmob_player_id` supaya join player-stats bisa ID-first
+    (`_join_lineup_player_stats_id_first`) alih-alih fuzzy nama — jalur legacy
+    Sofascore hanya menyimpan nama, jadi ini justru lebih kuat, bukan sekadar setara.
+    """
+    mid = str(match_id)
+    players = (
+        db.query(FotMobMatchLineupPlayer)
+        .filter(FotMobMatchLineupPlayer.match_id == mid)
+        .all()
+    )
+    if not players:
+        return None, None
+
+    formations = {
+        row.side: row.formation
+        for row in db.query(FotMobMatchLineup).filter(FotMobMatchLineup.match_id == mid).all()
+    }
+
+    out: dict[str, dict] = {}
+    for side in ("home", "away"):
+        side_players = [p for p in players if (p.side or "").lower() == side]
+        starters = sorted(
+            (p for p in side_players if (p.lineup_role or "").lower() == "starter"),
+            key=_grid_sort_key,
+        )
+        if not starters:
+            continue
+
+        # GK = kode grid terkecil; label sisanya dari formasi.
+        groups = ["GK"] + _formation_groups(formations.get(side), max(0, len(starters) - 1))
+        starting = [
+            {
+                "name": p.player_name,
+                "position": groups[i] if i < len(groups) else "",
+                "number": _int(p.shirt_number),
+                "player_id": _int(p.fotmob_player_id),
+            }
+            for i, p in enumerate(starters)
+        ]
+
+        bench = [
+            {
+                # Cadangan tak punya posisi dalam formasi — "" jujur "tak diketahui",
+                # bukan menebak dari kode grid yang memang tak ada untuk mereka.
+                "name": p.player_name, "position": "",
+                "number": _int(p.shirt_number),
+                "player_id": _int(p.fotmob_player_id),
+            }
+            for p in sorted(
+                (p for p in side_players if (p.lineup_role or "").lower() == "substitute"),
+                key=_grid_sort_key,
+            )
+        ]
+
+        missing = []
+        for p in side_players:
+            if (p.lineup_role or "").lower() != "missing":
+                continue
+            raw = p.raw_json if isinstance(p.raw_json, dict) else {}
+            reason = str(raw.get("reason") or "").lower()
+            missing.append({
+                "name": p.player_name,
+                # Jalur legacy membedakan "missing" vs "doubtful"; FotMob hanya
+                # memberi alasan (injury/suspension) tanpa tingkat keraguan, jadi
+                # semuanya "missing" — TIDAK menebak "doubtful" yang tak diketahui.
+                "type": "missing",
+                "reason": _MISSING_REASON_LABEL.get(reason, reason),
+                "player_id": _int(p.fotmob_player_id),
+            })
+
+        out[side] = {
+            "formation": formations.get(side),
+            "starting": starting,
+            "bench": bench,
+            "missing": missing,
+        }
+
+    return out.get("home"), out.get("away")

@@ -23,6 +23,15 @@ import os
 import re
 import sys
 
+from dotenv import load_dotenv
+load_dotenv()  # HARUS sebelum import backend.* — llm_provider.py baca env var provider/
+                # model/key sebagai konstanta modul saat import. Tanpa ini, script berjalan
+                # dengan default hardcoded (LLM_PROVIDER=ollama, OPENAI_MODEL=gpt-4o-mini)
+                # alih-alih apa yang di .env — ketahuan saat menguji match 23567 (2026-08-04):
+                # error "Ollama error: model 'gpt-4o-mini' not found" alih-alih memanggil
+                # DeepSeek. routes.py sudah load_dotenv() sejak awal; debug_match.py (dibuat
+                # belakangan sebagai tracer standalone) luput.
+
 # marker baris log yang termasuk "rantai λ" (urut emisi = urut transformasi)
 _LAM_MARKERS = (
     "λ", "[Cup-", "[HA-Cal]", "[LeagueEff]", "[NT-Shrink]", "[OffEff]",
@@ -101,7 +110,13 @@ def main():
     )
     _dur = _t.time() - _t0
     if "error" in res:
-        print(_c(f"\n✗ ERROR: {res['error']}", "31")); return
+        print(_c(f"\n✗ ERROR: {res['error']}", "31"))
+        # Dump log ter-capture SEBELUM gagal — tanpa ini kegagalan pipeline (mis. arm
+        # LLM apa yang dicoba, kenapa jatuh ke fallback) tak terlihat sama sekali.
+        _hdr("LOG TER-CAPTURE (sebelum error)")
+        for ln in cap.lines:
+            print("  " + ln)
+        return
 
     # ── 1. Rantai λ ──
     _hdr("RANTAI λ (urut transformasi)")

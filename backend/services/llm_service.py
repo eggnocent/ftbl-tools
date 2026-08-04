@@ -4,6 +4,7 @@ import math
 import time
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from backend.core.config import (
     _ollama_client,
@@ -390,6 +391,90 @@ _TURN1_SCHEMA = {
 }
 
 
+# ─── Self-consistency vote (SHADOW) ──────────────────────────────────────────
+# Conviction Turn 1 praktis mati: jalur logprobs kolaps (`p_pick`~1.0 di hampir semua
+# panggilan → `conv_src=logprobs_degenerate`), sehingga gate yang bergantung padanya
+# (Home-skeptic butuh `!= "lean"`, Scenario D) sebenarnya disetir keyword-matching
+# self-report. Diuji 2026-08-05: membalik urutan field schema TIDAK menolong (0/5
+# non-degenerate di KEDUA urutan; reorder malah bikin pick lebih goyah) → degenerasi
+# itu properti model, bukan tata letak schema.
+#
+# Yang TERBUKTI menghasilkan sinyal: jalankan Turn 1 N× lalu pakai sebaran vote-nya.
+# Probe terkontrol N=7 schema-sama: match ambigu PECAH (share 0.57/0.71/0.86 di temp
+# 0.3/0.7/1.0) sementara match timpang BULAT 1.00 di ketiga temp — diskriminatif,
+# bukan noise. Bandingkan logprobs yang memberi 1.0 untuk KEDUA kelas.
+#
+# Temp 0.3 dipilih (bukan 0.7/1.0): sudah diskriminatif kuat DAN paling dekat ke temp
+# produksi 0.1, jadi sampel mendeskripsikan perilaku yang (kira-kira) sama dengan yang
+# menghasilkan pick kanonik. Di 1.0 rezimnya jelas beda — mayoritas pindah ke Draw.
+_VOTE_N = int(os.getenv("TURN1_VOTE_N", "10"))
+_VOTE_TEMP = float(os.getenv("TURN1_VOTE_TEMP", "0.3"))
+
+
+def _sample_turn1_votes(
+    model: str,
+    messages: list[dict],
+    *,
+    n: int,
+    temperature: float,
+    want_logprobs: bool,
+) -> dict:
+    """Jalankan Turn 1 n× dengan schema IDENTIK → distribusi vote pick_1x2.
+
+    `want_logprobs` SENGAJA diteruskan apa adanya dari panggilan kanonik, bukan
+    di-hardcode False: di dialek DeepSeek, `want_logprobs=False` merutekan ke jalur
+    strict tool-calling (endpoint /beta) yang BEDA dari json_object+hint yang dipakai
+    kanonik. Sampel yang lewat jalur berbeda mengukur perilaku berbeda, dan itu
+    membuat perbandingan vote-vs-kanonik tak berarti. Logprobs-nya sendiri dibuang.
+
+    Kegagalan per-sampel ditelan (dihitung di `n_failed`), TIDAK dilempar — shadow
+    tak boleh menjatuhkan prediksi produksi. Nol sampel sukses tetap menghasilkan
+    baris snapshot ber-`error`, supaya rasio gagal ikut terukur alih-alih hilang.
+    """
+    def _one(_i: int) -> str | None:
+        try:
+            content, _lp = chat_structured_logprobs(
+                model=model,
+                messages=messages,
+                options={"temperature": temperature, "top_p": 0.90,
+                         "num_predict": 600, "num_ctx": 3072},
+                json_schema=_TURN1_SCHEMA,
+                want_logprobs=want_logprobs,
+                # Harus SAMA dgn kanonik — sampel yang setelannya beda mengukur
+                # perilaku yang beda, dan perbandingan vote-vs-kanonik jadi tak berarti.
+                allow_thinking=True,
+            )
+            pick = (json.loads(content) or {}).get("pick_1x2")
+            return pick if pick in ("Home", "Draw", "Away") else None
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=max(1, n)) as ex:
+        picks = list(ex.map(_one, range(n)))
+
+    counts = {"Home": 0, "Draw": 0, "Away": 0}
+    n_failed = 0
+    for p in picks:
+        if p is None:
+            n_failed += 1
+        else:
+            counts[p] += 1
+    return {"counts": counts, "n_failed": n_failed, "n_ok": n - n_failed,
+            "n_samples": n, "temperature": temperature}
+
+
+def _vote_share_for(counts: dict, canonical_pick: str | None, n_ok: int) -> float | None:
+    """Proporsi sampel yang SEPAKAT dengan pick kanonik.
+
+    Sengaja BUKAN share pemenang vote: yang kita ukur ketidakpastiannya adalah pick
+    yang benar-benar dipakai produksi (temp 0.1), bukan pemenang voting — konsisten
+    dengan keputusan KONVIKSI-SAJA (vote tak pernah mengganti pick).
+    """
+    if not canonical_pick or n_ok <= 0:
+        return None
+    return round(counts.get(canonical_pick, 0) / n_ok, 4)
+
+
 def _p_to_conviction(p: float) -> str:
     """Map p_pick empiris (dari logprobs) → vocab conviction downstream.
     Threshold env-tunable — bila top_logprobs ternyata temperature-scaled @0.1
@@ -508,12 +593,19 @@ def _react_predict(
     home_btts_rate: float | None = None,
     away_btts_rate: float | None = None,
     ws_features: dict | None = None,
+    vote_shadow: bool = False,
 ) -> tuple[dict, dict]:
     """
     ReAct pipeline: Turn 1 (qualitative + direction picks) → Python market selection.
     Turn 2 LLM call eliminated — all line/edge/confidence computed in Python.
     Returns (result_dict, debug_dict) or raises OllamaReActError.
+
+    `vote_shadow`: jalankan self-consistency vote (N sampel Turn 1 tambahan) untuk
+    OBSERVABILITAS saja — hasilnya dikembalikan lewat debug["turn1_vote"] dan TIDAK
+    menyentuh pick/conviction/gate. Pemanggil (prediction_service) yang memutuskan
+    nyala/tidak DAN yang menulis snapshot ke DB — fungsi ini sengaja tetap bebas-DB.
     """
+    _t1_vote: dict | None = None
     messages = [{"role": "system", "content": SYSTEM_PROMPT_REACT}]
 
     # ── Pre-compute momentum for Turn 1 alert ──
@@ -634,6 +726,11 @@ def _react_predict(
         _t1_arm = "structured" if _structured_on else "legacy"
         _t1_struct_failed = False
         _conv_src = "none"
+        # Snapshot pesan request KANONIK — vote sampling harus mengulang request yang
+        # PERSIS SAMA. Diambil di sini karena `messages` dimutasi setelahnya (jalur
+        # legacy menimpa [0] dan [-1]; balasan assistant di-append), jadi membacanya
+        # belakangan akan me-replay prompt yang berbeda dari yang menghasilkan pick.
+        _t1_req_messages = [dict(m) for m in messages]
         if _structured_on:
             try:
                 _content, _lp = chat_structured_logprobs(
@@ -642,6 +739,8 @@ def _react_predict(
                     options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
                     json_schema=_TURN1_SCHEMA,
                     want_logprobs=_logprobs_on,
+                    # Turn 1 = jalur yang MENGAMBIL keputusan arah → layak bayar reasoning.
+                    allow_thinking=True,
                 )
                 _t1_obj = json.loads(_content)
                 if not (_t1_obj.get("analysis") or "").strip():
@@ -680,6 +779,7 @@ def _react_predict(
                 messages=messages,
                 options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
                 think=False,
+                allow_thinking=True,   # fallback Turn 1 — tetap jalur keputusan arah
             ):
                 t1_raw += _tok
                 if log_queue:
@@ -744,6 +844,44 @@ def _react_predict(
                    f"p_pick={_t1_dist['p_pick']:.2f} " if _t1_dist else "p_dist n/a ")
                 + f"conv_applied={t1_1x2_conv} conv_self={_conv_self} source={_conv_src}"
             )
+
+            # ── Self-consistency vote (SHADOW) ───────────────────────────────
+            # HANYA di jalur structured: kalau kanonik saja gagal structured, sampel
+            # dengan schema yang sama hampir pasti gagal juga — dan tanpa schema,
+            # pick harus di-regex, yang mengukur hal berbeda. Dilewati, bukan dipaksa.
+            # TIDAK menyetir apa pun: t1_1x2 & t1_1x2_conv di atas tetap apa adanya.
+            if vote_shadow:
+                _vt0 = time.time()
+                try:
+                    _vote = _sample_turn1_votes(
+                        model=model, messages=_t1_req_messages,
+                        n=_VOTE_N, temperature=_VOTE_TEMP, want_logprobs=_logprobs_on,
+                    )
+                    _vote["canonical_pick"] = t1_1x2
+                    _vote["canonical_conviction"] = t1_1x2_conv
+                    _vote["canonical_conv_src"] = _conv_src
+                    _vote["vote_share"] = _vote_share_for(
+                        _vote["counts"], t1_1x2, _vote["n_ok"])
+                    _vote["mapped_conviction"] = (
+                        _p_to_conviction(_vote["vote_share"])
+                        if _vote["vote_share"] is not None else None
+                    )
+                    _t1_vote = _vote
+                    _c = _vote["counts"]
+                    logger.info(
+                        f"[Turn1-Vote/shadow] N={_vote['n_samples']} temp={_VOTE_TEMP} "
+                        f"H/D/A={_c['Home']}/{_c['Draw']}/{_c['Away']} gagal={_vote['n_failed']} "
+                        f"share(canonical={t1_1x2})={_vote['vote_share']} "
+                        f"→ conv_shadow={_vote['mapped_conviction']} (self={t1_1x2_conv}, TAK dipakai) "
+                        f"{time.time() - _vt0:.1f}s"
+                    )
+                except Exception as _ve:
+                    # Shadow TIDAK BOLEH menjatuhkan prediksi produksi.
+                    _t1_vote = {"error": str(_ve), "n_samples": _VOTE_N,
+                                "temperature": _VOTE_TEMP, "canonical_pick": t1_1x2,
+                                "canonical_conviction": t1_1x2_conv,
+                                "canonical_conv_src": _conv_src}
+                    logger.warning(f"[Turn1-Vote/shadow] gagal ({_ve}) — prediksi lanjut normal")
         else:
             # Extract Turn 1 direction picks (legacy regex)
             t1_verdict  = _extract_turn1_verdict(t1)
@@ -921,6 +1059,7 @@ def _react_predict(
         turn1_ah_conv=t1_ah_conv,
         turn1_arm=_t1_arm,
         turn1_conv_src=_conv_src,
+        turn1_vote_share=(_t1_vote or {}).get("vote_share"),
         home_off_mom=_home_off_mom,
         home_def_mom=_home_def_mom,
         away_off_mom=_away_off_mom,
@@ -1005,7 +1144,7 @@ def _react_predict(
     logger.info(f"  Best Bet   : {_bb_log.get('market') or '—'} | {_bb_log.get('selection') or '—'} conf={_bb_log.get('confidence') or '—'}")
     logger.info("=" * 60)
     mode_str = "python_only" if not use_llm_turn1 else "python_select"
-    return result, {"turn1": t1, "turn2": mode_str}
+    return result, {"turn1": t1, "turn2": mode_str, "turn1_vote": _t1_vote}
 
 
 # ─── Prompt Builder (single-shot fallback) ────────────────────────────────────
@@ -1316,6 +1455,7 @@ def predict_match(
     home_btts_rate: float | None = None,
     away_btts_rate: float | None = None,
     ws_features: dict | None = None,
+    vote_shadow: bool = False,
 ) -> dict:
     def _recent_xg_ready(stats: dict) -> bool:
         recent = (stats.get("seasonal_blend") or {}).get("recent_xg")
@@ -1885,6 +2025,7 @@ def predict_match(
             home_btts_rate=home_btts_rate,
             away_btts_rate=away_btts_rate,
             ws_features=ws_features,
+            vote_shadow=vote_shadow,
         )
         # Inject poisson probs into 1x2 if new format didn't include them
         if "1x2" in result and result["1x2"].get("home_prob") is None:
@@ -1899,6 +2040,9 @@ def predict_match(
             "poisson_probs":   poisson_data,
             "react_reasoning": {"turn1": debug["turn1"], "turn2": debug.get("turn2", "")},
             "prediction_mode": "python_only" if not use_llm_turn1 else "python_select",
+            # Observabilitas shadow — pemanggil (prediction_service) yang menulis
+            # snapshot; None bila vote_shadow off / jalur legacy / sampling gagal total.
+            "turn1_vote": debug.get("turn1_vote"),
         })
         best = result.get("best_bet") or {}
         logger.info(
@@ -1951,6 +2095,9 @@ def predict_match(
                 options=opts,
                 think=False,
                 json_schema=_SINGLE_SHOT_SCHEMA,
+                # Single-shot fallback menghasilkan SELURUH prediksi saat ReAct gagal
+                # → jalur keputusan, bukan naratif. Ikut dapat reasoning.
+                allow_thinking=True,
             ):
                 raw_content += _tok
                 if log_queue:

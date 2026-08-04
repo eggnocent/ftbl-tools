@@ -522,6 +522,22 @@ class PredictionService:
         home_stats["form"] = home_form
         away_stats["form"] = away_form
         logger.info(f"       Form → {match.home_team}: {home_form or '—'} | {match.away_team}: {away_form or '—'}")
+
+        # Form per-laga → prompt Turn 1. `calculate_form` sudah MENGAMBIL baris match
+        # lengkap dari DB lalu membuang semuanya kecuali satu huruf W/D/L; ini memakai
+        # `_history_scope` yang SAMA (tak ada jalur baca kedua yang bisa bocor terpisah).
+        # Toggle utk A/B: guard yang disepakati bukan "pick berubah/tidak" melainkan
+        # PERGESERAN RASIO AGREE/DISAGREE — memberi LLM data yang sama dengan yang sudah
+        # dicerna `dc_ratings` (MLE opponent-adjusted, goals-only) berisiko membuatnya
+        # makin KORELASI dengan Poisson, dan justru bucket DISAGREE yang menjadi alasan
+        # LLM ada di pipeline ini (Framework B). Korpus sudah bergeser 69,7% → 79,7%
+        # agreement sejak era validasi, jadi ruangnya memang menyempit.
+        if os.getenv("FORM_DETAIL_ENABLED", "true").lower() in ("1", "true", "yes"):
+            from backend.services.form_calculator import calculate_form_detail
+            home_stats["form_detail"] = calculate_form_detail(
+                match.home_team, match.league, self.db, **_history_scope)
+            away_stats["form_detail"] = calculate_form_detail(
+                match.away_team, match.league, self.db, **_history_scope)
         # L5 adjusted form (recency+competition) → confidence/report ONLY (bukan λ)
         if os.getenv("L5_ADJUSTED_FORM_ENABLED", "true").lower() in ("1", "true", "yes"):
             from backend.services.form_calculator import calculate_l5_adjusted
@@ -821,29 +837,51 @@ class PredictionService:
         # 7. Load lineup dari Sofascore (jika sudah discrape)
         logger.info(f"  [6/8] Loading lineup...")
         home_lineup, away_lineup = None, None
+        _lineup_src = None
         try:
-            lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-            # Abaikan stub row (cuma sofascore_event_id dari odds-resolve, belum ada
-            # data lineup aktual) — kalau tidak, LLM dikasih lineup kosong "? vs ?".
-            _has_lineup_data = lineup_row and (
-                lineup_row.home_formation or lineup_row.home_starting
-                or lineup_row.away_formation or lineup_row.away_starting
-            )
-            if _has_lineup_data:
-                import json as _json
-                home_lineup = {
-                    "formation": lineup_row.home_formation,
-                    "starting":  _json.loads(lineup_row.home_starting or "[]"),
-                    "missing":   _json.loads(lineup_row.home_missing  or "[]"),
-                }
-                away_lineup = {
-                    "formation": lineup_row.away_formation,
-                    "starting":  _json.loads(lineup_row.away_starting or "[]"),
-                    "missing":   _json.loads(lineup_row.away_missing  or "[]"),
-                }
+            # FotMob DULU: lineup di sistem ini FotMob-only. `match_lineups` (Sofascore)
+            # berhenti diisi lineup asli — terukur 2026-08-05: Agustus 0 baris
+            # ber-starting vs 657 STUB (stub = `sofascore_event_id` dari odds-resolve).
+            # Membaca legacy lebih dulu berarti 111 match (17 UPCOMING) ber-lineup
+            # ter-scrape tak pernah terlihat pipeline. Legacy DIPERTAHANKAN sebagai
+            # fallback karena match historis (Mar 2026: 1.309 baris asli) masih
+            # memakainya — dibutuhkan backtest/replay PIT.
+            from backend.services.fotmob_lineup_service import load_prediction_lineup
+            home_lineup, away_lineup = load_prediction_lineup(self.db, match_id)
+            if home_lineup or away_lineup:
+                _lineup_src = "fotmob"
+
+            if not (home_lineup or away_lineup):
+                lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+                # Abaikan stub row (cuma sofascore_event_id dari odds-resolve, belum ada
+                # data lineup aktual) — kalau tidak, LLM dikasih lineup kosong "? vs ?".
+                _has_lineup_data = lineup_row and (
+                    lineup_row.home_formation or lineup_row.home_starting
+                    or lineup_row.away_formation or lineup_row.away_starting
+                )
+                if _has_lineup_data:
+                    import json as _json
+                    home_lineup = {
+                        "formation": lineup_row.home_formation,
+                        "starting":  _json.loads(lineup_row.home_starting or "[]"),
+                        "bench":     _json.loads(lineup_row.home_bench    or "[]"),
+                        "missing":   _json.loads(lineup_row.home_missing  or "[]"),
+                    }
+                    away_lineup = {
+                        "formation": lineup_row.away_formation,
+                        "starting":  _json.loads(lineup_row.away_starting or "[]"),
+                        "bench":     _json.loads(lineup_row.away_bench    or "[]"),
+                        "missing":   _json.loads(lineup_row.away_missing  or "[]"),
+                    }
+                    _lineup_src = "sofascore_legacy"
+
+            if home_lineup or away_lineup:
+                _h = home_lineup or {"formation": None, "missing": []}
+                _a = away_lineup or {"formation": None, "missing": []}
                 logger.info(
-                    f"       Lineup → {match.home_team} [{home_lineup['formation']}] absen={len(home_lineup['missing'])} | "
-                    f"{match.away_team} [{away_lineup['formation']}] absen={len(away_lineup['missing'])}"
+                    f"       Lineup [{_lineup_src}] → {match.home_team} [{_h.get('formation')}] "
+                    f"absen={len(_h.get('missing') or [])} | "
+                    f"{match.away_team} [{_a.get('formation')}] absen={len(_a.get('missing') or [])}"
                 )
             else:
                 logger.info(f"       Lineup → not available")
@@ -863,15 +901,20 @@ class PredictionService:
         # men-nonaktifkan player_module + lineup-xG + missing-player adj.
         _fast_predict = os.getenv("FAST_PREDICT", "").lower() in ("1", "true", "yes")
         try:
-            lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
-            if lineup_row and not _fast_predict:
-                import json as _json
-                home_starting = _json.loads(lineup_row.home_starting or "[]")
-                away_starting = _json.loads(lineup_row.away_starting or "[]")
-                home_missing  = _json.loads(lineup_row.home_missing  or "[]")
-                away_missing  = _json.loads(lineup_row.away_missing  or "[]")
-                home_bench    = _json.loads(lineup_row.home_bench    or "[]")
-                away_bench    = _json.loads(lineup_row.away_bench     or "[]")
+            # Pakai lineup yang SUDAH di-resolve di langkah [6/8] (FotMob → legacy),
+            # bukan query ulang `MatchLineup`. Dulu blok ini punya sumber KEDUA yang
+            # berbeda dari yang dipakai prompt, sehingga untuk match ber-lineup FotMob
+            # (111 match, 17 upcoming) `lineup_row` None → SELURUH enrichment pemain
+            # ter-skip: Player Module tanpa XI, lineup-xG mati, gate absensi nol.
+            # Dua sumber kebenaran untuk hal yang sama = kelas bug yang berulang di
+            # repo ini; sekarang satu jalur.
+            if (home_lineup or away_lineup) and not _fast_predict:
+                home_starting = (home_lineup or {}).get("starting") or []
+                away_starting = (away_lineup or {}).get("starting") or []
+                home_missing  = (home_lineup or {}).get("missing")  or []
+                away_missing  = (away_lineup or {}).get("missing")  or []
+                home_bench    = (home_lineup or {}).get("bench")    or []
+                away_bench    = (away_lineup or {}).get("bench")    or []
 
                 # Coba ID-first via FotmobMatchLineupPlayer
                 home_players, h_pj = self._join_lineup_player_stats_id_first(
@@ -976,16 +1019,20 @@ class PredictionService:
 
         # 8d. Missing player → λ adjustment
         try:
-            if lineup_row:
-                import json as _json2
-                _home_missing = _json2.loads(lineup_row.home_missing or "[]")
-                _away_missing = _json2.loads(lineup_row.away_missing or "[]")
-                if _home_missing or _away_missing:
-                    self._apply_missing_player_adjustment(
-                        home_stats, away_stats,
-                        _home_missing, _away_missing,
-                        match.home_team, match.away_team,
-                    )
+            # Sumber TUNGGAL: lineup hasil resolve langkah [6/8]. Dulu blok ini membaca
+            # `lineup_row` (MatchLineup) langsung — dan `MatchLineup.home_missing` cuma
+            # terisi 344/6.163 baris (5,6%), yang selama ini dicatat sebagai penyebab
+            # kanal absensi "mati karena data". Sebagiannya ternyata bukan data yang
+            # tak ada, melainkan data FotMob (270 baris missing di 54 match, lengkap
+            # dengan alasan cedera/suspensi) yang dibaca dari tabel yang salah.
+            _home_missing = (home_lineup or {}).get("missing") or []
+            _away_missing = (away_lineup or {}).get("missing") or []
+            if _home_missing or _away_missing:
+                self._apply_missing_player_adjustment(
+                    home_stats, away_stats,
+                    _home_missing, _away_missing,
+                    match.home_team, match.away_team,
+                )
         except Exception as e:
             logger.warning(f"       Missing player adjustment failed (non-critical): {e}")
 
@@ -1268,6 +1315,34 @@ class PredictionService:
         except Exception as _cb_err:
             logger.warning(f"       [CtxBrief] gagal (non-critical): {_cb_err}")
 
+        # 8h. Self-consistency vote (SHADOW) — gating dihitung DI SINI, bukan di
+        # llm_service, karena `persist` cuma ada di sini dan llm_service sengaja
+        # dijaga bebas-DB. Syarat nyala:
+        #   - TURN1_VOTE_SHADOW=shadow (default) — `off` mematikan total
+        #   - use_llm_turn1: tanpa Turn 1 tak ada pick kanonik untuk diukur
+        #   - persist: shadow yang tak tersimpan = bayar N panggilan untuk nol data
+        #     (pola sama `(persist or mode=="on")` di blok context_brief di atas)
+        #   - bukan FAST_PREDICT (biaya + latensi)
+        #   - bukan backtest, KECUALI mode `shadow+backtest` eksplisit
+        # Tidak ada guard "upcoming-only" seperti context_brief: sampling ini tak
+        # menyentuh data eksternal sama sekali (model yang sama, prompt yang sama,
+        # di-sample ulang), jadi tak ada jalur look-ahead. Match finished justru
+        # BERGUNA — hasilnya sudah diketahui, jadi dataset korelasi bisa dibangun dalam
+        # hitungan jam alih-alih menunggu berbulan-bulan data forward.
+        #
+        # TAPI itu harus jadi run yang DISENGAJA, bukan efek samping yang menempel
+        # selamanya di tiap bulk run: `backtest_25.py` memakai persist=True, jadi tanpa
+        # guard `not backtest` setiap regenerasi korpus diam-diam jadi 11 panggilan
+        # LLM per match (~82 detik/match terukur, vs ~8 detik) — perlambatan 10× yang
+        # tak diminta siapa pun. Karena itu `shadow` = produksi saja; membangun dataset
+        # korelasi dari match finished = `TURN1_VOTE_SHADOW=shadow+backtest` eksplisit.
+        _vote_mode = os.getenv("TURN1_VOTE_SHADOW", "shadow").lower()
+        _vote_shadow = bool(
+            _vote_mode in ("shadow", "shadow+backtest")
+            and (not backtest or _vote_mode == "shadow+backtest")
+            and use_llm_turn1 and persist and not _fast_predict
+        )
+
         # 9. Call Ollama (dengan market odds + lineup + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
         _model_home_stats = dict(home_stats)
@@ -1310,6 +1385,7 @@ class PredictionService:
             home_btts_rate=_home_btts_rate,
             away_btts_rate=_away_btts_rate,
             ws_features=_model_ws_features,
+            vote_shadow=_vote_shadow,
         )
 
         if "error" in result:
@@ -1318,6 +1394,16 @@ class PredictionService:
 
         result["player_module"] = player_module   # Tahap 1: report-only (λ tak disentuh)
         result["context_brief"] = _ctx_brief      # Opsi A: shadow/on (observabilitas)
+
+        # Tulis snapshot vote (APPEND-ONLY). Ditulis DI SINI, bukan di llm_service,
+        # supaya modul itu tetap bebas-DB. Gagal menulis TIDAK boleh menjatuhkan
+        # prediksi — ini observabilitas, bukan jalur keputusan.
+        _t1_vote = result.get("turn1_vote")
+        if _vote_shadow and _t1_vote:
+            try:
+                self._write_turn1_vote_snapshot(match, _t1_vote, mode=_vote_mode)
+            except Exception as _vs_err:
+                logger.warning(f"       [Turn1-Vote] gagal menulis snapshot (non-critical): {_vs_err}")
         if _feature_snapshot:
             _feature_snapshot["dc_guard"] = (
                 (result.get("poisson_probs") or {}).get("dc_guard")
@@ -1772,6 +1858,43 @@ class PredictionService:
             "results": results,
             "error_details": errors,
         }
+
+    def _write_turn1_vote_snapshot(self, match: Match, vote: dict, *, mode: str) -> None:
+        """Tulis satu baris APPEND-ONLY distribusi vote Turn 1 (shadow).
+
+        `kickoff_at` disalin saat tulis (pola AiPanelSuggestionSnapshot /
+        MatchContextBriefSnapshot) supaya guard point-in-time saat evaluasi nanti tak
+        bergantung baris `matches` yang bisa berubah belakangan.
+
+        Baris ber-`error` TETAP ditulis — kegagalan sampling adalah data (rasio gagal
+        ikut terukur), bukan sesuatu yang dibuang diam-diam. Kriteria promosi
+        pre-registered ada di docstring Turn1VoteSnapshot.
+        """
+        from backend.models.database import Turn1VoteSnapshot
+
+        counts = vote.get("counts") or {}
+        row = Turn1VoteSnapshot(
+            match_id=match.id,
+            generated_at=datetime.now(),
+            kickoff_at=match.match_date,
+            league=match.league,
+            mode=mode,
+            model=self.model,
+            n_samples=vote.get("n_samples") or 0,
+            temperature=vote.get("temperature"),
+            n_failed=vote.get("n_failed") or 0,
+            canonical_pick=vote.get("canonical_pick"),
+            canonical_conviction=vote.get("canonical_conviction"),
+            canonical_conv_src=vote.get("canonical_conv_src"),
+            vote_home=counts.get("Home", 0),
+            vote_draw=counts.get("Draw", 0),
+            vote_away=counts.get("Away", 0),
+            vote_share=vote.get("vote_share"),
+            mapped_conviction=vote.get("mapped_conviction"),
+            error=vote.get("error"),
+        )
+        self.db.add(row)
+        self.db.commit()
 
     def check_accuracy(self) -> dict:
         """
@@ -3428,6 +3551,30 @@ class PredictionService:
             st.get("dc_lambda") for _, st in _placeholder_sides
         )
         mp_min = min(home_stats.get("matches_played") or 0, away_stats.get("matches_played") or 0)
+
+        # ── Blend musim lalu: `matches_played` SENGAJA hanya menghitung musim berjalan
+        # (`seasonal_stats_blend.py:98` — itu benar, ia hitungan bukan rate; merata-
+        # ratakan "1" dan "32" tak bermakna). Tapi memvonis tier dari angka mentah itu
+        # membuat label BERBOHONG tentang bukti di balik λ: match 23565 dilaporkan
+        # "sampel sangat kecil (min matches_played=1)" padahal `seasonal_blend` di dict
+        # yang SAMA menyimpan prior_weight=0.90 atas musim penuh 32 laga.
+        # Pola perbaikan = `lambda_placeholder`/`dc_blend_active`: pisahkan "sampel tipis"
+        # dari "sampel tipis TANPA penyelamat", supaya tandanya tak kehilangan daya beda
+        # (alarm fatigue = cara lain sebuah peringatan gagal).
+        # Ambang prior memakai `_MIN_MATCHES_FOR_COMPETITION_STATS` yang SUDAH ada,
+        # bukan knob baru.
+        def _prior_backing(stats: dict) -> int:
+            sb = stats.get("seasonal_blend") or {}
+            if not sb.get("prior_source") or not (sb.get("prior_weight") or 0) > 0:
+                return 0
+            return int(sb.get("prior_matches") or 0)
+
+        _prior_h, _prior_a = _prior_backing(home_stats), _prior_backing(away_stats)
+        # KEDUA sisi harus tertopang: λ dipakai berpasangan, jadi satu sisi yang benar-
+        # benar kosong tetap menentukan kualitas prediksi (doktrin sama dgn gate xGA
+        # yang mensyaratkan kedua sisi tepercaya, bukan salah satu).
+        _blend_rescued = min(_prior_h, _prior_a) >= _MIN_MATCHES_FOR_COMPETITION_STATS
+        _prior_min = min(_prior_h, _prior_a)
         has_xg = bool(home_stats.get("xg_per_match")) and bool(away_stats.get("xg_per_match"))
         xg_proxy = has_xg and (
             home_stats.get("xg_per_match") == home_stats.get("avg_goals_for")
@@ -3446,7 +3593,7 @@ class PredictionService:
                 f"sisi: {', '.join(s for s, _ in _placeholder_sides)}"
             )
             tier = "low"
-        if mp_min < 5:
+        if mp_min < 5 and not _blend_rescued:
             issues.append(f"sampel sangat kecil (min matches_played={mp_min})")
             tier = "low"
         if tier != "low":
@@ -3455,6 +3602,17 @@ class PredictionService:
                     "λ mentah = placeholder 1.3 (rantai xG kosong); hanya blend "
                     "DC-ratings yang membawa sinyal — "
                     f"sisi: {', '.join(s for s, _ in _placeholder_sides)}"
+                )
+                tier = "medium"
+            if mp_min < 5 and _blend_rescued:
+                # Bukan "sampel sangat kecil": λ-nya sebagian besar diturunkan dari
+                # musim lalu yang lengkap. Tetap MEDIUM, tidak HIGH — data musim lalu
+                # memang bukti yang lebih lemah untuk musim ini (rotasi skuad,
+                # promosi/degradasi, ganti pelatih), dan cap early-season 0.60 di
+                # market_service memang seharusnya tetap menggigit.
+                issues.append(
+                    f"musim berjalan baru {mp_min} laga — λ ditopang blend musim lalu "
+                    f"(min {_prior_min} laga prior)"
                 )
                 tier = "medium"
             if not has_odds:
@@ -3511,6 +3669,13 @@ class PredictionService:
             "lambda_placeholder": _lam_placeholder,
             "dc_blend_active": bool(home_stats.get("dc_lambda") or away_stats.get("dc_lambda")),
             "min_matches": mp_min,
+            # Dipisah dari `min_matches` dengan sengaja, alasan yang sama seperti
+            # `dc_blend_active` dipisah dari `lambda_source`: `min_matches` menjawab
+            # "berapa laga MUSIM INI", sedangkan dua field ini menjawab "apakah angka
+            # itu benar-benar seluruh bukti di balik λ". Menjejalkannya ke `min_matches`
+            # (mis. melaporkan 32) justru akan menyembunyikan bahwa musim berjalan tipis.
+            "seasonal_blend_rescued": _blend_rescued,
+            "prior_matches_min": _prior_min,
             "has_odds": has_odds,
             "has_xg": has_xg and not xg_proxy,
             "nb_active": has_var,

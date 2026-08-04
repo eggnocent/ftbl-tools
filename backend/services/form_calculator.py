@@ -61,6 +61,73 @@ def calculate_form(team_name: str, league: str, db: Session, last_n: int = 5,
     return " ".join(reversed(form)) if form else "N/A"
 
 
+def calculate_form_detail(team_name: str, league: str, db: Session, last_n: int = 5,
+                          *, season: str | None = None,
+                          cutoff_at: datetime | None = None) -> list[dict]:
+    """Form per-laga (oldest → newest) — versi kaya dari `calculate_form`.
+
+    `calculate_form` MENGAMBIL baris match lengkap lalu membuang semuanya kecuali
+    satu huruf W/D/L. Yang hilang: kualitas lawan, margin, venue, dan jarak waktu.
+    Bagi LLM itu perbedaan antara "L L L L D" dan "kalah 0-3 di kandang lawan juru
+    kunci" — informasi yang SUDAH diambil dari DB, cuma dibuang sebelum sampai.
+
+    Kontrak PIT sama persis `calculate_form`: `season` + `cutoff_at` diteruskan ke
+    `_apply_pit_season_scope` yang sama. Tidak ada jalur baca kedua — kalau ada, ia
+    akan bocor terpisah (kelas bug yang berulang: `get_team_btts_rate` dan
+    `get_team_ah_form` dua-duanya pernah bocor karena tak punya cutoff).
+
+    xG per-laga disertakan HANYA bila ada (`MatchStatistics.home_xg > 0`, doktrin
+    zero-sentinel). Terukur di jendela form nyata: **7,7%** (14/181 laga) — jarang,
+    tapi itu satu-satunya bagian yang ORTOGONAL terhadap `dc_ratings` yang fit-nya
+    goals-only, sehingga "menang 1-0 padahal kalah xG 0.4-2.1" adalah informasi yang
+    tak dimiliki sisi statistik sama sekali.
+    """
+    query = (
+        db.query(Match)
+        .filter(
+            Match.league == league,
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
+            (Match.home_team == team_name) | (Match.away_team == team_name),
+        )
+    )
+    matches = _apply_pit_season_scope(query, season=season, cutoff_at=cutoff_at).order_by(
+        Match.match_date.desc()).limit(last_n).all()
+    if not matches:
+        return []
+
+    # xG di-batch dalam SATU query — N+1 di jalur prediksi yang dipanggil per-tim
+    # per-match akan terasa (dan `MatchStatistics` bisa punya >1 baris per match).
+    from backend.models.database import MatchStatistics
+    xg_by_match: dict[int, tuple[float, float]] = {}
+    for st in db.query(MatchStatistics).filter(
+        MatchStatistics.match_id.in_([m.id for m in matches])
+    ).all():
+        if (st.home_xg or 0) > 0 or (st.away_xg or 0) > 0:
+            xg_by_match.setdefault(st.match_id, (st.home_xg, st.away_xg))
+
+    out: list[dict] = []
+    for m in matches:
+        is_home = m.home_team == team_name
+        gf, ga = (m.home_score, m.away_score) if is_home else (m.away_score, m.home_score)
+        xg = xg_by_match.get(m.id)
+        xg_f, xg_a = (None, None)
+        if xg:
+            xg_f, xg_a = (xg[0], xg[1]) if is_home else (xg[1], xg[0])
+        out.append({
+            "date": m.match_date,
+            "opponent": m.away_team if is_home else m.home_team,
+            "venue": "H" if is_home else "A",
+            "gf": gf, "ga": ga,
+            "result": "W" if gf > ga else ("D" if gf == ga else "L"),
+            "xg_for": round(float(xg_f), 2) if xg_f else None,
+            "xg_against": round(float(xg_a), 2) if xg_a else None,
+        })
+    out.reverse()   # oldest → newest, konsisten dgn `calculate_form`
+    return out
+
+
 # ── L5 adjusted form (recency + competition weighted) — CONFIDENCE/REPORT ONLY ──
 # Bukan untuk lambda. Friendly bobot rendah, qualifier sedang, tournament/league tinggi.
 # Opponent-strength: best-effort; bila tak ada sumber → fallback raw + label (leak-safe:

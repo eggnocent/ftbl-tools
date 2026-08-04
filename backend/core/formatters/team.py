@@ -141,6 +141,26 @@ def _format_team_section(
     ]
     if l5_str:
         lines.append(l5_str)
+    # Form per-laga — `Form:` di atas hanya "W D L L W", yang membuang kualitas lawan,
+    # margin, venue, dan jarak waktu. Nama lawan sengaja ditampilkan APA ADANYA:
+    # pipeline numerik nol tahu siapa "Djurgården", sedangkan LLM punya pengetahuan
+    # parametrik soal kekuatan tim — itu informasi yang tak ada di jalur statistik
+    # mana pun. (Caveat: pengetahuan itu bisa basi utk tim promosi/degradasi.)
+    _fd = stats.get("form_detail") or []
+    if _fd:
+        lines.append("  Form per-laga (lama→baru):")
+        for _r in _fd:
+            _dt = _r.get("date")
+            _dstr = _dt.strftime("%d %b") if hasattr(_dt, "strftime") else "?"
+            _xg = ""
+            if _r.get("xg_for") is not None and _r.get("xg_against") is not None:
+                # Hanya bagian ini yang ORTOGONAL thd dc_ratings (fit-nya goals-only):
+                # "menang tapi kalah xG" = keberuntungan yang tak terlihat sisi statistik.
+                _xg = f" [xG {_r['xg_for']}-{_r['xg_against']}]"
+            lines.append(
+                f"    {_dstr} ({_r.get('venue','?')}) vs {_r.get('opponent','?')} "
+                f"{_r.get('gf')}-{_r.get('ga')} {_r.get('result')}{_xg}"
+            )
     if venue_str:
         lines.append(venue_str)
     if venue_form_str:

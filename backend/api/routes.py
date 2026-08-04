@@ -329,12 +329,19 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
 @router.get("/health/llm")
 def health_llm():
-    """Status provider LLM aktif. Produksi = OpenAI; Ollama legacy (opt-in)."""
+    """Status provider LLM aktif. Produksi = jalur OpenAI-compatible; Ollama legacy (opt-in).
+
+    "provider" = wire format (LLM_PROVIDER), BUKAN vendor — vendor asli dibaca dari
+    OPENAI_BASE_URL dan dilaporkan terpisah supaya health check tak melaporkan "openai"
+    saat request sebenarnya mendarat di DeepSeek/proxy lain (lihat core/llm_provider.py)."""
     import os as _os
     from backend.core.config import DEFAULT_MODEL as _DM
     provider = _os.getenv("LLM_PROVIDER", "openai").lower()
     out = {"provider": provider, "model": _DM}
     if provider == "openai":
+        _base = (_os.getenv("OPENAI_BASE_URL") or "").strip()
+        out["vendor"] = "deepseek" if "deepseek.com" in _base else ("openai" if not _base else "custom")
+        out["base_url"] = _base or "https://api.openai.com/v1 (default)"
         out["api_key_present"] = bool((_os.getenv("OPENAI_API_KEY") or "").strip())
         out["ready"] = out["api_key_present"]
         return out

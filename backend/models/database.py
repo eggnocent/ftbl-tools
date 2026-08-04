@@ -1834,6 +1834,111 @@ class MatchContextBriefSnapshot(Base):
     )
 
 
+class Turn1VoteSnapshot(Base):
+    """Snapshot APPEND-ONLY distribusi vote self-consistency Turn 1 (shadow).
+
+    KENAPA ADA: conviction Turn 1 praktis mati. Jalur logprobs empiris kolaps —
+    `p_pick` ~1.0 di HAMPIR SEMUA panggilan (`conv_src=logprobs_degenerate`),
+    sehingga gate yang bergantung padanya (Home-skeptic butuh `!= "lean"`,
+    Scenario D) sebenarnya disetir oleh self-report keyword-matching, bukan sinyal
+    terkalibrasi. Diuji 2026-08-05: membalik urutan field schema (hipotesis lama
+    "analysis dulu → model sudah komit") TIDAK menolong — 0/5 non-degenerate di
+    KEDUA urutan, dan reorder justru bikin pick lebih goyah (4-1 vs 5-0). Jadi
+    degenerasi itu properti model, bukan tata letak schema.
+
+    Yang TERBUKTI menghasilkan sinyal: menjalankan Turn 1 N× lalu memakai sebaran
+    vote. Probe terkontrol (N=7, schema sama) menunjukkan sebarannya DISKRIMINATIF
+    dan bukan noise — match sengaja-ambigu pecah (share 0.57/0.71/0.86) sementara
+    match timpang bulat 1.00 di temp 0.3/0.7/1.0. Bandingkan logprobs, yang memberi
+    1.0 untuk KEDUA kelas match.
+
+    KONTRAK SHADOW — tabel ini TIDAK menyetir apa pun. Pick 1x2, confidence, gate,
+    dan best-bet identik dengan sistem tanpa fitur ini; `mapped_conviction` hanya
+    mencatat "conviction-nya AKAN jadi apa" supaya promosi nanti = flip toggle,
+    bukan tuning ulang. `vote_share` MENTAH ikut disimpan supaya ambang apa pun
+    bisa diturunkan ulang retroaktif tanpa re-run.
+
+    PILOT n=7 (2026-08-05, prompt produksi penuh) — mengukur apakah sebarannya
+    hidup di kondisi nyata, BUKAN di prompt sintetis:
+        23567 0/0/10 s=1.00 | 23558 10/0/0 s=1.00 | 23559 0/1/9 s=0.90
+        23564 10/0/0 s=1.00 | 22925 8/2/0  s=0.80 | 23566 10/0/0 s=1.00
+        23560 0/0/10 s=1.00
+    Dua hal yang HARUS dibaca dari pilot ini:
+      (a) Hanya 2/7 punya sebaran. Prompt produksi (~3rb token) bikin model jauh
+          lebih tegas daripada prompt probe sintetis (yang memberi 0.57-0.86).
+          Sinyalnya efektif BINER (bulat vs tidak), bukan kontinu → kriteria
+          "monotonisitas antar-bucket" tak akan punya granularitas; framing utama
+          diubah ke biner SEBELUM pengumpulan data, bukan sesudah.
+      (b) Ambiguitas statistik != ambiguitas LLM. Match 23560 p1x2 nyaris seragam
+          (33.6/30.3/36.0) tapi vote BULAT 10/10; 22925 yang lebih condong (43.1)
+          justru pecah 8/2. Jadi `vote_share` TIDAK redundan dengan ketidakpastian
+          Poisson — itu alasan fitur ini layak diuji, sekaligus alasan ia tak bisa
+          diprediksi dari p1x2 yang sudah ada.
+    7 baris pilot ini ikut masuk korpus (prediksi produksi nyata); pengaruhnya ke
+    desain kriteria diakui di sini supaya kontaminasi pre-registration-nya terlihat,
+    bukan disembunyikan — 7/300 dinilai dapat diabaikan.
+
+    KRITERIA PROMOSI (PRE-REGISTERED 2026-08-05, ditulis SEBELUM korpus terkumpul —
+    menetapkan ambang sesudah melihat hasil itu persis cara gerbang `promote_ready`
+    context_brief dulu melapor "SIAP" atas korpus yang mayoritas karangan):
+      1. n >= 300 prediksi terevaluasi, DAN >= 60 di antaranya non-bulat
+         (share < 1.0). Syarat kedua esensial: dari pilot, ~29% match punya sebaran,
+         jadi n=300 total memberi ~85 baris informatif. Tanpa syarat ini, korpus bisa
+         mencapai 300 sambil nyaris seluruhnya share=1.0 — dan gerbangnya akan lolos
+         atas dasar data yang tak punya daya beda sama sekali.
+      2. UTAMA, head-to-head berpasangan: `vote_share` harus MENGALAHKAN
+         `canonical_conviction` (self-report) dalam membedakan pick benar vs salah
+         DI MATCH YANG SAMA. "Berkorelasi dengan kebenaran" saja TIDAK cukup — kalau
+         self-report sama bagusnya, 10 panggilan/prediksi dibayar untuk nol perbaikan.
+      3. Uji utama BINER (menyesuaikan temuan pilot (a)): hit-rate pick pada match
+         vote-BULAT vs vote-PECAH, selisihnya dengan CI yang tidak memuat nol.
+         Monotonisitas antar-bucket share hanya dinilai sebagai sekunder, dan hanya
+         bila baris non-bulat >= 150 (sebelum itu bucket-nya terlalu tipis).
+      4. Gagal = hasil yang SAH → `TURN1_VOTE_SHADOW=off`, dicatat sebagai temuan
+         (preseden: A2 context_brief yang berakhir "tidak promote").
+
+    `kickoff_at` disalin saat tulis (pola AiPanelSuggestionSnapshot) agar guard PIT
+    tak bergantung baris `matches` yang bisa berubah. Baris tak pernah di-UPDATE;
+    kegagalan sampling pun direkam (kolom `error`) supaya rasio sukses ikut terukur.
+    """
+    __tablename__ = "turn1_vote_snapshot"
+
+    id                    = Column(Integer, primary_key=True, autoincrement=True)
+    match_id              = Column(Integer, nullable=False, index=True)
+    generated_at          = Column(DateTime, nullable=False)
+    kickoff_at            = Column(DateTime, nullable=True)
+    league                = Column(String(64), nullable=True)
+    mode                  = Column(String(16), nullable=True)   # shadow | on
+    model                 = Column(String(64), nullable=True)
+
+    # Parameter sampling — DISIMPAN PER BARIS, bukan diasumsikan konstan: kalau N
+    # atau temperature diubah kelak, korpus lama tetap bisa dipisahkan (disiplin
+    # cutover yang berulang kali jadi masalah di repo ini).
+    n_samples             = Column(Integer, default=0)
+    temperature           = Column(Float, nullable=True)
+    n_failed              = Column(Integer, default=0)          # sampel yang error/tak terparse
+
+    # Pick kanonik = jalur produksi (temp 0.1) yang TIDAK disentuh fitur ini.
+    canonical_pick        = Column(String(8), nullable=True)     # Home | Draw | Away
+    canonical_conviction  = Column(String(16), nullable=True)    # incumbent (self-report/logprobs)
+    canonical_conv_src    = Column(String(24), nullable=True)
+
+    vote_home             = Column(Integer, default=0)
+    vote_draw             = Column(Integer, default=0)
+    vote_away             = Column(Integer, default=0)
+    # Proporsi sampel yang SEPAKAT dgn canonical_pick (bukan share pemenang vote) —
+    # ini ukuran ketidakpastian untuk pick yang benar-benar dipakai produksi.
+    vote_share            = Column(Float, nullable=True)
+    mapped_conviction     = Column(String(16), nullable=True)    # shadow-only, tak menyetir gate
+
+    error                 = Column(Text, nullable=True)
+    created_at            = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_turn1_vote_match_gen", "match_id", "generated_at"),
+    )
+
+
 class ForwardEvalSnapshot(Base):
     """Dual-snapshot forward evaluation for WhoScored candidate vs production.
 

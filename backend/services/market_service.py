@@ -496,6 +496,14 @@ def _python_select_markets(
     #   turn1_conv_src : logprobs | logprobs_degenerate | self_report | regex | none
     turn1_arm: str = "",
     turn1_conv_src: str = "",
+    # Self-consistency vote share (SHADOW, 2026-08-05) — proporsi sampel Turn 1 yang
+    # sepakat dgn pick kanonik. PENANDA MURNI, tidak dibaca gate mana pun.
+    # SENGAJA field terpisah, BUKAN nilai baru untuk `turn1_conv_src`: di mode shadow
+    # conviction tetap disetir sumber lama (logprobs_degenerate/self_report), jadi
+    # menulis `conv_src=vote_shadow` akan MEMBOHONGI audit korpus tentang apa yang
+    # sebenarnya menggerakkan keputusan. `conv_src=vote` baru sah dipakai kalau vote
+    # dipromosikan jadi penyetir conviction.
+    turn1_vote_share: float | None = None,
     home_off_mom: float | None = None,
     home_def_mom: float | None = None,
     away_off_mom: float | None = None,
@@ -1029,7 +1037,9 @@ def _python_select_markets(
     # korpus yang hanya membaca `conv=` sedang membaca variabel yang salah.
     _t1_arm_tag = (
         f" [t1:{turn1_arm or '?'} conv_src={turn1_conv_src or '?'} "
-        f"conv_pick={turn1_1x2_conv or '-'}]"
+        f"conv_pick={turn1_1x2_conv or '-'}"
+        + (f" vote_share={turn1_vote_share:.2f}" if turn1_vote_share is not None else "")
+        + "]"
         if (turn1_arm or turn1_conv_src) else ""
     )
     result_1x2 = {

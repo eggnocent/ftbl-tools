@@ -11,6 +11,12 @@ logger = logging.getLogger(__name__)
 # Ollama sengaja dipertahankan (opt-in via LLM_PROVIDER=ollama) untuk run offline,
 # tapi bukan lagi fallback diam-diam — dulu default "ollama" bikin caller yang lupa
 # set env menembak host lokal yang mati dan gagal total.
+# CATATAN VENDOR (2026-08-04): LLM_PROVIDER="openai" = wire format (Chat Completions
+# API), BUKAN vendor asli OpenAI. Vendor sebenarnya ditentukan OPENAI_BASE_URL — kosong
+# = OpenAI asli, diisi mis. "https://api.deepseek.com" = DeepSeek (OpenAI-compatible).
+# Dua param yang beda antar-vendor (max_tokens vs max_completion_tokens, ada/tiadanya
+# response_format json_schema strict) ditangani di backend/core/llm_provider.py via
+# deteksi dialek dari base_url — JANGAN tambah nilai LLM_PROVIDER baru per-vendor.
 _LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openai").lower()
 if _LLM_PROVIDER == "openai":
     DEFAULT_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")

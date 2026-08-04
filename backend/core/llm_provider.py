@@ -1,10 +1,13 @@
 """
-LLM provider abstraction — switch between Ollama (lokal) dan OpenAI API via env var.
+LLM provider abstraction — switch between Ollama (lokal) dan OpenAI-compatible API via env var.
 
-Set LLM_PROVIDER=openai untuk pakai OpenAI, LLM_PROVIDER=ollama (default) untuk lokal.
+Set LLM_PROVIDER=openai untuk pakai jalur OpenAI-compatible (OpenAI asli, DeepSeek,
+Azure, proxy apa pun — LLM_PROVIDER memilih WIRE FORMAT, bukan vendor; vendor
+ditentukan OPENAI_BASE_URL). LLM_PROVIDER=ollama (default) untuk lokal.
 Call site pakai chat_stream(model, messages, options) → Iterator[str] (yield token).
 """
 
+import json
 import os
 import logging
 from typing import Iterator
@@ -18,7 +21,75 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL") or None
 
+# DeepSeek adalah backend OpenAI-compatible (bukan LLM_PROVIDER baru — lihat docstring
+# modul), tapi API-nya beda dari OpenAI asli di DUA hal yang gagal SENYAP kalau tak
+# ditangani secara eksplisit:
+#   (1) endpoint MENOLAK `max_completion_tokens` (400) — mau `max_tokens`, kebalikan
+#       dari fix gpt-5.4-mini yang justru menolak `max_tokens`. Nama param yang benar
+#       jelas TERGANTUNG endpoint tujuan, bukan model — makanya dialek dideteksi dari
+#       base_url, satu-satunya sinyal yang benar2 menunjuk ke server mana request
+#       mendarat (bukan daftar nama model yang harus diingat manusia — kelas bug yang
+#       sama dengan _XGA_LEAGUES).
+#   (2) TIDAK ADA response_format json_schema strict — hanya json_object (+ syarat kata
+#       "json" & contoh format di prompt, per dokumentasi resmi DeepSeek). Lihat
+#       _inject_json_mode_hint di bawah.
+_DEEPSEEK_DIALECT = bool(OPENAI_BASE_URL and "deepseek.com" in OPENAI_BASE_URL)
+
+# V4 (flash/pro) reasoning — DINYALAKAN by default (keputusan user 2026-08-05,
+# diambil setelah seluruh bukti di bawah disampaikan; default di KODE, bukan .env,
+# karena .env gitignored → keputusan di sana tak terekam di version control).
+#
+# Riwayat: attempt pertama nemu content KOSONG total di match 23567 (2026-08-04,
+# budget 600-2000 habis di <think>…</think>). Root cause bukan "thinking jelek",
+# tapi headroom token STATIS yang ketebak-tebak — panjang trace <think> tak terduga
+# (reasoning_effort "medium" bahkan bisa truncate di prompt sama persis yg "low"/
+# "high" lolos). SUDAH diperbaiki: DEEPSEEK_THINKING_TOKEN_HEADROOM 3000→8000 +
+# _call_with_truncation_retry (deteksi finish_reason=="length", sinyal PASTI, bukan
+# JSONDecodeError generik). Live A/B pasca-fix (n=4+2 ulang): 0/6 gagal, 0/6 pick
+# akhir berubah arah; dua kegagalan asli (23559 LLM hilang total, 22925 pick kebalik
+# ke Draw lewat fallback rusak) KEDUANYA lenyap.
+#
+# YANG BELUM TERBUKTI, dan harus tetap disadari: bahwa reasoning bikin pick lebih
+# AKURAT. A/B membuktikan "tidak lagi gagal", bukan itu. Ongkosnya terukur: latensi
+# Turn1 5-7s → 18-60s, completion token ~190 → ~2.700 (±14×).
+#
+# YANG PERLU DIPANTAU (n masih terlalu kecil untuk menyimpulkan): di tes paling awal
+# (n=2) conviction naik `moderate`→`strong` di 2 dari 6 perbandingan dan TIDAK PERNAH
+# turun. Bila pola itu sistematis ia menggelembungkan confidence pipeline-wide, sebab
+# conviction memberi makan gate (Home-skeptic butuh `!= "lean"`, Scenario D). A/B
+# 4-match berikutnya menunjukkan pick identik, jadi ini "perlu diukur", BUKAN
+# "terbukti bermasalah" — periksa lewat korpus `turn1_vote_snapshot` +
+# `canonical_conviction` saat menumpuk.
+#
+# INTERAKSI: menyalakan ini otomatis mematikan jalur strict tool-calling (DeepSeek
+# menolak thinking + tool_choice dgn HTTP 400) — lihat guard di chat_structured_logprobs.
+# Rollback = DEEPSEEK_THINKING_ENABLED=0, satu baris.
+DEEPSEEK_THINKING_ENABLED: bool = os.getenv("DEEPSEEK_THINKING_ENABLED", "1").lower() in ("1", "true", "yes")
+# Headroom TERPISAH (bukan pengali) — thinking butuh token SEBELUM jawaban; ditambahkan
+# di atas num_predict caller supaya budget jawaban yang sudah dituning per pemanggil
+# (600 Turn1, 1600-2000 single-shot) tetap utuh, bukan ikut membengkak/menyusut proporsional.
+# Default 8000 (dinaikkan dari 3000, 2026-08-05): headroom 3000 KONSISTEN kepotong
+# di percobaan pertama pada 5/5 live test Turn1 (retry-escalation ke 9000 selalu
+# yang akhirnya sukses) → base 3000 bukan "kadang kurang", tapi HAMPIR SELALU kurang
+# utk prompt Turn1 — 8000 jadi titik awal yang realistis (bukan tebakan defensif
+# lagi), retry-on-truncation (_call_with_truncation_retry) tetap jadi jaring
+# pengaman utk trace yg TETAP lebih panjang, bukan mekanisme koreksi UTAMA.
+DEEPSEEK_THINKING_TOKEN_HEADROOM: int = int(os.getenv("DEEPSEEK_THINKING_TOKEN_HEADROOM", "8000"))
+
+# Strict function-calling (endpoint /beta) — jaminan schema setara json_schema strict
+# OpenAI, TAPI terverifikasi empiris (2026-08-04): logprobs KOSONG saat dikombinasikan
+# dgn tool_choice yang dipaksa (beda dari json_object+hint di endpoint biasa, yang logprobs-nya
+# jalan). Turn 1 (satu-satunya caller chat_structured_logprobs) BUTUH logprobs untuk
+# conviction empiris (fire ~9% match, leverage tertinggi — CLAUDE.md). Jadi TRADE-OFF
+# nyata, bukan strict upgrade: skema kuat vs sinyal conviction. Default OFF supaya call
+# ber-want_logprobs=True (mayoritas produksi) tetap pakai json_object+hint (logprobs
+# hidup) — strict tool dipakai OTOMATIS hanya utk call yang MEMANG tak minta logprobs
+# (free win, nol trade-off). Set 1 utk selalu prioritaskan skema kuat meski itu artinya
+# conviction selalu jatuh ke self-report.
+DEEPSEEK_STRICT_TOOL_ENABLED: bool = os.getenv("DEEPSEEK_STRICT_TOOL_ENABLED", "0").lower() in ("1", "true", "yes")
+
 _openai_client = None
+_openai_beta_client = None
 
 
 def _get_openai_client():
@@ -28,6 +99,194 @@ def _get_openai_client():
         _openai_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
         logger.info(f"OpenAI client initialized (model default: {OPENAI_MODEL})")
     return _openai_client
+
+
+def _get_openai_beta_client():
+    """Client terpisah untuk endpoint /beta DeepSeek — satu-satunya jalur yang
+    dukung strict function-calling (jaminan schema setara json_schema strict
+    OpenAI). TIDAK dipakai untuk call biasa — endpoint beta scope-nya sempit,
+    salah pakai bisa nolak param yang endpoint utama terima."""
+    global _openai_beta_client
+    if _openai_beta_client is None:
+        from openai import OpenAI
+        _base = (OPENAI_BASE_URL or "").rstrip("/") + "/beta"
+        _openai_beta_client = OpenAI(api_key=OPENAI_API_KEY, base_url=_base)
+        logger.info(f"OpenAI beta client initialized (strict tool-calling, base={_base})")
+    return _openai_beta_client
+
+
+def _schema_to_strict_tool(schema: dict, name: str) -> dict:
+    """JSON schema → definisi tool untuk strict function-calling DeepSeek. Dipaksa
+    dipanggil via tool_choice (bukan dibiarkan opsional) — kita cuma butuh output
+    terstruktur, bukan agentic tool-use beneran."""
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": f"Return the {name} result as structured arguments.",
+            "strict": True,
+            "parameters": schema,
+        },
+    }
+
+
+def _schema_example(schema: dict, _depth: int = 0) -> object:
+    """Contoh nilai minimal yang valid dari JSON schema — dipakai membangun hint
+    teks untuk dialek DeepSeek (json_object mode, tak baca schema formal).
+    _depth guard cegah rekursi pada struktur schema yang aneh."""
+    if _depth > 6:
+        return None
+    if "enum" in schema:
+        return schema["enum"][0]
+    t = schema.get("type", "string")
+    if isinstance(t, list):
+        t = next((x for x in t if x != "null"), t[0] if t else "string")
+    if t == "object":
+        return {k: _schema_example(v, _depth + 1) for k, v in schema.get("properties", {}).items()}
+    if t == "array":
+        return [_schema_example(schema.get("items", {"type": "string"}), _depth + 1)]
+    if t in ("number", "integer"):
+        return 0
+    if t == "boolean":
+        return False
+    if t == "null":
+        return None
+    return "..."
+
+
+def _schema_field_lines(schema: dict, prefix: str = "") -> list[str]:
+    """Deskripsi field wajib/tipe/enum, flat — teks pengganti schema formal untuk
+    dialek DeepSeek. Schema tetap SATU sumber kebenaran (dipakai jalur OpenAI asli
+    via json_schema strict); di sini diturunkan otomatis jadi teks, bukan
+    didokumentasikan ulang manual per prompt (drift-proof by construction)."""
+    lines = []
+    props = schema.get("properties", {})
+    required = set(schema.get("required", props.keys()))
+    for k, v in props.items():
+        t = v.get("type", "any")
+        if "enum" in v:
+            desc = f"salah satu dari {v['enum']}"
+        elif t == "array":
+            item_t = v.get("items", {}).get("type", "object")
+            desc = f"array of {item_t}"
+        elif t == "object":
+            desc = "object (lihat sub-field di bawahnya)"
+        else:
+            desc = str(t)
+        mark = "wajib" if k in required else "opsional"
+        lines.append(f"{prefix}- {k}: {desc} ({mark})")
+        if v.get("type") == "object":
+            lines += _schema_field_lines(v, prefix + "  ")
+        if v.get("type") == "array" and v.get("items", {}).get("type") == "object":
+            lines += _schema_field_lines(v["items"], prefix + "  ")
+    return lines
+
+
+def _inject_json_mode_hint(messages: list[dict], schema: dict) -> list[dict]:
+    """DeepSeek json_object mode MENSYARATKAN kata 'json' di prompt + contoh format
+    (dokumentasi resmi) — tanpa ini API bisa balas non-JSON atau kosong. Disisipkan
+    ke pesan TERAKHIR (selalu giliran user berisi data match, di keempat call site).
+    Return list BARU — tidak memutasi `messages` milik caller (dipakai lagi setelah
+    call, mis. messages.append({"role":"assistant",...}) di Turn 1)."""
+    example = json.dumps(_schema_example(schema), ensure_ascii=False)
+    field_lines = "\n".join(_schema_field_lines(schema))
+    hint = (
+        "\n\n--- FORMAT JSON (WAJIB) ---\n"
+        "Balas HANYA dengan satu objek json valid, tanpa markdown/teks lain di luar objek itu.\n"
+        f"Field:\n{field_lines}\n"
+        f"Contoh BENTUK (nilai contoh, BUKAN isi sebenarnya):\n{example}"
+    )
+    new_messages = list(messages)
+    last = dict(new_messages[-1])
+    last["content"] = (last.get("content") or "") + hint
+    new_messages[-1] = last
+    return new_messages
+
+
+def _log_usage(model: str, usage) -> None:
+    """Log token usage + cache hit/miss — TANPA ini kita nggak bisa jawab "DeepSeek
+    dimaksimalkan atau belum" karena caching (57× lebih murah per token saat hit)
+    jalan OTOMATIS di sisi server tapi invisible di sini kalau tak dibaca dari
+    `usage`. DeepSeek expose `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens`;
+    OpenAI expose `prompt_tokens_details.cached_tokens` — getattr defensif karena
+    bentuknya beda per vendor dan field ini absen total di Ollama."""
+    if usage is None:
+        return
+    cache_hit = getattr(usage, "prompt_cache_hit_tokens", None)
+    cache_miss = getattr(usage, "prompt_cache_miss_tokens", None)
+    if cache_hit is None:
+        _details = getattr(usage, "prompt_tokens_details", None)
+        cache_hit = getattr(_details, "cached_tokens", None) if _details else None
+    logger.info(
+        f"[usage] model={model} prompt={getattr(usage, 'prompt_tokens', None)} "
+        f"completion={getattr(usage, 'completion_tokens', None)} "
+        f"cache_hit={cache_hit} cache_miss={cache_miss}"
+    )
+
+
+def _deepseek_thinking_on(allow_thinking: bool) -> bool:
+    """Thinking EFEKTIF = master switch DAN call-site yang memang layak membayarnya.
+
+    Dua lapis, bukan satu, karena kesalahan nyata 2026-08-05: `DEEPSEEK_THINKING_ENABLED`
+    dulu berlaku GLOBAL, sehingga menyalakannya untuk Turn 1 diam-diam ikut menyalakan
+    `ai_analysis_service` — panel naratif user-facing jadi ~11 detik (dari ~3 detik) dan
+    completion-nya 1.409 token, padahal panel itu cuma MENJELASKAN prediksi yang sudah
+    jadi, bukan mengambil keputusan. Tak ada yang menyadarinya sampai log produksi dibaca.
+
+    `allow_thinking` default **False** di semua entry point → call site BARU tak akan
+    pernah diam-diam membayar reasoning; menyalakannya harus eksplisit di tempat yang
+    memang mengambil keputusan (Turn 1 & single-shot fallback). Master switch tetap jadi
+    rollback satu baris untuk seluruh sistem.
+    """
+    return bool(DEEPSEEK_THINKING_ENABLED and allow_thinking)
+
+
+def _deepseek_thinking_extra_body_and_budget(
+    num_predict: int | None, *, allow_thinking: bool,
+) -> "tuple[dict, int | None]":
+    """extra_body thinking + budget token efektif — SATU tempat dipakai chat_stream
+    & chat_structured_logprobs supaya keputusan nyala/tidak konsisten di kedua jalur
+    (dulu risiko drift kalau ditulis dua kali)."""
+    _on = _deepseek_thinking_on(allow_thinking)
+    mode = "enabled" if _on else "disabled"
+    budget = num_predict
+    if budget is not None and _on:
+        budget = budget + DEEPSEEK_THINKING_TOKEN_HEADROOM
+    return {"thinking": {"type": mode}}, budget
+
+
+# Panjang trace <think>…</think> DeepSeek TAK TERDUGA — headroom tetap (walau
+# besar) kadang masih kurang, terverifikasi empiris 2026-08-05: match yg sama,
+# reasoning_effort berbeda ("low"/"high" vs "medium") bisa hasilkan finish_reason
+# beda (stop vs length) di prompt IDENTIK. Jadi budget statis TAK BISA menjamin
+# selesai — satu-satunya sinyal PASTI "kehabisan token di tengah mikir" adalah
+# `finish_reason == "length"` (BUKAN JSONDecodeError generik, yang cuma gejala
+# hilir). _DEEPSEEK_TRUNCATION_MAX_RETRIES kali eskalasi ×_DEEPSEEK_TRUNCATION_ESCALATION
+# sebelum menyerah ke fallback existing (legacy streaming/single-shot).
+_DEEPSEEK_TRUNCATION_MAX_RETRIES = int(os.getenv("DEEPSEEK_TRUNCATION_MAX_RETRIES", "2"))
+_DEEPSEEK_TRUNCATION_ESCALATION = float(os.getenv("DEEPSEEK_TRUNCATION_ESCALATION", "2.5"))
+
+
+def _call_with_truncation_retry(create_fn, oai_kwargs: dict, tok_param: str, budget: int | None):
+    """create_fn(**oai_kwargs) → resp, retry dgn budget dieskalasi kalau
+    finish_reason=='length'. `budget=None` (thinking OFF, atau caller tanpa
+    num_predict) → jalur pintas TANPA retry (skip guard mahal utk kasus yang tak
+    pernah butuh ini)."""
+    resp = create_fn(**oai_kwargs)
+    if budget is None:
+        return resp
+    attempt = 0
+    while (attempt < _DEEPSEEK_TRUNCATION_MAX_RETRIES
+           and getattr(resp.choices[0], "finish_reason", None) == "length"):
+        attempt += 1
+        budget = int(budget * _DEEPSEEK_TRUNCATION_ESCALATION)
+        oai_kwargs[tok_param] = budget
+        logger.warning(
+            f"[DeepSeek-thinking] truncated (finish_reason=length) → retry #{attempt}/"
+            f"{_DEEPSEEK_TRUNCATION_MAX_RETRIES}, budget={budget}"
+        )
+        resp = create_fn(**oai_kwargs)
+    return resp
 
 
 def resolve_model(model: str | None) -> str:
@@ -42,8 +301,14 @@ def resolve_model(model: str | None) -> str:
 
 def chat_stream(model: str, messages: list[dict], options: dict | None = None,
                 think: bool = False, response_format: str | None = None,
-                json_schema: dict | None = None) -> Iterator[str]:
+                json_schema: dict | None = None,
+                allow_thinking: bool = False) -> Iterator[str]:
     """Stream chat completion sebagai token string. Provider-agnostic.
+
+    `allow_thinking` (dialek DeepSeek): default **False** — call site harus MEMINTA
+    reasoning secara eksplisit. Lihat `_deepseek_thinking_on` untuk alasannya (thinking
+    global pernah diam-diam membebani panel AI user-facing). `think` yang lain di atas
+    adalah parameter Ollama, tak berhubungan.
 
     options keys (Ollama-style) akan di-map:
       - temperature, top_p → passthrough ke OpenAI
@@ -64,25 +329,44 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
     if LLM_PROVIDER == "openai":
         client = _get_openai_client()
         # Reasoning models (o1/o3/o4) don't support temperature/top_p + use max_completion_tokens
+        # (prefix OpenAI asli saja — nama DeepSeek deepseek-v4-* tak pernah match, dan itu benar:
+        # dialek DeepSeek ditangani lewat _DEEPSEEK_DIALECT, bukan lewat daftar ini.)
         _is_reasoning = model.startswith(("o1", "o3", "o4"))
+        _messages = messages
+        if json_schema is not None and _DEEPSEEK_DIALECT and not _is_reasoning:
+            _messages = _inject_json_mode_hint(messages, json_schema)
         oai_kwargs = {
             "model": model,
-            "messages": messages,
+            "messages": _messages,
             "stream": True,
+            # Tanpa ini, chunk terakhir stream (choices=[] , usage terisi) tak pernah
+            # bawa data usage — didukung OpenAI asli & DeepSeek keduanya, aman universal.
+            "stream_options": {"include_usage": True},
         }
+        if _DEEPSEEK_DIALECT:
+            # `thinking` bukan param OpenAI standar → lewat extra_body (escape hatch
+            # resmi openai-python). Nyala hanya bila master switch DAN allow_thinking.
+            oai_kwargs["extra_body"], _ = _deepseek_thinking_extra_body_and_budget(
+                None, allow_thinking=allow_thinking)
+        _tok_param = "max_tokens" if _DEEPSEEK_DIALECT else "max_completion_tokens"
+        _retry_budget = None  # None → non-streaming+retry di bawah TAK aktif (thinking OFF/OpenAI asli)
         if not _is_reasoning:
             if "temperature" in options:
                 oai_kwargs["temperature"] = options["temperature"]
             if "top_p" in options:
                 oai_kwargs["top_p"] = options["top_p"]
             if "num_predict" in options:
-                # `max_completion_tokens`, BUKAN `max_tokens`: model generasi baru
-                # (mis. gpt-5.4-mini) MENOLAK `max_tokens` dengan HTTP 400
-                # ("Unsupported parameter"), sementara model lama (gpt-4o-mini)
-                # menerima KEDUANYA — terverifikasi probe 2026-08-01. Jadi ini
-                # unconditional, bukan model-sniffing: daftar nama model yang harus
-                # diingat manusia adalah kelas bug yang sama dengan _XGA_LEAGUES.
-                oai_kwargs["max_completion_tokens"] = options["num_predict"]
+                # `max_completion_tokens` (OpenAI asli) vs `max_tokens` (DeepSeek) — TIAP
+                # arah salah gagal 400. gpt-5.4-mini MENOLAK `max_tokens`; DeepSeek MENOLAK
+                # `max_completion_tokens` (dok resmi, per 2026-08). Unconditional per dialek
+                # base_url, bukan model-sniffing — lihat _DEEPSEEK_DIALECT.
+                _budget = options["num_predict"]
+                if _DEEPSEEK_DIALECT:
+                    _, _budget = _deepseek_thinking_extra_body_and_budget(
+                        _budget, allow_thinking=allow_thinking)
+                    if _deepseek_thinking_on(allow_thinking) and json_schema is not None:
+                        _retry_budget = _budget
+                oai_kwargs[_tok_param] = _budget
         else:
             # reasoning models: map num_predict → max_completion_tokens (3x buffer for reasoning tokens)
             if "num_predict" in options:
@@ -90,15 +374,43 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
         if not _is_reasoning:
             # Reasoning models don't support response_format cleanly
             if json_schema is not None:
-                oai_kwargs["response_format"] = {
-                    "type": "json_schema",
-                    "json_schema": {"name": "football_prediction", "strict": True, "schema": json_schema},
-                }
+                if _DEEPSEEK_DIALECT:
+                    # Tak ada json_schema strict di DeepSeek — hint teks disisipkan di
+                    # _messages di atas; struktur di sini hanya json_object.
+                    oai_kwargs["response_format"] = {"type": "json_object"}
+                else:
+                    oai_kwargs["response_format"] = {
+                        "type": "json_schema",
+                        "json_schema": {"name": "football_prediction", "strict": True, "schema": json_schema},
+                    }
             elif response_format == "json":
                 oai_kwargs["response_format"] = {"type": "json_object"}
 
+        if _retry_budget is not None:
+            # Thinking ON + json_schema: panjang trace <think>…</think> tak terduga
+            # (terverifikasi empiris 2026-08-05 — 2/4 match structured GAGAL karena
+            # kehabisan budget di tengah mikir). Retry-on-truncation (finish_reason
+            # == "length") cuma bisa dicek di respons UTUH, jadi jalur ini SENGAJA
+            # non-streaming (bukan konsumsi token-per-token) — aman krn semua caller
+            # chat_stream+json_schema (single-shot fallback, ai_analysis,
+            # context_brief) sudah "".join(...) hasilnya, tak pernah proses token
+            # live. Kontrak Iterator[str] dipertahankan: hasil di-yield sekali di akhir.
+            oai_kwargs["stream"] = False
+            oai_kwargs.pop("stream_options", None)
+            resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, _tok_param, _retry_budget)
+            _log_usage(model, getattr(resp, "usage", None))
+            content = resp.choices[0].message.content or ""
+            if content:
+                yield content
+            return
+
         stream = client.chat.completions.create(**oai_kwargs)
         for chunk in stream:
+            _usage = getattr(chunk, "usage", None)
+            if _usage is not None:
+                # Chunk usage-only (choices=[]) — HARUS dibaca di sini sebelum
+                # early-continue di bawah, kalau tidak akan terlewat selamanya.
+                _log_usage(model, _usage)
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
@@ -124,6 +436,52 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
         yield _chunk["message"]["content"]
 
 
+def _structured_logprobs_deepseek_strict_tool(
+    model: str, messages: list[dict], options: dict,
+    json_schema: dict, schema_name: str, want_logprobs: bool, top_logprobs: int,
+    allow_thinking: bool = False,
+) -> "tuple[str, list | None]":
+    """Strict function-calling via endpoint /beta DeepSeek — jaminan schema setara
+    json_schema strict OpenAI (BUKAN json_object+hint yang cuma andalan prompt).
+    CAVEAT terverifikasi empiris (2026-08-04): `logprobs` balik KOSONG saat
+    dikombinasikan dgn tool_choice yang dipaksa (beda dari json_object di endpoint
+    biasa) — caller (chat_structured_logprobs) yang memutuskan kapan trade-off ini
+    layak diambil, lihat DEEPSEEK_STRICT_TOOL_ENABLED. Dipanggil HANYA dari
+    chat_structured_logprobs, yang WAJIB bungkus try/except dan fallback ke
+    json_object bila ini gagal — endpoint beta belum tentu stabil (mis. tak
+    reachable di region tertentu), jadi fungsi ini boleh raise apa saja, caller
+    yang menentukan nasibnya."""
+    client = _get_openai_beta_client()
+    tool = _schema_to_strict_tool(json_schema, schema_name)
+    oai_kwargs: dict = {
+        "model": model,
+        "messages": messages,  # TANPA hint — schema sendiri yang menjamin struktur
+        "stream": False,
+        "tools": [tool],
+        "tool_choice": {"type": "function", "function": {"name": schema_name}},
+    }
+    oai_kwargs["extra_body"], _budget = _deepseek_thinking_extra_body_and_budget(
+        options.get("num_predict"), allow_thinking=allow_thinking)
+    if "temperature" in options:
+        oai_kwargs["temperature"] = options["temperature"]
+    if "top_p" in options:
+        oai_kwargs["top_p"] = options["top_p"]
+    if _budget is not None:
+        oai_kwargs["max_tokens"] = _budget
+    if want_logprobs:
+        oai_kwargs["logprobs"] = True
+        oai_kwargs["top_logprobs"] = min(top_logprobs, 5)
+    resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, "max_tokens", _budget)
+    _log_usage(model, getattr(resp, "usage", None))
+    choice = resp.choices[0]
+    tool_calls = getattr(choice.message, "tool_calls", None) or []
+    if not tool_calls:
+        raise ValueError("strict tool-calling: model tak memanggil tool (tool_calls kosong)")
+    content = tool_calls[0].function.arguments or ""
+    lp = choice.logprobs.content if (getattr(choice, "logprobs", None) and choice.logprobs) else None
+    return content, lp
+
+
 def chat_structured_logprobs(
     model: str,
     messages: list[dict],
@@ -132,6 +490,7 @@ def chat_structured_logprobs(
     schema_name: str = "turn1_verdict",
     want_logprobs: bool = True,
     top_logprobs: int = 5,
+    allow_thinking: bool = False,
 ) -> "tuple[str, list | None]":
     """Non-streaming structured call. Return (content_str, logprobs_content|None).
 
@@ -141,6 +500,8 @@ def chat_structured_logprobs(
 
     Dipakai Turn-1 ReAct: satu call = structured output (schema strict) SEKALIGUS
     distribusi token pick (conviction empiris) — tanpa call kedua.
+
+    `allow_thinking` default False — lihat `_deepseek_thinking_on`.
     """
     options = options or {}
     model = resolve_model(model)
@@ -150,34 +511,88 @@ def chat_structured_logprobs(
         if _is_reasoning:
             # Caller seharusnya gating pre-call (legacy path) — defensive only.
             raise ValueError("reasoning model: logprobs/response_format unsupported — pakai jalur legacy")
+
+        # Strict tool-calling dipakai bila: (a) caller tak minta logprobs sama sekali
+        # (free win, nol trade-off), atau (b) DEEPSEEK_STRICT_TOOL_ENABLED eksplisit
+        # nyala (skema kuat DIPRIORITASKAN meski conviction jatuh ke self-report).
+        # Default (want_logprobs=True + toggle off) TETAP json_object+hint — lihat
+        # catatan DEEPSEEK_STRICT_TOOL_ENABLED di atas.
+        #
+        # Guard thinking: DeepSeek MENOLAK kombinasi thinking + tool_choice yang
+        # dipaksa dengan HTTP 400 ("Thinking mode does not support this tool_choice")
+        # — terverifikasi 2026-08-05, kena di SETIAP panggilan. Fallback di bawah
+        # menanganinya dengan benar, tapi round-trip-nya terbuang percuma ke error yang
+        # sudah pasti. Dua fitur ini mutually exclusive di sisi DeepSeek, jadi dipilih
+        # di sini alih-alih ditabrakkan dulu. Dievaluasi per-call (`allow_thinking`),
+        # bukan dari master switch saja: call site yang TIDAK meminta thinking tetap
+        # berhak memakai strict-tool walau master switch nyala.
+        if (json_schema is not None and _DEEPSEEK_DIALECT
+                and not _deepseek_thinking_on(allow_thinking)
+                and (not want_logprobs or DEEPSEEK_STRICT_TOOL_ENABLED)):
+            try:
+                return _structured_logprobs_deepseek_strict_tool(
+                    model, messages, options, json_schema, schema_name, want_logprobs,
+                    top_logprobs, allow_thinking=allow_thinking)
+            except Exception as e:
+                # Endpoint /beta belum tentu stabil untuk semua kombinasi (mis. /beta
+                # sendiri tak reachable di region tertentu) — turun ke json_object+hint
+                # di bawah, BUKAN gagal total. Fallback INTERNAL (tak terlihat caller)
+                # — beda dari fallback Turn1→legacy-streaming yang terlihat di tag [t1:...].
+                logger.warning(
+                    f"[chat_structured_logprobs] strict tool-calling (beta) gagal ({e}) "
+                    f"→ fallback json_object+hint"
+                )
+
         client = _get_openai_client()
+        _messages = messages
+        if json_schema is not None and _DEEPSEEK_DIALECT:
+            _messages = _inject_json_mode_hint(messages, json_schema)
         oai_kwargs: dict = {
             "model": model,
-            "messages": messages,
+            "messages": _messages,
             "stream": False,
         }
+        if _DEEPSEEK_DIALECT:
+            # Sama persis dgn chat_stream, satu helper. Lihat `_deepseek_thinking_on`.
+            oai_kwargs["extra_body"], _ = _deepseek_thinking_extra_body_and_budget(
+                None, allow_thinking=allow_thinking)
         if "temperature" in options:
             oai_kwargs["temperature"] = options["temperature"]
         if "top_p" in options:
             oai_kwargs["top_p"] = options["top_p"]
+        _tok_param = "max_tokens" if _DEEPSEEK_DIALECT else "max_completion_tokens"
+        _budget = None  # None → _call_with_truncation_retry skip (retry cuma relevan saat thinking ON)
         if "num_predict" in options:
-            # lihat catatan di chat_stream — `max_tokens` ditolak model generasi baru.
-            oai_kwargs["max_completion_tokens"] = options["num_predict"]
+            # lihat catatan di chat_stream — arah param BENAR tergantung dialek base_url.
+            _budget = options["num_predict"]
+            if _DEEPSEEK_DIALECT:
+                _, _budget = _deepseek_thinking_extra_body_and_budget(
+                    _budget, allow_thinking=allow_thinking)
+                oai_kwargs[_tok_param] = _budget
+                if not _deepseek_thinking_on(allow_thinking):
+                    _budget = None  # thinking OFF → budget statis 600-2000 selama ini reliable, tak perlu retry-guard
+            else:
+                oai_kwargs[_tok_param] = _budget
         if json_schema is not None:
-            oai_kwargs["response_format"] = {
-                "type": "json_schema",
-                "json_schema": {"name": schema_name, "strict": True, "schema": json_schema},
-            }
+            if _DEEPSEEK_DIALECT:
+                oai_kwargs["response_format"] = {"type": "json_object"}
+            else:
+                oai_kwargs["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": schema_name, "strict": True, "schema": json_schema},
+                }
         if want_logprobs:
             oai_kwargs["logprobs"] = True
             # Clamp ke 5: gpt-5.4-mini menolak >5 ("must be less than or equal to 5"),
-            # gpt-4o-mini menerima 8. Tanpa clamp, retry-tanpa-logprobs di bawah akan
-            # menelan error itu dan conviction diam-diam turun ke self-report — arm
-            # ke-switch tanpa jejak. 5 kandidat cukup: _logprob_pick_dist hanya
-            # meng-agregasi 3 kelas (Home/Draw/Away) via prefix-match.
+            # gpt-4o-mini menerima 8, DeepSeek menerima 0-20 (dok resmi) — 5 aman di
+            # SEMUA dialek yang terpakai sejauh ini. Tanpa clamp, retry-tanpa-logprobs
+            # di bawah akan menelan error itu dan conviction diam-diam turun ke
+            # self-report — arm ke-switch tanpa jejak. 5 kandidat cukup:
+            # _logprob_pick_dist hanya meng-agregasi 3 kelas (Home/Draw/Away) via
+            # prefix-match.
             oai_kwargs["top_logprobs"] = min(top_logprobs, 5)
         try:
-            resp = client.chat.completions.create(**oai_kwargs)
+            resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, _tok_param, _budget)
         except Exception as e:
             # Proxy/model non-OpenAI bisa menolak kombinasi logprobs+json_schema →
             # retry SEKALI tanpa logprobs (structured tetap jalan; conviction fallback
@@ -186,9 +601,10 @@ def chat_structured_logprobs(
                 logger.warning(f"[chat_structured_logprobs] logprobs ditolak API ({e}) → retry tanpa logprobs")
                 oai_kwargs.pop("logprobs", None)
                 oai_kwargs.pop("top_logprobs", None)
-                resp = client.chat.completions.create(**oai_kwargs)
+                resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, _tok_param, _budget)
             else:
                 raise
+        _log_usage(model, getattr(resp, "usage", None))
         choice = resp.choices[0]
         content = choice.message.content or ""
         lp = choice.logprobs.content if (getattr(choice, "logprobs", None) and choice.logprobs) else None
