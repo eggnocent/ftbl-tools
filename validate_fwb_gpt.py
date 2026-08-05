@@ -84,7 +84,7 @@ def _line(name, d, key_c="c", key_n="n"):
     print(f"  {name:28s} {c:4d}/{n:<4d} = {c/n*100:5.1f}%  [{100*lo:.1f}-{100*hi:.1f}%]")
 
 
-for model in ("gpt-4o-mini", "gpt-4.1-mini", "qwen3.5:4b"):
+for model in ("gpt-4o-mini", "gpt-4.1-mini", "qwen3.5:4b", "gpt-5.4-mini", "deepseek-v4-flash"):
     n_parsed, llm, poi, agree, dis_llm, dis_poi, hb = analyze(model)
     print(f"\n{'='*64}\nMODEL: {model}  (n parseable LLM/Poi = {n_parsed})")
     if n_parsed == 0:
