@@ -387,9 +387,26 @@ def get_matches(
     days_from: int = 0,
     hour_from: int | None = None,
     hour_to: int | None = None,
+    limit: int | None = None,
     db: Session = Depends(get_db),
 ):
-    """Ambil daftar pertandingan upcoming atau finished."""
+    """Ambil daftar pertandingan upcoming atau finished.
+
+    Window tanggal ARAHNYA mengikuti status — dulu filter tanggal hanya dipasang
+    untuk `status == "scheduled"`, sehingga "Selesai" dan "Semua" mengabaikan
+    `days_ahead`/`days_from` sepenuhnya dan mengembalikan SELURUH isi tabel
+    (puluhan ribu baris) apa pun pilihan filter hari di UI.
+
+    Semantik `days_ahead` = "jendela N hari", arahnya:
+      - scheduled : N hari KE DEPAN dari `days_from`      → [start, start+N]
+      - finished  : N hari KE BELAKANG berakhir di hari itu → [start+1−N, start+1]
+      - semua     : gabungan keduanya                      → [start+1−N, start+N]
+
+    Dengan begitu "3 Hari"+Akan Datang = hari ini s/d 2 hari lagi, sedangkan
+    "3 Hari"+Selesai = 2 hari lalu s/d hari ini — simetris dan tidak mengejutkan.
+    "Besok"+Selesai (days_from=1) menghasilkan window di masa depan → kosong, dan
+    itu memang jawaban yang benar, bukan bug.
+    """
     from sqlalchemy import extract
     query = db.query(Match)
 
@@ -397,18 +414,39 @@ def get_matches(
         query = query.filter(Match.league == league)
     if status:
         query = query.filter(Match.status == status)
+
+    today = _now_wib().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = today + timedelta(days=days_from)
+    day_end = start + timedelta(days=1)          # akhir hari `start`
     if status == "scheduled":
-        today = _now_wib().replace(hour=0, minute=0, second=0, microsecond=0)
-        start = today + timedelta(days=days_from)
-        cutoff = start + timedelta(days=days_ahead)
-        query = query.filter(Match.match_date >= start, Match.match_date <= cutoff)
+        win_from, win_to = start, start + timedelta(days=days_ahead)
+    elif status == "finished":
+        win_from, win_to = day_end - timedelta(days=days_ahead), day_end
+    else:
+        win_from = day_end - timedelta(days=days_ahead)
+        win_to = start + timedelta(days=days_ahead)
+    # Half-open [win_from, win_to): batas atas EKSKLUSIF supaya laga tepat pukul
+    # 00:00 tidak muncul di dua filter sekaligus ("Hari ini" DAN "Besok"). Versi
+    # lama memakai `<=` sehingga tanggal batas ter-hitung dua kali.
+    query = query.filter(Match.match_date >= win_from, Match.match_date < win_to)
+
     if hour_from is not None:
         query = query.filter(extract("hour", Match.match_date) >= hour_from)
     if hour_to is not None:
         end_hour = 23 if hour_to >= 24 else hour_to
         query = query.filter(extract("hour", Match.match_date) < end_hour)
 
-    matches = query.order_by(Match.match_date.asc()).all()
+    # Hasil selesai dibaca terbaru-dulu; upcoming tetap terdekat-dulu.
+    query = query.order_by(
+        Match.match_date.desc() if status == "finished" else Match.match_date.asc()
+    )
+    # `limit` sebelumnya TIDAK ada padahal beberapa pemanggil (manual.vue,
+    # TourOverlay.vue) mengirimnya — diam-diam diabaikan, jadi mereka menarik
+    # seluruh hasil hanya untuk mengambil baris pertama.
+    if limit is not None and limit > 0:
+        query = query.limit(limit)
+
+    matches = query.all()
     return [_match_to_dict(m) for m in matches]
 
 
