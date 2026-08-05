@@ -1282,11 +1282,19 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
         # Guard per-liga (pola sama loop NT di bawah) — dulu satu liga error
         # mematikan sisa loop diam-diam tanpa jejak liga mana yang gagal.
         _failed: list[str] = []
+        from backend.scraper.espn import _ESPN_DEAD_SLUGS, LEAGUES as _ESPN_SLUGS
         for league in ESPN_REFRESH_LEAGUES:
             try:
-                _save_espn_fixtures(league, db)
-                if league not in ESPN_CUP_LEAGUES:
-                    _save_espn_standings(league, db)
+                if _ESPN_SLUGS.get(league) in _ESPN_DEAD_SLUGS:
+                    # ESPN tak melayani liga ini (400 permanen). Fixture diambil dari
+                    # Sofascore, yang MEMANG sudah jadi sumber stats liga-liga ini.
+                    # Standings di-skip: `_save_espn_standings` hanya bisa ESPN, dan
+                    # tanpa fixture standings-nya toh tak menambah apa pun.
+                    _save_sofascore_fixtures(league, db)
+                else:
+                    _save_espn_fixtures(league, db)
+                    if league not in ESPN_CUP_LEAGUES:
+                        _save_espn_standings(league, db)
             except Exception as e:
                 _failed.append(league)
                 logger.warning(f"[ESPN/All] ✗ {league}: {type(e).__name__}: {e}")
@@ -6509,6 +6517,75 @@ def _save_espn_fixtures(league: str, db: Session):
                     away_score=f.get("away_score"),
                 ))
     db.commit()
+
+
+def _save_sofascore_fixtures(league: str, db: Session) -> int:
+    """Fallback fixture untuk liga yang slug ESPN-nya MATI (400 permanen).
+
+    Kenapa perlu: 5 liga Tier B kehilangan aliran fixture karena ESPN tak melayani
+    negaranya (terverifikasi 2026-08-05) — SuperLiga sudah main sejak 19 Jul, HNL
+    sejak 1 Agu, K League 1 sedang tengah musim, sementara Ekstraklasa & Egyptian
+    Premier League tak pernah punya satu pun match di DB. Statistik timnya SEHAT dan
+    masih di-update (itu sebabnya mereka Tier B) — yang hilang cuma pertandingannya,
+    sehingga model siap tapi tak ada yang bisa diprediksi.
+
+    Sofascore dipilih karena SUDAH jadi sumber stats liga-liga ini, jadi nama timnya
+    berasal dari kamus yang sama dengan `TeamStats` — justru lebih selaras daripada
+    ESPN (yang perlu `_TEAM_NAME_MAP`). Terverifikasi: K League 12/12 nama cocok,
+    HNL 9/10, SuperLiga 13/14; yang meleset adalah tim promosi yang memang belum
+    punya stats, bukan beda format.
+
+    Menulis lewat kontrak yang SAMA dengan `_save_espn_fixtures` (dedup by ID lalu
+    by teams+tanggal), sehingga bila ESPN suatu saat melayani liga ini lagi, match
+    yang sama akan ke-match by teams+date dan hanya di-update — bukan jadi baris
+    kedua. `Match.sofascore_id` memang menyimpan ID ESPN untuk liga lain (penamaan
+    legacy), dan mencampur ID dua sumber sudah terjadi sejak lama di kolom itu;
+    yang menjaga integritas adalah dedup by teams+date, bukan asal ID-nya.
+    """
+    from backend.scraper.sofascore import scrape_league_fixtures as _sofa_fx
+    rows = _sofa_fx(league, days_ahead=45, days_back=60)
+    if not rows:
+        logger.info(f"[SofaFixture] {league}: 0 fixture (musim belum dibuat / off-season)")
+        return 0
+
+    saved = 0
+    for f in rows:
+        sid = str(f.get("sofascore_id") or "").strip()
+        existing = db.query(Match).filter(Match.sofascore_id == sid).first() if sid else None
+        if existing:
+            existing.status = f["status"]
+            existing.home_score = f.get("home_score")
+            existing.away_score = f.get("away_score")
+            continue
+        by_teams = db.query(Match).filter(
+            Match.home_team == f["home_team"],
+            Match.away_team == f["away_team"],
+            Match.league == f["league"],
+            Match.match_date == f.get("match_date"),
+        ).first()
+        if by_teams:
+            if not by_teams.sofascore_id and sid:
+                by_teams.sofascore_id = sid
+            by_teams.status = f["status"]
+            by_teams.home_score = f.get("home_score")
+            by_teams.away_score = f.get("away_score")
+        else:
+            db.add(Match(
+                sofascore_id=sid or None,
+                home_team=f["home_team"],
+                away_team=f["away_team"],
+                match_date=f.get("match_date"),
+                league=f["league"],
+                league_id=f.get("league_id"),
+                season=f.get("season"),
+                status=f["status"],
+                home_score=f.get("home_score"),
+                away_score=f.get("away_score"),
+            ))
+            saved += 1
+    db.commit()
+    logger.info(f"[SofaFixture] {league}: {len(rows)} fixture diproses, {saved} baru")
+    return saved
 
 
 def _save_espn_fixtures_nt(competition: str, db: Session):
