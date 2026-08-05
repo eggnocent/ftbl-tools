@@ -7,10 +7,8 @@ Scrape semua NT competition matches dari ESPN API ke DB.
 import sys, time, logging
 from datetime import date, timedelta
 
-import requests
-
 from backend.models.database import get_db, Match, TeamStats
-from backend.scraper.espn import NT_COMPETITIONS, _parse_event, BASE_URL, HEADERS
+from backend.scraper.espn import NT_COMPETITIONS, _parse_event, BASE_URL, _get
 from backend.services.nt_service import recompute_nt_stats
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -64,16 +62,13 @@ def scrape_competition(comp_name: str, start_str: str, end_str: str, db):
         date_range = f"{chunk_start.strftime('%Y%m%d')}-{chunk_end.strftime('%Y%m%d')}"
         url = f"{BASE_URL}/{slug}/scoreboard"
 
-        try:
-            resp = requests.get(url, headers=HEADERS, params={"dates": date_range, "limit": 200}, timeout=15)
-            if resp.status_code == 400:
-                log.warning(f"  400 for {comp_name} {date_range} — skip chunk")
-                time.sleep(0.3)
-                continue
-            resp.raise_for_status()
-            data = resp.json()
-        except Exception as e:
-            log.warning(f"  Error {comp_name} {date_range}: {e}")
+        # Pakai `_get` bersama dari espn.py, BUKAN requests.get sendiri: ESPN di
+        # belakang Akamai yang mem-fingerprint TLS stack, dan `requests` dibalas 403
+        # di setiap request (2026-08-05). Transport tunggal juga berarti retry
+        # SYN-drop + impersonation tak perlu diduplikasi di sini.
+        data = _get(url, params={"dates": date_range, "limit": 200})
+        if data is None:
+            log.warning(f"  Gagal ambil {comp_name} {date_range} — skip chunk")
             time.sleep(1)
             continue
 

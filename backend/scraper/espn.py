@@ -1,9 +1,6 @@
 import re
-import requests
 import time
 import logging
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 from datetime import datetime, date, timedelta, timezone, UTC
 from zoneinfo import ZoneInfo
 
@@ -420,30 +417,38 @@ REQUEST_DELAY = 0.5
 _CONNECT_TIMEOUT = 5
 _READ_TIMEOUT = 30
 
+# TLS impersonation — WAJIB sejak 2026-08-05. ESPN di belakang Akamai, dan Akamai
+# mem-fingerprint TLS/HTTP2 stack, BUKAN header: `requests`/urllib3 dibalas
+# `403 AkamaiGHost "Access Denied"` (body ber-Reference # + errors.edgesuite.net)
+# di SETIAP request yang koneksinya berhasil, sementara curl_cffi impersonate
+# chrome124 dengan URL & header yang SAMA PERSIS dibalas 200 + JSON valid.
+# Diuji per-edge Akamai (184.86.250.18 & 23.50.232.192): dua-duanya menolak
+# `requests` → bukan node rusak, melainkan kebijakan. Ganti UA/header tak menolong
+# karena yang dibaca bukan header. Pola & alasan sama persis dengan migrasi
+# Sofascore ke `sofascore_http.py`.
+_IMPERSONATE = "chrome124"
 
-def _make_session() -> requests.Session:
-    """
-    Session ber-keep-alive + retry di level koneksi.
+# Retry di level aplikasi karena curl_cffi tak punya adapter Retry ala urllib3.
+# Tetap dibutuhkan: jaringan VM ini men-drop SYN ke CDN luar (~50-60% ke edge ESPN,
+# terukur 3/5 gagal), jadi kegagalan koneksi itu NORMAL dan harus di-retry, bukan
+# ditafsirkan sebagai "ESPN mati".
+_MAX_ATTEMPTS = 4
+_RETRY_BACKOFF = 1.0          # 0s, 1s, 2s, 4s
+_RETRY_STATUS = (429, 500, 502, 503, 504)
 
-    Tanpa ini tiap `_get` membuka TCP baru; di jaringan lossy (NAT VirtualBox)
-    SYN sering hilang → satu scrape penuh (~161 liga × 3 endpoint) menghabiskan
-    puluhan menit di connect yang gagal. Terukur di mesin ini: 12 request tanpa
-    session = 7 sukses / 63,5 detik; dengan session = 12 sukses / 1,7 detik.
+
+def _make_session():
+    """Session curl_cffi ber-keep-alive + TLS impersonation Chrome.
+
+    Keep-alive tetap penting terlepas dari impersonation: tanpa session tiap `_get`
+    membuka TCP baru dan di jaringan lossy ini SYN sering hilang → satu scrape penuh
+    (~161 liga × 3 endpoint) menghabiskan puluhan menit di connect yang gagal.
+    Terukur di mesin ini: 12 request tanpa session = 7 sukses / 63,5 detik;
+    dengan session = 12 sukses / 1,7 detik.
     """
-    sess = requests.Session()
+    from curl_cffi.requests import Session
+    sess = Session()
     sess.headers.update(HEADERS)
-    retry = Retry(
-        total=4,
-        connect=4,
-        read=2,
-        backoff_factor=1.0,          # 0s, 1s, 2s, 4s
-        status_forcelist=(429, 500, 502, 503, 504),
-        allowed_methods=frozenset(["GET"]),
-        raise_on_status=False,
-    )
-    adapter = HTTPAdapter(max_retries=retry, pool_connections=4, pool_maxsize=8)
-    sess.mount("https://", adapter)
-    sess.mount("http://", adapter)
     return sess
 
 
@@ -451,14 +456,36 @@ _SESSION = _make_session()
 
 
 def _get(url: str, params: dict | None = None) -> dict | None:
-    try:
-        resp = _SESSION.get(url, params=params, timeout=(_CONNECT_TIMEOUT, _READ_TIMEOUT))
-        resp.raise_for_status()
-        time.sleep(REQUEST_DELAY)
-        return resp.json()
-    except requests.RequestException as e:
-        logger.error(f"ESPN request failed [{url}]: {e}")
-        return None
+    last = None
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            resp = _SESSION.get(
+                url, params=params, impersonate=_IMPERSONATE,
+                timeout=(_CONNECT_TIMEOUT, _READ_TIMEOUT),
+            )
+            if resp.status_code == 403:
+                # JANGAN retry: 403 di sini = Akamai menolak fingerprint kita, dan
+                # menembak ulang dengan fingerprint yang sama hanya memperparah.
+                # Kalau ini muncul lagi, artinya impersonation sudah tak cukup —
+                # naikkan versi `_IMPERSONATE`, bukan tambah retry.
+                logger.error(
+                    f"ESPN 403 (Akamai menolak TLS fingerprint) [{url}] — "
+                    f"impersonate={_IMPERSONATE} sudah tak cukup, perlu versi lebih baru"
+                )
+                return None
+            if resp.status_code in _RETRY_STATUS:
+                last = f"HTTP {resp.status_code}"
+                raise RuntimeError(last)
+            resp.raise_for_status()
+            time.sleep(REQUEST_DELAY)
+            return resp.json()
+        except Exception as e:
+            last = f"{type(e).__name__}: {e}"
+            if attempt < _MAX_ATTEMPTS:
+                time.sleep(_RETRY_BACKOFF * (2 ** (attempt - 1)))
+                continue
+    logger.error(f"ESPN request failed [{url}] setelah {_MAX_ATTEMPTS} percobaan: {last}")
+    return None
 
 
 # ─── Fixtures ─────────────────────────────────────────────────────────────────
