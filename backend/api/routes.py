@@ -6498,12 +6498,27 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
 
     # Nama yang sudah dinormalisasi membuat pencocokan ini KENA pada baris yang
     # ada alih-alih melahirkan duplikat saat provider berganti label.
-    by_teams = db.query(Match).filter(
+    #
+    # Window ±12 jam, BUKAN datetime eksak: pencocokan eksak itulah yang selama
+    # ini meloloskan 672 baris ganda (605 di antaranya berselisih tepat 7,0 jam —
+    # satu sumber menulis UTC, satu WIB). Dua tim yang sama tak mungkin bertanding
+    # dua kali dalam 12 jam, jadi window ini tak bisa menyatukan dua pertandingan
+    # yang berbeda; sebaliknya, fixture yang jadwalnya digeser beberapa jam kini
+    # meng-UPDATE baris yang ada alih-alih melahirkan baris kedua.
+    _md = f.get("match_date")
+    by_teams_q = db.query(Match).filter(
         Match.home_team == home_name,
         Match.away_team == away_name,
         Match.league == f["league"],
-        Match.match_date == f.get("match_date"),
-    ).first()
+    )
+    if _md is not None:
+        by_teams_q = by_teams_q.filter(
+            Match.match_date >= _md - timedelta(hours=12),
+            Match.match_date <= _md + timedelta(hours=12),
+        )
+    else:
+        by_teams_q = by_teams_q.filter(Match.match_date.is_(None))
+    by_teams = by_teams_q.first()
     if by_teams:
         by_teams.sofascore_id = espn_id
         by_teams.status = f["status"]
