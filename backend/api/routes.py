@@ -5437,6 +5437,12 @@ def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None
             "home_team":  m.home_team,
             "away_team":  m.away_team,
             "match_date": m.match_date,
+            # Id yang SUDAH tersimpan. Kolomnya bernama legacy dan berisi campuran
+            # id ESPN & Sofascore, jadi scraper MEMBUKTIKANNYA dulu lewat
+            # `/event/{id}` — bukan menebak dari panjang digit. Sebelumnya nilai
+            # ini dibuang dan event-nya dicari ulang lewat nama+tanggal; untuk
+            # liga yang pencarian namanya meleset, hasilnya baris statistik KOSONG.
+            "known_event_id": m.sofascore_id,
         }
         for m in pending
     ]
@@ -5447,8 +5453,17 @@ def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None
     )
 
     saved = 0
+    skipped_unfetched = 0
     for r in results:
         match_id = r["match_id"]
+        # Baris `MatchStatistics` berfungsi sebagai penanda "sudah dicoba" —
+        # `already_done` di atas men-skip match yang punya baris. Karena itu baris
+        # HANYA boleh ditulis ketika responsnya benar-benar diterima. Menandai
+        # kegagalan resolusi/jaringan akan MENGUNCI match itu dari batch
+        # berikutnya selamanya; arah gagalnya sengaja dibuat aman.
+        if not r.get("fetched"):
+            skipped_unfetched += 1
+            continue
         ms = db.query(MatchStatistics).filter(MatchStatistics.match_id == match_id).first()
         if not ms:
             ms = MatchStatistics(match_id=match_id)
@@ -5488,7 +5503,11 @@ def scrape_batch_match_stats(league: str, limit: int = 0, since_date: str = None
         saved += 1
 
     db.commit()
-    logger.info(f"[BatchStats] {league}: {saved}/{len(results)} matches saved")
+    logger.info(
+        f"[BatchStats] {league}: {saved}/{len(results)} matches saved"
+        + (f" | {skipped_unfetched} tak ter-fetch → SENGAJA tak ditandai, bisa dicoba lagi"
+           if skipped_unfetched else "")
+    )
 
     # FotMob fallback: isi formation untuk MatchLineup yang event_id-nya baru disimpan tapi formation masih null
     if not skip_fotmob:

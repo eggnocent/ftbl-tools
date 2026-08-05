@@ -266,17 +266,60 @@ def _match_score(home_team: str, away_team: str, event: dict) -> float:
     return max(normal, swapped)
 
 
+def _verify_event_id(session, event_id, home_team: str, away_team: str) -> dict | None:
+    """Kembalikan event obj bila `event_id` BENAR milik pertandingan ini.
+
+    Dipakai untuk memanfaatkan id yang SUDAH tersimpan di `Match.sofascore_id`
+    alih-alih menemukannya ulang lewat pencocokan nama. Kolom itu menyimpan
+    CAMPURAN id ESPN dan Sofascore (penamaannya legacy), jadi id-nya harus
+    dibuktikan — dan pembuktiannya lewat DATA, bukan lewat menebak panjang digit
+    atau daftar liga yang harus diingat manusia (antipattern yang sudah berulang
+    kali jadi bug di repo ini).
+
+    Terverifikasi 2026-08-05: id Sofascore 16171176 → skor 1.0; id ESPN
+    401862754 → endpoint mengembalikan NIHIL. Jadi satu jalur kode menangani
+    kedua keluarga id tanpa perlu tahu asalnya.
+    """
+    if not event_id:
+        return None
+    try:
+        data = api_get(session, f"/event/{event_id}")
+    except SofascoreChallengeError:
+        raise
+    except Exception:
+        return None
+    event = (data or {}).get("event") or {}
+    if not event:
+        return None
+    if _match_score(home_team, away_team, event) < 0.65:
+        logger.info(
+            f"[Sofascore] id tersimpan {event_id} BUKAN milik {home_team} vs {away_team} "
+            f"(event: {event.get('homeTeam', {}).get('name')} vs "
+            f"{event.get('awayTeam', {}).get('name')}) → jatuh ke pencarian nama"
+        )
+        return None
+    return event
+
+
 def _resolve_event_id(
     session,
     home_team: str,
     away_team: str,
     match_date: datetime | None,
     sched_cache: dict | None = None,
+    known_event_id=None,
 ) -> tuple[int | None, dict | None]:
     """Cari Sofascore event ID + event obj berdasarkan nama tim + tanggal.
     Coba tanggal utama, lalu H-1 / H+1 (timezone offset ESPN vs Sofascore).
     sched_cache: optional {date_str: [events]} untuk hindari re-fetch antar match.
+    known_event_id: id yang sudah tersimpan (mis. `Match.sofascore_id`). Dicoba
+        DULU dan dipakai hanya bila terbukti milik pertandingan ini — pencocokan
+        eksak mengalahkan pencocokan nama yang bisa memilih event yang salah.
     """
+    verified = _verify_event_id(session, known_event_id, home_team, away_team)
+    if verified is not None:
+        return int(known_event_id), verified
+
     base_dt = match_date or datetime.utcnow()
     dates_to_try = [base_dt]
     if match_date:
@@ -688,6 +731,11 @@ def batch_fetch_match_stats(
 
     results: list[dict] = []
     sched_cache: dict[str, list] = {}
+    # Tri-state per RUN: apakah id tersimpan liga ini berguna?
+    #   None = belum tahu | True = pakai terus | False = berhenti mencoba
+    # Satu panggilan terbuang per run untuk liga ber-id ESPN, bukan per match —
+    # dan tanpa daftar liga yang harus dirawat manusia.
+    known_id_useful: bool | None = None
 
     by_date: dict[str, list] = defaultdict(list)
     for m in matches:
@@ -700,22 +748,41 @@ def batch_fetch_match_stats(
             for date_str, day_matches in sorted(by_date.items()):
                 for m in day_matches:
                     mid = m["match_id"]
+                    known = m.get("known_event_id") if known_id_useful is not False else None
                     event_id, _ev = _resolve_event_id(
                         session, m["home_team"], m["away_team"], m["match_date"],
-                        sched_cache=sched_cache,
+                        sched_cache=sched_cache, known_event_id=known,
                     )
+                    if known:
+                        hit = str(event_id) == str(known)
+                        if known_id_useful is None:
+                            known_id_useful = hit
+                            logger.info(
+                                f"[BatchStats] id tersimpan {'TERPAKAI' if hit else 'tak cocok'} "
+                                f"→ {'dipakai' if hit else 'dilewati'} untuk sisa run ini"
+                            )
                     if not event_id:
                         logger.warning(
                             f"[BatchStats] event_id tidak ditemukan match_id={mid} "
                             f"({m['home_team']} vs {m['away_team']})"
                         )
-                        results.append({"match_id": mid, "event_id": None,
+                        # `fetched=False` → pemanggil TIDAK boleh menulis baris
+                        # penanda. Kegagalan resolusi itu sementara/bisa
+                        # diperbaiki; menandainya "sudah dicoba" mengunci match
+                        # ini dari batch berikutnya SELAMANYA.
+                        results.append({"match_id": mid, "event_id": None, "fetched": False,
                                         "home_xg": None, "away_xg": None})
                         continue
 
                     logger.info(f"[BatchStats] match_id={mid} → event_id={event_id}")
                     stat_data = api_get(session, f"/event/{event_id}/statistics")
-                    parsed = _parse_statistics(stat_data or {})
+                    if not stat_data:
+                        # Sama seperti di atas: tak ada respons ≠ "liga ini tak
+                        # punya statistik". Biarkan bisa dicoba lagi.
+                        results.append({"match_id": mid, "event_id": event_id, "fetched": False,
+                                        "home_xg": None, "away_xg": None})
+                        continue
+                    parsed = _parse_statistics(stat_data)
                     # Audit #5: orientasi terbalik → flip stats (xG home/away ketuker
                     # akan meracuni agregat venue-xG TeamStats)
                     if _ev and _is_swapped(m["home_team"], m["away_team"], _ev):
@@ -724,6 +791,11 @@ def batch_fetch_match_stats(
                     results.append({
                         "match_id": mid,
                         "event_id": event_id,
+                        # Respons statistik BENAR-BENAR diterima. Boleh ditandai
+                        # "sudah dicoba" walau isinya tanpa xG — itu memang
+                        # jawaban hulu (mis. Arabian Gulf: 121 item statistik,
+                        # `Expected goals` tidak termasuk), bukan kegagalan.
+                        "fetched":  True,
                         "home_xg":  parsed.get("home_xg"),
                         "away_xg":  parsed.get("away_xg"),
                         "stats":    parsed,
