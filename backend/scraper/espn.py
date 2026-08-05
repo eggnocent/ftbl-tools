@@ -314,11 +314,96 @@ CUP_LEAGUES = {
     "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
 }
 
+# ── Slug ESPN yang MATI (HTTP 400) — diverifikasi 2026-08-05 ─────────────────
+# Bukan error transient dan bukan efek migrasi curl_cffi: 400 muncul dengan
+# maupun tanpa parameter `dates`, dan konsisten di kedua edge Akamai. Artinya
+# ESPN memang tak melayani slug ini (sebagian negaranya tak ada sama sekali di
+# daftar resmi `sports.core.api.espn.com/v2/sports/soccer/leagues`).
+#
+# Di-skip di HULU supaya `/scrape/espn/all` tak menembaknya ~2-3× per liga tiap
+# run. Entry-nya TIDAK dihapus dari LEAGUES: menyimpannya merekam bahwa liga itu
+# MEMANG diinginkan, sehingga kalau ESPN menyajikannya lagi tinggal dicabut dari
+# set ini — sedangkan menghapus dari LEAGUES membuat niat itu hilang tanpa jejak.
+#
+# Sudah DIPERBAIKI (jangan dimasukkan lagi ke sini): sau.1→ksa.1, usa.usl→
+# usa.usl.1, por.taça→por.taca.portugal, ksa.cup→ksa.kings.cup, sco.cup→
+# sco.tennents, sco.league_cup→sco.cis, bra.copa_do_brasil→bra.copa_do_brazil,
+# col.cup→col.copa, chl.*→chi.*.
+#
+# Cara audit ulang: probe semua slug LEAGUES+NT_COMPETITIONS ke /scoreboard;
+# yang != 200 adalah kandidat. Daftar resmi ESPN berguna untuk mencari pengganti,
+# TAPI bukan otoritas kelayakan — beberapa slug (mis. idn.1) tak ada di daftar
+# itu namun endpoint-nya tetap 200.
+_ESPN_DEAD_SLUGS = {
+    "aus.cup",                    # Australia Cup
+    "aut.cup",                    # ÖFB Cup
+    "bel.2",                      # Challenger Pro League
+    "bel.cup",                    # Belgian Cup
+    "chn.2",                      # China League One
+    "chn.3",                      # China League Two
+    "chn.fa_cup",                 # Chinese FA Cup
+    "cro.1",                      # HNL
+    "cro.2",                      # Croatian 1. NL
+    "cro.cup",                    # Croatian Cup
+    "cze.2",                      # Czech FNL
+    "cze.cup",                    # Czech Cup
+    "den.cup",                    # Danish Cup
+    "egy.1",                      # Egyptian Premier League
+    "egy.cup",                    # Egypt Cup
+    "ger.3",                      # 3. Liga
+    "gre.2",                      # Super League 2
+    "gre.cup",                    # Greek Cup
+    "irn.1",                      # Persian Gulf Pro League
+    "irn.2",                      # Azadegan League
+    "irn.cup",                    # Hazfi Cup
+    "jpn.2",                      # J2 League
+    "jpn.emp_cup",                # Emperor's Cup
+    "kor.1",                      # K League 1
+    "kor.2",                      # K League 2
+    "kor.fa_cup",                 # Korean FA Cup
+    "ksa.2",                      # Saudi First Division
+    "mar.1",                      # Botola Pro
+    "mar.2",                      # Botola Pro 2
+    "mar.cup",                    # Throne Cup
+    "nor.cup",                    # Norwegian Cup
+    "pol.1",                      # Ekstraklasa
+    "pol.2",                      # I Liga
+    "pol.cup",                    # Polish Cup
+    "por.2",                      # Liga Portugal 2
+    "qat.1",                      # Qatar Stars League
+    "qat.2",                      # Qatar League 2
+    "qat.cup",                    # Amir Cup
+    "rou.2",                      # Liga II
+    "rou.cup",                    # Romanian Cup
+    "rus.2",                      # Russian National League
+    "rus.cup",                    # Russian Cup
+    "srb.1",                      # SuperLiga
+    "srb.2",                      # Serbian First League
+    "srb.cup",                    # Serbian Cup
+    "sui.cup",                    # Swiss Cup
+    "swe.cup",                    # Swedish Cup
+    "tha.2",                      # Thai League 2
+    "tha.3",                      # Thai League 3
+    "tha.cup",                    # Thai League Cup
+    "tur.cup",                    # Turkish Cup
+    "uae.1",                      # Arabian Gulf League
+    "uae.2",                      # UAE First Division
+    "uae.cup",                    # UAE League Cup
+    "uru.cup",                    # Copa Uruguay
+}
+
 # ── Daftar liga yang di-refresh /scrape/espn/all (lihat komentar TIERED_LEAGUES) ──
 # = liga ber-tier + SEMUA cup di LEAGUES. "U.S. Open Cup" di-skip (alias slug
 # usa.open — kanonik "US Open Cup", nama dgn match terbanyak di DB).
+# Cup ber-slug MATI disaring di sini (bukan cuma di-skip saat runtime): daftar ini
+# adalah "apa yang kita refresh", jadi mencantumkan cup yang PASTI 400 membuatnya
+# berbohong tentang cakupan. Liga TIER yang slug-nya mati SENGAJA dibiarkan — tier
+# adalah klasifikasi KUALITAS DATA, bukan ketersediaan scrape; mengeluarkannya akan
+# mencampur dua hal berbeda dan menghapus jejak bahwa liga itu memang diinginkan.
 REFRESH_LEAGUES = TIERED_LEAGUES + [
-    n for n in LEAGUES if n in CUP_LEAGUES and n != "U.S. Open Cup"
+    n for n in LEAGUES
+    if n in CUP_LEAGUES and n != "U.S. Open Cup"
+    and LEAGUES[n] not in _ESPN_DEAD_SLUGS
 ]
 
 # Pengelompokan per negara (untuk UI)
@@ -402,84 +487,6 @@ NT_COMPETITIONS: dict[str, str] = {
     "AFC Asian Cup":            "afc.asian.cup",
 }
 
-
-# ── Slug ESPN yang MATI (HTTP 400) — diverifikasi 2026-08-05 ─────────────────
-# Bukan error transient dan bukan efek migrasi curl_cffi: 400 muncul dengan
-# maupun tanpa parameter `dates`, dan konsisten di kedua edge Akamai. Artinya
-# ESPN memang tak melayani slug ini (sebagian negaranya tak ada sama sekali di
-# daftar resmi `sports.core.api.espn.com/v2/sports/soccer/leagues`).
-#
-# Di-skip di HULU supaya `/scrape/espn/all` tak menembaknya ~2-3× per liga tiap
-# run. Entry-nya TIDAK dihapus dari LEAGUES: menyimpannya merekam bahwa liga itu
-# MEMANG diinginkan, sehingga kalau ESPN menyajikannya lagi tinggal dicabut dari
-# set ini — sedangkan menghapus dari LEAGUES membuat niat itu hilang tanpa jejak.
-#
-# Sudah DIPERBAIKI (jangan dimasukkan lagi ke sini): sau.1→ksa.1, usa.usl→
-# usa.usl.1, por.taça→por.taca.portugal, ksa.cup→ksa.kings.cup, sco.cup→
-# sco.tennents, sco.league_cup→sco.cis, bra.copa_do_brasil→bra.copa_do_brazil,
-# col.cup→col.copa, chl.*→chi.*.
-#
-# Cara audit ulang: probe semua slug LEAGUES+NT_COMPETITIONS ke /scoreboard;
-# yang != 200 adalah kandidat. Daftar resmi ESPN berguna untuk mencari pengganti,
-# TAPI bukan otoritas kelayakan — beberapa slug (mis. idn.1) tak ada di daftar
-# itu namun endpoint-nya tetap 200.
-_ESPN_DEAD_SLUGS = {
-    "aus.cup",                    # Australia Cup
-    "aut.cup",                    # ÖFB Cup
-    "bel.2",                      # Challenger Pro League
-    "bel.cup",                    # Belgian Cup
-    "chn.2",                      # China League One
-    "chn.3",                      # China League Two
-    "chn.fa_cup",                 # Chinese FA Cup
-    "cro.1",                      # HNL
-    "cro.2",                      # Croatian 1. NL
-    "cro.cup",                    # Croatian Cup
-    "cze.2",                      # Czech FNL
-    "cze.cup",                    # Czech Cup
-    "den.cup",                    # Danish Cup
-    "egy.1",                      # Egyptian Premier League
-    "egy.cup",                    # Egypt Cup
-    "ger.3",                      # 3. Liga
-    "gre.2",                      # Super League 2
-    "gre.cup",                    # Greek Cup
-    "irn.1",                      # Persian Gulf Pro League
-    "irn.2",                      # Azadegan League
-    "irn.cup",                    # Hazfi Cup
-    "jpn.2",                      # J2 League
-    "jpn.emp_cup",                # Emperor's Cup
-    "kor.1",                      # K League 1
-    "kor.2",                      # K League 2
-    "kor.fa_cup",                 # Korean FA Cup
-    "ksa.2",                      # Saudi First Division
-    "mar.1",                      # Botola Pro
-    "mar.2",                      # Botola Pro 2
-    "mar.cup",                    # Throne Cup
-    "nor.cup",                    # Norwegian Cup
-    "pol.1",                      # Ekstraklasa
-    "pol.2",                      # I Liga
-    "pol.cup",                    # Polish Cup
-    "por.2",                      # Liga Portugal 2
-    "qat.1",                      # Qatar Stars League
-    "qat.2",                      # Qatar League 2
-    "qat.cup",                    # Amir Cup
-    "rou.2",                      # Liga II
-    "rou.cup",                    # Romanian Cup
-    "rus.2",                      # Russian National League
-    "rus.cup",                    # Russian Cup
-    "srb.1",                      # SuperLiga
-    "srb.2",                      # Serbian First League
-    "srb.cup",                    # Serbian Cup
-    "sui.cup",                    # Swiss Cup
-    "swe.cup",                    # Swedish Cup
-    "tha.2",                      # Thai League 2
-    "tha.3",                      # Thai League 3
-    "tha.cup",                    # Thai League Cup
-    "tur.cup",                    # Turkish Cup
-    "uae.1",                      # Arabian Gulf League
-    "uae.2",                      # UAE First Division
-    "uae.cup",                    # UAE League Cup
-    "uru.cup",                    # Copa Uruguay
-}
 
 HEADERS = {
     "User-Agent": (
