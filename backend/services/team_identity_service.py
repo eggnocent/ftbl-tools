@@ -78,6 +78,19 @@ def resolve_team_stats_row(
         )
     rows = query.all()
 
+    def _has_real_xg(row: TeamStats) -> bool:
+        """xG yang benar-benar terisi. Nol itu sentinel "kolom sumber kosong",
+        bukan nilai — doktrin yang sama dengan `_pos()` di seluruh repo."""
+        for key in ("xg_per_match", "xg_home_pm", "xg_away_pm",
+                    "ws_xg_per_match", "sc_xg_per_match"):
+            value = getattr(row, key, None)
+            try:
+                if value is not None and float(value) > 0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
+
     def _latest(candidates: list[TeamStats]) -> TeamStats | None:
         if not candidates:
             return None
@@ -85,7 +98,20 @@ def resolve_team_stats_row(
             preferred = [row for row in candidates if row.season == preferred_season]
             if preferred:
                 candidates = preferred
-        return sorted(candidates, key=lambda row: str(row.season or ""), reverse=True)[0]
+        # Di antara kandidat SEMUSIM, pilih yang datanya benar-benar ada.
+        # Sebelumnya urutannya hanya `season` menurun — dan `sorted` itu stabil,
+        # jadi saat satu klub punya DUA baris di musim yang sama (nama provider
+        # berbeda, mis. `Boyacá Chicó` vs `Boyacá Chicó FC`) pemenangnya
+        # ditentukan urutan query, bukan kualitas data: baris tanpa xG bisa
+        # mengalahkan baris ber-xG dan λ jatuh ke placeholder. Peringkat ini
+        # sengaja mencerminkan `_domestic_row_rank` di `prediction_service`
+        # supaya dua jalur baca tak memakai aturan berbeda.
+        return sorted(
+            candidates,
+            key=lambda row: (str(row.season or ""), _has_real_xg(row),
+                             row.matches_played or 0),
+            reverse=True,
+        )[0]
 
     identity_names: set[str] = set()
     if canonical_team_id:

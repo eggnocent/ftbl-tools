@@ -178,3 +178,43 @@ def test_normalized_name_prevents_duplicate_row(db):
     _upsert_espn_match(db, _fixture("e5", "Tenerife", "Lawan", 5, "1001", None), anchors)
     db.commit()
     assert db.query(Match).count() == 1, "harus meng-update, bukan menyisipkan baris kedua"
+
+
+# ── Tie-break resolver: di antara kandidat SEMUSIM, pilih yang datanya ada ────
+
+def test_resolver_prefers_row_with_real_xg_within_same_season(db):
+    """Satu klub bisa punya DUA baris di musim yang sama (nama provider berbeda,
+    mis. `Boyacá Chicó` vs `Boyacá Chicó FC`). Sebelum perbaikan, urutannya hanya
+    `season` menurun dan `sorted` itu stabil → pemenangnya ditentukan urutan
+    query, bukan kualitas data, sehingga baris tanpa xG bisa menang dan λ jatuh
+    ke placeholder."""
+    from backend.models.database import TeamStats, TeamCanonical, TeamAliasCanonical
+    from backend.services.team_identity_service import resolve_team_stats_row
+    db.add(TeamCanonical(id=501, canonical_name="Boyaca Chico"))
+    db.add(TeamAliasCanonical(id=1, canonical_team_id=501, alias="Boyacá Chicó FC"))
+    db.add(TeamAliasCanonical(id=2, canonical_team_id=501, alias="Boyacá Chicó"))
+    # Baris KOSONG disisipkan lebih dulu — persis urutan yang dulu memenangkannya.
+    db.add(TeamStats(id=1, team_name="Boyacá Chicó FC", league="Liga BetPlay",
+                     season="2026", matches_played=19))
+    db.add(TeamStats(id=2, team_name="Boyacá Chicó", league="Liga BetPlay",
+                     season="2026", matches_played=19, xg_per_match=0.70))
+    db.commit()
+    row = resolve_team_stats_row(db, "Boyacá Chicó FC", "Liga BetPlay",
+                                 canonical_team_id=501, preferred_season="2026")
+    assert row.team_name == "Boyacá Chicó", "baris ber-xG harus menang"
+
+
+def test_resolver_still_prefers_newer_season_over_richer_old_one(db):
+    """KONTROL: xG hanya TIE-BREAK dalam satu musim. Memilih xG berumur dua musim
+    di atas data musim lalu menukar satu bias dengan bias yang lebih buruk
+    (rotasi skuad, promosi/degradasi)."""
+    from backend.models.database import TeamStats, TeamCanonical
+    from backend.services.team_identity_service import resolve_team_stats_row
+    db.add(TeamCanonical(id=502, canonical_name="Tim Uji"))
+    db.add(TeamStats(id=1, team_name="Tim Uji", league="Liga X",
+                     season="2024", matches_played=38, xg_per_match=1.4))
+    db.add(TeamStats(id=2, team_name="Tim Uji", league="Liga X",
+                     season="2026", matches_played=30))
+    db.commit()
+    row = resolve_team_stats_row(db, "Tim Uji", "Liga X", canonical_team_id=502)
+    assert row.season == "2026", "musim terbaru tetap menang atas xG musim lama"
