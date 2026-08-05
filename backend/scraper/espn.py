@@ -844,12 +844,41 @@ def _parse_event(event: dict, league_name: str) -> dict | None:
     date_str = event.get("date", "")
     match_date = _parse_iso(date_str)
 
-    status_state = comp.get("status", {}).get("type", {}).get("state", "")
-    status = "finished" if status_state == "post" else "scheduled"
+    # `state == "post"` HANYA berarti "jendela waktunya sudah lewat" — di dalamnya ada
+    # STATUS_FINAL, STATUS_POSTPONED, STATUS_CANCELED, STATUS_ABANDONED, STATUS_FORFEIT.
+    # Versi lama memetakan semuanya jadi `finished` lalu ikut menulis skor, sehingga laga
+    # DITUNDA tersimpan sebagai hasil 0-0 sungguhan (terukur 2026-08-05: 12 baris, 7 di
+    # antaranya satu matchday Venezuela). Kerusakannya bukan cuma tampilan: 0-0 palsu itu
+    # ikut dihitung `form_calculator`, MLE `dc_ratings`, streak, dan H2H sebagai imbang.
+    #
+    # Penentu `finished` adalah flag `completed`, BUKAN daftar nama status — daftar nama
+    # yang harus diingat manusia adalah kelas bug yang sama dengan `_XGA_LEAGUES`.
+    # Kosakata status mengikuti yang SUDAH dipakai jalur Sofascore (`_STATUS_MAP`):
+    # scheduled | live | finished | postponed | cancelled. Dua scraper untuk hal yang
+    # sama harus memakai satu kosakata.
+    _st_type = comp.get("status", {}).get("type", {}) or {}
+    status_state = _st_type.get("state", "")
+    _completed = bool(_st_type.get("completed"))
+    _st_name = str(_st_type.get("name") or _st_type.get("description") or "").upper()
+
+    if status_state == "post":
+        if _completed:
+            status = "finished"
+        elif "POSTPONE" in _st_name or "DELAY" in _st_name:
+            status = "postponed"
+        else:
+            # CANCELED/ABANDONED/FORFEIT/SUSPENDED — dan status baru yang belum kita
+            # kenal. Default-nya SENGAJA bukan `finished`: laga tanpa `completed` tak
+            # boleh masuk korpus sebagai hasil, jadi arah gagalnya aman.
+            status = "cancelled"
+    else:
+        status = "scheduled"
 
     home_score = None
     away_score = None
-    if status == "finished":
+    if _completed:
+        # Skor HANYA ditulis saat benar-benar selesai. Laga ditunda/batal mengembalikan
+        # score "0" dari ESPN — menuliskannya melahirkan hasil 0-0 yang tak pernah terjadi.
         try:
             home_score = int(home.get("score", 0))
             away_score = int(away.get("score", 0))
