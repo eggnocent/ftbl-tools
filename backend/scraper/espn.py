@@ -50,7 +50,7 @@ LEAGUES = {
     # Portugal
     "Primeira Liga":        "por.1",
     "Liga Portugal 2":      "por.2",
-    "Taça de Portugal":     "por.taça",
+    "Taça de Portugal":     "por.taca.portugal",
     # Turkey
     "Süper Lig":            "tur.1",
     "TFF First League":     "tur.2",
@@ -58,8 +58,8 @@ LEAGUES = {
     # Scotland
     "Scottish Premiership": "sco.1",
     "Scottish Championship":"sco.2",
-    "Scottish Cup":         "sco.cup",
-    "Scottish League Cup":  "sco.league_cup",
+    "Scottish Cup":         "sco.tennents",
+    "Scottish League Cup":  "sco.cis",
     # Belgium
     "Pro League":           "bel.1",
     "Challenger Pro League":"bel.2",
@@ -87,14 +87,14 @@ LEAGUES = {
     # Brazil
     "Brasileirão Série A":  "bra.1",
     "Brasileirão Série B":  "bra.2",
-    "Copa do Brasil":       "bra.copa_do_brasil",
+    "Copa do Brasil":       "bra.copa_do_brazil",   # ESPN pakai ejaan "brazil"
     # Argentina
     "Liga Profesional":     "arg.1",
     "Primera Nacional":     "arg.2",
     "Copa Argentina":       "arg.copa",
     # USA
     "MLS":                  "usa.1",
-    "USL Championship":     "usa.usl",
+    "USL Championship":     "usa.usl.1",
     "US Open Cup":          "usa.open",
     # Mexico
     "Liga MX":              "mex.1",
@@ -110,7 +110,7 @@ LEAGUES = {
     # Saudi Arabia
     "Saudi Pro League":     "ksa.1",
     "Saudi First Division": "ksa.2",
-    "King's Cup":           "ksa.cup",
+    "King's Cup":           "ksa.kings.cup",
     # Scandinavia — Denmark
     "Danish Superliga":     "den.1",
     "Danish 1st Division":  "den.2",
@@ -170,11 +170,11 @@ LEAGUES = {
     # South America — Colombia
     "Liga BetPlay":         "col.1",
     "Colombian Primera B":  "col.2",
-    "Copa Colombia":        "col.cup",
+    "Copa Colombia":        "col.copa",
     # South America — Chile
-    "Chilean Primera División": "chl.1",
-    "Chilean Primera B":    "chl.2",
-    "Copa Chile":           "chl.cup",
+    "Chilean Primera División": "chi.1",
+    "Chilean Primera B":    "chi.1.promotion.relegation",
+    "Copa Chile":           "chi.copa_chi",
     # South America — Uruguay
     "Uruguayan Primera":    "uru.1",
     "Uruguayan Segunda":    "uru.2",
@@ -199,7 +199,7 @@ LEAGUES = {
     "Australian A-League Men":    "aus.1",
     "Thai League 1":              "tha.1",
     "Israeli Premier League":     "isr.1",
-    "Saudi Pro League":           "sau.1",
+    "Saudi Pro League":           "ksa.1",   # sau.1 MATI (400) — ksa.1 yang valid
     "Malaysian Super League":     "mys.1",
     "Singaporean Premier League": "sgp.1",
     # Russia
@@ -402,6 +402,85 @@ NT_COMPETITIONS: dict[str, str] = {
     "AFC Asian Cup":            "afc.asian.cup",
 }
 
+
+# ── Slug ESPN yang MATI (HTTP 400) — diverifikasi 2026-08-05 ─────────────────
+# Bukan error transient dan bukan efek migrasi curl_cffi: 400 muncul dengan
+# maupun tanpa parameter `dates`, dan konsisten di kedua edge Akamai. Artinya
+# ESPN memang tak melayani slug ini (sebagian negaranya tak ada sama sekali di
+# daftar resmi `sports.core.api.espn.com/v2/sports/soccer/leagues`).
+#
+# Di-skip di HULU supaya `/scrape/espn/all` tak menembaknya ~2-3× per liga tiap
+# run. Entry-nya TIDAK dihapus dari LEAGUES: menyimpannya merekam bahwa liga itu
+# MEMANG diinginkan, sehingga kalau ESPN menyajikannya lagi tinggal dicabut dari
+# set ini — sedangkan menghapus dari LEAGUES membuat niat itu hilang tanpa jejak.
+#
+# Sudah DIPERBAIKI (jangan dimasukkan lagi ke sini): sau.1→ksa.1, usa.usl→
+# usa.usl.1, por.taça→por.taca.portugal, ksa.cup→ksa.kings.cup, sco.cup→
+# sco.tennents, sco.league_cup→sco.cis, bra.copa_do_brasil→bra.copa_do_brazil,
+# col.cup→col.copa, chl.*→chi.*.
+#
+# Cara audit ulang: probe semua slug LEAGUES+NT_COMPETITIONS ke /scoreboard;
+# yang != 200 adalah kandidat. Daftar resmi ESPN berguna untuk mencari pengganti,
+# TAPI bukan otoritas kelayakan — beberapa slug (mis. idn.1) tak ada di daftar
+# itu namun endpoint-nya tetap 200.
+_ESPN_DEAD_SLUGS = {
+    "aus.cup",                    # Australia Cup
+    "aut.cup",                    # ÖFB Cup
+    "bel.2",                      # Challenger Pro League
+    "bel.cup",                    # Belgian Cup
+    "chn.2",                      # China League One
+    "chn.3",                      # China League Two
+    "chn.fa_cup",                 # Chinese FA Cup
+    "cro.1",                      # HNL
+    "cro.2",                      # Croatian 1. NL
+    "cro.cup",                    # Croatian Cup
+    "cze.2",                      # Czech FNL
+    "cze.cup",                    # Czech Cup
+    "den.cup",                    # Danish Cup
+    "egy.1",                      # Egyptian Premier League
+    "egy.cup",                    # Egypt Cup
+    "ger.3",                      # 3. Liga
+    "gre.2",                      # Super League 2
+    "gre.cup",                    # Greek Cup
+    "irn.1",                      # Persian Gulf Pro League
+    "irn.2",                      # Azadegan League
+    "irn.cup",                    # Hazfi Cup
+    "jpn.2",                      # J2 League
+    "jpn.emp_cup",                # Emperor's Cup
+    "kor.1",                      # K League 1
+    "kor.2",                      # K League 2
+    "kor.fa_cup",                 # Korean FA Cup
+    "ksa.2",                      # Saudi First Division
+    "mar.1",                      # Botola Pro
+    "mar.2",                      # Botola Pro 2
+    "mar.cup",                    # Throne Cup
+    "nor.cup",                    # Norwegian Cup
+    "pol.1",                      # Ekstraklasa
+    "pol.2",                      # I Liga
+    "pol.cup",                    # Polish Cup
+    "por.2",                      # Liga Portugal 2
+    "qat.1",                      # Qatar Stars League
+    "qat.2",                      # Qatar League 2
+    "qat.cup",                    # Amir Cup
+    "rou.2",                      # Liga II
+    "rou.cup",                    # Romanian Cup
+    "rus.2",                      # Russian National League
+    "rus.cup",                    # Russian Cup
+    "srb.1",                      # SuperLiga
+    "srb.2",                      # Serbian First League
+    "srb.cup",                    # Serbian Cup
+    "sui.cup",                    # Swiss Cup
+    "swe.cup",                    # Swedish Cup
+    "tha.2",                      # Thai League 2
+    "tha.3",                      # Thai League 3
+    "tha.cup",                    # Thai League Cup
+    "tur.cup",                    # Turkish Cup
+    "uae.1",                      # Arabian Gulf League
+    "uae.2",                      # UAE First Division
+    "uae.cup",                    # UAE League Cup
+    "uru.cup",                    # Copa Uruguay
+}
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -435,6 +514,10 @@ _IMPERSONATE = "chrome124"
 _MAX_ATTEMPTS = 4
 _RETRY_BACKOFF = 1.0          # 0s, 1s, 2s, 4s
 _RETRY_STATUS = (429, 500, 502, 503, 504)
+
+
+class _Retryable(Exception):
+    """Status yang layak dicoba lagi (5xx/429) — dibedakan dari 4xx permanen."""
 
 
 def _make_session():
@@ -475,7 +558,14 @@ def _get(url: str, params: dict | None = None) -> dict | None:
                 return None
             if resp.status_code in _RETRY_STATUS:
                 last = f"HTTP {resp.status_code}"
-                raise RuntimeError(last)
+                raise _Retryable(last)
+            if 400 <= resp.status_code < 500:
+                # 4xx SELAIN yang di _RETRY_STATUS = permanen (mis. 400 slug tak
+                # dikenal ESPN). Menembak ulang tak akan mengubah jawabannya, dan
+                # backoff 0+1+2+4 detik × puluhan slug mati membakar menit-menit
+                # percuma di `/scrape/espn/all` — terukur ~8 detik per slug mati.
+                logger.error(f"ESPN {resp.status_code} (permanen, tak di-retry) [{url}]")
+                return None
             resp.raise_for_status()
             time.sleep(REQUEST_DELAY)
             return resp.json()
@@ -509,6 +599,11 @@ def scrape_fixtures(league_name: str, days_ahead: int = 45) -> list[dict]:
     if not slug:
         logger.error(f"League '{league_name}' tidak ditemukan")
         return []
+    if slug in _ESPN_DEAD_SLUGS:
+        # Slug terverifikasi 400 permanen — skip di hulu, jangan bakar request.
+        logger.info(f"ESPN: '{league_name}' ({slug}) tak dilayani ESPN — skip")
+        return []
+
 
     today = date.today()
     end = today + timedelta(days=days_ahead)
@@ -535,6 +630,11 @@ def scrape_past_results(league_name: str, days_back: int = 30) -> list[dict]:
     slug = LEAGUES.get(league_name) or NT_COMPETITIONS.get(league_name)
     if not slug:
         return []
+    if slug in _ESPN_DEAD_SLUGS:
+        # Slug terverifikasi 400 permanen — skip di hulu, jangan bakar request.
+        logger.info(f"ESPN: '{league_name}' ({slug}) tak dilayani ESPN — skip")
+        return []
+
 
     today = date.today()
     start = today - timedelta(days=days_back)
@@ -652,6 +752,11 @@ def scrape_standings(league_name: str) -> list[dict]:
     slug = LEAGUES.get(league_name)
     if not slug:
         return []
+    if slug in _ESPN_DEAD_SLUGS:
+        # Slug terverifikasi 400 permanen — skip di hulu, jangan bakar request.
+        logger.info(f"ESPN: '{league_name}' ({slug}) tak dilayani ESPN — skip")
+        return []
+
 
     data = _get(f"{STANDINGS_URL}/{slug}/standings")
     if not data:
