@@ -73,6 +73,7 @@ from backend.scraper.espn import (
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import TeamIdentityService, resolve_team_stats_row
+from backend.services.team_name_registry import build_team_name_anchors, stable_team_name
 from backend.core.prediction.prior_xg_resolver import resolve_prior_xg
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
@@ -1328,7 +1329,7 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
                     # Sofascore, yang MEMANG sudah jadi sumber stats liga-liga ini.
                     # Standings di-skip: `_save_espn_standings` hanya bisa ESPN, dan
                     # tanpa fixture standings-nya toh tak menambah apa pun.
-                    _save_sofascore_fixtures(league, db)
+                    _save_sofascore_fixtures_fallback(league, db)
                 else:
                     _save_espn_fixtures(league, db)
                     if league not in ESPN_CUP_LEAGUES:
@@ -6463,47 +6464,80 @@ def _resolve_placeholder_names(db: Session, existing: "Match", f: dict) -> None:
                 setattr(existing, f"{side}_canonical_team_id", cid)
 
 
+def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context: str = ""):
+    """Upsert SATU fixture ESPN. Satu jalur tulis untuk ketiga pemanggil.
+
+    Dulu loop ini disalin tiga kali (`_save_espn_upcoming_only`,
+    `_save_espn_fixtures`, `_save_espn_fixtures_nt`) — memasang guard nama di
+    tiga tempat berarti tiga sumber kebenaran yang bisa drift, dan yang terlewat
+    akan diam-diam tetap melahirkan pecahan nama.
+
+    `anchors` dari `build_team_name_anchors` (lihat `team_name_registry`): nama
+    yang MASUK dipetakan ke nama yang sudah mapan untuk `espn_team_id` yang sama,
+    sehingga pergantian label provider tak memecah riwayat klub. Nama baris yang
+    SUDAH ADA tidak pernah ditulis ulang di sini — menyembuhkan pecahan lama
+    adalah tugas `merge_split_team_names.py` yang ber-allow-list.
+    """
+    espn_id = f["espn_id"]
+    home_tid, away_tid = f.get("home_team_espn_id"), f.get("away_team_espn_id")
+    home_name = stable_team_name(anchors, home_tid, f["home_team"], context=context)
+    away_name = stable_team_name(anchors, away_tid, f["away_team"], context=context)
+
+    existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
+    if existing:
+        # Resolve placeholder team names when ESPN returns the real name
+        _resolve_placeholder_names(db, existing, f)
+        existing.status = f["status"]
+        existing.home_score = f.get("home_score")
+        existing.away_score = f.get("away_score")
+        # Mengisi id tim yang hilang di sinilah yang MEMPERSENJATAI guard untuk
+        # scrape berikutnya (kolom ini 0/42.381 terisi per 2026-08-05).
+        existing.home_team_espn_id = home_tid or existing.home_team_espn_id
+        existing.away_team_espn_id = away_tid or existing.away_team_espn_id
+        return
+
+    # Nama yang sudah dinormalisasi membuat pencocokan ini KENA pada baris yang
+    # ada alih-alih melahirkan duplikat saat provider berganti label.
+    by_teams = db.query(Match).filter(
+        Match.home_team == home_name,
+        Match.away_team == away_name,
+        Match.league == f["league"],
+        Match.match_date == f.get("match_date"),
+    ).first()
+    if by_teams:
+        by_teams.sofascore_id = espn_id
+        by_teams.status = f["status"]
+        by_teams.home_score = f.get("home_score")
+        by_teams.away_score = f.get("away_score")
+        by_teams.home_team_espn_id = home_tid or by_teams.home_team_espn_id
+        by_teams.away_team_espn_id = away_tid or by_teams.away_team_espn_id
+        return
+
+    db.add(Match(
+        sofascore_id=espn_id,
+        home_team=home_name,
+        away_team=away_name,
+        home_team_espn_id=home_tid,
+        away_team_espn_id=away_tid,
+        match_date=f.get("match_date"),
+        league=f["league"],
+        league_id=f.get("league_id"),
+        season=f.get("season"),
+        status=f["status"],
+        home_score=f.get("home_score"),
+        away_score=f.get("away_score"),
+    ))
+
+
 def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = None):
     """Simpan upcoming fixtures dari ESPN ke DB + update status match kemarin yang sudah selesai."""
     ahead = days_ahead if days_ahead is not None else (60 if league in ESPN_CUP_LEAGUES else 45)
     upcoming = espn_scrape_fixtures(league, days_ahead=ahead)
     # Fetch 2 hari ke belakang agar match kemarin yang baru selesai ikut ter-update
     past = espn_scrape_past(league, days_back=2)
-    all_matches = upcoming + past
-    for f in all_matches:
-        espn_id = f["espn_id"]
-        existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
-        if existing:
-            # Resolve placeholder team names when ESPN returns the real name
-            _resolve_placeholder_names(db, existing, f)
-            existing.status = f["status"]
-            existing.home_score = f.get("home_score")
-            existing.away_score = f.get("away_score")
-        else:
-            by_teams = db.query(Match).filter(
-                Match.home_team == f["home_team"],
-                Match.away_team == f["away_team"],
-                Match.league == f["league"],
-                Match.match_date == f.get("match_date"),
-            ).first()
-            if by_teams:
-                by_teams.sofascore_id = espn_id
-                by_teams.status = f["status"]
-                by_teams.home_score = f.get("home_score")
-                by_teams.away_score = f.get("away_score")
-            else:
-                db.add(Match(
-                    sofascore_id=espn_id,
-                    home_team=f["home_team"],
-                    away_team=f["away_team"],
-                    match_date=f.get("match_date"),
-                    league=f["league"],
-                    league_id=f.get("league_id"),
-                    season=f.get("season"),
-                    status=f["status"],
-                    home_score=f.get("home_score"),
-                    away_score=f.get("away_score"),
-                ))
+    anchors = build_team_name_anchors(db, league)
+    for f in upcoming + past:
+        _upsert_espn_match(db, f, anchors, context=league)
     db.commit()
 
 
@@ -6519,46 +6553,20 @@ def _save_espn_fixtures(league: str, db: Session):
     past = espn_scrape_past(league, days_back=60)
     all_matches = upcoming + past
 
+    # Anchor nama per-LIGA (klub hanya main di kompetisinya sendiri).
+    anchors = build_team_name_anchors(db, league)
     for f in all_matches:
-        espn_id = f["espn_id"]
-        existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
-        if existing:
-            # Resolve placeholder team names when ESPN returns the real name
-            _resolve_placeholder_names(db, existing, f)
-            existing.status = f["status"]
-            existing.home_score = f.get("home_score")
-            existing.away_score = f.get("away_score")
-        else:
-            # Cek match dari FBref (tanpa espn_id)
-            by_teams = db.query(Match).filter(
-                Match.home_team == f["home_team"],
-                Match.away_team == f["away_team"],
-                Match.league == f["league"],
-                Match.match_date == f.get("match_date"),
-            ).first()
-            if by_teams:
-                by_teams.sofascore_id = espn_id
-                by_teams.status = f["status"]
-                by_teams.home_score = f.get("home_score")
-                by_teams.away_score = f.get("away_score")
-            else:
-                db.add(Match(
-                    sofascore_id=espn_id,
-                    home_team=f["home_team"],
-                    away_team=f["away_team"],
-                    match_date=f.get("match_date"),
-                    league=f["league"],
-                    league_id=f.get("league_id"),
-                    season=f.get("season"),
-                    status=f["status"],
-                    home_score=f.get("home_score"),
-                    away_score=f.get("away_score"),
-                ))
+        _upsert_espn_match(db, f, anchors, context=league)
     db.commit()
 
 
-def _save_sofascore_fixtures(league: str, db: Session) -> int:
+def _save_sofascore_fixtures_fallback(league: str, db: Session) -> int:
     """Fallback fixture untuk liga yang slug ESPN-nya MATI (400 permanen).
+
+    NAMA fungsi ini sengaja dibedakan dari `_save_sofascore_fixtures` (jalur
+    Sofascore umum, dipakai `POST /scrape/sofascore/fixtures`). Keduanya sempat
+    bernama sama pada 2026-08-05 → definisi kedua MENUTUPI yang pertama dan
+    endpoint itu diam-diam menjalankan fallback ini.
 
     Kenapa perlu: 5 liga Tier B kehilangan aliran fixture karena ESPN tak melayani
     negaranya (terverifikasi 2026-08-05) — SuperLiga sudah main sejak 19 Jul, HNL
@@ -6637,39 +6645,12 @@ def _save_espn_fixtures_nt(competition: str, db: Session):
     upcoming = espn_scrape_fixtures(competition, days_ahead=60)
     past = espn_scrape_past(competition, days_back=60)
 
+    # Anchor nama lingkup GLOBAL (league=None), bukan per-kompetisi: satu timnas
+    # main di Nations League, WC Qualifiers, DAN Friendlies sekaligus, jadi anchor
+    # per-kompetisi justru akan MENAMBAH pecahan alih-alih mencegahnya.
+    anchors = build_team_name_anchors(db, None)
     for f in upcoming + past:
-        espn_id = f["espn_id"]
-        existing = db.query(Match).filter(Match.sofascore_id == espn_id).first()
-        if existing:
-            _resolve_placeholder_names(db, existing, f)
-            existing.status = f["status"]
-            existing.home_score = f.get("home_score")
-            existing.away_score = f.get("away_score")
-        else:
-            by_teams = db.query(Match).filter(
-                Match.home_team == f["home_team"],
-                Match.away_team == f["away_team"],
-                Match.league == f["league"],
-                Match.match_date == f.get("match_date"),
-            ).first()
-            if by_teams:
-                by_teams.sofascore_id = espn_id
-                by_teams.status = f["status"]
-                by_teams.home_score = f.get("home_score")
-                by_teams.away_score = f.get("away_score")
-            else:
-                db.add(Match(
-                    sofascore_id=espn_id,
-                    home_team=f["home_team"],
-                    away_team=f["away_team"],
-                    match_date=f.get("match_date"),
-                    league=f["league"],
-                    league_id=f.get("league_id"),
-                    season=f.get("season"),
-                    status=f["status"],
-                    home_score=f.get("home_score"),
-                    away_score=f.get("away_score"),
-                ))
+        _upsert_espn_match(db, f, anchors, context=competition)
     db.commit()
 
 
