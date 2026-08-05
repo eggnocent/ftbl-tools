@@ -2,6 +2,25 @@ import logging
 import os
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+_WIB = ZoneInfo("Asia/Jakarta")
+
+
+def _now_wib_naive() -> datetime:
+    """"Sekarang" dalam frame yang SAMA dengan `Match.match_date` (WIB-naive).
+
+    `match_date` disimpan WIB-naive, tapi cutoff PIT dulu membandingkannya dengan
+    `datetime.utcnow()` — beda 7 jam. Efeknya HANYA di cabang match UPCOMING (di
+    situ `min()` memilih "sekarang"), dan arahnya membuat cutoff 7 jam TERLALU
+    AWAL sehingga hasil pertandingan 7 jam terakhir tak ikut terhitung. Replay
+    historis tak terpengaruh (di situ `min()` memilih `match_date`).
+
+    Perbaikan ini TIDAK PERNAH membuat cutoff lebih LAMBAT dari `match_date`
+    (`min` tetap dipakai), jadi tak membuka jalur kebocoran baru — ia hanya
+    berhenti membuang data yang sah.
+    """
+    return datetime.now(_WIB).replace(tzinfo=None)
 
 from backend.models.database import Match, TeamStats, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats, MatchOdds
 from backend.scraper.espn import canonical_season, season_date_bounds
@@ -331,7 +350,7 @@ class PredictionService:
         logger.info(f"▶ PREDICT {tag} [{match.league}] (match_id={match_id})")
         _history_season = self._resolve_season(match.league)
         _history_cutoff = (
-            min(match.match_date, datetime.utcnow())
+            min(match.match_date, _now_wib_naive())
             if match.match_date else None
         )
 
@@ -3127,14 +3146,31 @@ class PredictionService:
         # Replace its lambda inputs with the as-of match aggregate where
         # available.  Arbitration candidates already carry their own PIT
         # evidence and must retain the selected provider values.
+        # Match yang BELUM dimainkan tak bisa bocor lewat TeamStats: agregat itu
+        # secara struktural tak mungkin memuat hasil laga yang belum terjadi.
+        # Pembandingnya WIB-naive, sama frame dengan `match_date` (lihat
+        # `_now_wib_naive`) — membandingkan dua frame berbeda di gate PIT adalah
+        # cara paling mudah menciptakan kebocoran yang tak kelihatan.
+        _is_upcoming = bool(match.match_date and match.match_date > _now_wib_naive())
+
         if not str(current.get("stats_source") or "").startswith("arbitrated:"):
             # Do not let a refreshed live aggregate fill a missing historical
             # rate.  Missing current xG safely falls through to the prior
             # baseline (or the existing goals proxy), never to post-kickoff
             # TeamStats data.
-            for key in LAMBDA_RATE_KEYS:
-                if key not in observed_rates:
-                    current[key] = None
+            #
+            # TAPI hanya untuk match LAMPAU. Untuk match upcoming, null-out ini
+            # membuang data SAH: liga tanpa per-match xG di `match_statistics`
+            # (mis. Liga Profesional — 0 dari 297 laga finished) kehilangan xG
+            # musiman dari TeamStats yang tak mungkin bocor, sehingga λ jatuh ke
+            # placeholder 1.3 dan GAP kehilangan sisi bertahannya. Terukur
+            # 2026-08-05: 433 pertandingan upcoming di 7 liga terdampak.
+            # `observed_rates` TETAP di-apply di bawah — nilai PIT yang memang
+            # tersedia tetap menang; yang berhenti adalah MENGHAPUS yang tak ada.
+            if not _is_upcoming:
+                for key in LAMBDA_RATE_KEYS:
+                    if key not in observed_rates:
+                        current[key] = None
             current.update(observed_rates)
         # A previous-season last-five is a historical baseline, never current
         # momentum.  Recent xG is only valid when it has enough current-season
