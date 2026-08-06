@@ -2934,7 +2934,15 @@ onUnmounted(() => {
             </div>
 
             <!-- 2 kolom eksplisit agar card langsung nempel satu sama lain -->
-            <div v-if="false" class="flex gap-2 items-start">
+            <!-- Blok ini disembunyikan `v-if="false"` di commit aacd81a saat UI
+                 di-rebind ke sumber graph, dengan asumsi panel graph
+                 menggantikannya. Ternyata tidak: panel graph menyajikan FIFA
+                 ranking, form, ketersediaan data, manajer, dan odds — TIDAK ada
+                 perbandingan xG/xGA/Gol/PPDA per tim. Jadi fitur ini hilang
+                 tanpa pengganti sejak 18 Jun 2026. Digerbangi keberadaan data,
+                 bukan dihidupkan tanpa syarat, supaya tak merender tabel penuh
+                 "—" saat statistik tim memang tak ada. -->
+            <div v-if="homeStats || awayStats" class="flex gap-2 items-start">
 
             <!-- ─── Kolom Kiri ─── -->
             <div class="flex-1 space-y-2">
