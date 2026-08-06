@@ -986,13 +986,21 @@ const statsPending = ref(false)
 // Pilih baris stats paling kaya: skor kelengkapan detail dulu, lalu matches_played.
 // Hindari baris kosong (mis. baris "FIFA World Cup" timnas yang belum mulai →
 // possession/shots 0) saat tim punya baris kompetisi lain yang penuh datanya.
-function pickRichestStats(rows: TeamStats[] | null): TeamStats | null {
+function pickRichestStats(rows: TeamStats[] | null, teamName?: string): TeamStats | null {
   if (!rows?.length) return null
+  // `/stats?team=` mencocokkan SUBSTRING, jadi satu query bisa mengembalikan
+  // KLUB BERBEDA: "Fortaleza" (Brasileirão) dan "Fortaleza CEIF" (Liga BetPlay).
+  // Tanpa penyaringan nama-persis, pemenangnya ditentukan skor/mp yang bisa
+  // seri — lalu jatuh ke urutan baris DB, yaitu kebetulan. Nama persis
+  // dimenangkan lebih dulu; substring tetap jadi cadangan supaya varian nama
+  // (mis. "Willem II" → "Willem II Tilburg") tetap ketemu.
+  const exact = teamName ? rows.filter((r) => r.team_name === teamName) : []
+  const pool = exact.length ? exact : rows
   const score = (r: TeamStats) => {
     const fields = [r.avg_possession, r.avg_shots, r.sc_big_chances_pm, r.sc_own_half_passes_pct]
     return fields.filter((v) => v != null && v > 0).length
   }
-  return [...rows].sort(
+  return [...pool].sort(
     (a, b) => score(b) - score(a) || (b.matches_played ?? 0) - (a.matches_played ?? 0),
   )[0]
 }
@@ -1011,8 +1019,8 @@ async function fetchTeamStats() {
         query: { team: match.value.away_team },
       }).catch(() => null),
     ])
-    homeStats.value = pickRichestStats(h)
-    awayStats.value = pickRichestStats(a)
+    homeStats.value = pickRichestStats(h, match.value.home_team)
+    awayStats.value = pickRichestStats(a, match.value.away_team)
   } finally {
     statsPending.value = false
   }
@@ -1346,7 +1354,14 @@ watch([graphLineup, managerContext], () => {
 watch(activeTab, (tab) => {
   if (tab === 'statistik' && !statsLoaded.value) {
     statsLoaded.value = true
+    // `refreshGraphData()` hanya memuat sumber graph (data-summary, history,
+    // player-stats, team-statistics). Tabel perbandingan statistik tim di tab
+    // ini dibaca dari `homeStats`/`awayStats`, yang HANYA diisi
+    // `fetchTeamStats()` (endpoint `/stats`). Pemanggilannya hilang di commit
+    // aacd81a saat UI di-rebind ke sumber graph, sehingga sejak itu seluruh
+    // baris xG/Gol/PPDA menampilkan "—" untuk SEMUA match.
     refreshGraphData()
+    fetchTeamStats()
   }
   if (tab === 'odds' && !oddsLoaded.value) {
     oddsLoaded.value = true
