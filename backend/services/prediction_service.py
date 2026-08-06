@@ -2947,16 +2947,25 @@ class PredictionService:
         match: Match,
         team_name: str,
         season: str,
+        league: str | None = None,
     ) -> tuple[int, dict[str, float]]:
         """Build current-season rates from completed league matches before kickoff.
 
         TeamStats is a live aggregate and therefore cannot be trusted for a
         historical replay.  The match table is the point-in-time source of
         truth here; the target is excluded by the strict date comparison.
+
+        `league` = kompetisi yang di-agregasi; default kompetisi match itu
+        sendiri. Untuk laga CUP, pemanggil mengirim liga DOMESTIK asal statistik
+        — meng-agregasi laga cup saja menghasilkan sampel 1-2 laga yang lalu
+        MENGHAPUS stats domestik yang sudah benar ditemukan fallback.
+        Kunci PIT tak berubah: `cutoff_at` tetap `min(match_date, sekarang)`,
+        jadi hanya laga SEBELUM kickoff yang terhitung.
         """
         if not match.match_date:
             return 0, {}
-        cache_key = (match.id, team_name, season, match.match_date)
+        scope_league = league or match.league
+        cache_key = (match.id, team_name, season, match.match_date, scope_league)
         cached = self._seasonal_observed_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -2969,7 +2978,7 @@ class PredictionService:
             self.db.query(Match, MatchStatistics)
             .outerjoin(MatchStatistics, MatchStatistics.match_id == Match.id)
             .filter(
-                Match.league == match.league,
+                Match.league == scope_league,
                 Match.match_date >= season_start,
                 Match.match_date < cutoff_at,
                 Match.status == "finished",
@@ -3137,7 +3146,23 @@ class PredictionService:
         season = self._resolve_season(match.league)
         if season is None or season in _SENTINEL_SEASONS:
             return stats
-        completed_matches, observed_rates = self._seasonal_observed_rates(match, team_name, season)
+        # Statistik bisa datang dari kompetisi LAIN: untuk laga cup,
+        # `_get_enriched_stats` jatuh ke liga domestik tim (fallback yang memang
+        # disengaja). Agregat point-in-time dan baseline musim-lalu HARUS
+        # mengikuti kompetisi asal statistik itu — kalau tidak, keduanya dihitung
+        # di dalam CUP, yang sampelnya 1-2 laga dan tak punya baris TeamStats
+        # musim lalu, lalu MENGHAPUS stats domestik yang sudah benar ditemukan
+        # (terukur match 48715 Copa do Brasil: xG 0.79 → None, λ → default 1.3).
+        # Musimnya ikut kompetisi asal juga: kalender Brasil "2026" ≠ "2026-2027"
+        # yang di-resolve dari nama cup.
+        stats_league = str(stats.get("stats_source") or "") or match.league
+        season_for_stats = self._resolve_season(stats_league) or season
+        if stats_league != match.league:
+            logger.info(
+                "       [SeasonScope] %s: agregat PIT & baseline mengikuti '%s' "
+                "(kompetisi match: '%s')", team_name, stats_league, match.league)
+        completed_matches, observed_rates = self._seasonal_observed_rates(
+            match, team_name, season_for_stats, league=stats_league)
         current = dict(stats)
         current_xg_matches = int(observed_rates.get("_current_xg_matches") or 0)
         current_home_xg_matches = int(observed_rates.get("_current_home_xg_matches") or 0)
@@ -3189,7 +3214,7 @@ class PredictionService:
             elif not str(current.get("stats_source") or "").startswith("arbitrated:") and key not in observed_rates:
                 current[key] = None
         prior, prior_source, prior_matches, prior_xg_provenance = self._prior_season_lambda_baseline(
-            team_name, match.league, canonical_team_id, season,
+            team_name, stats_league, canonical_team_id, season_for_stats,
         )
         blended = blend_lambda_inputs(
             current,
