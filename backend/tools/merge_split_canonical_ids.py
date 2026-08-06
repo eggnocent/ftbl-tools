@@ -42,6 +42,7 @@ from sqlalchemy import text
 
 from backend.models.database import (SessionLocal, Match, TeamStats, TeamCanonical,
                                      TeamAliasCanonical, TeamProviderId, init_db)
+from backend.services.team_identity_merge import merge_canonical_entities
 from backend.services.team_identity_service import normalize_team_name
 from backend.tools.merge_split_team_names import VERIFIED_PAIRS
 
@@ -53,16 +54,9 @@ EXTRA_PAIRS: list[tuple[str, str]] = [
     ("Chinese Super League", "Henan"),         # Henan FC ≡ Henan Songshan Longmen
 ]
 
-# Tabel yang menunjuk identitas dan HARUS ikut dipindah.
-#
-# `team_stat_snapshots` SENGAJA tidak ada di sini: tabel itu APPEND-ONLY dan
-# ditegakkan trigger DB (`UPDATE` → "team_stat_snapshots is append-only").
-# Itu benar dan bukan penghalang — snapshot merekam apa yang berlaku SAAT
-# ditulis, jadi menulis ulang identitasnya justru memalsukan rekaman. 25 baris
-# di sana tetap menunjuk entitas yang kini MERGED; pembacanya harus mengikuti
-# rantai merge, bukan mengandalkan snapshot ikut berubah.
-_REF_TABLES = ("matches.home_canonical_team_id", "matches.away_canonical_team_id",
-               "team_stats.canonical_team_id")
+# Mekanika merge (alias disalin, provider dipindah, referensi di-repoint,
+# yang kalah ditandai MERGED) ada di `services/team_identity_merge.py` —
+# dipakai bersama tool penggabung entitas kembar.
 
 
 def _split_pairs(db) -> dict[tuple[str, str], set[int]]:
@@ -114,41 +108,10 @@ def run(apply: bool = False) -> dict:
                       f"{loser}:{str(names.get(loser))[:20]:<22} → {survivor}:{names.get(survivor)}")
                 if not apply:
                     continue
-                # 1. Alias milik yang kalah DISALIN ke pemenang.
-                have = {a.alias for a in db.query(TeamAliasCanonical).filter(
-                    TeamAliasCanonical.canonical_team_id == survivor).all()}
-                for a in db.query(TeamAliasCanonical).filter(
-                        TeamAliasCanonical.canonical_team_id == loser).all():
-                    if a.alias and a.alias not in have:
-                        db.add(TeamAliasCanonical(canonical_team_id=survivor, alias=a.alias,
-                                                  provider=None, source="merge_split_canonical_ids"))
-                        have.add(a.alias)
-                        stat["aliases"] += 1
-                if names.get(loser) and names[loser] not in have:
-                    db.add(TeamAliasCanonical(canonical_team_id=survivor, alias=names[loser],
-                                              provider=None, source="merge_split_canonical_ids"))
-                    stat["aliases"] += 1
-                # 2. Provider mapping — dipindah langsung. Bentrok MUSTAHIL:
-                #    `ux_team_provider_ids_provider_id` unik pada
-                #    (provider, provider_team_id) secara GLOBAL, jadi satu
-                #    provider-id hanya bisa dimiliki satu entitas dan pemenang
-                #    tak mungkin sudah memegang milik yang kalah. Cabang
-                #    penanganan bentrok sengaja TIDAK ditulis — kode yang tak
-                #    bisa dieksekusi hanya menyesatkan pembaca berikutnya.
-                for m in db.query(TeamProviderId).filter(
-                        TeamProviderId.canonical_team_id == loser).all():
-                    m.canonical_team_id = survivor
-                    stat["providers"] += 1
-                # 3. Referensi identitas.
-                for ref in _REF_TABLES:
-                    tbl, col = ref.split(".")
-                    stat["refs"] += db.execute(
-                        text(f"UPDATE {tbl} SET {col} = :s WHERE {col} = :l"),
-                        {"s": survivor, "l": loser}).rowcount or 0
-                # 4. Tandai MERGED — konvensi yang sudah dipakai 4 baris di DB.
-                row = db.query(TeamCanonical).filter(TeamCanonical.id == loser).first()
-                if row:
-                    row.status = "MERGED"
+                res = merge_canonical_entities(db, survivor, loser)
+                stat["aliases"] += res["aliases"]
+                stat["providers"] += res["providers"]
+                stat["refs"] += res["refs"]
         if apply:
             db.commit()
 
