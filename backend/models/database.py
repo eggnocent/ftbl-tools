@@ -163,6 +163,11 @@ class TeamStats(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     team_name = Column(String, nullable=False)
+    # Identitas klub. Diisi terpisah oleh `backfill_team_stats_identity.py`;
+    # jalur baca masih memakai `team_name` + himpunan alias, jadi kolom ini
+    # belum mengubah perilaku apa pun sampai pembacanya dialihkan.
+    canonical_team_id = Column(Integer, ForeignKey("teams_canonical.id"),
+                               nullable=True, index=True)
     fbref_team_id = Column(String, nullable=True)
     sofascore_team_id = Column(Integer, nullable=True)
     league = Column(String, nullable=False)
@@ -2312,6 +2317,12 @@ def init_db():
             ("matches",      "home_canonical_team_id", "INTEGER"),
             ("matches",      "away_canonical_team_id", "INTEGER"),
             ("matches",      "mapping_status",         "TEXT"),
+            # `team_stats` satu-satunya tabel stats yang masih dikunci NAMA
+            # (`matches`, `player_stats`, `team_stat_snapshots`,
+            # `fifa_team_rankings` sudah terikat identitas). Kolom ini diisi
+            # `backfill_team_stats_identity.py`; PEMBACA belum dialihkan ke sini
+            # — pengalihan itu langkah terpisah dengan review sendiri.
+            ("team_stats",   "canonical_team_id",      "INTEGER"),
             ("match_lineups", "h2h_data",              "TEXT"),
             ("match_lineups", "home_bench",            "TEXT"),
             ("match_lineups", "away_bench",            "TEXT"),
