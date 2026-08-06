@@ -3688,6 +3688,181 @@ def _run_match_all_data(job_id: int, match_id: int):
         db.close()
 
 
+def _today_scheduled_match_ids(db: Session) -> tuple[str, list[int]]:
+    """Return every scheduled match in today's WIB calendar day.
+
+    This intentionally does not inherit dashboard's optional league, search, or
+    hour filters.  The batch action has one explicit contract: scrape *all*
+    scheduled matches today.
+    """
+    today = _now_wib().replace(hour=0, minute=0, second=0, microsecond=0)
+    tomorrow = today + timedelta(days=1)
+    match_ids = [
+        int(row[0])
+        for row in (
+            db.query(Match.id)
+            .filter(
+                Match.status == "scheduled",
+                Match.match_date >= today,
+                Match.match_date < tomorrow,
+            )
+            .order_by(Match.match_date.asc(), Match.id.asc())
+            .all()
+        )
+    ]
+    return today.date().isoformat(), match_ids
+
+
+def _run_today_match_all_data_batch(batch_job_id: int, match_ids: list[int]) -> None:
+    """Run today's match-detail scrape sequentially and expose one parent job.
+
+    FotMob match pages can fan out into many player-profile requests, so a batch
+    deliberately processes one match at a time.  Each child keeps its normal
+    MATCH_ALL_DATA job/result for diagnosis; the parent only aggregates progress.
+    """
+    from backend.models.database import SessionLocal
+
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    results: list[dict] = []
+    try:
+        parent = service.get_scrape_job(batch_job_id)
+        if not parent or parent.status == "CANCELLED":
+            return
+        service.mark_scrape_job_running(batch_job_id)
+
+        for match_id in match_ids:
+            parent = service.get_scrape_job(batch_job_id)
+            if not parent or parent.status == "CANCELLED":
+                return
+
+            child = service.create_scrape_job(
+                "MATCH_ALL_DATA",
+                "match",
+                match_id,
+                "missing_only",
+                {"batch_job_id": batch_job_id, "phase": "resolving"},
+            )
+            _run_match_all_data(child.id, match_id)
+
+            # `_run_match_all_data` uses its own session.  Expire this session
+            # before reading the child's final status.
+            db.expire_all()
+            child = service.get_scrape_job(child.id)
+            child_status = child.status if child else "FAILED"
+            item = {
+                "match_id": str(match_id),
+                "job_id": child.id if child else None,
+                "status": child_status,
+                "error_summary": child.error_summary if child else "child job not found",
+            }
+            results.append(item)
+            failed = child_status in {"FAILED", "CANCELLED"}
+            service.update_scrape_job_progress(
+                batch_job_id,
+                processed_delta=1,
+                success_delta=0 if failed else 1,
+                failed_delta=1 if failed else 0,
+                result={"items": results},
+                error_summary=item["error_summary"] if failed else None,
+            )
+
+        parent = service.get_scrape_job(batch_job_id)
+        if not parent or parent.status == "CANCELLED":
+            return
+        failed_count = sum(1 for item in results if item["status"] in {"FAILED", "CANCELLED"})
+        partial_count = sum(1 for item in results if item["status"] == "PARTIAL_SUCCESS")
+        result = {
+            "items": results,
+            "summary": {
+                "total_matches": len(results),
+                "successful_matches": len(results) - failed_count,
+                "failed_matches": failed_count,
+                "partial_matches": partial_count,
+            },
+        }
+        if failed_count == len(results) and results:
+            service.mark_scrape_job_failed(
+                batch_job_id,
+                result=result,
+                error_summary=f"all {failed_count} match scrape job(s) failed",
+            )
+        elif failed_count:
+            service.mark_scrape_job_partial(
+                batch_job_id,
+                result=result,
+                error_summary=f"{failed_count} match scrape job(s) failed",
+            )
+        else:
+            service.mark_scrape_job_success(batch_job_id, result=result)
+    except Exception as exc:
+        logger.exception("[ScrapeToday] batch job %s failed", batch_job_id)
+        try:
+            parent = service.get_scrape_job(batch_job_id)
+            if parent and parent.status != "CANCELLED":
+                service.mark_scrape_job_failed(
+                    batch_job_id,
+                    result={"items": results},
+                    error_summary=str(exc),
+                )
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
+@router.post("/scrape/matches/today/all")
+def scrape_today_match_all_data_job(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Queue every *scheduled* match in today's WIB calendar day.
+
+    This is purposely a fixed-scope dashboard action, not a generic arbitrary
+    date-range endpoint.  It avoids accidentally launching an expensive scrape
+    across a multi-day dashboard filter.
+    """
+    date_key, match_ids = _today_scheduled_match_ids(db)
+    if not match_ids:
+        return {"status": "NO_MATCHES", "date": date_key, "total_items": 0}
+
+    scope_key = f"today-scheduled:{date_key}"
+    jobs = ScrapeJobService(db)
+    active = jobs.find_active_scrape_job(
+        job_type="MATCH_ALL_DATA_BATCH",
+        scope_type="all",
+        scope_key=scope_key,
+    )
+    if active:
+        return {
+            "status": active.status,
+            "job_id": active.id,
+            "date": date_key,
+            "total_items": active.total_items,
+            "reused": True,
+        }
+
+    # Mark RUNNING before returning so an external generic worker cannot claim a
+    # batch job that is owned by this request's BackgroundTask.
+    job = jobs.create_scrape_job(
+        "MATCH_ALL_DATA_BATCH",
+        "all",
+        scope_key,
+        "missing_only",
+        {"date": date_key, "match_ids": match_ids},
+        total_items=len(match_ids),
+        start_immediately=True,
+        worker_id="api-background:today-match-batch",
+    )
+    background_tasks.add_task(_run_today_match_all_data_batch, job.id, match_ids)
+    return {
+        "status": "QUEUED",
+        "job_id": job.id,
+        "date": date_key,
+        "total_items": len(match_ids),
+    }
+
+
 @router.post("/scrape/match/{match_id}/all")
 def scrape_match_all_data_job(
     match_id: int,

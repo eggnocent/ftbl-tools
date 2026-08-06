@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -8,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.api.routes import router
+import backend.api.routes as routes
 from backend.models.database import Base, Match, ScrapeJob, WhoScoredStage, get_db
 from backend.services.match_identity_service import MatchIdentityService
 from backend.services.scrape_job_service import ScrapeJobService
@@ -300,3 +303,40 @@ def test_match_all_data_plan_still_flags_missing_team_mapping(client):
 
     assert plan["status"] != "READY"
     assert any("fotmob" in str(item).lower() for item in plan.get("missing", []))
+
+
+def test_today_match_batch_queues_only_todays_scheduled_matches(client, monkeypatch):
+    api, db = client
+    now = datetime(2026, 8, 6, 12, 0)
+    monkeypatch.setattr(routes, "_now_wib", lambda: now)
+    monkeypatch.setattr(routes, "_run_today_match_all_data_batch", lambda *_: None)
+
+    today = _ready_match(db, match_id=15731)
+    today.match_date = datetime(2026, 8, 6, 20, 0)
+    today.status = "scheduled"
+    tomorrow = Match(
+        id=15732,
+        home_team="Tomorrow Home",
+        away_team="Tomorrow Away",
+        league="Test League",
+        match_date=datetime(2026, 8, 7, 1, 0),
+        status="scheduled",
+    )
+    finished = Match(
+        id=15733,
+        home_team="Finished Home",
+        away_team="Finished Away",
+        league="Test League",
+        match_date=datetime(2026, 8, 6, 19, 0),
+        status="finished",
+    )
+    db.add_all([tomorrow, finished])
+    db.commit()
+
+    response = api.post("/api/scrape/matches/today/all")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "QUEUED"
+    assert response.json()["total_items"] == 1
+    job = db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA_BATCH").one()
+    assert job.payload_json["match_ids"] == [today.id]

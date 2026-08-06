@@ -207,6 +207,96 @@ const scraping     = ref(false)
 const scrapeMessage = ref<string | null>(null)
 let scrapeTimer: ReturnType<typeof setTimeout> | null = null
 
+interface TodayMatchScrapeJob {
+  id: number
+  status: string
+  total_items: number
+  processed_items: number
+  success_count: number
+  failed_count: number
+  progress_percent: number
+  error_summary?: string | null
+}
+
+const todayMatchScrapeJob = ref<TodayMatchScrapeJob | null>(null)
+let todayMatchScrapePoll: ReturnType<typeof setTimeout> | null = null
+let todayMatchScrapePollGeneration = 0
+const todayMatchTerminalStatuses = new Set(['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'])
+const todayMatchScrapeRunning = computed(() => {
+  const current = todayMatchScrapeJob.value
+  return !!current && !todayMatchTerminalStatuses.has(current.status)
+})
+const canScrapeTodayMatches = computed(() =>
+  selectedDayIndex.value === 0 && status.value === 'scheduled'
+)
+
+function stopTodayMatchScrapePolling() {
+  if (todayMatchScrapePoll) clearTimeout(todayMatchScrapePoll)
+  todayMatchScrapePoll = null
+  todayMatchScrapePollGeneration += 1
+}
+
+async function pollTodayMatchScrapeJob(jobId: number, generation: number) {
+  if (generation !== todayMatchScrapePollGeneration) return
+  try {
+    const job = await $fetch<TodayMatchScrapeJob>(`/scrape/jobs/${jobId}`, {
+      baseURL: config.public.apiBase,
+    })
+    if (generation !== todayMatchScrapePollGeneration) return
+    todayMatchScrapeJob.value = job
+    if (todayMatchTerminalStatuses.has(job.status)) {
+      stopTodayMatchScrapePolling()
+      await refresh()
+      const suffix = job.failed_count ? ` · ${job.failed_count} gagal` : ''
+      scrapeMessage.value = `Scrape match hari ini ${job.status === 'SUCCESS' ? 'selesai' : 'selesai sebagian'}: ${job.success_count}/${job.total_items}${suffix}`
+      scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 6000)
+      return
+    }
+  } catch {
+    if (generation !== todayMatchScrapePollGeneration) return
+    scrapeMessage.value = 'Gagal membaca progress scrape match hari ini'
+    stopTodayMatchScrapePolling()
+    return
+  }
+  if (generation !== todayMatchScrapePollGeneration) return
+  todayMatchScrapePoll = setTimeout(
+    () => void pollTodayMatchScrapeJob(jobId, generation),
+    2500,
+  )
+}
+
+async function handleScrapeTodayMatches() {
+  if (!canScrapeTodayMatches.value || todayMatchScrapeRunning.value) return
+  stopTodayMatchScrapePolling()
+  const generation = todayMatchScrapePollGeneration
+  try {
+    const queued = await $fetch<{ status: string; job_id?: number; total_items: number }>(
+      '/scrape/matches/today/all',
+      { baseURL: config.public.apiBase, method: 'POST' },
+    )
+    if (queued.status === 'NO_MATCHES') {
+      scrapeMessage.value = 'Tidak ada match akan datang hari ini untuk di-scrape'
+      scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+      return
+    }
+    if (!queued.job_id) throw new Error('batch job id missing')
+    todayMatchScrapeJob.value = {
+      id: queued.job_id,
+      status: queued.status,
+      total_items: queued.total_items,
+      processed_items: 0,
+      success_count: 0,
+      failed_count: 0,
+      progress_percent: 0,
+    }
+    scrapeMessage.value = `Memulai scrape ${queued.total_items} match hari ini...`
+    await pollTodayMatchScrapeJob(queued.job_id, generation)
+  } catch {
+    scrapeMessage.value = 'Gagal memulai scrape match hari ini'
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
+  }
+}
+
 async function handleRefreshEspn() {
   if (scraping.value) return
   scraping.value = true
@@ -461,6 +551,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (scrapeTimer)         clearTimeout(scrapeTimer)
   stopTierBScrapePolling()
+  stopTodayMatchScrapePolling()
   window.removeEventListener('tour:open-tools', onTourOpenTools)
   window.removeEventListener('tour:close-tools', onTourCloseTools)
 })
@@ -887,6 +978,21 @@ const activeFilterCount = computed(() => {
         </template>
 
         <div class="flex-1" />
+
+        <button
+          v-if="canScrapeTodayMatches"
+          class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-all disabled:opacity-50"
+          :disabled="todayMatchScrapeRunning"
+          title="Scrape semua match akan datang hari ini"
+          @click="handleScrapeTodayMatches"
+        >
+          <Loader2 v-if="todayMatchScrapeRunning" class="w-3.5 h-3.5 animate-spin" />
+          <Database v-else class="w-3.5 h-3.5" />
+          <span v-if="todayMatchScrapeRunning">
+            Scrape {{ todayMatchScrapeJob?.processed_items }}/{{ todayMatchScrapeJob?.total_items }}
+          </span>
+          <span v-else>Scrape match data hari ini</span>
+        </button>
 
         <!-- Secondary: Hour filter -->
         <div class="relative">
