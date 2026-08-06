@@ -97,6 +97,8 @@ interface MatchDetail {
   status: string
   home_score?: number | null
   away_score?: number | null
+  home_canonical_team_id?: number | null
+  away_canonical_team_id?: number | null
   predictions: Prediction[]
   best_bet?: BestBet | null
   best_bet_suppressed?: SuppressedBestBet | null
@@ -1009,14 +1011,24 @@ async function fetchTeamStats() {
   if (!match.value) return
   statsPending.value = true
   try {
+    // `team=` mencocokkan SUBSTRING — "Fortaleza" menjaring klub Brasil DAN
+    // "Fortaleza CEIF" di Kolombia. `canonical_team_id` menyeleksi berbasis
+    // identitas sehingga tak ada tebakan; nama tetap dikirim sebagai cadangan
+    // untuk baris `matches` yang identitasnya belum terpetakan.
     const [h, a] = await Promise.all([
       $fetch<TeamStats[]>('/stats', {
         baseURL: config.public.apiBase,
-        query: { team: match.value.home_team },
+        query: {
+          team: match.value.home_team,
+          canonical_team_id: match.value.home_canonical_team_id ?? undefined,
+        },
       }).catch(() => null),
       $fetch<TeamStats[]>('/stats', {
         baseURL: config.public.apiBase,
-        query: { team: match.value.away_team },
+        query: {
+          team: match.value.away_team,
+          canonical_team_id: match.value.away_canonical_team_id ?? undefined,
+        },
       }).catch(() => null),
     ])
     homeStats.value = pickRichestStats(h, match.value.home_team)

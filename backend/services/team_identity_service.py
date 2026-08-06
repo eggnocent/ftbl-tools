@@ -55,6 +55,38 @@ def normalize_team_name(name: str | None) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def identity_team_names(db: Session, canonical_team_id: int | None) -> set[str]:
+    """Semua nama yang dikenal milik satu identitas klub.
+
+    Gabungan `canonical_name` + seluruh alias + nama provider yang sudah
+    TERVERIFIKASI. Diekstrak agar `resolve_team_stats_row` dan pembaca lain
+    (mis. endpoint `GET /stats`) memakai definisi identitas yang SAMA —
+    menyalinnya adalah kelas bug yang berulang di repo ini.
+    """
+    if not canonical_team_id:
+        return set()
+    names: set[str] = set()
+    team = db.query(TeamCanonical).filter(TeamCanonical.id == canonical_team_id).first()
+    if team and team.canonical_name:
+        names.add(team.canonical_name)
+    names.update(
+        alias.alias
+        for alias in db.query(TeamAliasCanonical).filter(
+            TeamAliasCanonical.canonical_team_id == canonical_team_id
+        ).all()
+        if alias.alias
+    )
+    names.update(
+        mapping.provider_team_name
+        for mapping in db.query(TeamProviderId).filter(
+            TeamProviderId.canonical_team_id == canonical_team_id,
+            TeamProviderId.status.in_(VERIFIED_STATUSES),
+        ).all()
+        if mapping.provider_team_name
+    )
+    return names
+
+
 def resolve_team_stats_row(
     db: Session,
     team_name: str,
@@ -113,24 +145,7 @@ def resolve_team_stats_row(
             reverse=True,
         )[0]
 
-    identity_names: set[str] = set()
-    if canonical_team_id:
-        team = db.query(TeamCanonical).filter(TeamCanonical.id == canonical_team_id).first()
-        if team:
-            identity_names.add(team.canonical_name)
-        identity_names.update(
-            alias.alias
-            for alias in db.query(TeamAliasCanonical).filter(
-                TeamAliasCanonical.canonical_team_id == canonical_team_id
-            ).all()
-        )
-        identity_names.update(
-            mapping.provider_team_name
-            for mapping in db.query(TeamProviderId).filter(
-                TeamProviderId.canonical_team_id == canonical_team_id,
-                TeamProviderId.status.in_(VERIFIED_STATUSES),
-            ).all()
-        )
+    identity_names = identity_team_names(db, canonical_team_id)
 
     requested = normalize_team_name(team_name)
     normalized_names = {normalize_team_name(name) for name in identity_names if name}

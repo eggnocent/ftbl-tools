@@ -72,7 +72,11 @@ from backend.scraper.espn import (
 )
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
-from backend.services.team_identity_service import TeamIdentityService, resolve_team_stats_row
+from backend.services.team_identity_service import (
+    TeamIdentityService,
+    identity_team_names,
+    resolve_team_stats_row,
+)
 from backend.services.team_name_registry import build_team_name_anchors, stable_team_name
 from backend.core.prediction.prior_xg_resolver import resolve_prior_xg
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
@@ -1099,6 +1103,7 @@ def get_team_stats(
     league: str | None = None,
     team: str | None = None,
     season: str | None = None,
+    canonical_team_id: int | None = None,
     db: Session = Depends(get_db),
 ):
     """Ambil statistik tim.
@@ -1106,11 +1111,30 @@ def get_team_stats(
     season: filter musim eksplisit (mis. "2025-2026"). Default = musim berjalan
     per liga (canonical) agar tidak nampilin campur musim. Baris NT (sentinel
     "NT"/None) selalu disertakan karena tidak punya versi musim yang lebih baru.
+
+    canonical_team_id: seleksi berbasis IDENTITAS, bukan tebak-nama. Filter
+    `team=` mencocokkan SUBSTRING, jadi satu query bisa mengembalikan KLUB
+    BERBEDA — `team=Fortaleza` menjaring `Fortaleza` (Brasileirão) DAN
+    `Fortaleza CEIF` (Liga BetPlay), dan pemanggil terpaksa menebak mana yang
+    dimaksud. Dengan id, nama yang dipakai diambil dari himpunan identitas
+    (`canonical_name` + alias + nama provider terverifikasi) lewat helper yang
+    SAMA dengan `resolve_team_stats_row`, sehingga jalur baca UI dan jalur baca
+    prediksi tak bisa berbeda pendapat soal siapa klub ini.
     """
     query = db.query(TeamStats)
     if league:
         query = query.filter(TeamStats.league == league)
-    if team:
+    if canonical_team_id:
+        names = identity_team_names(db, canonical_team_id)
+        if names:
+            query = query.filter(TeamStats.team_name.in_(sorted(names)))
+        elif team:
+            # Id tak dikenal → jangan diam-diam mengembalikan SEMUA tim; turun
+            # ke perilaku lama hanya bila pemanggil juga mengirim nama.
+            query = query.filter(TeamStats.team_name.ilike(f"%{team}%"))
+        else:
+            return []
+    elif team:
         query = query.filter(TeamStats.team_name.ilike(f"%{team}%"))
     if season:
         query = query.filter(TeamStats.season == season)
@@ -8504,6 +8528,10 @@ def _match_to_dict(m: Match) -> dict:
         "away_team": m.away_team,
         "home_team_sofascore_id": getattr(m, "home_team_sofascore_id", None),
         "away_team_sofascore_id": getattr(m, "away_team_sofascore_id", None),
+        # Identitas kanonik — dipakai UI agar `GET /stats` bisa menyeleksi
+        # berbasis identitas alih-alih menebak dari substring nama.
+        "home_canonical_team_id": getattr(m, "home_canonical_team_id", None),
+        "away_canonical_team_id": getattr(m, "away_canonical_team_id", None),
         "match_date": m.match_date.isoformat() if m.match_date else None,
         "league": m.league,
         "status": m.status,
