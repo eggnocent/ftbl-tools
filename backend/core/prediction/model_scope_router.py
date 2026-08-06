@@ -28,9 +28,16 @@ Guardrails:
 from __future__ import annotations
 
 # ── Competition classification sets ───────────────────────────────────────────
-# Keep in sync with prediction_service._NT_COMPETITIONS and _CUP_LEAGUES.
-# Do NOT import from prediction_service (service layer should not be a hard
-# dependency of core routing logic).
+# `_DOMESTIC_CUP` DITURUNKAN dari registri ingest `espn.CUP_LEAGUES`, tak lagi
+# diketik ulang: daftar manualnya berisi 7 cup sementara registri sudah mengenal
+# 50, sehingga 35 cup (Copa do Brasil, Copa Colombia, King's Cup, Scottish Cup, …)
+# jatuh ke `UNKNOWN_SCOPE_BLOCKED` dan tak terjangkau audit sama sekali.
+#
+# Larangan lama "jangan impor dari prediction_service" TETAP dihormati — yang
+# diimpor adalah `scraper.espn`, modul DAUN yang tak mengimpor apa pun dari
+# `backend.*` (terverifikasi), jadi tak ada siklus maupun ketergantungan ke
+# service layer.
+from backend.scraper.espn import CUP_LEAGUES as _REGISTERED_CUPS
 
 _NT_COMPETITIONS: frozenset[str] = frozenset({
     "FIFA World Cup",
@@ -59,15 +66,11 @@ _CONTINENTAL_CLUB: frozenset[str] = frozenset({
     "Concacaf League",
 })
 
-_DOMESTIC_CUP: frozenset[str] = frozenset({
-    "FA Cup",
-    "Carabao Cup",
-    "Copa del Rey",
-    "Coppa Italia",
-    "DFB-Pokal",
-    "Coupe de France",
-    "U.S. Open Cup",
-})
+# Cup terdaftar MINUS yang sudah diklasifikasi kontinental — urutan cabang di
+# `resolve_model_scope_by_competition` memeriksa kontinental lebih dulu, jadi
+# pengurangan ini menjaga klasifikasi lama tetap utuh sekaligus menutup 35 cup
+# domestik yang dulu ter-blokir.
+_DOMESTIC_CUP: frozenset[str] = frozenset(_REGISTERED_CUPS) - _CONTINENTAL_CLUB
 
 # Known domestic leagues — everything else that is not NT/continental/cup also
 # falls through to domestic_league, but listing the main ones here allows the

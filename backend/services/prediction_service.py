@@ -42,15 +42,24 @@ from backend.core.prediction.prior_xg_resolver import native_xg_rates, resolve_p
 
 logger = logging.getLogger(__name__)
 
-# Kompetisi tanpa stats musim penuh yang reliable — dipakai untuk fallback logic
-_CUP_LEAGUES = {
-    "FA Cup", "Carabao Cup",
-    "Copa del Rey", "Coppa Italia", "DFB-Pokal", "Coupe de France",
-    "Champions League", "Europa League", "Conference League",
-    "CONMEBOL Libertadores", "CONMEBOL Sudamericana",
-    "AFC Champions League Elite",
-    "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
-}
+# Kompetisi tanpa stats musim penuh yang reliable — dipakai untuk fallback logic.
+#
+# DITURUNKAN dari `espn.CUP_LEAGUES`, tak lagi diketik ulang. Dulu daftar ini
+# berisi 14 cup klub sementara registri ingest sudah mengenal 50 → 35 cup
+# (Copa do Brasil, Copa Argentina, Copa Colombia, King's Cup, Scottish Cup, …)
+# diam-diam diperlakukan sebagai LIGA oleh seluruh logika hilir: venue split
+# dipercaya penuh alih-alih di-blend 50%, koreksi HA liga ikut jalan, dan baris
+# cup tak dikecualikan dari pool stats domestik. Yang paling nyata: `US Open Cup`
+# — 78 laga di DB — memakai ejaan yang TIDAK ada di daftar lama (`U.S. Open Cup`,
+# 0 laga), jadi kompetisi itu memang tak pernah dapat perlakuan cup.
+#
+# Registri ingest dipilih sebagai sumber kebenaran karena di situlah kompetisi
+# didaftarkan saat pertama dikenal; menyalinnya ke sini berarti setiap cup baru
+# harus diingat manusia di dua tempat — kelas bug yang sama dengan `_XGA_LEAGUES`
+# dan `_ESPN_DEAD_SLUGS`. Dijaga `tests/test_cup_league_registry.py`.
+from backend.scraper.espn import CUP_LEAGUES as _ESPN_CUP_LEAGUES
+
+_CUP_LEAGUES = set(_ESPN_CUP_LEAGUES)
 
 # Kompetisi timnas — diperlakukan seperti cup (neutral venue, no season stats)
 _NT_COMPETITIONS = {
