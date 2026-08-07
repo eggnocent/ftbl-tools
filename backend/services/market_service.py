@@ -1825,10 +1825,34 @@ def _python_select_markets(
         if match_league else _DEFAULT_IMPLIED_OVER
     )
 
-    # λ-based minimum line floor: hindari rekomendasi trivial
-    # Over: min 2.5 (hindari Over 1.5 yang trivial untuk lam_sum tinggi)
-    # Under: min 2.5 (Under 1.5 hanya valid jika lam_sum ≤ ~1.0 — sangat jarang)
-    # Min line floor 2.5 — tidak pernah turun ke 1.5 (trivial/phantom edge)
+    # Lantai garis 2.5 — 1.5 tak pernah dipilih.
+    #
+    # ALASANNYA BUKAN "phantom edge" (klaim komentar lama, dan itu KELIRU: garis
+    # 1.5 dikuotasi bandar di 888 baris `match_odds`, jadi implied-nya riil —
+    # bukan konstanta seperti kasus quarter/whole-number di atas). Diukur
+    # 2026-08-06 di 3.723 prediksi O/U + 835 laga selesai ber-kuotasi 1.5:
+    #
+    #   1. Lantai ini nyaris tak mengikat. Under 1.5 lolos ambang seleksi Pass 2
+    #      (≥55%) hanya di 48/3.723 laga = 1,29% (Pass 1 ≥60%: 0,73%) — butuh
+    #      λ_sum ≤1,52. Yang membuang 1.5 di 98,7% laga adalah ambang prob,
+    #      bukan baris ini.
+    #   2. Di 1,3% sisanya pasar TERKALIBRASI, jadi tak ada yang bisa dipanen:
+    #      aktual 24,3% vs implied de-vig 24,5%, tiap bucket implied jatuh di
+    #      dalam CI aktualnya, ROI flat −5,8% ≈ persis vig.
+    #
+    # Jadi lantai ini higienitas (mempersempit permukaan di market yang belum
+    # punya edge terbukti — resolusi O/U 0,0038), BUKAN koreksi bias.
+    #
+    # Kapan layak ditinjau ulang: bucket λ_sum 1,2-1,6 menunjukkan Under 1.5
+    # menang 55,0% (n=60) sementara implied di bucket ber-kuotasi terendah 44,2%
+    # — selisih ~11pp. TAPI hanya n=2 laga di sana yang punya kuotasi 1.5 riil,
+    # jadi itu belum terukur. Prasyarat sebelum lantai ini dicabut: kumpulkan
+    # odds garis 1.5 untuk laga λ rendah sampai n≥50, lalu ukur ROI-nya.
+    #
+    # Catatan: Over 1.5 TIDAK dibuang oleh baris ini melainkan oleh gate MinOdds
+    # 1.30 (`_MIN_PICK_ODDS`) — harga rata-ratanya 1,26 dan 68% kuotasi di bawah
+    # gate. Over/Under 0.5 gugur lebih dulu secara aritmetika (P(Under 0.5) rata2
+    # 7,9% → 0/3.723 lolos ambang; Over 0.5 rata2 1,05 → 99% di bawah MinOdds).
     all_ou_lines = [(lv, pct, ls) for lv, pct, ls in all_ou_lines if lv >= 2.5]
 
     totals_odds = (market_odds or {}).get("totals", {})
@@ -1897,7 +1921,10 @@ def _python_select_markets(
             best_ou_model_pct = mp
 
     # Pass 2 (fallback): tidak ada yang lolos 60% → ambil model_pct tertinggi dengan gate 55%
-    # Min line tetap 2.5 — jangan fallback ke 1.5
+    # Lantai 2.5 tetap berlaku di sini — lihat alasan terukur di blok lantai di atas.
+    # Justru Pass 2-lah yang paling mungkin mendarat di 1.5 kalau lantai dicabut
+    # (Pass 1 ≥60% cuma 0,73% laga, Pass 2 ≥55% 1,29%), jadi menghilangkan filter
+    # di sini akan membatalkan lantai itu sendiri.
     if best_ou_gap == -999.0:
         all_fallback = [(float(l), float(p), l) for l, p in ou_table.items()
                         if l in _OU_VALID_LINES and float(l) >= 2.5]
