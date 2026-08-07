@@ -68,13 +68,62 @@ DEEPSEEK_THINKING_ENABLED: bool = os.getenv("DEEPSEEK_THINKING_ENABLED", "1").lo
 # Headroom TERPISAH (bukan pengali) — thinking butuh token SEBELUM jawaban; ditambahkan
 # di atas num_predict caller supaya budget jawaban yang sudah dituning per pemanggil
 # (600 Turn1, 1600-2000 single-shot) tetap utuh, bukan ikut membengkak/menyusut proporsional.
-# Default 8000 (dinaikkan dari 3000, 2026-08-05): headroom 3000 KONSISTEN kepotong
-# di percobaan pertama pada 5/5 live test Turn1 (retry-escalation ke 9000 selalu
-# yang akhirnya sukses) → base 3000 bukan "kadang kurang", tapi HAMPIR SELALU kurang
-# utk prompt Turn1 — 8000 jadi titik awal yang realistis (bukan tebakan defensif
-# lagi), retry-on-truncation (_call_with_truncation_retry) tetap jadi jaring
-# pengaman utk trace yg TETAP lebih panjang, bukan mekanisme koreksi UTAMA.
-DEEPSEEK_THINKING_TOKEN_HEADROOM: int = int(os.getenv("DEEPSEEK_THINKING_TOKEN_HEADROOM", "8000"))
+# Default 13000 (3000 → 8000 pada 2026-08-05, → 13000 pada 2026-08-07). Riwayat:
+# headroom 3000 KONSISTEN kepotong di percobaan pertama pada 5/5 live test Turn1
+# (retry-escalation ke 9000 selalu yang akhirnya sukses) → base 3000 bukan "kadang
+# kurang", tapi HAMPIR SELALU kurang utk prompt Turn1.
+#
+# 8000 → 13000 diturunkan dari DISTRIBUSI terukur, bukan tebakan defensif lagi.
+# 228 panggilan ber-`[usage]` di logs/backend.log (2026-08-04→07), disaring ke
+# prompt 2000-4500 token (= profil Turn1, n=154): p50 4.466 · p90 7.846 · p95 8.799
+# · p99 11.034 · max 11.742. Budget efektif lama = 8000 + num_predict 600 = 8.600,
+# yaitu ANTARA p90 dan p95 → 5,8% completion sukses melewatinya, dan hitungan
+# warning truncation-nya sendiri ~11% (25 warning; selisihnya wajar — retry di-sample
+# ulang jadi trace-nya bisa lebih pendek).
+#
+# 13000 → 20000 (masih 2026-08-07, beberapa jam kemudian): 13.600 TERBUKTI TERLALU
+# MEPET dalam SATU run. Match 47291, 11 panggilan, nol truncation — tapi satu sampel
+# vote mendarat di 13.571 token = **29 token (0,21%) di bawah plafon**. Max observed
+# melompat 11.742 → 13.571 (+15,6%) hanya dari 11 panggilan → sampel n=154 di atas
+# belum pernah menyentuh ekor kanannya, dan "margin 16%" itu habis sekali jalan.
+# Distribusi terkini (n=165): p50 4.570 · p90 8.108 · p95 8.804 · p99 11.742 · max
+# 13.571. Pelajaran yang SAMA dengan lantai-noise LLM di cutover gpt-5.4-mini (2
+# sampel dikira cukup, ternyata butuh 6): ekor tak bisa diestimasi dari sampel yang
+# belum pernah menyentuhnya.
+#
+# KENAPA 20000, bukan angka bulat lain: budget Turn1 jadi 20.600 — **di bawah 21.500
+# yang sudah TERBUKTI diterima API** (eskalasi retry 2026-08-07 di match 47290 balas
+# HTTP 200 pada budget itu). Jadi batas provider tidak ditebak, dipakai nilai yang
+# sudah tervalidasi lapangan. Margin ~52% di atas max observed.
+#
+# YANG TAK BISA DIBUKTIKAN dan wajib dipantau: bahwa thinking DeepSeek tidak MEMUAI
+# mengisi budget yang diberikan. Buktinya terkontaminasi seleksi — panggilan ber-budget
+# 21.500 hanya terjadi pada trace yang memang sudah panjang, jadi tak bisa dibandingkan
+# adil. Yang bisa dikatakan: retry di 21.500 menghasilkan 9.879-11.742, jauh di bawah
+# plafonnya (= tak ada tanda memuai sampai penuh). Sinyal bahaya = median completion
+# Turn1 ikut NAIK signifikan pasca-perubahan ini; kalau itu terjadi, turunkan lagi.
+#
+# KENAPA INI NYARIS GRATIS: `max_tokens` itu PLAFON, bukan target — trace pendek
+# tetap berhenti sendiri dan ditagih apa adanya. Yang dibayar hari ini justru lebih
+# mahal: response yang kepotong DIBUANG UTUH (_call_with_truncation_retry memanggil
+# ULANG dari nol, bukan melanjutkan), jadi satu truncation = token attempt-1 hangus
+# TAPI TETAP DITAGIH + wall-clock-nya hilang. Terukur di match 47290 (2026-08-07):
+# attempt-1 8.600 token / 530 detik dibuang, retry sukses 8.804 token / 73 detik →
+# Turn 1 kanonik 604,6s untuk pekerjaan yang muat dalam ~73s. Eskalasi retry sudah
+# lama menaikkan budget ke 21.500 (8.600 × 2,5) dan DITERIMA API, jadi 13.600 sudah
+# terbukti sah di sisi provider — kita cuma berhenti membayar percobaan pertama yang
+# sia-sia untuk sampainya ke sana.
+#
+# Yang TIDAK berubah: retry-on-truncation tetap jaring pengaman utk trace yg lebih
+# panjang dari 20.600 (eskalasi ×2,5 → 51.500), bukan mekanisme koreksi UTAMA.
+# Yang TIDAK dijanjikan: ini memotong LATENSI EKOR (kasus truncation), BUKAN latensi
+# thinking itu sendiri — Turn1 tetap puluhan detik. Varians throughput provider juga
+# di luar kendali knob ini: di 47290 attempt-1 jalan ~16 tok/s sementara retry-nya
+# ~120 tok/s pada prompt & model yang SAMA. Bukti bahwa keduanya terpisah: di 47291
+# Turn1 kanonik selesai 70,8s dgn completion 7.300 — di bawah budget LAMA 8.600, jadi
+# panggilan itu akan sukses sekali jalan di setelan lama juga. Yang benar-benar
+# diselamatkan headroom di run itu adalah 2 dari 10 sampel vote (9.299 & 13.571).
+DEEPSEEK_THINKING_TOKEN_HEADROOM: int = int(os.getenv("DEEPSEEK_THINKING_TOKEN_HEADROOM", "20000"))
 
 # Strict function-calling (endpoint /beta) — jaminan schema setara json_schema strict
 # OpenAI, TAPI terverifikasi empiris (2026-08-04): logprobs KOSONG saat dikombinasikan
@@ -263,7 +312,17 @@ def _deepseek_thinking_extra_body_and_budget(
 # `finish_reason == "length"` (BUKAN JSONDecodeError generik, yang cuma gejala
 # hilir). _DEEPSEEK_TRUNCATION_MAX_RETRIES kali eskalasi ×_DEEPSEEK_TRUNCATION_ESCALATION
 # sebelum menyerah ke fallback existing (legacy streaming/single-shot).
-_DEEPSEEK_TRUNCATION_MAX_RETRIES = int(os.getenv("DEEPSEEK_TRUNCATION_MAX_RETRIES", "2"))
+#
+# MAX_RETRIES 2 → 1 (2026-08-07, bersama headroom 20000). Menaikkan budget dasar juga
+# menaikkan PLAFON eskalasi, dan plafon itu tak pernah diverifikasi: dgn 2 retry ia
+# jadi 20.600 → 51.500 → **128.750**, sementara satu-satunya nilai yang TERBUKTI
+# diterima API adalah 21.500. Kalau cap max-output model di bawah plafon itu, retry
+# terakhir kena HTTP 400 — yaitu KEGAGALAN KERAS di jalur yang seharusnya jaring
+# pengaman. Dgn 1 retry plafonnya 51.500 saja. Ongkosnya ~nol: retry #2 hanya
+# tercapai bila trace melewati 51.500 token, sementara max observed 13.571 — jadi
+# yang dibuang adalah cabang yang tak pernah dieksekusi TAPI bisa gagal keras.
+# Naikkan kembali ke 2 hanya bila truncation di 20.600 benar-benar teramati.
+_DEEPSEEK_TRUNCATION_MAX_RETRIES = int(os.getenv("DEEPSEEK_TRUNCATION_MAX_RETRIES", "1"))
 _DEEPSEEK_TRUNCATION_ESCALATION = float(os.getenv("DEEPSEEK_TRUNCATION_ESCALATION", "2.5"))
 
 

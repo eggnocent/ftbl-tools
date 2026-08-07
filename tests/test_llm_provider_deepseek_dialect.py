@@ -428,7 +428,12 @@ def test_schema_to_strict_tool_shape():
 # thinking mode terverifikasi live 2026-08-05 (2/4 match structured GAGAL karena
 # kehabisan budget di tengah <think>…</think>) ──────────────────────────────────
 
-def test_truncation_retry_escalates_budget_until_success():
+def test_truncation_retry_escalates_budget_until_success(monkeypatch):
+    """Menguji MEKANISME eskalasi (×2,5 tiap retry) lintas beberapa langkah, jadi ia
+    meng-override `_DEEPSEEK_TRUNCATION_MAX_RETRIES` secara EKSPLISIT — default
+    produksi kini 1 (lihat llm_provider.py), dan test yang ikut berubah makna saat
+    default di-flip adalah test yang tak bisa dipercaya."""
+    monkeypatch.setattr(lp, "_DEEPSEEK_TRUNCATION_MAX_RETRIES", 2)
     calls = []
 
     def _create_fn(**kwargs):
@@ -656,19 +661,46 @@ def test_decision_call_sites_do_request_thinking():
     import inspect
     from backend.services import llm_service
     assert inspect.getsource(llm_service).count("allow_thinking=True") == 4
+
+
+def test_production_defaults_are_locked():
     """Default produksi dikunci di sini supaya perubahannya SENGAJA, bukan efek
     samping refactor. Ketiganya punya konsekuensi biaya/latensi/routing nyata:
-      - THINKING=ON   : keputusan user 2026-08-05; latensi Turn1 5-7s → 18-60s
+      - THINKING=ON    : keputusan user 2026-08-05; latensi Turn1 5-7s → 18-60s
       - STRICT_TOOL=OFF: strict-tool mengosongkan logprobs, dan Turn 1 membutuhkannya
-      - HEADROOM=8000 : 3000 KONSISTEN kepotong di 5/5 live test (retry ke 9000 yg lolos)
+      - HEADROOM=20000 : 8000 → 13000 → 20000, keduanya 2026-08-07. 8.600 duduk antara
+        p90 (7.846) dan p95 (8.799) trace Turn1, jadi ~6-11% panggilan kepotong dan
+        attempt-nya DIBUANG UTUH (retry memanggil ulang dari nol, token hangus tetap
+        ditagih). 13.600 lalu terbukti TERLALU MEPET dalam satu run: sampel 13.571 =
+        29 token di bawah plafon. 20.600 dipilih karena masih di bawah 21.500 yang
+        TERBUKTI diterima API — batas provider dipakai dari bukti, bukan ditebak.
+      - MAX_RETRIES=1  : plafon eskalasi 20.600→51.500 (bukan →128.750). Retry #2 cuma
+        tercapai bila trace >51.500 (max observed 13.571) — cabang yang tak pernah
+        jalan tapi bisa gagal KERAS (HTTP 400) kalau cap model di bawahnya.
     Kalau salah satu di-flip, test ini gagal dan pembacanya dipaksa membaca alasannya
-    di komentar llm_provider.py — bukan menemukan perubahannya lewat tagihan API."""
+    di komentar llm_provider.py — bukan menemukan perubahannya lewat tagihan API.
+
+    NB: sampai 2026-08-07 fungsi ini kehilangan baris `def`-nya sehingga body-nya
+    menempel ke test di atasnya dan docstring ini jadi string mati — assertion-nya
+    tetap jalan, tapi di bawah nama test yang salah DAN tak pernah dievaluasi kalau
+    assert di atasnya lebih dulu gagal. Dipisah kembali saat menaikkan headroom."""
     import os as _os
     assert _os.getenv("DEEPSEEK_THINKING_ENABLED") is None, \
         ".env/lingkungan meng-override default kode — test ini menguji DEFAULT"
+    assert _os.getenv("DEEPSEEK_THINKING_TOKEN_HEADROOM") is None, \
+        ".env/lingkungan meng-override default kode — test ini menguji DEFAULT"
     assert lp.DEEPSEEK_THINKING_ENABLED is True
     assert lp.DEEPSEEK_STRICT_TOOL_ENABLED is False
-    assert lp.DEEPSEEK_THINKING_TOKEN_HEADROOM == 8000
+    assert lp.DEEPSEEK_THINKING_TOKEN_HEADROOM == 20000
+    assert lp._DEEPSEEK_TRUNCATION_MAX_RETRIES == 1
+    # Plafon eskalasi = konsekuensi TURUNAN dari dua konstanta di atas, dan justru
+    # itu yang berisiko (tak pernah diverifikasi ke API). Dikunci eksplisit supaya
+    # menaikkan headroom tanpa memikirkan plafonnya bikin test ini memerah.
+    _turn1_budget = 600 + lp.DEEPSEEK_THINKING_TOKEN_HEADROOM
+    _ceiling = _turn1_budget * (lp._DEEPSEEK_TRUNCATION_ESCALATION
+                                ** lp._DEEPSEEK_TRUNCATION_MAX_RETRIES)
+    assert _turn1_budget == 20600
+    assert _ceiling == 51500
 
 
 # ─── Toggle DEEPSEEK_THINKING_ENABLED — headroom token TERPISAH (bukan pengali) ──
