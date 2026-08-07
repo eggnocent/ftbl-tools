@@ -1742,6 +1742,20 @@ class AccuracyLog(Base):
     prediction_id = Column(Integer, ForeignKey("predictions.id"), nullable=False)
     was_correct = Column(Boolean, nullable=True)
     checked_at = Column(DateTime, nullable=True)
+    # Skor yang DIPAKAI saat verdict di atas dihitung. Ditambahkan 2026-08-07 setelah
+    # ditemukan 83 baris (33 laga, Maret 2026) yang verdict-nya dihitung terhadap skor
+    # **0-0 palsu** — residu bug "laga ditunda tersimpan sebagai finished 0-0". Skor
+    # aslinya masuk belakangan, tapi `check_accuracy` MELEWATI prediksi yang sudah
+    # punya baris log (`if existing_log: continue`) sehingga verdict basi itu permanen.
+    #
+    # Tanpa kolom ini, "apakah baris ini masih sahih?" TIDAK BISA dijawab: satu-satunya
+    # cara lain adalah menghitung ulang dengan evaluator HARI INI, dan itu mencampur
+    # dua sebab berbeda — skor yang berubah (harus diperbaiki) vs aturan evaluator yang
+    # berubah (TIDAK boleh diterapkan surut ke korpus lama).
+    #
+    # NULL = baris legacy pra-2026-08-07 yang belum di-backfill.
+    home_score_at_check = Column(Integer, nullable=True)
+    away_score_at_check = Column(Integer, nullable=True)
 
     prediction = relationship("Prediction", back_populates="accuracy")
 
@@ -2582,6 +2596,9 @@ def init_db():
             # Phase 29 — bias tags + market universe audit
             ("shadow_candidate_evidence", "anomaly_tags",          "TEXT"),
             ("shadow_candidate_evidence", "market_universe_audit", "TEXT"),
+            # 2026-08-07 — skor yang dipakai saat verdict dihitung (deteksi log basi)
+            ("accuracy_log", "home_score_at_check", "INTEGER"),
+            ("accuracy_log", "away_score_at_check", "INTEGER"),
         ]:
             try:
                 conn.execute(

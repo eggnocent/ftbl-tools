@@ -1928,6 +1928,30 @@ class PredictionService:
         """
         Bandingkan prediksi yang sudah ada dengan hasil aktual.
         Update accuracy_log.
+
+        Baris yang sudah ada DILEWATI selama skornya tak berubah — itu jalur cepat
+        dan tetap jadi perilaku normal. Yang berubah 2026-08-07: skor yang dipakai
+        saat verdict dihitung kini DISIMPAN (`home/away_score_at_check`), sehingga
+        skor yang berubah belakangan bisa TERDETEKSI dan baris basi diperbaiki.
+
+        Sebabnya nyata, bukan hipotetis: 83 baris (33 laga, Maret 2026) verdict-nya
+        dihitung terhadap skor **0-0 palsu** (residu bug "laga ditunda tersimpan
+        sebagai finished 0-0"). Hasil aslinya masuk belakangan, tapi karena fungsi
+        ini melewati setiap prediksi yang sudah punya baris log, verdict basi itu
+        jadi PERMANEN. Arah biasnya sistematis: 0-0 palsu membuat `BTTS No`,
+        `Under`, dan `Draw` tampak benar.
+
+        DUA hal yang SENGAJA tidak dilakukan:
+
+        1. **Tidak menghitung ulang baris legacy (`*_at_check` NULL).** Skornya
+           di-backfill dengan skor saat ini TANPA menyentuh `was_correct`. Menghitung
+           ulang akan menghakimi korpus lama dengan aturan evaluator HARI INI —
+           mencampur "skor berubah" (harus diperbaiki) dengan "aturan berubah" (tak
+           boleh surut). Baris legacy yang sudah terlanjur basi ditangani sekali oleh
+           `backend/tools/repair_stale_accuracy_log.py`, bukan di sini.
+        2. **Tidak menulis bila verdict-nya sama.** Skor berubah tapi verdict tetap
+           (mis. 1-0 → 2-0 untuk pick Home) hanya memutakhirkan skor tersimpan;
+           `checked_at` tak digeser supaya waktu penetapan verdict tetap jujur.
         """
         finished_matches = (
             self.db.query(Match)
@@ -1937,6 +1961,8 @@ class PredictionService:
 
         checked = 0
         correct = 0
+        backfilled = 0   # baris legacy yang skornya baru direkam (verdict TAK disentuh)
+        rescored = 0     # baris basi yang verdict-nya diperbaiki karena skor berubah
 
         for match in finished_matches:
             predictions = (
@@ -1952,6 +1978,31 @@ class PredictionService:
                     .first()
                 )
                 if existing_log:
+                    _stored_h = existing_log.home_score_at_check
+                    _stored_a = existing_log.away_score_at_check
+                    if _stored_h is None or _stored_a is None:
+                        # Legacy: skor saat evaluasi tak terekam. Backfill supaya
+                        # perubahan BERIKUTNYA terdeteksi — tapi JANGAN hitung ulang
+                        # (lihat docstring: itu akan menghakimi korpus lama dengan
+                        # aturan evaluator hari ini).
+                        existing_log.home_score_at_check = match.home_score
+                        existing_log.away_score_at_check = match.away_score
+                        backfilled += 1
+                    elif (_stored_h, _stored_a) != (match.home_score, match.away_score):
+                        # Skor BERUBAH sejak verdict dihitung → verdict basi.
+                        _new = self._evaluate_prediction(match, pred)
+                        if _new != existing_log.was_correct:
+                            logger.info(
+                                f"[CheckAccuracy] verdict basi diperbaiki: pred={pred.id} "
+                                f"({pred.prediction_type} {pred.prediction_value}) "
+                                f"skor {_stored_h}-{_stored_a} → {match.home_score}-{match.away_score}, "
+                                f"was_correct {existing_log.was_correct} → {_new}"
+                            )
+                            existing_log.was_correct = _new
+                            existing_log.checked_at = datetime.utcnow()
+                            rescored += 1
+                        existing_log.home_score_at_check = match.home_score
+                        existing_log.away_score_at_check = match.away_score
                     if existing_log.was_correct:
                         correct += 1
                     checked += 1
@@ -1962,6 +2013,8 @@ class PredictionService:
                     prediction_id=pred.id,
                     was_correct=was_correct,
                     checked_at=datetime.utcnow(),
+                    home_score_at_check=match.home_score,
+                    away_score_at_check=match.away_score,
                 )
                 self.db.add(log)
                 checked += 1
@@ -1976,6 +2029,11 @@ class PredictionService:
             "correct": correct,
             "accuracy": accuracy,
             "accuracy_pct": f"{accuracy * 100:.1f}%" if accuracy else "N/A",
+            # Dilaporkan TERPISAH: `rescored` adalah alarm (verdict tersimpan pernah
+            # salah), `backfilled` cuma higienitas sekali-jalan. Menggabungkannya akan
+            # menenggelamkan alarm itu di bawah ribuan backfill legacy.
+            "backfilled": backfilled,
+            "rescored": rescored,
         }
 
     # ─── Private helpers ──────────────────────────────────────────────────────
