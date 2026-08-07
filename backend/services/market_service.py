@@ -388,6 +388,44 @@ _XGA_GATE_LEGACY = os.environ.get("XGA_GATE_LEGACY", "0") == "1"
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 
+# Vokabulari alasan gate BTTS — ditulis ke EKOR reasoning sebagai
+# `[btts-gate:<alasan> p=<p_yes> thr=<ambang_efektif>]`.
+#
+# KENAPA ADA: audit 2026-08-07 menemukan bahwa dari kandidat `p_yes ≥ 50%`, yang
+# DILOLOSKAN cascade hit 64,6% (n=686) sementara yang DITOLAK lalu dibalik jadi
+# pick `No` hit 47,3% (n=1.154) — di bawah lempar koin di 4 dari 5 bucket. Tapi
+# **88% penolakan tak meninggalkan jejak apa pun di korpus**, sehingga pertanyaan
+# lanjutannya — gate MANA yang merusak — tak bisa dijawab tanpa menjalankan ulang
+# seluruh pipeline. Tag ini menutup lubang itu: murni observabilitas, NOL pengaruh
+# ke pick/confidence/best-bet (dijaga test).
+#
+# Tag merekam keputusan CASCADE, bukan pick final. Flip di hilir (ContraMarket,
+# cross-market) punya tag sendiri (`[ContraMarket-flip]`, `[cross→No`), jadi tag
+# gate + tag flip bersama-sama menceritakan keseluruhannya. Baris pra-2026-08-07
+# tak ber-tag → ketiadaan tag berarti "tak terekam", bukan di-default ke tebakan.
+_BTTS_GATE_REASONS = frozenset({
+    # lolos → Yes
+    "pass",              # cascade utama meloloskan (xGA / form-blend / poisson)
+    "bypass",            # p_yes ≥ ambang bypass → Yes tanpa syarat
+    "gray_rescue",       # p_yes di bawah ambang tapi KEDUA xGA > 1.3 → flip ke Yes
+    "drought_override",  # drought tapi p_yes ≥60 & kedua xGA > 1.2
+    # ditolak → No, KANDIDAT (p_yes ≥ ambang dasar) — inilah yang diaudit
+    "xga_low",           # gate xGA: salah satu sisi di bawah _xga_thr
+    "lam_away",          # λ_away < 0.90 membatalkan xGA gate yang sudah lulus
+    "form_blend",        # tanpa xGA: blend 60/40 Poisson+form < 52%
+    "poisson_noxga",     # tanpa xGA & tanpa form history: p_yes < ambang no-xGA
+    "lopsided",          # ambang dinaikkan 50→60 oleh lopsided gate, p_yes jatuh di antaranya
+    "cup_leg1",          # ambang dinaikkan oleh cup leg-1, p_yes jatuh di antaranya
+    "drought",           # scoring drought, syarat override tak terpenuhi
+    # ditolak → No, BUKAN kandidat
+    "below_thr",         # p_yes di bawah ambang DASAR → No yang genuine
+})
+
+# Ambang DASAR pick Yes. Dipisah jadi konstanta supaya atribusi "ditolak karena
+# ambang dinaikkan" (lopsided/cup_leg1) bisa dibedakan dari "genuine di bawah
+# ambang" — keduanya mendarat di cabang `else` yang sama dan tanpa ini tampak identik.
+_BTTS_BASE_YES_THR = 50.0
+
 # AH_AWAY_M025_EXCLUDE: exclusion `Away -0.25` dari best-bet. Default **1 (aktif)**.
 # Sempat di-set 0 pada 2026-08-07 atas angka 63,8% stake-weighted, lalu DIPULIHKAN
 # hari yang sama: angka itu dari populasi BB-only (subset yang sudah memenangkan
@@ -1305,8 +1343,12 @@ def _python_select_markets(
     # Threshold dinaikkan 42% → 50%:
     # Data: BTTS Yes di range 42-50% akurasi hanya ~46% (di bawah baseline).
     # Hanya pick BTTS Yes jika model confidence >= 50%.
-    _btts_yes_threshold = 50.0
+    _btts_yes_threshold = _BTTS_BASE_YES_THR
     _btts_bypass_thr   = 65.0   # p_btts_yes ≥ ini → unconditional Yes
+    # Observabilitas gate (lihat _BTTS_GATE_REASONS). `_btts_thr_raiser` mencatat
+    # SIAPA yang menaikkan ambang; semantik last-wins, mengikuti ambangnya sendiri.
+    _btts_gate_reason = None
+    _btts_thr_raiser = None
     # Lopsided gate: salah satu tim sangat dominan (win prob ≥65%) →
     # underdog lebih mungkin clean sheet; naikkan KEDUA threshold dan bypass.
     _fav_win_prob = max(ph, pa)
@@ -1319,6 +1361,7 @@ def _python_select_markets(
     if _lopsided_gate_ok and not _cup_btts_leg2_boosted:
         _btts_yes_threshold = max(_btts_yes_threshold, 60.0)
         _btts_bypass_thr    = 70.0
+        _btts_thr_raiser = "lopsided"
         logger.info(
             f"[PySelect] BTTS lopsided gate: max(ph,pa)={_fav_win_prob:.1f}%≥76% λ_sum={lam_sum:.2f}<3.0 "
             f"→ threshold {_btts_yes_threshold:.0f}%, bypass {_btts_bypass_thr:.0f}%"
@@ -1339,6 +1382,7 @@ def _python_select_markets(
             "Champions League", "Europa League", "Conference League",
         }
         _btts_yes_threshold = 53.0 if _is_uefa_club_btts else 60.0
+        _btts_thr_raiser = "cup_leg1"
         logger.info(f"[Cup-BTTS] Leg 1 threshold raised: 50% → 60% (effective BTTS={_p_btts_yes:.1f}%)")
 
     # _has_xga: True jika league punya xG data (PL, Bundesliga, dll).
@@ -1348,8 +1392,10 @@ def _python_select_markets(
     if has_drought:
         # Scoring drought: butuh xGA sangat tinggi (kedua tim) untuk override ke Yes
         pick_btts = "Yes" if (_p_btts_yes >= 60.0 and _has_xga and h_xga > 1.2 and a_xga > 1.2) else "No"
+        _btts_gate_reason = "drought_override" if pick_btts == "Yes" else "drought"
     elif _p_btts_yes >= _btts_bypass_thr:
         pick_btts = "Yes"
+        _btts_gate_reason = "bypass"
     elif _p_btts_yes >= _btts_yes_threshold:  # >= 50%
         # Liga dengan xGA data: gate xGA berbasis league BTTS baseline.
         # Liga high-BTTS (baseline ≥ 58%: Eredivisie, La Liga, Bundesliga):
@@ -1378,6 +1424,8 @@ def _python_select_markets(
             else:
                 _xga_thr = 1.2
             _both_attack_ok = h_xga > _xga_thr and a_xga > _xga_thr
+            if not _both_attack_ok:
+                _btts_gate_reason = "xga_low"
             if _both_attack_ok != (h_xga > 1.2 and a_xga > 1.2):
                 logger.info(
                     f"[BTTS-xGA] League baseline={_btts_league_baseline:.0f}% → "
@@ -1391,6 +1439,7 @@ def _python_select_markets(
             #  lemah secara season avg, tapi Levante away λ rendah → actual 2-0 clean sheet)
             if _both_attack_ok and lam_away < 0.90:
                 _both_attack_ok = False
+                _btts_gate_reason = "lam_away"
                 logger.info(
                     f"[BTTS-LamGuard] λ_away={lam_away:.2f}<0.90 → "
                     f"away team terlalu lemah menyerang → both_attack_ok=False"
@@ -1421,6 +1470,8 @@ def _python_select_markets(
                     f"form={_btts_league_baseline:.1f}% → eff={_p_btts_blended:.1f}%"
                 )
                 _both_attack_ok = _p_btts_blended >= 52.0 or _cup_btts_leg2_boosted
+                if not _both_attack_ok:
+                    _btts_gate_reason = "form_blend"
             else:
                 # Tidak ada xGA dan tidak ada form history → fallback Poisson.
                 # NT (WC/EURO/dll): threshold 50% karena underdog sering score
@@ -1430,12 +1481,16 @@ def _python_select_markets(
                 _is_nt_match = match_league in _NT_COMP_BTTS
                 _no_xga_thr = 50.0 if _is_nt_match else 52.0
                 _both_attack_ok = _p_btts_yes >= _no_xga_thr or _cup_btts_leg2_boosted
+                if not _both_attack_ok:
+                    _btts_gate_reason = "poisson_noxga"
                 if _is_nt_match and _both_attack_ok != (_p_btts_yes >= 52.0):
                     logger.info(
                         f"[BTTS-NT] NT no-xGA threshold relaxed: 52%→50% "
                         f"(p_yes={_p_btts_yes:.1f}% → both_attack_ok={_both_attack_ok})"
                     )
         pick_btts = "Yes" if _both_attack_ok else "No"
+        if _both_attack_ok:
+            _btts_gate_reason = "pass"
     else:
         # Gray zone No rescue: p_btts_yes < threshold tapi kedua tim xGA tinggi
         # (kedua defense bocor) → Poisson underestimate BTTS karena model terlalu
@@ -1451,12 +1506,21 @@ def _python_select_markets(
             and not _is_uefa_club  # UEFA: gate ini tidak tervalidasi di knockout format
         ):
             pick_btts = "Yes"
+            _btts_gate_reason = "gray_rescue"
             logger.info(
                 f"[PySelect] BTTS gray-zone rescue: p_yes={_p_btts_yes:.1f}% "
                 f"h_xga={h_xga:.2f}>1.3 a_xga={a_xga:.2f}>1.3 → flip No→Yes (leaky defenses)"
             )
         else:
             pick_btts = "No"
+            # Bedakan "genuine di bawah ambang" dari "ambang DINAIKKAN gate lain".
+            # Keduanya mendarat di cabang ini; tanpa pemisahan itu, penolakan oleh
+            # lopsided/cup_leg1 tak bisa dibedakan dari No yang memang wajar.
+            _btts_gate_reason = (
+                _btts_thr_raiser
+                if (_btts_thr_raiser and _p_btts_yes >= _BTTS_BASE_YES_THR)
+                else "below_thr"
+            )
     # BTTS No skeptic gate: jika P(Yes) > league baseline tapi kita pick No → conf capped
     if pick_btts == "No" and _p_btts_yes > _btts_league_baseline:
         logger.info(
@@ -1590,6 +1654,13 @@ def _python_select_markets(
             f"pick={pick_btts} model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}%"
             f"[{'mkt' if _btts_real.get('implied_yes' if pick_btts == 'Yes' else 'implied_no') is not None else 'league'}]"
             f" → edge={edge_btts:+.1f}%{_btts_disagree_note}"
+            # Tag gate di EKOR (idiom repo, sama dgn `[t1:…]`). Parser lama tak
+            # bergeser: tak memuat token `model=`/`implied=`, jadi
+            # `odds_service._parse_model_prob` (ambil `model=` TERAKHIR) dan
+            # `_edge_from_reasoning` di panel AI tetap membaca nilai yang sama.
+            + (f" [btts-gate:{_btts_gate_reason}"
+               f" p={_p_btts_yes:.1f} thr={_btts_yes_threshold:.1f}]"
+               if _btts_gate_reason else "")
         ),
     }
 
