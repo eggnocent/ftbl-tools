@@ -388,13 +388,14 @@ _XGA_GATE_LEGACY = os.environ.get("XGA_GATE_LEGACY", "0") == "1"
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 
-# AH_AWAY_M025_EXCLUDE: exclusion `Away -0.25` dari best-bet. Default **0 (mati)**
-# sejak 2026-08-07 — exclusion itu artefak konvensi half-loss di `AccuracyLog`
-# boolean, bukan performa buruk (kasar 54,8% vs stake-weighted 63,8%, 28% barisnya
-# half). Lihat blok komentar di titik pemakaian untuk bukti lengkapnya.
+# AH_AWAY_M025_EXCLUDE: exclusion `Away -0.25` dari best-bet. Default **1 (aktif)**.
+# Sempat di-set 0 pada 2026-08-07 atas angka 63,8% stake-weighted, lalu DIPULIHKAN
+# hari yang sama: angka itu dari populasi BB-only (subset yang sudah memenangkan
+# argmax) — bias seleksi. Di populasi penuh (n=736) stake-weighted 53,1%, masih di
+# bawah ambang 55%. Lihat blok komentar di titik pemakaian.
 # Sengaja TERPISAH dari `AH_SHALLOW_GATE`: satu toggle untuk dua seleksi yang
 # buktinya berbeda kelas membuat rollback salah satu memaksa rollback keduanya.
-_AH_AWAY_M025_EXCLUDE_CFG = int(os.environ.get("AH_AWAY_M025_EXCLUDE", "0"))
+_AH_AWAY_M025_EXCLUDE_CFG = int(os.environ.get("AH_AWAY_M025_EXCLUDE", "1"))
 
 # ─── Python-First Market Selection ─────────────────────────────────────────────
 
@@ -3765,36 +3766,49 @@ def _python_select_markets(
     #   Away -0.25  135    54,8%    63,8%      0.47   → 0.55        +9,0pp
     #   Home -0.50  114    71,1%    71,1%      0.65   → 0.62         0,0pp (tanpa half)
     #
-    # HANYA DUA NILAI YANG DIGANTI (2026-08-07), dan pemilihannya bukan selera:
-    # selisih refit MENCAMPUR (a) koreksi konvensi dan (b) DRIFT korpus, jadi
-    # keduanya dipisah dulu sebelum ada yang disentuh. Dekomposisi
-    # (drift = LB_kasar_korpus_kini − prior_produksi; konvensi = LB_stake − LB_kasar):
+    # DUA NILAI DIGANTI (2026-08-07). Angkanya diturunkan dari POPULASI PENUH —
+    # SEMUA prediksi AH ber-AccuracyLog (n=3.746), basis yang sama dengan komentar
+    # di atas ("full AccuracyLog audit").
     #
-    #   seleksi        n    prod    drift   konvensi   aksi
-    #   Home -0.25   260    0.56   +0.014    +0.078    → 0.65  DIGANTI
-    #   Away -0.25   135    0.47   −0.006    +0.083    → 0.55  DIGANTI
-    #   Away +0.50   227    0.58   −0.103     0.000    tetap (drift MURNI)
-    #   Home -0.50   114    0.65   −0.029     0.000    tetap (drift MURNI)
-    #   Away +0.75   148    0.66   −0.077    +0.055    tetap (campur)
-    #   Home -0.75   145    0.78   −0.030    −0.034    tetap (campur)
+    # ⚠ JANGAN pakai output `bb_prior_audit.py` untuk mengisi tabel ini. Skrip itu
+    # mengukur populasi BB-only (prediksi yang JADI best_bet), yaitu subset yang
+    # sudah MEMENANGKAN argmax `_bb_scores` — sementara prior ini dipakai untuk
+    # MEMILIH pemenang itu. Memakainya = mengkondisikan pada hasil dari keputusan
+    # yang mau diinformasikan. Selisihnya besar dan selalu optimistis: `Away -0.25`
+    # 63,8% (BB-only) vs 53,1% (penuh). Kesalahan ini benar-benar terjadi hari itu
+    # dan sempat ter-commit.
     #
-    # Syaratnya DUA, dan keduanya harus dipenuhi: drift ≈ 0 (jadi deltanya bukan
-    # gerakan korpus yang belum didiagnosis) DAN efek konvensi besar (jadi ada
-    # sesuatu yang memang perlu dikoreksi). Baris ber-drift murni seperti
-    # `Away +0.50` justru TIDAK diganti walau selisihnya paling besar — nol
-    # kaitannya dengan pekerjaan half-convention ini.
+    # ⚠ TABEL INI BERKONVENSI **POINT ESTIMATE**, bukan Wilson lower bound. Komentar
+    # di atas sudah menyatakannya ("point estimate") dan itu terverifikasi ulang
+    # 2026-08-07: prod vs point estimate korpus kini → median selisih **+0,005**,
+    # mean +0,009, **0 dari 12** melenceng >0,05. Mencampur LB untuk sebagian entri
+    # akan diam-diam menghukum seleksi itu relatif terhadap sepuluh entri lain.
     #
-    # Garis ber-n kecil (Home +0.75 n=4, Home +0.25 n=12, Away +0.25 n=13) juga
-    # dibiarkan: refit di sampel segitu mengganti prior lama dengan derau.
+    #   seleksi        n    prod   point_kasar   point_stake   aksi
+    #   Home -0.25   918    0.56      0.551         0.634      → 0.63 DIGANTI
+    #   Away -0.25   736    0.47      0.452         0.531      → 0.53 DIGANTI
+    #   Away +0.50   409    0.58      0.567         0.562      tetap (konvensi ~0)
+    #   Home -0.50   327    0.65      0.670         0.673      tetap (konvensi ~0)
+    #   Away +0.75   275    0.66      0.644         0.696      tetap
+    #   Home -0.75   246    0.78      0.785         0.759      tetap
     #
-    # ⚠ POLA YANG BELUM DIDIAGNOSIS: 11 dari 12 seleksi drift-nya NEGATIF (terbesar
-    # Home +0.25 −0.118, Home +0.75 −0.199, Away +0.50 −0.103). Prior produksi
-    # sistematis optimistis terhadap korpus kini. Itu isu terpisah — jangan
-    # diselesaikan dengan menyapu seluruh tabel ke nilai refit.
+    # Yang diganti HANYA dua garis ber-efek-konvensi besar & n memadai. Sisanya
+    # dibiarkan: nilai lama sudah ≈ point estimate korpus, jadi menggantinya cuma
+    # menukar angka dengan angka yang sama.
+    #
+    # RIWAYAT KESALAHAN (dua kali, keduanya sempat ter-commit — dicatat supaya tak
+    # diulang):
+    #   (1) nilai diambil dari `bb_prior_audit.py` = populasi BB-only (subset yang
+    #       sudah MENANG argmax) → bias seleksi, selalu optimistis. 0.65/0.55.
+    #   (2) nilai diambil sebagai Wilson LB, lalu dibandingkan dengan prod yang
+    #       point estimate → melahirkan "drift negatif 12/12, median −0,053" yang
+    #       TIDAK ADA. Selisih itu cuma setengah-lebar CI. 0.60/0.49.
+    # Pelajarannya sama untuk keduanya: sebelum membandingkan dua angka, pastikan
+    # POPULASI dan ESTIMATOR-nya sama.
     _AH_PRIOR = {
-        "Home -0.75": 0.78, "Home -0.50": 0.65, "Home -0.25": 0.65,
+        "Home -0.75": 0.78, "Home -0.50": 0.65, "Home -0.25": 0.63,
         "Home +0.25": 0.67, "Home +0.50": 0.53, "Home +0.75": 0.50,
-        "Away -0.75": 0.63, "Away -0.50": 0.54, "Away -0.25": 0.55,
+        "Away -0.75": 0.63, "Away -0.50": 0.54, "Away -0.25": 0.53,
         "Away +0.25": 0.58, "Away +0.50": 0.58, "Away +0.75": 0.66,
     }
     _ah_prior = _AH_PRIOR.get(_ah_sel_str, 0.55)
@@ -3810,36 +3824,40 @@ def _python_select_markets(
         _BB_HARD_EXCLUDED.add("asian_handicap")
         logger.info(f"[BB-Score] AH hard-excluded: Away +0.50 (54.2% stake-weighted, n=227)")
 
-    # Away -0.25 — exclusion DICABUT (2026-08-07). Ia lahir dari ARTEFAK PENGUKURAN,
-    # bukan dari performa buruk.
+    # Away -0.25 — exclusion BERTAHAN. Sempat DICABUT lalu DIPULIHKAN di hari yang
+    # sama (2026-08-07); jejaknya ditulis di sini supaya kesalahannya tak diulang.
     #
-    # `AccuracyLog.was_correct` boolean → `_evaluate_prediction` memetakan half-loss
-    # ke False. Di garis −0.25 hasil SERI adalah half-loss (leg 0.0 push, leg −0.5
-    # kalah), jadi setiap seri tercatat KALAH PENUH padahal cuma separuh stake yang
-    # hangus. Garis ini punya rasio half tertinggi di korpus: **38 dari 135 baris BB
-    # (28%)**. Terukur (audit penuh 2026-08-07, `bb_prior_audit.py`):
+    # Koreksi konvensi half memang NYATA untuk garis ini: seri = half-loss (leg 0.0
+    # push, leg −0.5 kalah) yang dicatat `AccuracyLog` sebagai kalah PENUH, dan garis
+    # ini punya rasio half tertinggi di korpus (26,4% dari 736 baris). Efeknya +7,9pp.
     #
-    #     kasar (evaluator)  54,8%  → di bawah ambang 55% → EXCLUDE
-    #     stake-weighted     63,8%  → di atas ambang      → tak layak di-exclude
+    # TAPI pencabutan itu diputuskan dari POPULASI YANG SALAH. Angka 63,8% berasal
+    # dari `bb_prior_audit.py`, yang hanya mengukur prediksi yang JADI best_bet —
+    # yaitu subset di mana AH sudah MEMENANGKAN argmax `_bb_scores`. Memakainya untuk
+    # menyetel gate yang berjalan atas KANDIDAT (sebelum argmax) berarti mengkondisikan
+    # pada hasil dari keputusan yang justru mau diinformasikan gate itu. Di populasi
+    # yang benar — SEMUA prediksi AH ber-AccuracyLog, n=736, basis yang sama dengan
+    # komentar `_AH_PRIOR` ("full AccuracyLog audit") — angkanya:
     #
-    # 63,8% itu MID-PACK, bukan buruk: di atas `Away -0.50` (61,5%) yang TIDAK
-    # di-exclude, dan cuma sedikit di bawah `Away -0.75` (67,3%). Mempertahankan
-    # exclusion ini sementara membiarkan yang lebih lemah lolos adalah inkonsistensi
-    # yang bersumber dari alat ukur, bukan dari kebijakan.
+    #     kasar (evaluator)  45,2%   → EXCLUDE
+    #     stake-weighted     53,1%   → EXCLUDE juga (masih < 55%)
+    #     (BB-only, MENYESATKAN)     63,8%
     #
-    # Angka lama di komentar file ini sendiri sudah saling bertentangan — 52,9%
-    # (n=170) di sini vs 46,6% (n=859) sepuluh baris di atas — tanda ia tak pernah
-    # diukur ulang dengan hati-hati.
+    # Jadi koreksi konvensi menaikkannya, tapi tidak sampai melewati ambang. Exclusion
+    # berdiri — kali ini di atas ukuran DAN populasi yang benar.
     #
-    # Toggle DIPISAH dari `AH_SHALLOW_GATE` (yang dulu mengontrol dua seleksi
-    # sekaligus) karena bukti keduanya kini berbeda KELAS: `Away +0.50`
-    # convention-neutral, `Away -0.25` tidak. Set `AH_AWAY_M025_EXCLUDE=1` untuk
-    # memulihkan perilaku lama tanpa ikut menyentuh `Away +0.50`.
+    # Angka lama di komentar file ini sendiri saling bertentangan (52,9% n=170 di sini
+    # vs 46,6% n=859 sepuluh baris di atas) — tanda ia memang tak pernah diukur ulang.
+    #
+    # Toggle tetap DIPISAH dari `AH_SHALLOW_GATE` (yang dulu mengontrol dua seleksi
+    # sekaligus): pemisahan itu tetap benar karena buktinya beda KELAS — `Away +0.50`
+    # convention-neutral (nol half), `Away -0.25` tidak. Set `AH_AWAY_M025_EXCLUDE=0`
+    # untuk mematikannya tanpa ikut menyentuh `Away +0.50`.
     if _AH_AWAY_M025_EXCLUDE_CFG and _ah_sel_str == "Away -0.25":
         _BB_HARD_EXCLUDED.add("asian_handicap")
         logger.info(
-            "[BB-Score] AH hard-excluded: Away -0.25 [AH_AWAY_M025_EXCLUDE=1 legacy] "
-            "(63.8% stake-weighted n=135 — exclusion ini artefak konvensi half)"
+            "[BB-Score] AH hard-excluded: Away -0.25 "
+            "(53.1% stake-weighted, n=736 populasi penuh)"
         )
 
     # ── NT/WC-specific AH BB gates ─────────────────────────────────────────

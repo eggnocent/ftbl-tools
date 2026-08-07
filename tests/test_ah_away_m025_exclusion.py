@@ -1,15 +1,24 @@
-"""Guard pencabutan hard-exclusion `Away -0.25` (2026-08-07).
+"""Guard hard-exclusion AH + prior yang dikoreksi konvensi half (2026-08-07).
 
-Exclusion itu dicabut karena ia artefak konvensi half-loss di `AccuracyLog`
-boolean, bukan performa buruk. Test di sini mengunci TIGA hal terpisah:
+RIWAYAT yang sengaja direkam di sini, karena kesalahannya sempat ter-commit dan
+mudah diulang: exclusion `Away -0.25` DICABUT atas angka **63,8%** stake-weighted,
+lalu DIPULIHKAN hari yang sama. Angka itu berasal dari `bb_prior_audit.py`, yang
+mengukur populasi **BB-only** — subset yang sudah MEMENANGKAN argmax `_bb_scores`.
+Gate ini berjalan atas KANDIDAT, sebelum argmax, jadi memakai angka itu berarti
+mengkondisikan pada hasil dari keputusan yang mau diinformasikan. Di populasi
+penuh (n=736) angkanya **53,1%** — masih di bawah ambang 55%.
 
-  1. `Away -0.25` tidak lagi di-exclude secara default
-  2. `Away +0.50` MASIH di-exclude (kontrol diskriminatif — tanpa ini, perubahan
-     yang mematikan seluruh shallow gate juga lolos hijau)
-  3. Toggle-nya benar-benar TERPISAH — memulihkan satu tak menyentuh yang lain
+Yang dikunci:
+  1. `Away -0.25` di-exclude secara default (keputusan akhir, populasi benar)
+  2. `Away +0.50` MASIH di-exclude — kontrol diskriminatif; tanpa ini, perubahan
+     yang mematikan seluruh shallow gate juga lolos hijau
+  3. Toggle keduanya TERPISAH — mematikan satu tak menyentuh yang lain
+  4. Prior memakai populasi PENUH + POINT ESTIMATE (0.63/0.53) — bukan BB-only
+     yang bias-seleksi (0.65/0.55), bukan pula Wilson LB (0.60/0.49) yang salah
+     estimator terhadap konvensi tabelnya
 
-Poin 2 dan 3 yang melakukan pekerjaan berat. Poin 1 sendirian akan lolos oleh
-implementasi yang salah dengan cara apa pun.
+Poin 2-4 yang melakukan pekerjaan berat; poin 1 sendirian lolos oleh implementasi
+yang salah dengan cara apa pun.
 """
 
 import importlib
@@ -36,9 +45,12 @@ def _restore():
     importlib.reload(ms)
 
 
-def test_default_does_not_exclude_away_minus_025(monkeypatch):
+def test_default_excludes_away_minus_025(monkeypatch):
+    """Exclusion BERTAHAN. Sempat dicabut 2026-08-07 atas angka 63,8%, lalu
+    dipulihkan: angka itu dari populasi BB-only (sudah menang argmax) = bias
+    seleksi. Di populasi penuh (n=736) stake-weighted 53,1%, masih < 55%."""
     ms = _reload_ms(monkeypatch, AH_AWAY_M025_EXCLUDE=None, AH_SHALLOW_GATE=None)
-    assert ms._AH_AWAY_M025_EXCLUDE_CFG == 0
+    assert ms._AH_AWAY_M025_EXCLUDE_CFG == 1
 
 
 def test_away_plus_050_still_excluded_by_default(monkeypatch):
@@ -51,15 +63,15 @@ def test_away_plus_050_still_excluded_by_default(monkeypatch):
 def test_toggles_are_independent(monkeypatch):
     """Mematikan shallow gate tak boleh menyalakan exclusion -0.25, dan sebaliknya."""
     ms = _reload_ms(monkeypatch, AH_SHALLOW_GATE="0", AH_AWAY_M025_EXCLUDE=None)
-    assert ms._AH_SHALLOW_GATE_CFG == 0 and ms._AH_AWAY_M025_EXCLUDE_CFG == 0
+    assert ms._AH_SHALLOW_GATE_CFG == 0 and ms._AH_AWAY_M025_EXCLUDE_CFG == 1
 
-    ms = _reload_ms(monkeypatch, AH_SHALLOW_GATE=None, AH_AWAY_M025_EXCLUDE="1")
-    assert ms._AH_SHALLOW_GATE_CFG == 1 and ms._AH_AWAY_M025_EXCLUDE_CFG == 1
+    ms = _reload_ms(monkeypatch, AH_SHALLOW_GATE=None, AH_AWAY_M025_EXCLUDE="0")
+    assert ms._AH_SHALLOW_GATE_CFG == 1 and ms._AH_AWAY_M025_EXCLUDE_CFG == 0
 
 
-def test_legacy_toggle_restores_old_behaviour(monkeypatch):
-    ms = _reload_ms(monkeypatch, AH_AWAY_M025_EXCLUDE="1")
-    assert ms._AH_AWAY_M025_EXCLUDE_CFG == 1
+def test_toggle_can_disable_the_exclusion(monkeypatch):
+    ms = _reload_ms(monkeypatch, AH_AWAY_M025_EXCLUDE="0")
+    assert ms._AH_AWAY_M025_EXCLUDE_CFG == 0
 
 
 def test_exclusion_sites_read_the_separate_flags():
@@ -76,24 +88,27 @@ def test_exclusion_sites_read_the_separate_flags():
 
 
 def test_prior_table_only_convention_driven_values_changed():
-    """Mengunci HASIL dekomposisi drift-vs-konvensi, bukan sekadar nilai barunya.
+    """Mengunci SIAPA yang berubah, bukan sekadar nilai barunya.
 
     Dua sisi dijaga bersama, dan sisi KEDUA yang melakukan pekerjaan berat:
 
-      (a) dua garis quarter ber-drift≈0 memakai nilai stake-weighted hasil refit;
-      (b) garis ber-drift MURNI (`Away +0.50` −0.103, `Home -0.50` −0.029, keduanya
-          efek konvensi NOL) TETAP di nilai lama.
+      (a) dua garis quarter ber-efek-konvensi besar memakai nilai stake-weighted;
+      (b) garis ber-efek-konvensi ~NOL (`Away +0.50` −0.005, `Home -0.50` +0.003 —
+          keduanya garis .5, nol half) TETAP di nilai lama.
 
-    Tanpa (b), "sapu seluruh tabel ke nilai refit" juga lolos hijau — padahal itu
-    persis yang dihindari, karena akan memanggang drift korpus yang belum
-    didiagnosis ke produksi dengan menumpang perubahan half-convention.
+    Tanpa (b), "sapu seluruh tabel ke nilai refit" juga lolos hijau. Itu terlihat
+    menggoda karena sepuluh entri lain tampak 'meleset' dari korpus — padahal
+    tidak: prior produksi ≈ point estimate korpus kini (median selisih +0,005),
+    dan 'selisih' yang sempat terlihat cuma setengah-lebar CI karena dibandingkan
+    dengan Wilson LB. Menyapu tabel = mengganti angka dengan angka yang sama,
+    sambil diam-diam menukar estimator.
     """
     import inspect
     import backend.services.market_service as ms
     src = inspect.getsource(ms)
 
-    # (a) diganti — delta ~murni koreksi konvensi half
-    for frag in ('"Home -0.25": 0.65', '"Away -0.25": 0.55'):
+    # (a) diganti — POPULASI PENUH (n=3.746) + POINT ESTIMATE (konvensi tabel ini)
+    for frag in ('"Home -0.25": 0.63', '"Away -0.25": 0.53'):
         assert frag in src, f"prior hasil koreksi konvensi hilang: {frag}"
 
     # (b) TIDAK diganti — drift murni / campur / n kecil
@@ -113,3 +128,9 @@ def test_changed_priors_are_the_two_quarter_lines_that_were_excluded_or_understa
     table = dict(re.findall(r'"(\w+ [+-][\d.]+)": ([\d.]+)', m.group(1)))
     assert float(table["Home -0.25"]) > 0.56
     assert float(table["Away -0.25"]) > 0.47
+    # ...tapi BUKAN nilai BB-only yang bias-seleksi (0.65/0.55) dan BUKAN Wilson LB
+    # (0.60/0.49). Keduanya kesalahan nyata yang sempat ter-commit hari itu:
+    # yang pertama salah POPULASI, yang kedua salah ESTIMATOR (tabel ini point
+    # estimate, jadi LB akan menghukum dua seleksi ini relatif ke sepuluh lainnya).
+    assert float(table["Home -0.25"]) not in (0.65, 0.60)
+    assert float(table["Away -0.25"]) not in (0.55, 0.49)

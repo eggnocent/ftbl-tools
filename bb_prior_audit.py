@@ -4,6 +4,25 @@ Queries DB for all finished matches with best_bet, evaluates correctness,
 computes per-selection accuracy with Wilson CI.
 
 Usage: venv/bin/python -u bb_prior_audit.py
+
+⚠ POPULASI — BACA SEBELUM MEMAKAI ANGKANYA UNTUK MENYETEL APA PUN ⚠
+Skrip ini mengukur **BB-only**: hanya prediksi yang JADI `Match.best_bet`, yaitu
+subset yang sudah MEMENANGKAN argmax `_bb_scores`. Itu populasi yang benar untuk
+pertanyaan "seberapa bagus best-bet yang KITA KELUARKAN?" — dan itu memang tujuan
+skrip ini.
+
+Ia BUKAN populasi yang benar untuk menyetel `_AH_PRIOR` atau gate hard-exclusion
+di `market_service`. Keduanya berjalan atas KANDIDAT, sebelum argmax; memakai
+angka BB-only untuk itu berarti mengkondisikan pada hasil dari keputusan yang
+justru mau diinformasikan — bias seleksi, dan arahnya SELALU optimistis.
+
+Terukur 2026-08-07, dan kesalahan ini benar-benar sempat ter-commit:
+    Away -0.25   BB-only 63,8% (n=135)   vs   populasi penuh 53,1% (n=736)
+Selisih 10,7pp itu cukup untuk membalik keputusan exclusion di ambang 55%.
+
+Untuk menyetel prior/gate, ukur SEMUA prediksi AH ber-`accuracy_log` (basis yang
+dirujuk komentar `_AH_PRIOR`: "full AccuracyLog audit"), pakai
+`backend.core.ah_settlement` untuk settlement granularnya.
 """
 import json
 import math
