@@ -18,6 +18,7 @@ load_dotenv()
 from sqlalchemy import exists
 
 from backend.models.database import SessionLocal, Match, Prediction
+from backend.core.ah_settlement import settle_ah, parse_selection, effective_rate
 
 
 # ── Evaluation (mirrors prediction_service._evaluate_prediction) ──
@@ -36,42 +37,24 @@ def eval_ou(selection: str, hs: int, as_: int) -> bool | None:
 
 
 def eval_ah(selection: str, hs: int, as_: int) -> bool | None:
-    parts = selection.split()
-    if len(parts) != 2:
+    """Verdict KASAR AH (kontrak `bool | None`, sama dengan AccuracyLog).
+
+    Dulu fungsi ini adalah SALINAN VERBATIM cabang AH di
+    `PredictionService._evaluate_prediction` — dua sumber kebenaran untuk satu
+    aturan settlement, bebas menyimpang diam-diam. Sekarang keduanya diturunkan
+    dari `backend.core.ah_settlement`, yang test-nya menuntut hasil kasarnya
+    identik dengan evaluator produksi di seluruh sweep (side × garis × skor).
+
+    Untuk FITTING PRIOR jangan pakai fungsi ini — pakai `settle_ah()` langsung
+    dan hitung stake-weighted rate; memanggil yang ini membuang informasi
+    half-win/half-loss yang justru jadi alasan modul itu ada.
+    """
+    parsed = parse_selection(selection)
+    if not parsed:
         return None
-    side, line = parts[0], float(parts[1])
-    if side not in ("Home", "Away"):
-        return None
-
-    def adj(l):
-        return (hs + l) - as_ if side == "Home" else (as_ + l) - hs
-
-    frac = abs(abs(line) % 1)
-    is_quarter = abs(frac - 0.25) < 0.01 or abs(frac - 0.75) < 0.01
-
-    if is_quarter:
-        low, high = line - 0.25, line + 0.25
-        ad_low, ad_high = adj(low), adj(high)
-        is_whole_low = abs(low - round(low)) < 1e-9
-        is_whole_high = abs(high - round(high)) < 1e-9
-        push_low = is_whole_low and abs(ad_low) < 1e-9
-        push_high = is_whole_high and abs(ad_high) < 1e-9
-        win_low = ad_low > 1e-9
-        win_high = ad_high > 1e-9
-
-        if win_low and win_high: return True
-        if not win_low and not push_low and not win_high and not push_high:
-            return False
-        if (win_low and push_high) or (push_low and win_high):
-            return True
-        if (not win_low and not push_low and push_high) or (push_low and not win_high and not push_high):
-            return False
-        return None
-    else:
-        adj_diff = adj(line)
-        if abs(adj_diff) < 1e-9:
-            return None  # push
-        return adj_diff > 0
+    side, line = parsed
+    s = settle_ah(side, line, hs, as_)
+    return s.as_bool() if s else None
 
 
 def eval_btts(selection: str, hs: int, as_: int) -> bool | None:
@@ -116,6 +99,24 @@ def wilson_ci(wins: int, n: int, z: float = 1.96) -> tuple[float, float]:
     centre = (p + z * z / (2 * n)) / d
     spread = z * math.sqrt((p * (1 - p) + z * z / (4 * n)) / n) / d
     return (max(0, centre - spread), min(1, centre + spread))
+
+
+def _stake_rate(rows):
+    """Σwon_stake / Σrisked_stake → (rate, won, risked).
+
+    Ini ukuran yang layak jadi PRIOR: peluang satu unit stake BERISIKO berakhir
+    menang. Untuk market biner ia identik dengan hit-rate (risked selalu 1), jadi
+    memakainya tidak mengistimewakan AH — ia cuma berhenti menghitung separuh
+    stake yang di-refund seolah taruhan penuh.
+
+    CATATAN: Wilson CI di atas angka ini adalah APROKSIMASI — `risked` bisa
+    pecahan (half = 0,5) sementara Wilson diturunkan untuk hitungan bulat. Untuk
+    AH, `risked` selalu kelipatan 0,5 dan half hanya ~16% korpus, jadi
+    penyimpangannya kecil; tetap jangan kutip CI-nya sebagai presisi.
+    """
+    won = sum(r["won_stake"] for r in rows)
+    risked = sum(r["risked_stake"] for r in rows)
+    return ((won / risked) if risked > 0 else None), won, risked
 
 
 # ── Core leagues for AH audit ──
@@ -185,11 +186,29 @@ def main():
         if correct is None:
             continue
 
+        # Stake granular. Untuk market BINER (O/U, BTTS, EU, 1x2) tak ada
+        # half/refund → (1,1) saat benar, (0,1) saat salah, sehingga
+        # stake-weighted rate-nya runtuh persis ke hit-rate biasa. Hanya AH yang
+        # bisa mempertaruhkan separuh stake. Menyimpannya SERAGAM lintas market
+        # itu yang bikin prior-nya tetap sebanding di `_bb_scores = conf × prior`.
+        if market == "asian_handicap":
+            parsed = parse_selection(selection)
+            s = settle_ah(parsed[0], parsed[1], m.home_score, m.away_score) if parsed else None
+            if s is None:
+                continue
+            won_stake, risked_stake, outcome = s.won_stake, s.risked_stake, s.outcome
+        else:
+            won_stake, risked_stake = (1.0, 1.0) if correct else (0.0, 1.0)
+            outcome = "win" if correct else "loss"
+
         bb_data.append({
             "market": market,
             "selection": selection,
             "confidence": conf,
             "correct": correct,
+            "won_stake": won_stake,
+            "risked_stake": risked_stake,
+            "outcome": outcome,
             "league": m.league,
             "match": f"{m.home_team} vs {m.away_team}",
             "score": f"{m.home_score}-{m.away_score}",
@@ -246,10 +265,23 @@ def main():
         by_sel_ah[r["selection"]]["n"] += 1
         by_sel_ah[r["selection"]]["wins"] += 1 if r["correct"] else 0
 
+    # Kolom KASAR (kiri) dipertahankan supaya bisa dibandingkan langsung dengan
+    # angka historis di komentar `market_service`; kolom STAKE (kanan) adalah yang
+    # layak dipakai sebagai prior. Selisihnya bertanda BERLAWANAN untuk garis
+    # −0.25 vs +0.25 — lihat docstring `backend/core/ah_settlement.py`.
+    print(f"  {'seleksi':<14} {'kasar (evaluator)':>22}   {'stake-weighted (PRIOR)':>30}")
     for sel, d in sorted(by_sel_ah.items(), key=lambda x: -x[1]["n"]):
         lo, hi = wilson_ci(d["wins"], d["n"])
         pct = 100 * d["wins"] / d["n"] if d["n"] > 0 else 0
-        print(f"  {sel:20s}  {d['wins']:4d}/{d['n']:4d} = {pct:5.1f}%  [{100*lo:.1f}-{100*hi:.1f}%]  prior_rec={lo:.2f}")
+        rows = [r for r in ah_data if r["selection"] == sel]
+        rate, won, risked = _stake_rate(rows)
+        s_lo, _ = wilson_ci(won, risked)
+        halves = sum(1 for r in rows if r["outcome"] in ("half_win", "half_loss"))
+        delta = (100 * rate - pct) if rate is not None else 0.0
+        rate_s = f"{100*rate:5.1f}%" if rate is not None else "    —"
+        print(f"  {sel:<14} {d['wins']:4d}/{d['n']:4d} = {pct:5.1f}% [{100*lo:.2f}]"
+              f"   {rate_s} [{100*s_lo:.2f}] prior_rec={s_lo:.2f}"
+              f"  Δ{delta:+5.1f}pp  half={halves}")
     print()
 
     # ── 5. AH accuracy: core vs non-core leagues ──
@@ -327,12 +359,24 @@ def main():
         action = "HARD EXCLUDE" if pct < 40 else f"prior={lo:.2f}"
         print(f"    {sel:20s}  {pct:5.1f}% (n={d['n']:4d})  → {action}")
 
-    print("\n  AH:")
+    # AH memakai STAKE-WEIGHTED, bukan hit-rate kasar. Ambang HARD-EXCLUDE ikut
+    # pindah ke ukuran yang sama — memakai ambang lama (yang dikalibrasi di angka
+    # kasar) pada angka baru akan mengeksklusi garis yang salah.
+    print("\n  AH (stake-weighted — half-win/half-loss dihitung separuh):")
     for sel, d in sorted(by_sel_ah.items(), key=lambda x: -x[1]["n"]):
-        lo, _ = wilson_ci(d["wins"], d["n"])
-        pct = 100 * d["wins"] / d["n"] if d["n"] > 0 else 0
-        action = "HARD EXCLUDE" if pct < 55 else f"prior={lo:.2f}"
-        print(f"    {sel:20s}  {pct:5.1f}% (n={d['n']:4d})  → {action}")
+        rows = [r for r in ah_data if r["selection"] == sel]
+        rate, won, risked = _stake_rate(rows)
+        lo, _ = wilson_ci(won, risked)
+        pct_coarse = 100 * d["wins"] / d["n"] if d["n"] > 0 else 0
+        if rate is None:
+            print(f"    {sel:20s}  (tak ada stake berisiko, n={d['n']})")
+            continue
+        action = "HARD EXCLUDE" if 100 * rate < 55 else f"prior={lo:.2f}"
+        flip = ""
+        if (100 * rate < 55) != (pct_coarse < 55):
+            flip = "  ⚠ KEPUTUSAN BERBALIK vs ukuran kasar"
+        print(f"    {sel:20s}  {100*rate:5.1f}% (n={d['n']:4d}, stake={risked:.1f})"
+              f"  → {action}{flip}")
 
     print("\n  BTTS:")
     for sel, d in sorted(by_sel_btts.items(), key=lambda x: -x[1]["n"]):
