@@ -1,0 +1,303 @@
+{
+  "apply": true,
+  "promoted": [
+    {
+      "provider": "fotmob",
+      "provider_team_id": "8650",
+      "canonical_team_id": 920,
+      "status": "AUTO_VERIFIED",
+      "reason": "Liverpool FotMob ID exact alias candidate",
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "8315",
+      "canonical_team_id": 375,
+      "status": "AUTO_VERIFIED",
+      "reason": "Athletic Club Spain FotMob ID from La Liga fixture context",
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "8634",
+      "canonical_team_id": 418,
+      "status": "AUTO_VERIFIED",
+      "reason": "FC Barcelona FotMob ID from La Liga fixture context",
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "espn",
+      "provider_team_id": "93",
+      "canonical_team_id": 375,
+      "status": "AUTO_VERIFIED",
+      "reason": "Athletic Club Spain ESPN ID from La Liga fixture context",
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "espn",
+      "provider_team_id": "name:Athletic Club",
+      "canonical_team_id": 375,
+      "status": "AUTO_VERIFIED",
+      "reason": "Athletic Club Spain ESPN name from La Liga fixture context",
+      "old_status": "AUTO_VERIFIED"
+    }
+  ],
+  "promotion_skipped": [],
+  "upserted": [
+    {
+      "provider": "fotmob",
+      "provider_team_id": "8398",
+      "canonical_team_id": 2218,
+      "provider_team_name": "Energie Cottbus",
+      "reason": "Tier A FotMob fixture exact team ID",
+      "old_owner": 2218,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "6413",
+      "canonical_team_id": 1068,
+      "provider_team_name": "PEC Zwolle",
+      "reason": "Tier A FotMob fixture exact team ID",
+      "old_owner": 1068,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "1786",
+      "canonical_team_id": 2220,
+      "provider_team_name": "Academico Viseu",
+      "reason": "Tier A FotMob fixture exact team ID",
+      "old_owner": 2220,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "10214",
+      "canonical_team_id": 1618,
+      "provider_team_name": "Nacional",
+      "reason": "Tier A Primeira Liga fixture ID; replaces ambiguous candidate",
+      "old_owner": 1618,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "6702",
+      "canonical_team_id": 2222,
+      "provider_team_name": "Lommel",
+      "reason": "Tier A FotMob fixture team ID",
+      "old_owner": 2222,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "8475",
+      "canonical_team_id": 2223,
+      "provider_team_name": "SK Beveren",
+      "reason": "Tier A FotMob fixture team ID for Waasland-Beveren",
+      "old_owner": 2223,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "96498",
+      "canonical_team_id": 2488,
+      "provider_team_name": "Amed Sportif",
+      "reason": "Tier A FotMob fixture team ID for Amed SFK",
+      "old_owner": 2488,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "281467",
+      "canonical_team_id": 2489,
+      "provider_team_name": "Erzurumspor FK",
+      "reason": "Tier A FotMob fixture team ID for Erzurum BB",
+      "old_owner": 2489,
+      "old_status": "AUTO_VERIFIED"
+    },
+    {
+      "provider": "fotmob",
+      "provider_team_id": "357274",
+      "canonical_team_id": 2251,
+      "provider_team_name": "Çorum FK",
+      "reason": "Tier A FotMob fixture exact team ID",
+      "old_owner": 2251,
+      "old_status": "AUTO_VERIFIED"
+    }
+  ],
+  "upsert_skipped": [],
+  "force_reassigned": [
+    {
+      "provider": "espn",
+      "provider_team_id": "83",
+      "canonical_team_id": 418,
+      "provider_team_name": "Barcelona",
+      "reason": "ESPN team id 83 is FC Barcelona; was incorrectly attached to Barcelona SC",
+      "old_owner": 418,
+      "old_status": "AUTO_VERIFIED"
+    }
+  ],
+  "force_reassign_skipped": [],
+  "merged": [
+    {
+      "survivor": "1402:Wolverhampton Wanderers [ACTIVE]",
+      "loser": "1377:Wolves [ACTIVE]",
+      "reason": "Wolverhampton Wanderers <- Wolves WhoScored duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1706:Akhmat Grozny [ACTIVE]",
+      "loser": "713:FK Akhmat [ACTIVE]",
+      "reason": "Akhmat Grozny <- FK Akhmat WhoScored duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1634:Heart of Midlothian [ACTIVE]",
+      "loser": "808:Hearts [ACTIVE]",
+      "reason": "Heart of Midlothian <- Hearts WhoScored duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1862:Athletico-PR [ACTIVE]",
+      "loser": "378:Athletico Paranaense [ACTIVE]",
+      "reason": "Athletico-PR <- Athletico Paranaense WhoScored duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    }
+  ],
+  "merge_skipped": [
+    {
+      "survivor": "276:AC Milan [ACTIVE]",
+      "loser": "1445:Milan [MERGED]",
+      "reason": "AC Milan <- Milan FotMob-only duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1579:AS Roma [ACTIVE]",
+      "loser": "1180:Roma [MERGED]",
+      "reason": "AS Roma <- Roma provider duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1578:Internazionale [ACTIVE]",
+      "loser": "833:Inter [MERGED]",
+      "reason": "Internazionale <- Inter provider duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1582:SC Freiburg [ACTIVE]",
+      "loser": "745:Freiburg [MERGED]",
+      "reason": "SC Freiburg <- Freiburg provider duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1602:SV 07 Elversberg [ACTIVE]",
+      "loser": "2233:SV Elversberg [MERGED]",
+      "reason": "SV 07 Elversberg <- SV Elversberg duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1452:1. FC Nürnberg [ACTIVE]",
+      "loser": "1041:Nuernberg [MERGED]",
+      "reason": "1. FC Nürnberg <- Nuernberg WhoScored duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1450:Hertha BSC [ACTIVE]",
+      "loser": "814:Hertha Berlin [MERGED]",
+      "reason": "Hertha BSC <- Hertha Berlin duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1601:SpVgg Greuther Fürth [ACTIVE]",
+      "loser": "1454:Greuther Fürth [MERGED]",
+      "reason": "SpVgg Greuther Fürth <- Greuther Fürth FotMob duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1601:SpVgg Greuther Fürth [ACTIVE]",
+      "loser": "785:Greuther Fuerth [MERGED]",
+      "reason": "SpVgg Greuther Fürth <- Greuther Fuerth WhoScored duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1584:Stade Rennais [ACTIVE]",
+      "loser": "1171:Rennes [MERGED]",
+      "reason": "Stade Rennais <- Rennes FotMob duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "730:Feyenoord [ACTIVE]",
+      "loser": "1624:Feyenoord Rotterdam [MERGED]",
+      "reason": "Feyenoord <- Feyenoord Rotterdam duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1459:Cercle Brugge [ACTIVE]",
+      "loser": "1633:Cercle Brugge KSV [MERGED]",
+      "reason": "Cercle Brugge <- Cercle Brugge KSV duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1630:Racing Genk [ACTIVE]",
+      "loser": "760:Genk [MERGED]",
+      "reason": "Racing Genk <- Genk provider duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1627:Royal Charleroi SC [ACTIVE]",
+      "loser": "1258:Sporting Charleroi [MERGED]",
+      "reason": "Royal Charleroi SC <- Sporting Charleroi provider duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "846:Istanbul Basaksehir [ACTIVE]",
+      "loser": "1456:Başakşehir [MERGED]",
+      "reason": "Istanbul Basaksehir <- Başakşehir FotMob duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1707:Krylia Sovetov [ACTIVE]",
+      "loser": "886:Krylya Sovetov Samara [MERGED]",
+      "reason": "Krylia Sovetov <- Krylya Sovetov Samara WhoScored duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "1547:LAFC [ACTIVE]",
+      "loser": "926:Los Angeles FC [MERGED]",
+      "reason": "LAFC <- Los Angeles FC WhoScored duplicate",
+      "skip_reason": "already_merged"
+    },
+    {
+      "survivor": "418:Barcelona [ACTIVE]",
+      "loser": "2430:FC Barcelona [MERGED]",
+      "reason": "Barcelona <- FC Barcelona duplicate",
+      "skip_reason": "already_merged"
+    }
+  ],
+  "stats": {
+    "aliases": 4,
+    "providers": 4,
+    "refs": 0
+  }
+}

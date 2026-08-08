@@ -53,18 +53,22 @@ def merge_canonical_entities(db: Session, survivor_id: int, loser_id: int) -> di
     stat = {"aliases": 0, "providers": 0, "refs": 0, "skipped": False}
 
     # 1. Alias — DISALIN, karena entitas MERGED tak lagi dibaca.
-    have = {a.alias for a in db.query(TeamAliasCanonical).filter(
-        TeamAliasCanonical.canonical_team_id == survivor_id).all()}
+    have = {
+        ((a.alias or "").casefold(), a.provider or "")
+        for a in db.query(TeamAliasCanonical).filter(
+            TeamAliasCanonical.canonical_team_id == survivor_id).all()
+    }
     donors = [a.alias for a in db.query(TeamAliasCanonical).filter(
         TeamAliasCanonical.canonical_team_id == loser_id).all() if a.alias]
     if loser.canonical_name:
         donors.append(loser.canonical_name)
     for alias in donors:
-        if alias in have:
+        key = ((alias or "").casefold(), "")
+        if key in have:
             continue
         db.add(TeamAliasCanonical(canonical_team_id=survivor_id, alias=alias,
                                   provider=None, source=MERGE_SOURCE))
-        have.add(alias)
+        have.add(key)
         stat["aliases"] += 1
 
     # 2. Provider-mapping — dipindah; bentrok mustahil (unik global).

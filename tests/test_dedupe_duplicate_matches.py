@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from backend.models.database import Base, Match, Prediction, MatchStatistics
+from backend.models.database import Base, Match, MatchProviderId, Prediction, MatchStatistics
 from backend.tools import dedupe_duplicate_matches as D
 
 LG = "Liga Uji"
@@ -122,6 +122,57 @@ def test_references_are_repointed_not_lost(db):
     survivor = db.query(Match).one().id
     assert db.query(Prediction).count() == 2, "tak boleh ada prediksi yang hilang"
     assert {p.match_id for p in db.query(Prediction).all()} == {survivor}
+
+
+def test_match_provider_id_is_repointed_to_survivor(db):
+    _pair(db)
+    db.add(MatchProviderId(
+        match_id="1",
+        provider="fotmob",
+        provider_match_id="fm-1",
+        status="AUTO_VERIFIED",
+        source="test",
+    ))
+    db.commit()
+
+    _run(db, apply=True)
+
+    survivor = db.query(Match).one().id
+    row = db.query(MatchProviderId).one()
+    assert row.match_id == str(survivor)
+    assert row.provider_match_id == "fm-1"
+
+
+def test_match_provider_id_collision_keeps_survivor_mapping(db):
+    _pair(db)
+    db.add(Prediction(id=1, match_id=2, prediction_type="1x2",
+                      prediction_value="Home", confidence=0.6))
+    db.add_all([
+        MatchProviderId(
+            match_id="1",
+            provider="fotmob",
+            provider_match_id="loser-fm",
+            status="AUTO_VERIFIED",
+            source="test",
+        ),
+        MatchProviderId(
+            match_id="2",
+            provider="fotmob",
+            provider_match_id="survivor-fm",
+            status="AUTO_VERIFIED",
+            source="test",
+        ),
+    ])
+    db.commit()
+
+    _run(db, apply=True)
+
+    survivor = db.query(Match).one().id
+    rows = db.query(MatchProviderId).all()
+    assert survivor == 2
+    assert len(rows) == 1
+    assert rows[0].match_id == "2"
+    assert rows[0].provider_match_id == "survivor-fm"
 
 
 def test_unique_constraint_collision_keeps_survivor_row(db):

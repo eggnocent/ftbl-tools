@@ -2035,6 +2035,23 @@ def _python_select_markets(
 
     # implied garis terpilih: prioritas ladder riil → main line → hardcoded.
     implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(float(best_ou_line), ou_dir)
+
+    def _ou_execution_contract(direction: str) -> dict[str, object]:
+        """Expose whether the selected O/U line has a bookable exact quote.
+
+        Selection may still use an interpolated or constant probability for
+        analysis, but downstream persistence and presentation must not mistake
+        that estimate for an executable bookmaker price.
+        """
+        quote = resolve_totals_quote(float(best_ou_line), direction, totals_odds, _totals_lines)
+        executable = bool(quote["executable"])
+        return {
+            "execution_status": "EXECUTABLE" if executable else "ANALYSIS_ONLY",
+            "quote_source": str(quote["source"]),
+            "entry_odds": quote["raw_odds"] if executable else None,
+        }
+
+    _ou_execution = _ou_execution_contract(ou_dir)
     # _ou_has_real_odds: True jika implied garis terpilih dari odds RIIL (ladder/main)
     _ou_has_real_odds = _ou_implied_real
     _ou_line_exact_match = _ou_has_real_odds
@@ -2274,6 +2291,7 @@ def _python_select_markets(
         # Observabilitas terstruktur (bukan cuma regex atas reasoning). Tak ikut ke
         # tabel Prediction — `_build_prediction_rows` menyalin field per-nama.
         "implied_source": _ou_implied_src,
+        **_ou_execution,
         "reasoning": (
             f"λ_sum={lam_sum:.2f} H2H avg={h2h_avg:.1f} O2.5%={h2h_o25_rate:.0f}%{_gap_blend_note}{_dci_note}; "
             f"{ou_dir} {best_ou_line} model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% → edge={edge_ou:+.1f}%"
@@ -2374,6 +2392,7 @@ def _python_select_markets(
                     )
                     _ou_noodds_tag = _tag_after_flip
                 result_ou["implied_source"] = _ou_implied_src
+                _ou_execution = _ou_execution_contract("Over")
                 if _EDGE_NOODDS_LEGACY:
                     _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
                 else:
@@ -2391,6 +2410,7 @@ def _python_select_markets(
                     "model_pct": best_ou_model_pct,
                     "edge": edge_ou,
                     "edge_floored": _ou_edge_floored,
+                    **_ou_execution,
                     "reasoning": result_ou["reasoning"] + (
                         f" [cross→Over: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%; "
                         f"model={best_ou_model_pct:.1f}% vs implied={implied_ou:.1f}% "
@@ -4276,17 +4296,17 @@ def _python_select_markets(
         """Ambil raw odds bookmaker untuk pick terpilih."""
         mo = market_odds or {}
         if market == "over_under":
-            # Interpolasi ladder utk garis non-standar (quarter, mis. 2.75) — dulu
-            # exact-match only → quarter line jatuh ke main totals (garis SALAH).
-            _ou_key = "over" if ou_dir == "Over" else "under"
             try:
-                _o = _interp_ladder_odds(mo.get("totals_lines"), float(best_ou_line), _ou_key)
-                if _o is not None:
-                    return round(_o, 3)
+                _quote = resolve_totals_quote(
+                    float(best_ou_line),
+                    ou_dir,
+                    mo.get("totals"),
+                    mo.get("totals_lines"),
+                )
+                if _quote["executable"]:
+                    return round(float(_quote["raw_odds"]), 3)
             except (TypeError, ValueError):
                 pass
-            t = mo.get("totals") or {}
-            return t.get(_ou_key)
         elif market == "asian_handicap":
             _quote = resolve_ah_quote(
                 ah_side,

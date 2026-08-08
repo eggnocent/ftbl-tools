@@ -1,0 +1,35 @@
+{
+  "by_selection": {},
+  "counts": {
+    "executable_settled_rows": 0,
+    "missing_quote_rows": 0,
+    "rows": 0,
+    "settled_rows": 0,
+    "valid_entry_rows": 0
+  },
+  "metadata": {
+    "generated_at": "2026-08-08T03:13:01.497548+00:00",
+    "production_write": false,
+    "scope": "valid exact selected-line AH entry quotes only",
+    "source": "ah_forward_evaluations"
+  },
+  "overall": {
+    "clv_mean": null,
+    "effective_rate": null,
+    "n": 0,
+    "outcomes": {
+      "half_loss": 0,
+      "half_win": 0,
+      "loss": 0,
+      "push": 0,
+      "win": 0
+    },
+    "profit_units": 0.0,
+    "roi": null
+  },
+  "promotion_gate": {
+    "eligible": false,
+    "minimum_executable_rows": 500,
+    "reason": "INSUFFICIENT_EXECUTABLE_SAMPLE"
+  }
+}

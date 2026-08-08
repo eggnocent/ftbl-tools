@@ -1,0 +1,328 @@
+{
+  "league_key_internal": "eng.4",
+  "season": "2026-2027",
+  "region_id": 252,
+  "tournament_id": 9,
+  "season_id": "11186",
+  "stage_id": "25590",
+  "teams_found": 24,
+  "matches_found": 12,
+  "duplicate_match_ids": 0,
+  "source_duplicate_match_ids": 0,
+  "missing_match_ids": 0,
+  "skipped_stage_matches": [
+    {
+      "match_id": 1990020,
+      "match_url": "https://www.whoscored.com/matches/1990020/show/england-league-two-2026-2027-newport-rochdale",
+      "home_team": "Newport",
+      "away_team": "Rochdale",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990021,
+      "match_url": "https://www.whoscored.com/matches/1990021/show/england-league-two-2026-2027-oldham-port-vale",
+      "home_team": "Oldham",
+      "away_team": "Port Vale",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990022,
+      "match_url": "https://www.whoscored.com/matches/1990022/show/england-league-two-2026-2027-accrington-colchester",
+      "home_team": "Accrington",
+      "away_team": "Colchester",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990025,
+      "match_url": "https://www.whoscored.com/matches/1990025/show/england-league-two-2026-2027-barnet-salford-city",
+      "home_team": "Barnet",
+      "away_team": "Salford City",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990026,
+      "match_url": "https://www.whoscored.com/matches/1990026/show/england-league-two-2026-2027-cheltenham-rotherham",
+      "home_team": "Cheltenham",
+      "away_team": "Rotherham",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990028,
+      "match_url": "https://www.whoscored.com/matches/1990028/show/england-league-two-2026-2027-chesterfield-fleetwood",
+      "home_team": "Chesterfield",
+      "away_team": "Fleetwood",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990030,
+      "match_url": "https://www.whoscored.com/matches/1990030/show/england-league-two-2026-2027-crawley-crewe",
+      "home_team": "Crawley",
+      "away_team": "Crewe",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990032,
+      "match_url": "https://www.whoscored.com/matches/1990032/show/england-league-two-2026-2027-gillingham-walsall",
+      "home_team": "Gillingham",
+      "away_team": "Walsall",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990034,
+      "match_url": "https://www.whoscored.com/matches/1990034/show/england-league-two-2026-2027-grimsby-exeter",
+      "home_team": "Grimsby",
+      "away_team": "Exeter",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990036,
+      "match_url": "https://www.whoscored.com/matches/1990036/show/england-league-two-2026-2027-northampton-swindon",
+      "home_team": "Northampton",
+      "away_team": "Swindon",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990039,
+      "match_url": "https://www.whoscored.com/matches/1990039/show/england-league-two-2026-2027-tranmere-shrewsbury",
+      "home_team": "Tranmere",
+      "away_team": "Shrewsbury",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990041,
+      "match_url": "https://www.whoscored.com/matches/1990041/show/england-league-two-2026-2027-york-bristol-rovers",
+      "home_team": "York",
+      "away_team": "Bristol Rovers",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990020,
+      "match_url": "https://www.whoscored.com/matches/1990020/show/england-league-two-2026-2027-newport-rochdale",
+      "home_team": "Newport",
+      "away_team": "Rochdale",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990021,
+      "match_url": "https://www.whoscored.com/matches/1990021/show/england-league-two-2026-2027-oldham-port-vale",
+      "home_team": "Oldham",
+      "away_team": "Port Vale",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990022,
+      "match_url": "https://www.whoscored.com/matches/1990022/show/england-league-two-2026-2027-accrington-colchester",
+      "home_team": "Accrington",
+      "away_team": "Colchester",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990025,
+      "match_url": "https://www.whoscored.com/matches/1990025/show/england-league-two-2026-2027-barnet-salford-city",
+      "home_team": "Barnet",
+      "away_team": "Salford City",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990026,
+      "match_url": "https://www.whoscored.com/matches/1990026/show/england-league-two-2026-2027-cheltenham-rotherham",
+      "home_team": "Cheltenham",
+      "away_team": "Rotherham",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990028,
+      "match_url": "https://www.whoscored.com/matches/1990028/show/england-league-two-2026-2027-chesterfield-fleetwood",
+      "home_team": "Chesterfield",
+      "away_team": "Fleetwood",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990030,
+      "match_url": "https://www.whoscored.com/matches/1990030/show/england-league-two-2026-2027-crawley-crewe",
+      "home_team": "Crawley",
+      "away_team": "Crewe",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990032,
+      "match_url": "https://www.whoscored.com/matches/1990032/show/england-league-two-2026-2027-gillingham-walsall",
+      "home_team": "Gillingham",
+      "away_team": "Walsall",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25590",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    }
+  ],
+  "warnings": [
+    "match_count_mismatch: found=12 expected=552"
+  ],
+  "audit": {
+    "summary": [
+      {
+        "League": "eng.4",
+        "Season": "2026-2027",
+        "Region ID": 252,
+        "Tournament ID": 9,
+        "Season ID": "11186",
+        "Stage ID": "25590",
+        "Teams": "24/24",
+        "Matches": "12/552",
+        "Status": "WARN",
+        "Expected Matches Mode": "fixed",
+        "Fixture Count Status": "WARN_PARTIAL"
+      }
+    ],
+    "details": [
+      {
+        "league_key_internal": "eng.4",
+        "season_id": "11186",
+        "stage_id": "25590",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL",
+        "teams": {
+          "expected": 24,
+          "found": 24,
+          "duplicate": 0,
+          "missing_expected_count": 0,
+          "aliases_generated": 24
+        },
+        "matches": {
+          "expected_matches": 552,
+          "found_matches": 12,
+          "missing_matches": 540,
+          "finished_matches": 0,
+          "scheduled_matches": 12,
+          "duplicate_match_ids": 0,
+          "missing_match_ids": 0,
+          "missing_kickoff_time": 0,
+          "missing_team_id": 0
+        },
+        "stages": {
+          "found_season_id": "11186",
+          "current_stage_id": "25590",
+          "stage_name": "League Two 2026-2027",
+          "scan_status": "OK",
+          "scan_error": null
+        },
+        "status": "WARN"
+      }
+    ],
+    "active_stages": [
+      {
+        "league_key_internal": "eng.4",
+        "competition_name": "League Two",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "season": "2026-2027",
+        "stage_id": "25590",
+        "scan_status": "OK",
+        "is_stale": false,
+        "teams_count": 24,
+        "matches_count": 12,
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL"
+      }
+    ]
+  }
+}

@@ -1,0 +1,965 @@
+{
+  "window": [
+    "2026-08-08T00:00:00",
+    "2026-08-22T00:00:00"
+  ],
+  "total_matches": 561,
+  "summary": {
+    "early_or_fallback_ok": 274,
+    "ok": 239,
+    "detail_gap": 16,
+    "preseason_no_baseline": 32
+  },
+  "side_summary": {
+    "early_ok": 519,
+    "ok": 518,
+    "issue:current_season_row_not_selected": 398,
+    "fallback_ok": 50,
+    "issue:missing_expected_A_stats_family": 19,
+    "issue:missing_current_league_team_stats_row": 66,
+    "preseason_no_baseline": 35
+  },
+  "by_league": {
+    "2. Bundesliga": {
+      "total": 18,
+      "early_or_fallback_ok": 14,
+      "preseason_no_baseline": 4
+    },
+    "Allsvenskan": {
+      "total": 17,
+      "ok": 17
+    },
+    "Arabian Gulf League": {
+      "total": 9,
+      "early_or_fallback_ok": 7,
+      "preseason_no_baseline": 2
+    },
+    "Austrian Bundesliga": {
+      "total": 12,
+      "early_or_fallback_ok": 10,
+      "preseason_no_baseline": 2
+    },
+    "Brasileirão Série A": {
+      "total": 20,
+      "ok": 20
+    },
+    "Brasileirão Série B": {
+      "total": 30,
+      "ok": 27,
+      "detail_gap": 3
+    },
+    "Championship": {
+      "total": 12,
+      "early_or_fallback_ok": 12
+    },
+    "Chilean Primera División": {
+      "total": 15,
+      "ok": 15
+    },
+    "Chinese Super League": {
+      "total": 15,
+      "ok": 15
+    },
+    "Danish Superliga": {
+      "total": 11,
+      "early_or_fallback_ok": 11
+    },
+    "Eerste Divisie": {
+      "total": 20,
+      "early_or_fallback_ok": 20
+    },
+    "Egyptian Premier League": {
+      "total": 3,
+      "preseason_no_baseline": 3
+    },
+    "Ekstraklasa": {
+      "total": 18,
+      "early_or_fallback_ok": 17,
+      "detail_gap": 1
+    },
+    "Eliteserien": {
+      "total": 14,
+      "ok": 14
+    },
+    "Eredivisie": {
+      "total": 18,
+      "early_or_fallback_ok": 18
+    },
+    "HNL": {
+      "total": 10,
+      "early_or_fallback_ok": 10
+    },
+    "J1 League": {
+      "total": 20,
+      "ok": 20
+    },
+    "K League 1": {
+      "total": 12,
+      "ok": 11,
+      "detail_gap": 1
+    },
+    "La Liga": {
+      "total": 8,
+      "early_or_fallback_ok": 8
+    },
+    "La Liga 2": {
+      "total": 11,
+      "early_or_fallback_ok": 9,
+      "preseason_no_baseline": 2
+    },
+    "League One": {
+      "total": 13,
+      "early_or_fallback_ok": 13
+    },
+    "League Two": {
+      "total": 12,
+      "preseason_no_baseline": 2,
+      "early_or_fallback_ok": 10
+    },
+    "Liga 1 Peru": {
+      "total": 17,
+      "ok": 17
+    },
+    "Liga BetPlay": {
+      "total": 20,
+      "detail_gap": 2,
+      "ok": 18
+    },
+    "Liga Profesional": {
+      "total": 30,
+      "ok": 27,
+      "detail_gap": 3
+    },
+    "LigaPro Ecuador": {
+      "total": 16,
+      "ok": 12,
+      "detail_gap": 4
+    },
+    "Ligue 2": {
+      "total": 18,
+      "early_or_fallback_ok": 14,
+      "preseason_no_baseline": 4
+    },
+    "MLS": {
+      "total": 30,
+      "ok": 12,
+      "early_or_fallback_ok": 18
+    },
+    "Primeira Liga": {
+      "total": 18,
+      "early_or_fallback_ok": 14,
+      "preseason_no_baseline": 4
+    },
+    "Pro League": {
+      "total": 18,
+      "early_or_fallback_ok": 18
+    },
+    "Qatar Stars League": {
+      "total": 4,
+      "early_or_fallback_ok": 3,
+      "preseason_no_baseline": 1
+    },
+    "Russian Premier League": {
+      "total": 17,
+      "early_or_fallback_ok": 14,
+      "detail_gap": 1,
+      "preseason_no_baseline": 2
+    },
+    "Saudi Pro League": {
+      "total": 12,
+      "preseason_no_baseline": 4,
+      "early_or_fallback_ok": 8
+    },
+    "Scottish Premiership": {
+      "total": 6,
+      "early_or_fallback_ok": 6
+    },
+    "SuperLiga": {
+      "total": 14,
+      "early_or_fallback_ok": 13,
+      "detail_gap": 1
+    },
+    "Süper Lig": {
+      "total": 9,
+      "preseason_no_baseline": 2,
+      "early_or_fallback_ok": 7
+    },
+    "Venezuelan Primera División": {
+      "total": 14,
+      "ok": 14
+    }
+  },
+  "problem_teams": [
+    {
+      "league": "2. Bundesliga",
+      "team": "VfL Osnabruck",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "VfL Osnabruck",
+        "cid": 2217,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "757",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Primeira Liga",
+      "team": "Maritimo",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Maritimo",
+        "cid": 2219,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "264",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Austrian Bundesliga",
+      "team": "Austria Lustenau",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Austria Lustenau",
+        "cid": 2200,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "2062",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Ligue 2",
+      "team": "Dijon FCO",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Dijon FCO",
+        "cid": 2224,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "1686",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Ligue 2",
+      "team": "Sochaux",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Sochaux",
+        "cid": 1613,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "1657",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "2. Bundesliga",
+      "team": "Energie Cottbus",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Energie Cottbus",
+        "cid": 2218,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "286",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Russian Premier League",
+      "team": "Rodina Moscow",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Rodina Moscow",
+        "cid": 2199,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "28576",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Primeira Liga",
+      "team": "Académico de Viseu",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Académico de Viseu",
+        "cid": 2220,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "1440",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Saudi Pro League",
+      "team": "Abha",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Abha",
+        "cid": 2521,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "168090",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Saudi Pro League",
+      "team": "Al Diriyah",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Al Diriyah",
+        "cid": 2522,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "853574",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Saudi Pro League",
+      "team": "Al-Faisaly",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Al-Faisaly",
+        "cid": 2523,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "56035",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Süper Lig",
+      "team": "Çorum FK",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Çorum FK",
+        "cid": 2251,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "11933",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "League Two",
+      "team": "Rochdale",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Rochdale",
+        "cid": 2186,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "202",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "League Two",
+      "team": "York City",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "York City",
+        "cid": 2187,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "100",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "La Liga 2",
+      "team": "RC Celta Fortuna",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "RC Celta Fortuna",
+        "cid": 2490,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "24336",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Arabian Gulf League",
+      "team": "United",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "United",
+        "cid": 2519,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "477045",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Arabian Gulf League",
+      "team": "Hatta",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Hatta",
+        "cid": 2520,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "227791",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Süper Lig",
+      "team": "Amed SFK",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Amed SFK",
+        "cid": 2488,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "4950",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Süper Lig",
+      "team": "Erzurum BB",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Erzurum BB",
+        "cid": 2489,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "10533",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "La Liga 2",
+      "team": "CD Sabadell",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "CD Sabadell",
+        "cid": 2492,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "24335",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Qatar Stars League",
+      "team": "Lusail SC",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Lusail SC",
+        "cid": 2518,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "337651",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Egyptian Premier League",
+      "team": "ZED FC",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "ZED FC",
+        "cid": 1576,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "373168",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Egyptian Premier League",
+      "team": "Zamalek SC",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Zamalek SC",
+        "cid": 1557,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "42368",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Egyptian Premier League",
+      "team": "Al-Ittihad Alexandria",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Al-Ittihad Alexandria",
+        "cid": 1570,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "35187",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Egyptian Premier League",
+      "team": "Abu Qair Semad",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "Abu Qair Semad",
+        "cid": 2568,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "276648",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    },
+    {
+      "league": "Egyptian Premier League",
+      "team": "National Bank of Egypt",
+      "status": "preseason_no_baseline",
+      "issues": [
+        "missing_current_league_team_stats_row"
+      ],
+      "check": {
+        "team": "National Bank of Egypt",
+        "cid": 2569,
+        "status": "preseason_no_baseline",
+        "issues": [
+          "missing_current_league_team_stats_row"
+        ],
+        "season": "2026-2027",
+        "mp": 0,
+        "current_weight": 0.1,
+        "fallback_ok": false,
+        "fallback_reason": "preseason_or_new_team_no_baseline",
+        "provider_id": "266626",
+        "selected": null,
+        "prior": null,
+        "domestic_fallback": null
+      }
+    }
+  ],
+  "detail_gaps": [
+    {
+      "id": 48355,
+      "league": "K League 1",
+      "date": "2026-08-08T10:30:00",
+      "home": "Gangwon FC",
+      "away": "Incheon United"
+    },
+    {
+      "id": 23624,
+      "league": "Russian Premier League",
+      "date": "2026-08-09T00:30:00",
+      "home": "Rostov",
+      "away": "CSKA Moscow"
+    },
+    {
+      "id": 23691,
+      "league": "Liga BetPlay",
+      "date": "2026-08-09T04:20:00",
+      "home": "Fortaleza CEIF",
+      "away": "Cúcuta Deportivo"
+    },
+    {
+      "id": 23647,
+      "league": "Liga Profesional",
+      "date": "2026-08-10T01:00:00",
+      "home": "Independiente Rivadavia",
+      "away": "Estudiantes de Río Cuarto"
+    },
+    {
+      "id": 23649,
+      "league": "Liga Profesional",
+      "date": "2026-08-10T01:00:00",
+      "home": "Rosario Central",
+      "away": "Aldosivi"
+    },
+    {
+      "id": 23651,
+      "league": "Liga Profesional",
+      "date": "2026-08-10T01:00:00",
+      "home": "Talleres (Córdoba)",
+      "away": "Lanús"
+    },
+    {
+      "id": 23710,
+      "league": "LigaPro Ecuador",
+      "date": "2026-08-10T01:00:00",
+      "home": "Libertad (Ecuador)",
+      "away": "Universidad Católica (Quito)"
+    },
+    {
+      "id": 23711,
+      "league": "LigaPro Ecuador",
+      "date": "2026-08-10T01:00:00",
+      "home": "Liga de Quito",
+      "away": "Independiente del Valle"
+    },
+    {
+      "id": 23667,
+      "league": "Brasileirão Série B",
+      "date": "2026-08-10T04:00:00",
+      "home": "Cuiabá",
+      "away": "Fortaleza"
+    },
+    {
+      "id": 48561,
+      "league": "Saudi Pro League",
+      "date": "2026-08-14T01:00:00",
+      "home": "Al Diriyah",
+      "away": "Al Ahli"
+    },
+    {
+      "id": 48263,
+      "league": "SuperLiga",
+      "date": "2026-08-15T15:00:00",
+      "home": "FK Novi Pazar",
+      "away": "FK Vojvodina"
+    },
+    {
+      "id": 46631,
+      "league": "Brasileirão Série B",
+      "date": "2026-08-16T04:30:00",
+      "home": "Juventude",
+      "away": "Fortaleza"
+    },
+    {
+      "id": 46855,
+      "league": "LigaPro Ecuador",
+      "date": "2026-08-17T01:00:00",
+      "home": "Guayaquil City FC",
+      "away": "Libertad (Ecuador)"
+    },
+    {
+      "id": 46856,
+      "league": "LigaPro Ecuador",
+      "date": "2026-08-17T01:00:00",
+      "home": "Independiente del Valle",
+      "away": "Delfín"
+    },
+    {
+      "id": 46766,
+      "league": "Liga BetPlay",
+      "date": "2026-08-17T06:05:00",
+      "home": "América de Cali",
+      "away": "Fortaleza CEIF"
+    },
+    {
+      "id": 48453,
+      "league": "Ekstraklasa",
+      "date": "2026-08-17T17:00:00",
+      "home": "Piast Gliwice",
+      "away": "Wieczysta Kraków"
+    },
+    {
+      "id": 46639,
+      "league": "Brasileirão Série B",
+      "date": "2026-08-20T05:30:00",
+      "home": "Fortaleza",
+      "away": "São Bernardo"
+    }
+  ]
+}

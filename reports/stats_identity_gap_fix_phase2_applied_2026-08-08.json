@@ -1,0 +1,12 @@
+{
+  "provider_reassigned": [
+    {
+      "provider": "espn",
+      "provider_team_id": "name:Universidad Técnica de Cajamarca",
+      "old_owner": 1879,
+      "new_owner": 1883,
+      "old_name": "Universidad Técnica de Cajamarca"
+    }
+  ],
+  "skipped": []
+}

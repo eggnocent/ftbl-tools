@@ -1,0 +1,128 @@
+{
+  "mode": "apply",
+  "league_count": 1,
+  "season_runs": 3,
+  "written": 0,
+  "auto_verified": 0,
+  "already_mapped": 54,
+  "missing": 2,
+  "ambiguous": 0,
+  "reversed": 1,
+  "team_mapping_required": 0,
+  "errors": [],
+  "runs": [
+    {
+      "league": "Russian Premier League",
+      "fotmob_league_id": 63,
+      "season": "2026/2027",
+      "mode": "apply",
+      "fotmob_fixture_count": 240,
+      "scanned_matches": 19,
+      "already_mapped": 18,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 1,
+      "missing": 0,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23624",
+          "kickoff": "2026-08-09T00:30:00",
+          "home": "Rostov",
+          "away": "CSKA Moscow",
+          "candidate_fotmob_match_id": "5847257",
+          "candidate_name": "CSKA Moscow v FC Rostov",
+          "date_diff_hours": 0.0,
+          "orientation": "reversed",
+          "fotmob_kickoff_utc": "2026-08-08T17:30:00.000Z",
+          "status": "CANDIDATE",
+          "reason": "HOME_AWAY_REVERSED_NEEDS_REVIEW",
+          "write_status": "SKIPPED_NOT_AUTO_VERIFIED"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Russian Premier League",
+      "fotmob_league_id": 63,
+      "season": "2025/2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 270,
+      "scanned_matches": 19,
+      "already_mapped": 18,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23624",
+          "kickoff": "2026-08-09T00:30:00",
+          "home": "Rostov",
+          "away": "CSKA Moscow",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8705",
+          "away_fotmob_team_id": "9760"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Russian Premier League",
+      "fotmob_league_id": 63,
+      "season": "2024/2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 240,
+      "scanned_matches": 19,
+      "already_mapped": 18,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23624",
+          "kickoff": "2026-08-09T00:30:00",
+          "home": "Rostov",
+          "away": "CSKA Moscow",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8705",
+          "away_fotmob_team_id": "9760"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    }
+  ]
+}

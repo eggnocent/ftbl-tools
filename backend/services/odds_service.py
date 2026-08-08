@@ -308,10 +308,12 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
             under_avg = _avg([r.away_odds for r in lrows if r.away_odds])
             if over_avg and under_avg:
                 sh_o, sh_u = _shin_devig([1 / over_avg, 1 / under_avg])
+                line_fetched_at = max((r.fetched_at for r in lrows if r.fetched_at is not None), default=None)
                 totals_lines.append({
                     "line": lv, "over": over_avg, "under": under_avg,
                     "implied_over":  round(sh_o, 4),
                     "implied_under": round(sh_u, 4),
+                    "fetched_at": line_fetched_at.isoformat() if line_fetched_at else None,
                 })
         if totals_lines:
             # Untuk backward compat: key "totals" tetap pakai line 2.5 jika ada
@@ -1191,6 +1193,41 @@ ODDS_REFERENCE_META = {
 }
 
 
+def build_clv_snapshot(summary: dict | None) -> dict:
+    """Freeze the exact odds fields needed by generic CLV.
+
+    Totals retain their full ladder so a non-main selected line can never be
+    measured against the backwards-compatible main 2.5 quote.
+    """
+    snapshot: dict = {}
+    for market_key in ("h2h", "spreads", "totals", "btts"):
+        market = (summary or {}).get(market_key)
+        if not isinstance(market, dict):
+            continue
+        fields = {
+            key: value for key, value in market.items()
+            if key.startswith("implied_") or key in ("line", "vig_pct")
+        }
+        if fields:
+            snapshot[market_key] = fields
+    totals_lines = []
+    for item in (summary or {}).get("totals_lines") or []:
+        if not isinstance(item, dict):
+            continue
+        fields = {
+            key: item[key] for key in (
+                "line", "over", "under", "implied_over", "implied_under", "fetched_at",
+            ) if key in item
+        }
+        if fields:
+            totals_lines.append(fields)
+    if totals_lines:
+        snapshot["totals_lines"] = totals_lines
+    if snapshot:
+        snapshot["fetched_at"] = (summary or {}).get("fetched_at")
+    return snapshot
+
+
 def fetch_closing_odds(match_id: int, db: Session) -> int:
     """
     Re-fetch odds (closing snapshot) dan simpan ke Prediction.odds_at_close.
@@ -1242,19 +1279,10 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
     if not close_summary:
         return 0
 
-    _close_snap = {}
-    for _mkt_key in ("h2h", "spreads", "totals", "btts"):
-        _mkt_data = close_summary.get(_mkt_key)
-        if _mkt_data and isinstance(_mkt_data, dict):
-            _snap = {}
-            for k, v in _mkt_data.items():
-                if k.startswith("implied_") or k in ("line", "vig_pct"):
-                    _snap[k] = v
-            if _snap:
-                _close_snap[_mkt_key] = _snap
+    _close_snap = build_clv_snapshot(close_summary)
     # Stempel dari snapshot yang BENAR-BENAR dibaca, bukan jam sekarang — kalau tidak,
     # payload basi ikut tampak segar dan kebasian tak terdeteksi dari JSON tersimpan.
-    _close_snap["fetched_at"] = close_summary.get("fetched_at") or datetime.now(timezone.utc).isoformat()
+    _close_snap["fetched_at"] = _close_snap.get("fetched_at") or datetime.now(timezone.utc).isoformat()
     _close_json = _json.dumps(_close_snap, ensure_ascii=False)
 
     updated = db.query(Prediction).filter(
@@ -1268,8 +1296,9 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
         from backend.services.ou_forward_evaluation_service import capture_closing_snapshots
         ou_result = capture_closing_snapshots(db, match=match, closing_odds=close_summary)
         logger.info(
-            "[OU-FwdEval] closing match %s: valid=%s missing=%s outside_window=%s",
-            match_id, ou_result["valid"], ou_result["missing_exact_quote"], ou_result["outside_window"],
+            "[OU-FwdEval] closing match %s: valid=%s retry=%s missing=%s outside_window=%s",
+            match_id, ou_result["valid"], ou_result["retry_pending"],
+            ou_result["missing_exact_quote"], ou_result["outside_window"],
         )
     except Exception as exc:
         # Closing odds remains useful for the existing generic CLV path even
@@ -1352,11 +1381,26 @@ def _get_relevant_implied(pred_type: str, pred_value: str, snap: dict) -> float 
         return None
 
     elif pred_type == "over_under":
+        _match = re.search(r"(\d+\.?\d*)", pred_lower)
+        _line = float(_match.group(1)) if _match else None
+        _key = "implied_over" if "over" in pred_lower else ("implied_under" if "under" in pred_lower else None)
+        if _line is None or _key is None:
+            return None
+        for item in snap.get("totals_lines", []) or []:
+            try:
+                if abs(float(item.get("line")) - _line) < 1e-9:
+                    value = item.get(_key)
+                    return float(value) if value is not None else None
+            except (TypeError, ValueError):
+                continue
         totals = snap.get("totals", {})
-        if "over" in pred_lower:
-            return totals.get("implied_over")
-        elif "under" in pred_lower:
-            return totals.get("implied_under")
+        try:
+            if abs(float(totals.get("line")) - _line) < 1e-9:
+                value = totals.get(_key)
+                return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            pass
+        return None
 
     elif pred_type == "btts":
         btts = snap.get("btts", {})

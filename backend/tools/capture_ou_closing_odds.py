@@ -10,21 +10,27 @@ from backend.services.odds_service import fetch_closing_odds
 from backend.services.ou_forward_evaluation_service import settle_finished_evaluations
 
 
-def run(*, limit: int = 30, settle: bool = True) -> dict:
-    now = datetime.utcnow()
-    lo, hi = now - timedelta(minutes=15), now + timedelta(minutes=5)
+CLOSE_OPEN_BEFORE = timedelta(minutes=15)
+CLOSE_OPEN_AFTER = timedelta(minutes=5)
+
+
+def run(*, limit: int = 30, settle: bool = True, now: datetime | None = None) -> dict:
+    current = (now or datetime.utcnow()).replace(tzinfo=None)
+    earliest_kickoff = current - CLOSE_OPEN_AFTER
+    latest_kickoff = current + CLOSE_OPEN_BEFORE
     db = SessionLocal()
     try:
         matches = (
             db.query(Match)
             .join(OuForwardEvaluation, OuForwardEvaluation.match_id == Match.id)
             .filter(
-                Match.match_date >= lo,
-                Match.match_date <= hi,
+                Match.match_date >= earliest_kickoff,
+                Match.match_date <= latest_kickoff,
+                OuForwardEvaluation.evidence_status == "ELIGIBLE",
                 OuForwardEvaluation.entry_status == "VALID",
                 OuForwardEvaluation.closing_status == "PENDING",
             )
-            .distinct().limit(limit).all()
+            .distinct().order_by(Match.match_date, Match.id).limit(limit).all()
         )
         results = []
         for match in matches:
@@ -35,10 +41,11 @@ def run(*, limit: int = 30, settle: bool = True) -> dict:
                     "predictions_updated": fetch_closing_odds(match.id, db),
                 })
             except Exception as exc:
+                db.rollback()
                 results.append({"match_id": match.id, "error": str(exc)})
         settlement = settle_finished_evaluations(db) if settle else {"settled": 0}
         return {
-            "window_utc": [lo.isoformat(), hi.isoformat()], "matches_found": len(matches),
+            "window_utc": [earliest_kickoff.isoformat(), latest_kickoff.isoformat()], "matches_found": len(matches),
             "results": results, "settlement": settlement,
         }
     finally:

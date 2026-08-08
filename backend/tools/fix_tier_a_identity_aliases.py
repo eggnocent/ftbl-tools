@@ -1,0 +1,249 @@
+"""Fix obvious Tier A canonical identity splits.
+
+This is intentionally small and explicit.  It only handles pairs found during
+the Tier A audit where two canonical rows are the same club, but provider IDs
+are split across them.  Ambiguous cases (e.g. Nacional across countries, York
+City vs New York City) are left untouched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+from backend.models.database import SessionLocal, TeamCanonical, TeamProviderId, init_db
+from backend.services.team_identity_merge import merge_canonical_entities
+
+
+# survivor_id, loser_id, reason
+MERGE_PAIRS: tuple[tuple[int, int, str], ...] = (
+    (276, 1445, "AC Milan <- Milan FotMob-only duplicate"),
+    (1579, 1180, "AS Roma <- Roma provider duplicate"),
+    (1578, 833, "Internazionale <- Inter provider duplicate"),
+    (1582, 745, "SC Freiburg <- Freiburg provider duplicate"),
+    (1602, 2233, "SV 07 Elversberg <- SV Elversberg duplicate"),
+    (1452, 1041, "1. FC Nürnberg <- Nuernberg WhoScored duplicate"),
+    (1450, 814, "Hertha BSC <- Hertha Berlin duplicate"),
+    (1601, 1454, "SpVgg Greuther Fürth <- Greuther Fürth FotMob duplicate"),
+    (1601, 785, "SpVgg Greuther Fürth <- Greuther Fuerth WhoScored duplicate"),
+    (1584, 1171, "Stade Rennais <- Rennes FotMob duplicate"),
+    (730, 1624, "Feyenoord <- Feyenoord Rotterdam duplicate"),
+    (1459, 1633, "Cercle Brugge <- Cercle Brugge KSV duplicate"),
+    (1630, 760, "Racing Genk <- Genk provider duplicate"),
+    (1627, 1258, "Royal Charleroi SC <- Sporting Charleroi provider duplicate"),
+    (846, 1456, "Istanbul Basaksehir <- Başakşehir FotMob duplicate"),
+    (1707, 886, "Krylia Sovetov <- Krylya Sovetov Samara WhoScored duplicate"),
+    (1547, 926, "LAFC <- Los Angeles FC WhoScored duplicate"),
+    (418, 2430, "Barcelona <- FC Barcelona duplicate"),
+    (1402, 1377, "Wolverhampton Wanderers <- Wolves WhoScored duplicate"),
+    (1706, 713, "Akhmat Grozny <- FK Akhmat WhoScored duplicate"),
+    (1634, 808, "Heart of Midlothian <- Hearts WhoScored duplicate"),
+    (1862, 378, "Athletico-PR <- Athletico Paranaense WhoScored duplicate"),
+)
+
+
+# provider, provider_team_id, canonical_team_id, target_status, reason
+PROMOTE_PROVIDER_ROWS: tuple[tuple[str, str, int, str, str], ...] = (
+    ("fotmob", "8650", 920, "AUTO_VERIFIED", "Liverpool FotMob ID exact alias candidate"),
+    ("fotmob", "8315", 375, "AUTO_VERIFIED", "Athletic Club Spain FotMob ID from La Liga fixture context"),
+    ("fotmob", "8634", 418, "AUTO_VERIFIED", "FC Barcelona FotMob ID from La Liga fixture context"),
+    ("espn", "93", 375, "AUTO_VERIFIED", "Athletic Club Spain ESPN ID from La Liga fixture context"),
+    ("espn", "name:Athletic Club", 375, "AUTO_VERIFIED", "Athletic Club Spain ESPN name from La Liga fixture context"),
+)
+
+
+# provider, provider_team_id, canonical_team_id, provider_team_name, reason
+UPSERT_PROVIDER_ROWS: tuple[tuple[str, str, int, str, str], ...] = (
+    ("fotmob", "8398", 2218, "Energie Cottbus", "Tier A FotMob fixture exact team ID"),
+    ("fotmob", "6413", 1068, "PEC Zwolle", "Tier A FotMob fixture exact team ID"),
+    ("fotmob", "1786", 2220, "Academico Viseu", "Tier A FotMob fixture exact team ID"),
+    ("fotmob", "10214", 1618, "Nacional", "Tier A Primeira Liga fixture ID; replaces ambiguous candidate"),
+    ("fotmob", "6702", 2222, "Lommel", "Tier A FotMob fixture team ID"),
+    ("fotmob", "8475", 2223, "SK Beveren", "Tier A FotMob fixture team ID for Waasland-Beveren"),
+    ("fotmob", "96498", 2488, "Amed Sportif", "Tier A FotMob fixture team ID for Amed SFK"),
+    ("fotmob", "281467", 2489, "Erzurumspor FK", "Tier A FotMob fixture team ID for Erzurum BB"),
+    ("fotmob", "357274", 2251, "Çorum FK", "Tier A FotMob fixture exact team ID"),
+    ("whoscored", "202", 2186, "Rochdale", "Tier A WhoScored 2026-2027 league page team ID"),
+    ("whoscored", "100", 2187, "York", "Tier A WhoScored 2026-2027 league page team ID for York City"),
+    ("whoscored", "286", 2218, "Energie Cottbus", "Tier A WhoScored 2026-2027 league page team ID"),
+    ("whoscored", "757", 2217, "Osnabrueck", "Tier A WhoScored 2026-2027 league page team ID for VfL Osnabruck"),
+    ("whoscored", "1440", 2220, "Academico Viseu", "Tier A WhoScored 2026-2027 league page team ID"),
+    ("whoscored", "264", 2219, "Maritimo", "Tier A WhoScored 2026-2027 league page team ID"),
+    ("whoscored", "886", 2221, "Kortrijk", "Tier A WhoScored 2026-2027 league page team ID for KV Kortrijk"),
+    ("whoscored", "236", 2222, "Lommel", "Tier A WhoScored 2026-2027 league page team ID for Lommel SK"),
+    ("whoscored", "2646", 2223, "SK Beveren", "Tier A WhoScored 2026-2027 league page team ID for Waasland-Beveren"),
+    ("whoscored", "4950", 2488, "Amed Sportif", "Tier A WhoScored 2026-2027 league page team ID for Amed SFK"),
+    ("whoscored", "10533", 2489, "Erzurumspor FK", "Tier A WhoScored 2026-2027 league page team ID for Erzurum BB"),
+    ("whoscored", "11933", 2251, "Corum FK", "Tier A WhoScored 2026-2027 league page team ID for Çorum FK"),
+    ("whoscored", "1001", 2198, "Fakel", "Tier A WhoScored 2026-2027 league page team ID for Fakel Voronezh"),
+    ("whoscored", "28576", 2199, "Rodina", "Tier A WhoScored 2026-2027 league page team ID for Rodina Moscow"),
+)
+
+
+# provider, provider_team_id, canonical_team_id, provider_team_name, reason
+FORCE_REASSIGN_PROVIDER_ROWS: tuple[tuple[str, str, int, str, str], ...] = (
+    ("espn", "83", 418, "Barcelona", "ESPN team id 83 is FC Barcelona; was incorrectly attached to Barcelona SC"),
+)
+
+
+def _team_label(db, canonical_id: int) -> str:
+    team = db.query(TeamCanonical).filter(TeamCanonical.id == int(canonical_id)).first()
+    if not team:
+        return f"{canonical_id}:<missing>"
+    return f"{team.id}:{team.canonical_name} [{team.status}]"
+
+
+def run(*, apply: bool = False) -> dict:
+    init_db()
+    db = SessionLocal()
+    result = {
+        "apply": apply,
+        "promoted": [],
+        "promotion_skipped": [],
+        "upserted": [],
+        "upsert_skipped": [],
+        "force_reassigned": [],
+        "force_reassign_skipped": [],
+        "merged": [],
+        "merge_skipped": [],
+        "stats": {"aliases": 0, "providers": 0, "refs": 0},
+    }
+    try:
+        for provider, provider_id, canonical_id, status, reason in PROMOTE_PROVIDER_ROWS:
+            row = db.query(TeamProviderId).filter(
+                TeamProviderId.provider == provider,
+                TeamProviderId.provider_team_id == str(provider_id),
+            ).first()
+            payload = {
+                "provider": provider,
+                "provider_team_id": str(provider_id),
+                "canonical_team_id": int(canonical_id),
+                "status": status,
+                "reason": reason,
+            }
+            if row is None:
+                result["promotion_skipped"].append({**payload, "skip_reason": "provider_row_missing"})
+                continue
+            if int(row.canonical_team_id) != int(canonical_id):
+                result["promotion_skipped"].append({
+                    **payload,
+                    "skip_reason": "provider_row_owned_by_other_canonical",
+                    "owner": int(row.canonical_team_id),
+                })
+                continue
+            payload["old_status"] = row.status
+            if apply:
+                row.status = status
+                row.source = f"tier_a_identity_fix:{reason}"
+            result["promoted"].append(payload)
+
+        for provider, provider_id, canonical_id, provider_name, reason in FORCE_REASSIGN_PROVIDER_ROWS:
+            row = db.query(TeamProviderId).filter(
+                TeamProviderId.provider == provider,
+                TeamProviderId.provider_team_id == str(provider_id),
+            ).first()
+            payload = {
+                "provider": provider,
+                "provider_team_id": str(provider_id),
+                "canonical_team_id": int(canonical_id),
+                "provider_team_name": provider_name,
+                "reason": reason,
+            }
+            if row is None:
+                result["force_reassign_skipped"].append({**payload, "skip_reason": "provider_row_missing"})
+                continue
+            payload["old_owner"] = int(row.canonical_team_id)
+            payload["old_status"] = row.status
+            if apply:
+                row.canonical_team_id = int(canonical_id)
+                row.provider_team_name = provider_name
+                row.status = "AUTO_VERIFIED"
+                row.confidence = 1.0
+                row.source = f"tier_a_identity_fix:{reason}"
+            result["force_reassigned"].append(payload)
+
+        for provider, provider_id, canonical_id, provider_name, reason in UPSERT_PROVIDER_ROWS:
+            row = db.query(TeamProviderId).filter(
+                TeamProviderId.provider == provider,
+                TeamProviderId.provider_team_id == str(provider_id),
+            ).first()
+            payload = {
+                "provider": provider,
+                "provider_team_id": str(provider_id),
+                "canonical_team_id": int(canonical_id),
+                "provider_team_name": provider_name,
+                "reason": reason,
+            }
+            if row is not None:
+                payload["old_owner"] = int(row.canonical_team_id)
+                payload["old_status"] = row.status
+                # Only reassign non-production candidate rows.  Verified rows are
+                # controlled by explicit merges above, not silent reassignment.
+                if row.status in {"AUTO_VERIFIED", "MANUAL_APPROVED"} and int(row.canonical_team_id) != int(canonical_id):
+                    result["upsert_skipped"].append({**payload, "skip_reason": "verified_owner_conflict"})
+                    continue
+                if apply:
+                    row.canonical_team_id = int(canonical_id)
+                    row.provider_team_name = provider_name
+                    row.status = "AUTO_VERIFIED"
+                    row.confidence = 1.0
+                    row.source = f"tier_a_identity_fix:{reason}"
+                result["upserted"].append(payload)
+                continue
+            if apply:
+                db.add(TeamProviderId(
+                    canonical_team_id=int(canonical_id),
+                    provider=provider,
+                    provider_team_id=str(provider_id),
+                    provider_team_name=provider_name,
+                    status="AUTO_VERIFIED",
+                    confidence=1.0,
+                    source=f"tier_a_identity_fix:{reason}",
+                ))
+            result["upserted"].append(payload)
+
+        for survivor_id, loser_id, reason in MERGE_PAIRS:
+            survivor = db.query(TeamCanonical).filter(TeamCanonical.id == survivor_id).first()
+            loser = db.query(TeamCanonical).filter(TeamCanonical.id == loser_id).first()
+            payload = {
+                "survivor": _team_label(db, survivor_id),
+                "loser": _team_label(db, loser_id),
+                "reason": reason,
+            }
+            if survivor is None or loser is None:
+                result["merge_skipped"].append({**payload, "skip_reason": "team_missing"})
+                continue
+            if loser.status == "MERGED":
+                result["merge_skipped"].append({**payload, "skip_reason": "already_merged"})
+                continue
+            if apply:
+                stat = merge_canonical_entities(db, survivor_id, loser_id)
+            else:
+                stat = {"aliases": None, "providers": None, "refs": None, "skipped": False}
+            payload["merge_result"] = stat
+            result["merged"].append(payload)
+            if apply and not stat.get("skipped"):
+                for key in ("aliases", "providers", "refs"):
+                    result["stats"][key] += int(stat.get(key) or 0)
+
+        if apply:
+            db.commit()
+        else:
+            db.rollback()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Fix obvious Tier A identity alias splits")
+    parser.add_argument("--apply", action="store_true", help="Write changes; default is dry-run")
+    args = parser.parse_args()
+    print(json.dumps(run(apply=args.apply), indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -1516,18 +1516,9 @@ class PredictionService:
         if persist and market_odds:
             try:
                 import json as _json_clv
-                _odds_snap = {}
-                for _mkt_key in ("h2h", "spreads", "totals", "btts"):
-                    _mkt_data = market_odds.get(_mkt_key)
-                    if _mkt_data and isinstance(_mkt_data, dict):
-                        _snap = {}
-                        for k, v in _mkt_data.items():
-                            if k.startswith("implied_") or k in ("line", "vig_pct"):
-                                _snap[k] = v
-                        if _snap:
-                            _odds_snap[_mkt_key] = _snap
+                from backend.services.odds_service import build_clv_snapshot
+                _odds_snap = build_clv_snapshot(market_odds)
                 if _odds_snap:
-                    _odds_snap["fetched_at"] = market_odds.get("fetched_at")
                     _snap_json = _json_clv.dumps(_odds_snap, ensure_ascii=False)
                     # Set pada semua prediction rows yang baru disimpan
                     self.db.query(Prediction).filter(
@@ -3071,6 +3062,11 @@ class PredictionService:
             .outerjoin(MatchStatistics, MatchStatistics.match_id == Match.id)
             .filter(
                 Match.league == scope_league,
+                (
+                    (Match.season == season)
+                    | (Match.season.is_(None))
+                    | (Match.season == "")
+                ),
                 Match.match_date >= season_start,
                 Match.match_date < cutoff_at,
                 Match.status == "finished",

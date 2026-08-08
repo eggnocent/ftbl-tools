@@ -1,0 +1,328 @@
+{
+  "league_key_internal": "tur.1",
+  "season": "2026-2027",
+  "region_id": 225,
+  "tournament_id": 17,
+  "season_id": "11231",
+  "stage_id": "25681",
+  "teams_found": 18,
+  "matches_found": 9,
+  "duplicate_match_ids": 0,
+  "source_duplicate_match_ids": 0,
+  "missing_match_ids": 0,
+  "skipped_stage_matches": [
+    {
+      "match_id": 1999440,
+      "match_url": "https://www.whoscored.com/matches/1999440/show/turkey-super-lig-2026-2027-galatasaray-corum-fk",
+      "home_team": "Galatasaray",
+      "away_team": "Corum FK",
+      "kickoff_time": "2026-08-14T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999438,
+      "match_url": "https://www.whoscored.com/matches/1999438/show/turkey-super-lig-2026-2027-konyaspor-rizespor",
+      "home_team": "Konyaspor",
+      "away_team": "Rizespor",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999430,
+      "match_url": "https://www.whoscored.com/matches/1999430/show/turkey-super-lig-2026-2027-kasimpasa-trabzonspor",
+      "home_team": "Kasimpasa",
+      "away_team": "Trabzonspor",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999428,
+      "match_url": "https://www.whoscored.com/matches/1999428/show/turkey-super-lig-2026-2027-gaziantep-fk-alanyaspor",
+      "home_team": "Gaziantep FK",
+      "away_team": "Alanyaspor",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999436,
+      "match_url": "https://www.whoscored.com/matches/1999436/show/turkey-super-lig-2026-2027-genclerbirligi-fenerbahce",
+      "home_team": "Genclerbirligi",
+      "away_team": "Fenerbahce",
+      "kickoff_time": "2026-08-15T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999432,
+      "match_url": "https://www.whoscored.com/matches/1999432/show/turkey-super-lig-2026-2027-istanbul-basaksehir-kocaelispor",
+      "home_team": "Istanbul Basaksehir",
+      "away_team": "Kocaelispor",
+      "kickoff_time": "2026-08-16T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999434,
+      "match_url": "https://www.whoscored.com/matches/1999434/show/turkey-super-lig-2026-2027-amed-sportif-erzurumspor-fk",
+      "home_team": "Amed Sportif",
+      "away_team": "Erzurumspor FK",
+      "kickoff_time": "2026-08-16T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999442,
+      "match_url": "https://www.whoscored.com/matches/1999442/show/turkey-super-lig-2026-2027-besiktas-eyupspor",
+      "home_team": "Besiktas",
+      "away_team": "Eyupspor",
+      "kickoff_time": "2026-08-16T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999444,
+      "match_url": "https://www.whoscored.com/matches/1999444/show/turkey-super-lig-2026-2027-samsunspor-goztepe",
+      "home_team": "Samsunspor",
+      "away_team": "Goztepe",
+      "kickoff_time": "2026-08-17T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999440,
+      "match_url": "https://www.whoscored.com/matches/1999440/show/turkey-super-lig-2026-2027-galatasaray-corum-fk",
+      "home_team": "Turkey Super Lig",
+      "away_team": "Galatasaray Corum Fk",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999438,
+      "match_url": "https://www.whoscored.com/matches/1999438/show/turkey-super-lig-2026-2027-konyaspor-rizespor",
+      "home_team": "Turkey Super",
+      "away_team": "Lig Konyaspor Rizespor",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999430,
+      "match_url": "https://www.whoscored.com/matches/1999430/show/turkey-super-lig-2026-2027-kasimpasa-trabzonspor",
+      "home_team": "Turkey Super",
+      "away_team": "Lig Kasimpasa Trabzonspor",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999428,
+      "match_url": "https://www.whoscored.com/matches/1999428/show/turkey-super-lig-2026-2027-gaziantep-fk-alanyaspor",
+      "home_team": "Turkey Super Lig",
+      "away_team": "Gaziantep Fk Alanyaspor",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999436,
+      "match_url": "https://www.whoscored.com/matches/1999436/show/turkey-super-lig-2026-2027-genclerbirligi-fenerbahce",
+      "home_team": "Turkey Super",
+      "away_team": "Lig Genclerbirligi Fenerbahce",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999432,
+      "match_url": "https://www.whoscored.com/matches/1999432/show/turkey-super-lig-2026-2027-istanbul-basaksehir-kocaelispor",
+      "home_team": "Turkey Super Lig",
+      "away_team": "Istanbul Basaksehir Kocaelispor",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999434,
+      "match_url": "https://www.whoscored.com/matches/1999434/show/turkey-super-lig-2026-2027-amed-sportif-erzurumspor-fk",
+      "home_team": "Turkey Super Lig",
+      "away_team": "Amed Sportif Erzurumspor Fk",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999442,
+      "match_url": "https://www.whoscored.com/matches/1999442/show/turkey-super-lig-2026-2027-besiktas-eyupspor",
+      "home_team": "Turkey Super",
+      "away_team": "Lig Besiktas Eyupspor",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999444,
+      "match_url": "https://www.whoscored.com/matches/1999444/show/turkey-super-lig-2026-2027-samsunspor-goztepe",
+      "home_team": "Turkey Super",
+      "away_team": "Lig Samsunspor Goztepe",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1999440,
+      "match_url": "https://www.whoscored.com/matches/1999440/show/turkey-super-lig-2026-2027-galatasaray-corum-fk",
+      "home_team": "Turkey Super Lig",
+      "away_team": "Galatasaray Corum Fk",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "stage_page"
+    },
+    {
+      "match_id": 1999438,
+      "match_url": "https://www.whoscored.com/matches/1999438/show/turkey-super-lig-2026-2027-konyaspor-rizespor",
+      "home_team": "Turkey Super",
+      "away_team": "Lig Konyaspor Rizespor",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25681",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "stage_page"
+    }
+  ],
+  "warnings": [
+    "match_count_mismatch: found=9 expected=306"
+  ],
+  "audit": {
+    "summary": [
+      {
+        "League": "tur.1",
+        "Season": "2026-2027",
+        "Region ID": 225,
+        "Tournament ID": 17,
+        "Season ID": "11231",
+        "Stage ID": "25681",
+        "Teams": "18/18",
+        "Matches": "9/306",
+        "Status": "WARN",
+        "Expected Matches Mode": "fixed",
+        "Fixture Count Status": "WARN_PARTIAL"
+      }
+    ],
+    "details": [
+      {
+        "league_key_internal": "tur.1",
+        "season_id": "11231",
+        "stage_id": "25681",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL",
+        "teams": {
+          "expected": 18,
+          "found": 18,
+          "duplicate": 0,
+          "missing_expected_count": 0,
+          "aliases_generated": 18
+        },
+        "matches": {
+          "expected_matches": 306,
+          "found_matches": 9,
+          "missing_matches": 297,
+          "finished_matches": 0,
+          "scheduled_matches": 9,
+          "duplicate_match_ids": 0,
+          "missing_match_ids": 0,
+          "missing_kickoff_time": 0,
+          "missing_team_id": 0
+        },
+        "stages": {
+          "found_season_id": "11231",
+          "current_stage_id": "25681",
+          "stage_name": "Süper Lig 2026-2027",
+          "scan_status": "OK",
+          "scan_error": null
+        },
+        "status": "WARN"
+      }
+    ],
+    "active_stages": [
+      {
+        "league_key_internal": "tur.1",
+        "competition_name": "Süper Lig",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "season": "2026-2027",
+        "stage_id": "25681",
+        "scan_status": "OK",
+        "is_stale": false,
+        "teams_count": 18,
+        "matches_count": 9,
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL"
+      }
+    ]
+  }
+}

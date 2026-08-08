@@ -1,0 +1,176 @@
+{
+  "apply": true,
+  "promoted": [
+    {
+      "provider": "fotmob",
+      "provider_team_id": "8650",
+      "canonical_team_id": 920,
+      "status": "AUTO_VERIFIED",
+      "reason": "Liverpool FotMob ID exact alias candidate",
+      "old_status": "CANDIDATE"
+    }
+  ],
+  "promotion_skipped": [],
+  "merged": [
+    {
+      "survivor": "276:AC Milan [ACTIVE]",
+      "loser": "1445:Milan [ACTIVE]",
+      "reason": "AC Milan <- Milan FotMob-only duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1579:AS Roma [ACTIVE]",
+      "loser": "1180:Roma [ACTIVE]",
+      "reason": "AS Roma <- Roma provider duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 2,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1578:Internazionale [ACTIVE]",
+      "loser": "833:Inter [ACTIVE]",
+      "reason": "Internazionale <- Inter provider duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 3,
+        "refs": 39,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1582:SC Freiburg [ACTIVE]",
+      "loser": "745:Freiburg [ACTIVE]",
+      "reason": "SC Freiburg <- Freiburg provider duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 2,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1602:SV 07 Elversberg [ACTIVE]",
+      "loser": "2233:SV Elversberg [ACTIVE]",
+      "reason": "SV 07 Elversberg <- SV Elversberg duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 2,
+        "refs": 5,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1452:1. FC Nürnberg [ACTIVE]",
+      "loser": "1041:Nuernberg [ACTIVE]",
+      "reason": "1. FC Nürnberg <- Nuernberg WhoScored duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1450:Hertha BSC [ACTIVE]",
+      "loser": "814:Hertha Berlin [ACTIVE]",
+      "reason": "Hertha BSC <- Hertha Berlin duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 3,
+        "refs": 38,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "730:Feyenoord [ACTIVE]",
+      "loser": "1624:Feyenoord Rotterdam [ACTIVE]",
+      "reason": "Feyenoord <- Feyenoord Rotterdam duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 2,
+        "refs": 48,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1459:Cercle Brugge [ACTIVE]",
+      "loser": "1633:Cercle Brugge KSV [ACTIVE]",
+      "reason": "Cercle Brugge <- Cercle Brugge KSV duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 3,
+        "refs": 32,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1630:Racing Genk [ACTIVE]",
+      "loser": "760:Genk [ACTIVE]",
+      "reason": "Racing Genk <- Genk provider duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 2,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1627:Royal Charleroi SC [ACTIVE]",
+      "loser": "1258:Sporting Charleroi [ACTIVE]",
+      "reason": "Royal Charleroi SC <- Sporting Charleroi provider duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 2,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "846:Istanbul Basaksehir [ACTIVE]",
+      "loser": "1456:Başakşehir [ACTIVE]",
+      "reason": "Istanbul Basaksehir <- Başakşehir FotMob duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1707:Krylia Sovetov [ACTIVE]",
+      "loser": "886:Krylya Sovetov Samara [ACTIVE]",
+      "reason": "Krylia Sovetov <- Krylya Sovetov Samara WhoScored duplicate",
+      "merge_result": {
+        "aliases": 0,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    },
+    {
+      "survivor": "1547:LAFC [ACTIVE]",
+      "loser": "926:Los Angeles FC [ACTIVE]",
+      "reason": "LAFC <- Los Angeles FC WhoScored duplicate",
+      "merge_result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 0,
+        "skipped": false
+      }
+    }
+  ],
+  "merge_skipped": [],
+  "stats": {
+    "aliases": 13,
+    "providers": 26,
+    "refs": 162
+  }
+}

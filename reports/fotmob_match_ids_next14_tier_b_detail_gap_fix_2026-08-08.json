@@ -1,0 +1,948 @@
+{
+  "mode": "apply",
+  "league_count": 8,
+  "season_runs": 20,
+  "written": 5,
+  "auto_verified": 5,
+  "already_mapped": 395,
+  "missing": 36,
+  "ambiguous": 0,
+  "reversed": 0,
+  "team_mapping_required": 0,
+  "errors": [],
+  "runs": [
+    {
+      "league": "Chilean Primera División",
+      "fotmob_league_id": 273,
+      "season": "2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 240,
+      "scanned_matches": 16,
+      "already_mapped": 15,
+      "team_mapping_required": 0,
+      "auto_verified": 1,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 0,
+      "written": 1,
+      "rows": [
+        {
+          "match_id": "23670",
+          "kickoff": "2026-08-08T07:30:00",
+          "home": "Universidad Católica",
+          "away": "Cobresal",
+          "candidate_fotmob_match_id": "1000013189",
+          "candidate_name": "Universidad Catolica v Cobresal",
+          "date_diff_hours": 0.0,
+          "orientation": "exact",
+          "fotmob_kickoff_utc": "2026-08-08T00:30:00.000Z",
+          "status": "AUTO_VERIFIED",
+          "reason": "EXACT_TEAM_IDS_AND_DATE_FROM_LEAGUE_PAGE",
+          "write_status": "WROTE"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "Chilean Primera División",
+      "fotmob_league_id": 273,
+      "season": "2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 240,
+      "scanned_matches": 16,
+      "already_mapped": 16,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 0,
+      "written": 0,
+      "rows": [],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "K League 1",
+      "fotmob_league_id": 9080,
+      "season": "2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 198,
+      "scanned_matches": 16,
+      "already_mapped": 15,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48355",
+          "kickoff": "2026-08-08T10:30:00",
+          "home": "Gangwon FC",
+          "away": "Incheon United",
+          "status": "MISSING",
+          "home_fotmob_team_id": "164734",
+          "away_fotmob_team_id": "133895"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "K League 1",
+      "fotmob_league_id": 9080,
+      "season": "2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 228,
+      "scanned_matches": 16,
+      "already_mapped": 15,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48355",
+          "kickoff": "2026-08-08T10:30:00",
+          "home": "Gangwon FC",
+          "away": "Incheon United",
+          "status": "MISSING",
+          "home_fotmob_team_id": "164734",
+          "away_fotmob_team_id": "133895"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "Liga BetPlay",
+      "fotmob_league_id": 274,
+      "season": "2026 - Clausura",
+      "mode": "apply",
+      "fotmob_fixture_count": 190,
+      "scanned_matches": 21,
+      "already_mapped": 17,
+      "team_mapping_required": 0,
+      "auto_verified": 2,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 2,
+      "written": 2,
+      "rows": [
+        {
+          "match_id": "23691",
+          "kickoff": "2026-08-09T04:20:00",
+          "home": "Fortaleza CEIF",
+          "away": "Cúcuta Deportivo",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8287",
+          "away_fotmob_team_id": "6254"
+        },
+        {
+          "match_id": "23698",
+          "kickoff": "2026-08-11T06:00:00",
+          "home": "Alianza FC",
+          "away": "Atlético Bucaramanga",
+          "candidate_fotmob_match_id": "1000014081",
+          "candidate_name": "Alianza FC v Bucaramanga",
+          "date_diff_hours": 25.92,
+          "orientation": "exact",
+          "fotmob_kickoff_utc": "2026-08-09T21:05:00Z",
+          "status": "AUTO_VERIFIED",
+          "reason": "EXACT_TEAM_IDS_AND_DATE_FROM_LEAGUE_PAGE",
+          "write_status": "WROTE"
+        },
+        {
+          "match_id": "46766",
+          "kickoff": "2026-08-17T06:05:00",
+          "home": "América de Cali",
+          "away": "Fortaleza CEIF",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10280",
+          "away_fotmob_team_id": "8287"
+        },
+        {
+          "match_id": "46767",
+          "kickoff": "2026-08-17T08:15:00",
+          "home": "Once Caldas",
+          "away": "Alianza FC",
+          "candidate_fotmob_match_id": "1000014093",
+          "candidate_name": "Once Caldas v Alianza FC",
+          "date_diff_hours": 0.0,
+          "orientation": "exact",
+          "fotmob_kickoff_utc": "2026-08-17T01:15:00Z",
+          "status": "AUTO_VERIFIED",
+          "reason": "EXACT_TEAM_IDS_AND_DATE_FROM_LEAGUE_PAGE",
+          "write_status": "WROTE"
+        }
+      ],
+      "available_seasons": [
+        "2026 - Clausura",
+        "2026 - Apertura",
+        "2025 - Clausura",
+        "2025 - Apertura",
+        "2024 - Clausura",
+        "2024 - Apertura",
+        "2023 - Clausura",
+        "2023 - Apertura"
+      ]
+    },
+    {
+      "league": "Liga BetPlay",
+      "fotmob_league_id": 274,
+      "season": "2026 - Apertura",
+      "mode": "apply",
+      "fotmob_fixture_count": 204,
+      "scanned_matches": 21,
+      "already_mapped": 19,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 2,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23691",
+          "kickoff": "2026-08-09T04:20:00",
+          "home": "Fortaleza CEIF",
+          "away": "Cúcuta Deportivo",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8287",
+          "away_fotmob_team_id": "6254"
+        },
+        {
+          "match_id": "46766",
+          "kickoff": "2026-08-17T06:05:00",
+          "home": "América de Cali",
+          "away": "Fortaleza CEIF",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10280",
+          "away_fotmob_team_id": "8287"
+        }
+      ],
+      "available_seasons": [
+        "2026 - Clausura",
+        "2026 - Apertura",
+        "2025 - Clausura",
+        "2025 - Apertura",
+        "2024 - Clausura",
+        "2024 - Apertura",
+        "2023 - Clausura",
+        "2023 - Apertura"
+      ]
+    },
+    {
+      "league": "Liga BetPlay",
+      "fotmob_league_id": 274,
+      "season": "2025 - Clausura",
+      "mode": "apply",
+      "fotmob_fixture_count": 226,
+      "scanned_matches": 21,
+      "already_mapped": 19,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 2,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23691",
+          "kickoff": "2026-08-09T04:20:00",
+          "home": "Fortaleza CEIF",
+          "away": "Cúcuta Deportivo",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8287",
+          "away_fotmob_team_id": "6254"
+        },
+        {
+          "match_id": "46766",
+          "kickoff": "2026-08-17T06:05:00",
+          "home": "América de Cali",
+          "away": "Fortaleza CEIF",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10280",
+          "away_fotmob_team_id": "8287"
+        }
+      ],
+      "available_seasons": [
+        "2026 - Clausura",
+        "2026 - Apertura",
+        "2025 - Clausura",
+        "2025 - Apertura",
+        "2024 - Clausura",
+        "2024 - Apertura",
+        "2023 - Clausura",
+        "2023 - Apertura"
+      ]
+    },
+    {
+      "league": "Liga BetPlay",
+      "fotmob_league_id": 274,
+      "season": "2025 - Apertura",
+      "mode": "apply",
+      "fotmob_fixture_count": 226,
+      "scanned_matches": 21,
+      "already_mapped": 19,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 2,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23691",
+          "kickoff": "2026-08-09T04:20:00",
+          "home": "Fortaleza CEIF",
+          "away": "Cúcuta Deportivo",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8287",
+          "away_fotmob_team_id": "6254"
+        },
+        {
+          "match_id": "46766",
+          "kickoff": "2026-08-17T06:05:00",
+          "home": "América de Cali",
+          "away": "Fortaleza CEIF",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10280",
+          "away_fotmob_team_id": "8287"
+        }
+      ],
+      "available_seasons": [
+        "2026 - Clausura",
+        "2026 - Apertura",
+        "2025 - Clausura",
+        "2025 - Apertura",
+        "2024 - Clausura",
+        "2024 - Apertura",
+        "2023 - Clausura",
+        "2023 - Apertura"
+      ]
+    },
+    {
+      "league": "Liga Profesional",
+      "fotmob_league_id": 112,
+      "season": "2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 495,
+      "scanned_matches": 32,
+      "already_mapped": 27,
+      "team_mapping_required": 0,
+      "auto_verified": 2,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 3,
+      "written": 2,
+      "rows": [
+        {
+          "match_id": "23647",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Independiente Rivadavia",
+          "away": "Estudiantes de Río Cuarto",
+          "status": "MISSING",
+          "home_fotmob_team_id": "161729",
+          "away_fotmob_team_id": "213591"
+        },
+        {
+          "match_id": "23649",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Rosario Central",
+          "away": "Aldosivi",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10084",
+          "away_fotmob_team_id": "161728"
+        },
+        {
+          "match_id": "23651",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Talleres (Córdoba)",
+          "away": "Lanús",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10101",
+          "away_fotmob_team_id": "10082"
+        },
+        {
+          "match_id": "23652",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Tigre",
+          "away": "River Plate",
+          "candidate_fotmob_match_id": "5115931",
+          "candidate_name": "Tigre v River Plate",
+          "date_diff_hours": 22.0,
+          "orientation": "exact",
+          "fotmob_kickoff_utc": "2026-08-08T20:00:00.000Z",
+          "status": "AUTO_VERIFIED",
+          "reason": "EXACT_TEAM_IDS_AND_DATE_FROM_LEAGUE_PAGE",
+          "write_status": "WROTE"
+        },
+        {
+          "match_id": "46539",
+          "kickoff": "2026-08-17T04:00:00",
+          "home": "River Plate",
+          "away": "Argentinos Juniors",
+          "candidate_fotmob_match_id": "5115944",
+          "candidate_name": "River Plate v Argentinos Juniors",
+          "date_diff_hours": 0.0,
+          "orientation": "exact",
+          "fotmob_kickoff_utc": "2026-08-16T21:00:00Z",
+          "status": "AUTO_VERIFIED",
+          "reason": "EXACT_TEAM_IDS_AND_DATE_FROM_LEAGUE_PAGE",
+          "write_status": "WROTE"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2019/2020",
+        "2018/2019"
+      ]
+    },
+    {
+      "league": "Liga Profesional",
+      "fotmob_league_id": 112,
+      "season": "2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 510,
+      "scanned_matches": 32,
+      "already_mapped": 29,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 3,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23647",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Independiente Rivadavia",
+          "away": "Estudiantes de Río Cuarto",
+          "status": "MISSING",
+          "home_fotmob_team_id": "161729",
+          "away_fotmob_team_id": "213591"
+        },
+        {
+          "match_id": "23649",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Rosario Central",
+          "away": "Aldosivi",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10084",
+          "away_fotmob_team_id": "161728"
+        },
+        {
+          "match_id": "23651",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Talleres (Córdoba)",
+          "away": "Lanús",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10101",
+          "away_fotmob_team_id": "10082"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2019/2020",
+        "2018/2019"
+      ]
+    },
+    {
+      "league": "LigaPro Ecuador",
+      "fotmob_league_id": 246,
+      "season": "2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 240,
+      "scanned_matches": 16,
+      "already_mapped": 12,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 4,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23710",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Libertad (Ecuador)",
+          "away": "Universidad Católica (Quito)",
+          "status": "MISSING",
+          "home_fotmob_team_id": "6620",
+          "away_fotmob_team_id": "113053"
+        },
+        {
+          "match_id": "23711",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Liga de Quito",
+          "away": "Independiente del Valle",
+          "status": "MISSING",
+          "home_fotmob_team_id": "6721",
+          "away_fotmob_team_id": "192875"
+        },
+        {
+          "match_id": "46855",
+          "kickoff": "2026-08-17T01:00:00",
+          "home": "Guayaquil City FC",
+          "away": "Libertad (Ecuador)",
+          "status": "MISSING",
+          "home_fotmob_team_id": "194754",
+          "away_fotmob_team_id": "6620"
+        },
+        {
+          "match_id": "46856",
+          "kickoff": "2026-08-17T01:00:00",
+          "home": "Independiente del Valle",
+          "away": "Delfín",
+          "status": "MISSING",
+          "home_fotmob_team_id": "192875",
+          "away_fotmob_team_id": "519457"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "LigaPro Ecuador",
+      "fotmob_league_id": 246,
+      "season": "2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 312,
+      "scanned_matches": 16,
+      "already_mapped": 12,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 4,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23710",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Libertad (Ecuador)",
+          "away": "Universidad Católica (Quito)",
+          "status": "MISSING",
+          "home_fotmob_team_id": "6620",
+          "away_fotmob_team_id": "113053"
+        },
+        {
+          "match_id": "23711",
+          "kickoff": "2026-08-10T01:00:00",
+          "home": "Liga de Quito",
+          "away": "Independiente del Valle",
+          "status": "MISSING",
+          "home_fotmob_team_id": "6721",
+          "away_fotmob_team_id": "192875"
+        },
+        {
+          "match_id": "46855",
+          "kickoff": "2026-08-17T01:00:00",
+          "home": "Guayaquil City FC",
+          "away": "Libertad (Ecuador)",
+          "status": "MISSING",
+          "home_fotmob_team_id": "194754",
+          "away_fotmob_team_id": "6620"
+        },
+        {
+          "match_id": "46856",
+          "kickoff": "2026-08-17T01:00:00",
+          "home": "Independiente del Valle",
+          "away": "Delfín",
+          "status": "MISSING",
+          "home_fotmob_team_id": "192875",
+          "away_fotmob_team_id": "519457"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "Brasileirão Série B",
+      "fotmob_league_id": 8814,
+      "season": "2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 380,
+      "scanned_matches": 30,
+      "already_mapped": 27,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 3,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23667",
+          "kickoff": "2026-08-10T04:00:00",
+          "home": "Cuiabá",
+          "away": "Fortaleza",
+          "status": "MISSING",
+          "home_fotmob_team_id": "197815",
+          "away_fotmob_team_id": "244167"
+        },
+        {
+          "match_id": "46631",
+          "kickoff": "2026-08-16T04:30:00",
+          "home": "Juventude",
+          "away": "Fortaleza",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10274",
+          "away_fotmob_team_id": "244167"
+        },
+        {
+          "match_id": "46639",
+          "kickoff": "2026-08-20T05:30:00",
+          "home": "Fortaleza",
+          "away": "São Bernardo",
+          "status": "MISSING",
+          "home_fotmob_team_id": "244167",
+          "away_fotmob_team_id": "231931"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "Brasileirão Série B",
+      "fotmob_league_id": 8814,
+      "season": "2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 380,
+      "scanned_matches": 30,
+      "already_mapped": 27,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 3,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "23667",
+          "kickoff": "2026-08-10T04:00:00",
+          "home": "Cuiabá",
+          "away": "Fortaleza",
+          "status": "MISSING",
+          "home_fotmob_team_id": "197815",
+          "away_fotmob_team_id": "244167"
+        },
+        {
+          "match_id": "46631",
+          "kickoff": "2026-08-16T04:30:00",
+          "home": "Juventude",
+          "away": "Fortaleza",
+          "status": "MISSING",
+          "home_fotmob_team_id": "10274",
+          "away_fotmob_team_id": "244167"
+        },
+        {
+          "match_id": "46639",
+          "kickoff": "2026-08-20T05:30:00",
+          "home": "Fortaleza",
+          "away": "São Bernardo",
+          "status": "MISSING",
+          "home_fotmob_team_id": "244167",
+          "away_fotmob_team_id": "231931"
+        }
+      ],
+      "available_seasons": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019"
+      ]
+    },
+    {
+      "league": "SuperLiga",
+      "fotmob_league_id": 182,
+      "season": "2026/2027",
+      "mode": "apply",
+      "fotmob_fixture_count": 182,
+      "scanned_matches": 21,
+      "already_mapped": 20,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48263",
+          "kickoff": "2026-08-15T15:00:00",
+          "home": "FK Novi Pazar",
+          "away": "FK Vojvodina",
+          "status": "MISSING",
+          "home_fotmob_team_id": "187854",
+          "away_fotmob_team_id": "6406"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "SuperLiga",
+      "fotmob_league_id": 182,
+      "season": "2025/2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 296,
+      "scanned_matches": 21,
+      "already_mapped": 20,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48263",
+          "kickoff": "2026-08-15T15:00:00",
+          "home": "FK Novi Pazar",
+          "away": "FK Vojvodina",
+          "status": "MISSING",
+          "home_fotmob_team_id": "187854",
+          "away_fotmob_team_id": "6406"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "SuperLiga",
+      "fotmob_league_id": 182,
+      "season": "2024/2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 296,
+      "scanned_matches": 21,
+      "already_mapped": 20,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48263",
+          "kickoff": "2026-08-15T15:00:00",
+          "home": "FK Novi Pazar",
+          "away": "FK Vojvodina",
+          "status": "MISSING",
+          "home_fotmob_team_id": "187854",
+          "away_fotmob_team_id": "6406"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Ekstraklasa",
+      "fotmob_league_id": 196,
+      "season": "2026/2027",
+      "mode": "apply",
+      "fotmob_fixture_count": 306,
+      "scanned_matches": 23,
+      "already_mapped": 22,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48453",
+          "kickoff": "2026-08-17T17:00:00",
+          "home": "Piast Gliwice",
+          "away": "Wieczysta Kraków",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8028",
+          "away_fotmob_team_id": "1286895"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Ekstraklasa",
+      "fotmob_league_id": 196,
+      "season": "2025/2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 306,
+      "scanned_matches": 23,
+      "already_mapped": 22,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48453",
+          "kickoff": "2026-08-17T17:00:00",
+          "home": "Piast Gliwice",
+          "away": "Wieczysta Kraków",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8028",
+          "away_fotmob_team_id": "1286895"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Ekstraklasa",
+      "fotmob_league_id": 196,
+      "season": "2024/2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 306,
+      "scanned_matches": 23,
+      "already_mapped": 22,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 1,
+      "written": 0,
+      "rows": [
+        {
+          "match_id": "48453",
+          "kickoff": "2026-08-17T17:00:00",
+          "home": "Piast Gliwice",
+          "away": "Wieczysta Kraków",
+          "status": "MISSING",
+          "home_fotmob_team_id": "8028",
+          "away_fotmob_team_id": "1286895"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    }
+  ]
+}

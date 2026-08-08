@@ -1,0 +1,987 @@
+[
+  {
+    "league": "Eerste Divisie",
+    "team": "NAC Breda",
+    "cid": 994,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        349,
+        "Eredivisie",
+        "NAC Breda",
+        "2025-2026",
+        34,
+        true,
+        1.366,
+        null,
+        14.12
+      ],
+      [
+        2878,
+        "Eredivisie",
+        "NAC Breda",
+        "2024-2025",
+        34,
+        true,
+        null,
+        null,
+        11.5
+      ]
+    ]
+  },
+  {
+    "league": "Eerste Divisie",
+    "team": "Heracles Almelo",
+    "cid": 1623,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        339,
+        "Eredivisie",
+        "Heracles Almelo",
+        "2025-2026",
+        34,
+        true,
+        1.323,
+        null,
+        11.09
+      ],
+      [
+        2867,
+        "Eredivisie",
+        "Heracles Almelo",
+        "2024-2025",
+        34,
+        true,
+        null,
+        null,
+        11.26
+      ]
+    ]
+  },
+  {
+    "league": "2. Bundesliga",
+    "team": "1. FC Heidenheim 1846",
+    "cid": 1581,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        77,
+        "Bundesliga",
+        "1. FC Heidenheim 1846",
+        "2025-2026",
+        34,
+        true,
+        1.5277,
+        null,
+        11.41
+      ]
+    ]
+  },
+  {
+    "league": "2. Bundesliga",
+    "team": "VfL Osnabruck",
+    "cid": 2217,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Primeira Liga",
+    "team": "Maritimo",
+    "cid": 2219,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Austrian Bundesliga",
+    "team": "Austria Lustenau",
+    "cid": 2200,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "2. Bundesliga",
+    "team": "VfL Wolfsburg",
+    "cid": 1376,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        70,
+        "Bundesliga",
+        "VfL Wolfsburg",
+        "2025-2026",
+        34,
+        true,
+        1.5584,
+        null,
+        11.91
+      ],
+      [
+        2803,
+        "Bundesliga",
+        "VfL Wolfsburg",
+        "2024-2025",
+        34,
+        true,
+        null,
+        null,
+        12.85
+      ]
+    ]
+  },
+  {
+    "league": "Ligue 2",
+    "team": "Dijon FCO",
+    "cid": 2224,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Ligue 2",
+    "team": "Nantes",
+    "cid": 1010,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        84,
+        "Ligue 1",
+        "Nantes",
+        "2025-2026",
+        33,
+        true,
+        1.1837,
+        null,
+        11.3
+      ],
+      [
+        3021,
+        "Ligue 1",
+        "Nantes",
+        "2024-2025",
+        34,
+        true,
+        null,
+        null,
+        10.29
+      ]
+    ]
+  },
+  {
+    "league": "Ligue 2",
+    "team": "Sochaux",
+    "cid": 1613,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "2. Bundesliga",
+    "team": "Energie Cottbus",
+    "cid": 2218,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "2. Bundesliga",
+    "team": "St. Pauli",
+    "cid": 1268,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        78,
+        "Bundesliga",
+        "St. Pauli",
+        "2025-2026",
+        34,
+        true,
+        1.0444,
+        null,
+        10.26
+      ]
+    ]
+  },
+  {
+    "league": "Russian Premier League",
+    "team": "Rodina Moscow",
+    "cid": 2199,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Primeira Liga",
+    "team": "Académico de Viseu",
+    "cid": 2220,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Saudi Pro League",
+    "team": "Abha",
+    "cid": 2521,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Saudi Pro League",
+    "team": "Al Diriyah",
+    "cid": 2522,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Saudi Pro League",
+    "team": "Al-Faisaly",
+    "cid": 2523,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Süper Lig",
+    "team": "Çorum FK",
+    "cid": 2251,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Championship",
+    "team": "Wolverhampton Wanderers",
+    "cid": 1402,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        17,
+        "Premier League",
+        "Wolverhampton Wanderers",
+        "2025-2026",
+        35,
+        true,
+        1.0487,
+        null,
+        9.66
+      ],
+      [
+        3063,
+        "Premier League",
+        "Wolverhampton",
+        "2024-2025",
+        38,
+        true,
+        null,
+        1.17,
+        11.34
+      ]
+    ]
+  },
+  {
+    "league": "Championship",
+    "team": "Bolton Wanderers",
+    "cid": 1417,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        134,
+        "League One",
+        "Bolton Wanderers",
+        "2025-2026",
+        46,
+        true,
+        1.7099,
+        null,
+        16.76
+      ],
+      [
+        2986,
+        "League One",
+        "Bolton Wanderers",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        13.63
+      ]
+    ]
+  },
+  {
+    "league": "League One",
+    "team": "Notts County",
+    "cid": 1432,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        736,
+        "League Two",
+        "Notts County",
+        "2025-2026",
+        46,
+        true,
+        1.5886,
+        null,
+        11.5
+      ],
+      [
+        227,
+        "Carabao Cup",
+        "Notts County",
+        "2025-2026",
+        1,
+        true,
+        null,
+        null,
+        10.0
+      ],
+      [
+        2992,
+        "League Two",
+        "Notts County",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        13.93
+      ]
+    ]
+  },
+  {
+    "league": "League One",
+    "team": "Leicester City",
+    "cid": 1414,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        107,
+        "Championship",
+        "Leicester City",
+        "2025-2026",
+        46,
+        true,
+        1.2799,
+        null,
+        12.87
+      ],
+      [
+        3057,
+        "Premier League",
+        "Leicester City",
+        "2024-2025",
+        38,
+        true,
+        null,
+        0.86,
+        8.82
+      ]
+    ]
+  },
+  {
+    "league": "League One",
+    "team": "Oxford United",
+    "cid": 1415,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        99,
+        "Championship",
+        "Oxford United",
+        "2025-2026",
+        46,
+        true,
+        1.194,
+        null,
+        11.93
+      ],
+      [
+        210,
+        "Carabao Cup",
+        "Oxford United",
+        "2025-2026",
+        2,
+        true,
+        null,
+        null,
+        16.0
+      ],
+      [
+        2815,
+        "Championship",
+        "Oxford United",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        9.74
+      ]
+    ]
+  },
+  {
+    "league": "League One",
+    "team": "Milton Keynes Dons",
+    "cid": 970,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        148,
+        "League Two",
+        "Milton Keynes Dons",
+        "2025-2026",
+        46,
+        true,
+        1.7442,
+        null,
+        12.63
+      ],
+      [
+        167,
+        "Carabao Cup",
+        "Milton Keynes Dons",
+        "2025-2026",
+        1,
+        true,
+        null,
+        null,
+        5.0
+      ],
+      [
+        2999,
+        "League Two",
+        "Milton Keynes Dons",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        10.63
+      ]
+    ]
+  },
+  {
+    "league": "League Two",
+    "team": "Rochdale",
+    "cid": 2186,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Championship",
+    "team": "Lincoln City",
+    "cid": 917,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        120,
+        "League One",
+        "Lincoln City",
+        "2025-2026",
+        46,
+        true,
+        1.6398,
+        null,
+        12.59
+      ],
+      [
+        2969,
+        "League One",
+        "Lincoln City",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        10.74
+      ]
+    ]
+  },
+  {
+    "league": "League One",
+    "team": "Bromley",
+    "cid": 479,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        146,
+        "League Two",
+        "Bromley",
+        "2025-2026",
+        46,
+        true,
+        1.5873,
+        null,
+        13.54
+      ],
+      [
+        2998,
+        "League Two",
+        "Bromley",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        10.78
+      ]
+    ]
+  },
+  {
+    "league": "League One",
+    "team": "Sheffield Wednesday",
+    "cid": 1234,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        97,
+        "Championship",
+        "Sheffield Wednesday",
+        "2025-2026",
+        46,
+        true,
+        0.8987,
+        null,
+        8.67
+      ],
+      [
+        2812,
+        "Championship",
+        "Sheffield Wednesday",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        12.85
+      ]
+    ]
+  },
+  {
+    "league": "League Two",
+    "team": "Rotherham United",
+    "cid": 1429,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        131,
+        "League One",
+        "Rotherham United",
+        "2025-2026",
+        46,
+        true,
+        1.1354,
+        null,
+        10.35
+      ],
+      [
+        190,
+        "Carabao Cup",
+        "Rotherham United",
+        "2025-2026",
+        1,
+        true,
+        null,
+        null,
+        7.0
+      ],
+      [
+        2982,
+        "League One",
+        "Rotherham United",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        12.8
+      ]
+    ]
+  },
+  {
+    "league": "League Two",
+    "team": "Exeter City",
+    "cid": 1425,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        137,
+        "League One",
+        "Exeter City",
+        "2025-2026",
+        46,
+        true,
+        1.1832,
+        null,
+        10.48
+      ],
+      [
+        181,
+        "Carabao Cup",
+        "Exeter City",
+        "2025-2026",
+        5,
+        true,
+        null,
+        null,
+        17.0
+      ],
+      [
+        2990,
+        "League One",
+        "Exeter City",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        9.57
+      ]
+    ]
+  },
+  {
+    "league": "League Two",
+    "team": "Northampton Town",
+    "cid": 1430,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        119,
+        "League One",
+        "Northampton Town",
+        "2025-2026",
+        46,
+        true,
+        1.1341,
+        null,
+        9.24
+      ],
+      [
+        2968,
+        "League One",
+        "Northampton Town",
+        "2024-2025",
+        46,
+        true,
+        null,
+        null,
+        9.43
+      ]
+    ]
+  },
+  {
+    "league": "League Two",
+    "team": "York City",
+    "cid": 2187,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "La Liga 2",
+    "team": "RC Celta Fortuna",
+    "cid": 2490,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "La Liga 2",
+    "team": "Mallorca",
+    "cid": 946,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        39,
+        "La Liga",
+        "Mallorca",
+        "2025-2026",
+        34,
+        true,
+        1.3029,
+        null,
+        10.44
+      ],
+      [
+        2943,
+        "La Liga",
+        "Mallorca",
+        "2024-2025",
+        38,
+        true,
+        null,
+        null,
+        10.18
+      ]
+    ]
+  },
+  {
+    "league": "Arabian Gulf League",
+    "team": "United",
+    "cid": 2519,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Arabian Gulf League",
+    "team": "Hatta",
+    "cid": 2520,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Championship",
+    "team": "West Ham United",
+    "cid": 1401,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        7,
+        "Premier League",
+        "West Ham United",
+        "2025-2026",
+        35,
+        true,
+        1.3681,
+        null,
+        10.4
+      ],
+      [
+        3066,
+        "Premier League",
+        "West Ham United",
+        "2024-2025",
+        38,
+        true,
+        null,
+        1.27,
+        12.53
+      ]
+    ]
+  },
+  {
+    "league": "La Liga",
+    "team": "Racing Santander",
+    "cid": 1136,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        723,
+        "La Liga 2",
+        "Racing Santander",
+        "2025-2026",
+        42,
+        true,
+        null,
+        null,
+        14.21
+      ],
+      [
+        2955,
+        "La Liga 2",
+        "Real Racing Club",
+        "2024-2025",
+        42,
+        true,
+        null,
+        null,
+        13.12
+      ]
+    ]
+  },
+  {
+    "league": "La Liga 2",
+    "team": "Girona",
+    "cid": 772,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        38,
+        "La Liga",
+        "Girona",
+        "2025-2026",
+        34,
+        true,
+        1.3771,
+        null,
+        10.35
+      ],
+      [
+        2934,
+        "La Liga",
+        "Girona FC",
+        "2024-2025",
+        38,
+        true,
+        null,
+        null,
+        10.58
+      ]
+    ]
+  },
+  {
+    "league": "Süper Lig",
+    "team": "Amed SFK",
+    "cid": 2488,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Süper Lig",
+    "team": "Erzurum BB",
+    "cid": 2489,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "La Liga 2",
+    "team": "CD Sabadell",
+    "cid": 2492,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "La Liga",
+    "team": "Deportivo La Coruña",
+    "cid": 614,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        711,
+        "La Liga 2",
+        "Deportivo La Coruña",
+        "2025-2026",
+        42,
+        true,
+        null,
+        null,
+        12.93
+      ],
+      [
+        2961,
+        "La Liga 2",
+        "Deportivo de A Coruña",
+        "2024-2025",
+        42,
+        true,
+        null,
+        null,
+        12.14
+      ]
+    ]
+  },
+  {
+    "league": "La Liga",
+    "team": "Málaga",
+    "cid": 944,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": [
+      [
+        702,
+        "La Liga 2",
+        "Málaga",
+        "2025-2026",
+        42,
+        true,
+        null,
+        null,
+        14.07
+      ],
+      [
+        2957,
+        "La Liga 2",
+        "Málaga CF",
+        "2024-2025",
+        42,
+        true,
+        null,
+        null,
+        10.93
+      ]
+    ]
+  },
+  {
+    "league": "Qatar Stars League",
+    "team": "Lusail SC",
+    "cid": 2518,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Egyptian Premier League",
+    "team": "ZED FC",
+    "cid": 1576,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Egyptian Premier League",
+    "team": "Zamalek SC",
+    "cid": 1557,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Egyptian Premier League",
+    "team": "Al-Ittihad Alexandria",
+    "cid": 1570,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Egyptian Premier League",
+    "team": "Abu Qair Semad",
+    "cid": 2568,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  },
+  {
+    "league": "Egyptian Premier League",
+    "team": "National Bank of Egypt",
+    "cid": 2569,
+    "target_season": "2026-2027",
+    "same_league_rows": [],
+    "domestic_rows": []
+  }
+]

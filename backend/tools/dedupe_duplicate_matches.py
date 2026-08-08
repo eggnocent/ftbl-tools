@@ -38,6 +38,7 @@ from backend.models.database import SessionLocal, Match, init_db
 # yang punya kolom `match_id`). Nilai = kolom kunci unik SELAIN match_id; None =
 # tak ada constraint unik sehingga baris bisa langsung di-repoint.
 _REF_TABLES: dict[str, list[str] | None] = {
+    "match_provider_ids": ["provider"],  # UNIQUE(match_id, provider)
     "predictions": None,
     "match_odds": None,
     "forward_eval_snapshots": None,

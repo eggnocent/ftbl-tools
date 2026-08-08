@@ -27,6 +27,7 @@ from backend.models.database import (
     FotMobMatchLineup,
     FotMobMatchLineupPlayer,
     FotMobMatchPlayerStats,
+    TeamCanonical,
     TeamProviderId,
     WhoScoredTeamStatsCanonical,
     SessionLocal,
@@ -74,6 +75,7 @@ from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import (
     TeamIdentityService,
+    VERIFIED_STATUSES,
     identity_team_names,
     resolve_team_stats_row,
 )
@@ -3478,6 +3480,7 @@ def _autoresolve_fotmob_team_mapping(db: Session, match_id: int, pair: dict | No
         return db.query(TeamProviderId).filter(
             TeamProviderId.canonical_team_id == int(cid),
             TeamProviderId.provider == "fotmob",
+            TeamProviderId.status.in_(VERIFIED_STATUSES),
         ).first() is not None
 
     # Jalur 1: sekali panggil untuk kedua sisi (hemat + deterministik).
@@ -3501,6 +3504,7 @@ def _autoresolve_fotmob_team_mapping(db: Session, match_id: int, pair: dict | No
         existing = db.query(TeamProviderId).filter(
             TeamProviderId.canonical_team_id == int(cid),
             TeamProviderId.provider == "fotmob",
+            TeamProviderId.status.in_(VERIFIED_STATUSES),
         ).first()
         if existing:
             continue
@@ -7913,6 +7917,81 @@ def _save_sofascore_team_stats(
             TeamStats.league == league, TeamStats.season == season
         ).all()
 
+        def _sofa_id_key(value) -> str | None:
+            if value is None or value == "":
+                return None
+            try:
+                return str(int(value))
+            except (TypeError, ValueError):
+                return str(value).strip() or None
+
+        scraped_sofa_ids = {
+            key
+            for key in (_sofa_id_key(s.get("sofascore_team_id")) for s in stats_list)
+            if key
+        }
+        verified_sofa_provider: dict[str, TeamProviderId] = {}
+        canonical_names_by_id: dict[int, str] = {}
+        if scraped_sofa_ids:
+            provider_rows = db.query(TeamProviderId).filter(
+                TeamProviderId.provider == "sofascore",
+                TeamProviderId.provider_team_id.in_(scraped_sofa_ids),
+                TeamProviderId.status.in_(VERIFIED_STATUSES),
+            ).all()
+            verified_sofa_provider = {
+                str(row.provider_team_id): row
+                for row in provider_rows
+            }
+            canonical_ids = {
+                int(row.canonical_team_id)
+                for row in provider_rows
+                if row.canonical_team_id is not None
+            }
+            if canonical_ids:
+                canonical_names_by_id = {
+                    int(row.id): row.canonical_name
+                    for row in db.query(TeamCanonical).filter(
+                        TeamCanonical.id.in_(canonical_ids)
+                    ).all()
+                }
+
+        def _row_score_for_provider(row: TeamStats, sofa_id_key: str, canonical_id: int) -> tuple[int, int, int]:
+            row_sofa_key = _sofa_id_key(getattr(row, "sofascore_team_id", None))
+            return (
+                1 if row_sofa_key == sofa_id_key else 0,
+                1 if getattr(row, "canonical_team_id", None) == canonical_id else 0,
+                int(getattr(row, "id", 0) or 0),
+            )
+
+        def _find_verified_provider_row(sofa_id_key: str | None) -> tuple[TeamStats | None, TeamProviderId | None]:
+            """Resolve legacy TeamStats via audited SofaScore → canonical mapping first.
+
+            The old path keyed by TeamStats.sofascore_team_id/fuzzy name remains
+            as fallback, but Tier B now has verified TeamProviderId rows.  Using
+            those rows first prevents a provider payload for one club from being
+            written into a similarly named club's TeamStats row.
+            """
+            if not sofa_id_key:
+                return None, None
+            provider_row = verified_sofa_provider.get(sofa_id_key)
+            if provider_row is None or provider_row.canonical_team_id is None:
+                return None, None
+            canonical_id = int(provider_row.canonical_team_id)
+            candidates = [
+                row
+                for row in existing_rows
+                if getattr(row, "canonical_team_id", None) == canonical_id
+                or _sofa_id_key(getattr(row, "sofascore_team_id", None)) == sofa_id_key
+            ]
+            if not candidates:
+                return None, provider_row
+            best = max(
+                candidates,
+                key=lambda row: _row_score_for_provider(row, sofa_id_key, canonical_id),
+            )
+            best.canonical_team_id = canonical_id
+            return best, provider_row
+
         # Kumpulkan nama ESPN dari tabel matches untuk fuzzy match saat buat row baru
         from sqlalchemy import or_
         espn_names_raw = db.execute(
@@ -7964,12 +8043,22 @@ def _save_sofascore_team_stats(
         strict_unmapped: list[str] = []
         for s in stats_list:
             sc_name = s.get("sofascore_team_name", "")
+            sofa_id_key = _sofa_id_key(s.get("sofascore_team_id"))
 
-            # Prioritas: cocokkan via sofascore_team_id cache dulu
-            best_row = None
-            if s.get("sofascore_team_id"):
+            # Prioritas utama: audited provider mapping SofaScore → canonical team.
+            # Ini lebih aman daripada fuzzy/name cache karena ID provider yang
+            # sudah verified menunjuk canonical team yang stabil.
+            best_row, verified_provider_row = _find_verified_provider_row(sofa_id_key)
+            if best_row is not None:
+                s["_mapping_status"] = "PROVIDER_ID_VERIFIED"
+
+            # Fallback legacy: cocokkan via sofascore_team_id cache dulu
+            if best_row is None and sofa_id_key:
                 by_provider_id = next(
-                    (r for r in existing_rows if getattr(r, "sofascore_team_id", None) == s["sofascore_team_id"]),
+                    (
+                        r for r in existing_rows
+                        if _sofa_id_key(getattr(r, "sofascore_team_id", None)) == sofa_id_key
+                    ),
                     None,
                 )
                 # Historical strict mode must repair a legacy bad fuzzy match
@@ -8010,6 +8099,8 @@ def _save_sofascore_team_stats(
                     logger.warning(f"[SofaStats] No match for '{sc_name}' in {league}")
 
             if best_row:
+                if verified_provider_row is not None:
+                    best_row.canonical_team_id = int(verified_provider_row.canonical_team_id)
                 for field in SOFASCORE_FIELDS:
                     val = s.get(field)
                     if val is not None:
@@ -8030,6 +8121,7 @@ def _save_sofascore_team_stats(
                 if (
                     strict_roster_match
                     and not allow_verified_provider_roster_create
+                    and verified_provider_row is None
                     and espn_name.casefold() not in roster_folded
                 ):
                     logger.warning(
@@ -8042,10 +8134,18 @@ def _save_sofascore_team_stats(
                     strict_unmapped.append(sc_name)
                     continue
                 if (
+                    verified_provider_row is None
+                    and
                     espn_name.casefold() not in roster_folded
                     and not (strict_roster_match and allow_verified_provider_roster_create)
                 ):
                     espn_name = _fuzzy_best(sc_name, espn_names, threshold=0.6) or sc_name
+                if verified_provider_row is not None:
+                    espn_name = (
+                        canonical_names_by_id.get(int(verified_provider_row.canonical_team_id))
+                        or verified_provider_row.provider_team_name
+                        or sc_name
+                    )
                 if espn_name != sc_name:
                     logger.info(f"[SofaStats] Name resolved: '{sc_name}' → '{espn_name}' (ESPN)")
                 new_row = TeamStats(
@@ -8053,6 +8153,8 @@ def _save_sofascore_team_stats(
                     league    = league,
                     season    = season,
                 )
+                if verified_provider_row is not None:
+                    new_row.canonical_team_id = int(verified_provider_row.canonical_team_id)
                 for field in SOFASCORE_FIELDS:
                     val = s.get(field)
                     if val is not None and hasattr(new_row, field):

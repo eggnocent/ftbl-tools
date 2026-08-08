@@ -244,7 +244,7 @@ venv/bin/python -m backend.tools.refresh_stale_results --probe-upcoming   # tand
 venv/bin/python -m backend.tools.refresh_stale_results --apply
 ```
 
-### Operasional evidence Asian Handicap
+### Operasional evidence Asian Handicap dan Over/Under
 
 AH hanya memakai quote pada line quarter-ball yang identik. Evidence forward
 dibekukan sebagai satu entry executable pertama per pertandingan dan selector
@@ -262,14 +262,25 @@ venv/bin/python -m backend.tools.settle_ah_forward_evaluations
 
 # Report read-only untuk menilai arm exact-shadow; tidak melakukan cutover.
 venv/bin/python -m backend.tools.evaluate_ah_forward_evidence --output-dir reports
+
+# O/U memakai quote 1xBet pada arah dan line total yang tepat. Preflight lebih dulu,
+# lalu --apply mengarantina evidence historis yang tidak memenuhi kontrak baru.
+venv/bin/python -m backend.tools.migrate_ou_forward_evidence_integrity
+venv/bin/python -m backend.tools.migrate_ou_forward_evidence_integrity --apply
+
+# Recovery dan report read-only untuk cohort O/U yang eligible.
+venv/bin/python -m backend.tools.settle_ou_forward_evaluations
+venv/bin/python -m backend.tools.evaluate_ou_exact_line_performance --output-json reports/ou_forward_evidence.json
 ```
 
-Jalankan closing capture melalui external cron setiap dua menit. Gunakan lock
-agar invocation tidak overlap; sesuaikan `/path/to/footballTools` dengan lokasi
-deploy sebenarnya:
+Jalankan closing capture melalui external cron. Kedua runner memakai lock yang
+sama dan dijadwalkan selang-seling tiap menit, sehingga tidak overlap tetapi
+masing-masing tetap mendapat cadence dua menit. Sesuaikan
+`/path/to/footballTools` dengan lokasi deploy sebenarnya:
 
 ```cron
-*/2 * * * * flock -n /tmp/football-ah-evidence.lock sh -lc 'cd /path/to/footballTools && venv/bin/python -m backend.tools.capture_ah_closing_odds --limit 100 >> logs/ah-forward-evidence-cron.log 2>&1'
+*/2 * * * * flock -n /tmp/football-forward-evidence.lock sh -lc 'cd /path/to/footballTools && venv/bin/python -m backend.tools.capture_ah_closing_odds --limit 100 >> logs/ah-forward-evidence-cron.log 2>&1'
+1-59/2 * * * * flock -n /tmp/football-forward-evidence.lock sh -lc 'cd /path/to/footballTools && venv/bin/python -m backend.tools.capture_ou_closing_odds --limit 100 >> logs/ou-forward-evidence-cron.log 2>&1'
 ```
 
 Cutover dilarang sampai arm `exact_shadow` memiliki 100 match unique dengan

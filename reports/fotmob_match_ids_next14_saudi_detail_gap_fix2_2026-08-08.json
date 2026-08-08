@@ -1,0 +1,108 @@
+{
+  "mode": "apply",
+  "league_count": 1,
+  "season_runs": 3,
+  "written": 1,
+  "auto_verified": 1,
+  "already_mapped": 47,
+  "missing": 0,
+  "ambiguous": 0,
+  "reversed": 0,
+  "team_mapping_required": 0,
+  "errors": [],
+  "runs": [
+    {
+      "league": "Saudi Pro League",
+      "fotmob_league_id": 536,
+      "season": "2026/2027",
+      "mode": "apply",
+      "fotmob_fixture_count": 306,
+      "scanned_matches": 16,
+      "already_mapped": 15,
+      "team_mapping_required": 0,
+      "auto_verified": 1,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 0,
+      "written": 1,
+      "rows": [
+        {
+          "match_id": "48561",
+          "kickoff": "2026-08-14T01:00:00",
+          "home": "Al Diriyah",
+          "away": "Al Ahli",
+          "candidate_fotmob_match_id": "5969048",
+          "candidate_name": "Al Diriyah v Al Ahli",
+          "date_diff_hours": 0.0,
+          "orientation": "exact",
+          "fotmob_kickoff_utc": "2026-08-13T18:00:00Z",
+          "status": "AUTO_VERIFIED",
+          "reason": "EXACT_TEAM_IDS_AND_DATE_FROM_LEAGUE_PAGE",
+          "write_status": "WROTE"
+        }
+      ],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Saudi Pro League",
+      "fotmob_league_id": 536,
+      "season": "2025/2026",
+      "mode": "apply",
+      "fotmob_fixture_count": 306,
+      "scanned_matches": 16,
+      "already_mapped": 16,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 0,
+      "written": 0,
+      "rows": [],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    },
+    {
+      "league": "Saudi Pro League",
+      "fotmob_league_id": 536,
+      "season": "2024/2025",
+      "mode": "apply",
+      "fotmob_fixture_count": 306,
+      "scanned_matches": 16,
+      "already_mapped": 16,
+      "team_mapping_required": 0,
+      "auto_verified": 0,
+      "ambiguous": 0,
+      "reversed": 0,
+      "missing": 0,
+      "written": 0,
+      "rows": [],
+      "available_seasons": [
+        "2026/2027",
+        "2025/2026",
+        "2024/2025",
+        "2023/2024",
+        "2022/2023",
+        "2021/2022",
+        "2020/2021",
+        "2019/2020"
+      ]
+    }
+  ]
+}

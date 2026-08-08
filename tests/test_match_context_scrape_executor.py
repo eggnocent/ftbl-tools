@@ -5,7 +5,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.core import config
-from backend.models.database import Base, FotMobMatchLineup, Match
+from backend.api import routes
+from backend.models.database import Base, FotMobMatchLineup, Match, TeamProviderId
 from backend.services.match_identity_service import MatchIdentityService
 from backend.services.scrape_executor_service import execute_scrape_job
 from backend.services.scrape_job_service import ScrapeJobService
@@ -110,6 +111,61 @@ def test_candidate_fotmob_mapping_rejected_for_manager_context(session):
 
     assert plan["status"] == "MATCH_PROVIDER_MAPPING_REQUIRED"
     assert plan["missing"] == ["fotmob_match_id"]
+
+
+def test_scrape_all_fotmob_team_autoresolve_ignores_non_verified_team_mapping(monkeypatch, session):
+    svc = TeamIdentityService(session)
+    home = svc.upsert_canonical_team("Home FC")
+    away = svc.upsert_canonical_team("Away FC")
+    svc.upsert_provider_mapping(
+        home.id,
+        "fotmob",
+        "candidate-home",
+        "Home FC",
+        status="CANDIDATE",
+        source="test_candidate",
+    )
+    svc.upsert_provider_mapping(
+        away.id,
+        "fotmob",
+        "away-verified",
+        "Away FC",
+        status="AUTO_VERIFIED",
+        source="test_verified",
+    )
+    match = Match(
+        id=20,
+        home_team="Home FC",
+        away_team="Away FC",
+        league="Demo League",
+        home_canonical_team_id=home.id,
+        away_canonical_team_id=away.id,
+    )
+    session.add(match)
+    session.commit()
+
+    monkeypatch.setattr(
+        "backend.scraper.fotmob_match.resolve_fotmob_team_ids_via_fixture",
+        lambda *_args, **_kwargs: {
+            "home_team_id": "home-verified",
+            "away_team_id": "away-verified",
+            "match_id": None,
+            "league": "Demo League",
+            "score": 1.0,
+            "date_ok": False,
+        },
+    )
+
+    changed = routes._autoresolve_fotmob_team_mapping(session, match.id)
+
+    assert changed is True
+    verified_home = session.query(TeamProviderId).filter(
+        TeamProviderId.canonical_team_id == home.id,
+        TeamProviderId.provider == "fotmob",
+        TeamProviderId.provider_team_id == "home-verified",
+        TeamProviderId.status == "AUTO_VERIFIED",
+    ).one_or_none()
+    assert verified_home is not None
 
 
 def test_match_all_data_includes_context_steps_no_not_implemented(monkeypatch, session):

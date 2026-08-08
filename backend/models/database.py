@@ -798,6 +798,8 @@ class OuForwardEvaluation(Base):
     prediction_id = Column(Integer, ForeignKey("predictions.id", ondelete="SET NULL"), nullable=True)
     match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
     bookmaker = Column(String, nullable=False, default="1xBet")
+    selector_arm = Column(String, nullable=False, default="production_exact_v1")
+    evidence_status = Column(String, nullable=False, default="ELIGIBLE")
     direction = Column(String, nullable=False)  # Over | Under
     line = Column(Float, nullable=False)
     model_probability = Column(Float, nullable=True)  # exact selected event probability
@@ -2380,6 +2382,8 @@ def init_db():
             ("predictions",  "entry_odds",             "REAL"),
             ("predictions",  "odds_at_prediction",    "TEXT"),
             ("predictions",  "odds_at_close",         "TEXT"),
+            ("ou_forward_evaluations", "selector_arm", "TEXT NOT NULL DEFAULT 'legacy_production'"),
+            ("ou_forward_evaluations", "evidence_status", "TEXT NOT NULL DEFAULT 'QUARANTINED_PRE_INTEGRITY_FIX'"),
             ("ah_forward_evaluations", "selector_arm", "TEXT NOT NULL DEFAULT 'legacy_production'"),
             ("matches",      "best_bet",               "TEXT"),
             ("matches",      "best_bet_suppressed",    "TEXT"),

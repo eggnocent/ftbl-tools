@@ -120,11 +120,13 @@ def run(*, include_gated: bool = False) -> dict[str, Any]:
             "entry": dict(Counter(row.entry_status for row, _ in rows)),
             "closing": dict(Counter(row.closing_status for row, _ in rows)),
             "settlement": dict(Counter(row.settlement_status for row, _ in rows)),
+            "evidence": dict(Counter(row.evidence_status for row, _ in rows)),
         }
         valid = [
             pair for pair in rows
             if pair[0].entry_status == "VALID" and pair[0].closing_status == "VALID"
             and pair[0].settlement_status == "SETTLED" and pair[0].profit_units is not None
+            and pair[0].evidence_status == "ELIGIBLE"
             and (include_gated or not pair[0].is_gated)
         ]
         by_stratum: dict[str, list[tuple[OuForwardEvaluation, Match]]] = defaultdict(list)

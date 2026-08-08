@@ -84,6 +84,52 @@ def test_prediction_service_uses_only_completed_pre_kickoff_matches_and_prior_te
     assert out["xg_last5"] == 2.0
 
 
+def test_observed_rates_do_not_cross_season_labels_inside_same_calendar_year():
+    """Calendar-year leagues must not absorb split-season rows with 2026 dates.
+
+    This mirrors the J1 League leak where rows labelled ``2025-2026`` occurred
+    in early 2026 and made a 2-match current season look like a mature 20-match
+    sample.
+    """
+    db = _db()
+    db.add(TeamStats(
+        team_name="A", league="J1 League", season="2025", matches_played=38,
+        xg_per_match=1.0, xga_per_match=1.2,
+    ))
+    for i in range(18):
+        db.add(Match(
+            id=1000 + i, league="J1 League", season="2025-2026",
+            status="finished", match_date=datetime(2026, 2, 1 + i),
+            home_team="A", away_team=f"Leak{i}", home_score=4, away_score=0,
+        ))
+        db.add(MatchStatistics(match_id=1000 + i, home_xg=4.0, away_xg=0.2))
+    for i, when in enumerate((datetime(2026, 3, 18), datetime(2026, 3, 21))):
+        db.add(Match(
+            id=2000 + i, league="J1 League", season="2026",
+            status="finished", match_date=when,
+            home_team="A", away_team=f"Current{i}", home_score=1, away_score=1,
+        ))
+        db.add(MatchStatistics(match_id=2000 + i, home_xg=2.0, away_xg=1.0))
+    target = Match(
+        id=99, league="J1 League", season="2026", status="scheduled",
+        match_date=datetime(2026, 8, 7), home_team="A", away_team="Target",
+    )
+    db.add(target)
+    db.commit()
+
+    out = PredictionService(db, read_season="2026")._blend_one_early_season_stats(
+        {"stats_source": "J1 League", "xg_per_match": 99.0},
+        target, "A", None,
+    )
+
+    assert out["matches_played"] == 2
+    assert out["seasonal_blend"]["current_completed_matches"] == 2
+    assert out["seasonal_blend"]["current_weight"] == 0.10
+    assert out["seasonal_blend"]["prior_weight"] == 0.90
+    assert out["seasonal_blend"]["prior_source"] == "team_prior"
+    assert out["xg_per_match"] == 1.1
+
+
 def test_promoted_team_uses_prior_league_average_baseline():
     db = _db()
     db.add_all([

@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from backend.models.database import Match, Prediction
 from backend.core.config import DEFAULT_MODEL
 from backend.core.llm_provider import chat_stream
+from backend.core.totals_quote import resolve_totals_quote
 from backend.scraper.espn import NT_COMPETITIONS as _NT_COMPS
 
 logger = logging.getLogger(__name__)
@@ -158,13 +159,15 @@ def _pick_odds(ptype: str, pvalue: str, summary: dict | None) -> float | None:
         h = summary.get("h2h") or {}
         return {"Home": h.get("home"), "Draw": h.get("draw"), "Away": h.get("away")}.get(direction)
     if ptype == "over_under":
-        _key = "over" if direction == "Over" else "under"
-        if line is not None:
-            _o = _interp_odds(summary.get("totals_lines"), line, _key)
-            if _o is not None:
-                return _o
-        t = summary.get("totals") or {}
-        return t.get(_key)
+        if line is None or direction not in ("Over", "Under"):
+            return None
+        quote = resolve_totals_quote(
+            line,
+            direction,
+            summary.get("totals"),
+            summary.get("totals_lines"),
+        )
+        return float(quote["raw_odds"]) if quote["executable"] else None
     if ptype == "asian_handicap":
         _key = "home" if direction == "Home" else "away"
         # ladder.line = perspektif HOME; best_ah_line (di prediction_value) = handicap

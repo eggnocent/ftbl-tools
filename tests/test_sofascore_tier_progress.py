@@ -7,7 +7,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from backend.api import routes
-from backend.models.database import Base, ScrapeJob
+from backend.models import database as database_module
+from backend.models.database import Base, ScrapeJob, TeamCanonical, TeamProviderId, TeamStats
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 
 
@@ -248,6 +249,68 @@ def test_sofascore_empty_payload_refuses_false_success(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="refusing false success"):
         routes._save_sofascore_team_stats("League One", session=_HttpSession())
+
+
+def test_sofascore_stats_uses_verified_provider_identity_before_fuzzy(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    seed = Session()
+    seed.add(TeamCanonical(id=314000, canonical_name="Kashiwa Reysol", country="Japan"))
+    seed.add(
+        TeamProviderId(
+            canonical_team_id=314000,
+            provider="sofascore",
+            provider_team_id="3140",
+            provider_team_name="Kashiwa Reysol",
+            status="AUTO_VERIFIED",
+            source="test",
+        )
+    )
+    seed.add(
+        TeamStats(
+            team_name="Legacy Non Matching Name",
+            canonical_team_id=314000,
+            league="J1 League",
+            season="2026",
+            matches_played=0,
+        )
+    )
+    seed.commit()
+    seed.close()
+
+    monkeypatch.setattr(database_module, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "sofascore_team_stats", lambda *_args, **_kwargs: [{
+        "sofascore_team_id": 3140,
+        "sofascore_team_name": "Kashiwa Reysol",
+        "matches_played": 22,
+        "sc_xg_per_match": 1.55,
+        "_expected_team_count": 1,
+    }])
+
+    result = routes._save_sofascore_team_stats(
+        "J1 League",
+        session=_HttpSession(),
+        season="2026",
+    )
+
+    db = Session()
+    try:
+        rows = db.query(TeamStats).all()
+        assert result["saved_teams"] == 1
+        assert len(rows) == 1
+        assert rows[0].team_name == "Legacy Non Matching Name"
+        assert rows[0].canonical_team_id == 314000
+        assert rows[0].sofascore_team_id == 3140
+        assert rows[0].matches_played == 22
+        assert rows[0].sc_xg_per_match == 1.55
+    finally:
+        db.close()
+        engine.dispose()
 
 
 def test_tier_b_main_challenge_aborts_all_follow_up_requests(monkeypatch) -> None:

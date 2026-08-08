@@ -1,0 +1,328 @@
+{
+  "league_key_internal": "bel.1",
+  "season": "2026-2027",
+  "region_id": 22,
+  "tournament_id": 18,
+  "season_id": "11160",
+  "stage_id": "25564",
+  "teams_found": 18,
+  "matches_found": 9,
+  "duplicate_match_ids": 0,
+  "source_duplicate_match_ids": 0,
+  "missing_match_ids": 0,
+  "skipped_stage_matches": [
+    {
+      "match_id": 1985677,
+      "match_url": "https://www.whoscored.com/matches/1985677/live/belgium-jupiler-pro-league-2026-2027-club-brugge-kortrijk",
+      "home_team": "Club Brugge",
+      "away_team": "Kortrijk",
+      "kickoff_time": "2026-08-07T00:00:00+00:00",
+      "status": "FINISHED",
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985679,
+      "match_url": "https://www.whoscored.com/matches/1985679/show/belgium-jupiler-pro-league-2026-2027-standard-liege-cercle-bruges",
+      "home_team": "Standard Liege",
+      "away_team": "Cercle Bruges",
+      "kickoff_time": "2026-08-08T00:00:00+00:00",
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985680,
+      "match_url": "https://www.whoscored.com/matches/1985680/show/belgium-jupiler-pro-league-2026-2027-st-truiden-lommel",
+      "home_team": "St.Truiden",
+      "away_team": "Lommel",
+      "kickoff_time": "2026-08-08T00:00:00+00:00",
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985681,
+      "match_url": "https://www.whoscored.com/matches/1985681/show/belgium-jupiler-pro-league-2026-2027-westerlo-union-st-gilloise",
+      "home_team": "Westerlo",
+      "away_team": "Union St.Gilloise",
+      "kickoff_time": "2026-08-08T00:00:00+00:00",
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985682,
+      "match_url": "https://www.whoscored.com/matches/1985682/show/belgium-jupiler-pro-league-2026-2027-gent-kv-mechelen",
+      "home_team": "Gent",
+      "away_team": "KV Mechelen",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985683,
+      "match_url": "https://www.whoscored.com/matches/1985683/show/belgium-jupiler-pro-league-2026-2027-zulte-waregem-genk",
+      "home_team": "Zulte Waregem",
+      "away_team": "Genk",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985678,
+      "match_url": "https://www.whoscored.com/matches/1985678/show/belgium-jupiler-pro-league-2026-2027-sporting-charleroi-oh-leuven",
+      "home_team": "Sporting Charleroi",
+      "away_team": "OH Leuven",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985684,
+      "match_url": "https://www.whoscored.com/matches/1985684/show/belgium-jupiler-pro-league-2026-2027-anderlecht-raal-la-louviere",
+      "home_team": "Anderlecht",
+      "away_team": "RAAL La Louviere",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985685,
+      "match_url": "https://www.whoscored.com/matches/1985685/show/belgium-jupiler-pro-league-2026-2027-royal-antwerp-sk-beveren",
+      "home_team": "Royal Antwerp",
+      "away_team": "SK Beveren",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985677,
+      "match_url": "https://www.whoscored.com/matches/1985677/live/belgium-jupiler-pro-league-2026-2027-club-brugge-kortrijk",
+      "home_team": "Belgium Jupiler Pro",
+      "away_team": "League Club Brugge Kortrijk",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985677,
+      "match_url": "https://www.whoscored.com/matches/1985677/show/belgium-jupiler-pro-league-2026-2027-club-brugge-kortrijk/",
+      "home_team": "Belgium Jupiler Pro",
+      "away_team": "League Club Brugge Kortrijk/",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985677,
+      "match_url": "https://www.whoscored.com/matches/1985677/live/belgium-jupiler-pro-league-2026-2027-club-brugge-kortrijk",
+      "home_team": "Belgium Jupiler Pro",
+      "away_team": "League Club Brugge Kortrijk",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985679,
+      "match_url": "https://www.whoscored.com/matches/1985679/show/belgium-jupiler-pro-league-2026-2027-standard-liege-cercle-bruges",
+      "home_team": "Belgium Jupiler Pro League",
+      "away_team": "Standard Liege Cercle Bruges",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985679,
+      "match_url": "https://www.whoscored.com/matches/1985679/show/belgium-jupiler-pro-league-2026-2027-standard-liege-cercle-bruges/",
+      "home_team": "Belgium Jupiler Pro League",
+      "away_team": "Standard Liege Cercle Bruges/",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985679,
+      "match_url": "https://www.whoscored.com/matches/1985679/preview/belgium-jupiler-pro-league-2026-2027-standard-liege-cercle-bruges",
+      "home_team": "Belgium Jupiler Pro League",
+      "away_team": "Standard Liege Cercle Bruges",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985680,
+      "match_url": "https://www.whoscored.com/matches/1985680/show/belgium-jupiler-pro-league-2026-2027-st-truiden-lommel",
+      "home_team": "Belgium Jupiler Pro",
+      "away_team": "League St Truiden Lommel",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985680,
+      "match_url": "https://www.whoscored.com/matches/1985680/show/belgium-jupiler-pro-league-2026-2027-st-truiden-lommel/",
+      "home_team": "Belgium Jupiler Pro",
+      "away_team": "League St Truiden Lommel/",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985680,
+      "match_url": "https://www.whoscored.com/matches/1985680/preview/belgium-jupiler-pro-league-2026-2027-st-truiden-lommel",
+      "home_team": "Belgium Jupiler Pro",
+      "away_team": "League St Truiden Lommel",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985681,
+      "match_url": "https://www.whoscored.com/matches/1985681/show/belgium-jupiler-pro-league-2026-2027-westerlo-union-st-gilloise",
+      "home_team": "Belgium Jupiler Pro League",
+      "away_team": "Westerlo Union St Gilloise",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1985681,
+      "match_url": "https://www.whoscored.com/matches/1985681/show/belgium-jupiler-pro-league-2026-2027-westerlo-union-st-gilloise/",
+      "home_team": "Belgium Jupiler Pro League",
+      "away_team": "Westerlo Union St Gilloise/",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25564",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    }
+  ],
+  "warnings": [
+    "match_count_mismatch: found=9 expected=306"
+  ],
+  "audit": {
+    "summary": [
+      {
+        "League": "bel.1",
+        "Season": "2026-2027",
+        "Region ID": 22,
+        "Tournament ID": 18,
+        "Season ID": "11160",
+        "Stage ID": "25564",
+        "Teams": 18,
+        "Matches": 9,
+        "Status": "WARN",
+        "Expected Matches Mode": "fixed",
+        "Fixture Count Status": "WARN_PARTIAL"
+      }
+    ],
+    "details": [
+      {
+        "league_key_internal": "bel.1",
+        "season_id": "11160",
+        "stage_id": "25564",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL",
+        "teams": {
+          "expected": null,
+          "found": 18,
+          "duplicate": 0,
+          "missing_expected_count": 0,
+          "aliases_generated": 18
+        },
+        "matches": {
+          "expected_matches": null,
+          "found_matches": 9,
+          "missing_matches": null,
+          "finished_matches": 1,
+          "scheduled_matches": 8,
+          "duplicate_match_ids": 0,
+          "missing_match_ids": 0,
+          "missing_kickoff_time": 0,
+          "missing_team_id": 0
+        },
+        "stages": {
+          "found_season_id": "11160",
+          "current_stage_id": "25564",
+          "stage_name": "Pro League 2026-2027",
+          "scan_status": "OK",
+          "scan_error": null
+        },
+        "status": "WARN"
+      }
+    ],
+    "active_stages": [
+      {
+        "league_key_internal": "bel.1",
+        "competition_name": "Pro League",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "season": "2026-2027",
+        "stage_id": "25564",
+        "scan_status": "OK",
+        "is_stale": false,
+        "teams_count": 18,
+        "matches_count": 9,
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL"
+      }
+    ]
+  }
+}

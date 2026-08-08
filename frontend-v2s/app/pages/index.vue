@@ -65,6 +65,26 @@ const CONTINENTS = [
   { label: 'Afrika',  value: 'africa'   },
 ]
 
+const TIER_A_STATS_LEAGUES = [
+  { id: 'eng.1', name: 'Premier League' },
+  { id: 'eng.2', name: 'Championship' },
+  { id: 'eng.3', name: 'League One' },
+  { id: 'eng.4', name: 'League Two' },
+  { id: 'esp.1', name: 'La Liga' },
+  { id: 'ita.1', name: 'Serie A' },
+  { id: 'ger.1', name: 'Bundesliga' },
+  { id: 'ger.2', name: '2. Bundesliga' },
+  { id: 'fra.1', name: 'Ligue 1' },
+  { id: 'ned.1', name: 'Eredivisie' },
+  { id: 'por.1', name: 'Primeira Liga' },
+  { id: 'bel.1', name: 'Pro League' },
+  { id: 'tur.1', name: 'Süper Lig' },
+  { id: 'rus.1', name: 'Russian Premier League' },
+  { id: 'sco.1', name: 'Scottish Premiership' },
+  { id: 'bra.1', name: 'Brasileirão Série A' },
+  { id: 'usa.1', name: 'MLS' },
+] as const
+
 // ─── Route + State ───────────────────────────────────────────────────────────
 
 const route  = useRoute()
@@ -401,6 +421,52 @@ async function handleScrapeNTAll() {
     scrapingNTAll.value = false
     scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
   }
+}
+
+const scrapingTierAStats = ref(false)
+const tierAStatsDone = ref(0)
+const tierAStatsFailed = ref(0)
+const tierAStatsCurrent = ref<string | null>(null)
+const tierAStatsTotal = TIER_A_STATS_LEAGUES.length
+const tierAStatsProgressPct = computed(() => Math.min(100, Math.round((tierAStatsDone.value / tierAStatsTotal) * 100)))
+
+async function handleScrapeTierAStats() {
+  if (scrapingTierAStats.value) return
+  scrapingTierAStats.value = true
+  statsMenuOpen.value = false
+  tierAStatsDone.value = 0
+  tierAStatsFailed.value = 0
+  tierAStatsCurrent.value = null
+  scrapeMessage.value = `Scraping WhoScored team stats Tier A (0/${tierAStatsTotal})...`
+
+  for (const league of TIER_A_STATS_LEAGUES) {
+    tierAStatsCurrent.value = league.name
+    scrapeMessage.value = `Scraping Tier A: ${league.name} (${tierAStatsDone.value}/${tierAStatsTotal})...`
+    try {
+      const res = await $fetch<{ warning?: string | null; persisted?: { saved_teams?: number } | null }>(
+        '/scrape/whoscored/team-stats',
+        {
+          baseURL: config.public.apiBase,
+          method: 'POST',
+          query: { league: league.id, persist: 'true' },
+        },
+      )
+      if (res.warning) {
+        tierAStatsFailed.value += 1
+      }
+    } catch {
+      tierAStatsFailed.value += 1
+    } finally {
+      tierAStatsDone.value += 1
+    }
+  }
+
+  tierAStatsCurrent.value = null
+  scrapingTierAStats.value = false
+  scrapeMessage.value = tierAStatsFailed.value
+    ? `Tier A selesai sebagian: ${tierAStatsFailed.value}/${tierAStatsTotal} liga perlu dicek ulang`
+    : `Tier A selesai: ${tierAStatsTotal}/${tierAStatsTotal} liga berhasil diproses`
+  scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 7000)
 }
 
 const scrapingTierB = ref(false)
@@ -847,6 +913,40 @@ const activeFilterCount = computed(() => {
                   <Flag :class="['w-3.5 h-3.5 text-amber-500', scrapingNTAll ? 'animate-pulse' : '']" />
                   National
                 </button>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-emerald-800 hover:bg-emerald-50 transition-colors disabled:opacity-40"
+                  :disabled="scrapingTierAStats"
+                  @click="handleScrapeTierAStats"
+                >
+                  <TrendingUp :class="['w-3.5 h-3.5 text-emerald-500', scrapingTierAStats ? 'animate-pulse' : '']" />
+                  Tier A (WhoScored)
+                  <Loader2 v-if="scrapingTierAStats" class="w-3.5 h-3.5 animate-spin ml-auto" />
+                </button>
+                <div v-if="scrapingTierAStats || tierAStatsDone > 0" class="px-3 pt-1 pb-2">
+                  <div class="mb-1 flex items-center justify-between text-[10px] font-medium text-emerald-700">
+                    <span>
+                      Tier A {{ tierAStatsProgressPct }}%
+                      <template v-if="tierAStatsCurrent"> · {{ tierAStatsCurrent }}</template>
+                    </span>
+                    <span>{{ tierAStatsDone }}/{{ tierAStatsTotal }}</span>
+                  </div>
+                  <div
+                    class="h-1 overflow-hidden rounded-full bg-emerald-100"
+                    role="progressbar"
+                    aria-label="Progress scrape Tier A"
+                    :aria-valuenow="tierAStatsProgressPct"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                  >
+                    <div
+                      :class="[
+                        'h-full rounded-full transition-all duration-300',
+                        tierAStatsFailed > 0 && !scrapingTierAStats ? 'bg-amber-500' : 'bg-emerald-500',
+                      ]"
+                      :style="{ width: `${tierAStatsProgressPct}%` }"
+                    />
+                  </div>
+                </div>
                 <button
                   class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-sky-800 hover:bg-sky-50 transition-colors disabled:opacity-40"
                   :disabled="scrapingTierB"

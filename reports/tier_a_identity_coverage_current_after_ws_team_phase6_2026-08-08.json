@@ -1,0 +1,270 @@
+{
+  "generated_for": {
+    "tier": "A",
+    "since": "2026-08-01",
+    "leagues": [
+      "Premier League",
+      "Championship",
+      "League One",
+      "League Two",
+      "La Liga",
+      "Serie A",
+      "Bundesliga",
+      "2. Bundesliga",
+      "Ligue 1",
+      "Eredivisie",
+      "Primeira Liga",
+      "Pro League",
+      "Süper Lig",
+      "Russian Premier League",
+      "Scottish Premiership",
+      "Brasileirão Série A",
+      "MLS"
+    ],
+    "date": "2026-08-08"
+  },
+  "coverage": [
+    {
+      "league": "Premier League",
+      "teams": 20,
+      "whoscored_team_ids": 20,
+      "fotmob_team_ids": 20,
+      "matches": 50,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 50,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 50,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Championship",
+      "teams": 24,
+      "whoscored_team_ids": 24,
+      "fotmob_team_ids": 24,
+      "matches": 96,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 96,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 96,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "League One",
+      "teams": 24,
+      "whoscored_team_ids": 24,
+      "fotmob_team_ids": 24,
+      "matches": 84,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 84,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 84,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "League Two",
+      "teams": 24,
+      "whoscored_team_ids": 24,
+      "fotmob_team_ids": 24,
+      "matches": 84,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 84,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 84,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "La Liga",
+      "teams": 20,
+      "whoscored_team_ids": 20,
+      "fotmob_team_ids": 20,
+      "matches": 70,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 68,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 70,
+      "missing_fotmob_match_ids": 2
+    },
+    {
+      "league": "Serie A",
+      "teams": 20,
+      "whoscored_team_ids": 20,
+      "fotmob_team_ids": 20,
+      "matches": 50,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 50,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 50,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Bundesliga",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 36,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 36,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 36,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "2. Bundesliga",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 54,
+      "whoscored_match_ids": 1,
+      "fotmob_match_ids": 54,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 53,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Ligue 1",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 45,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 45,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 45,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Eredivisie",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 63,
+      "whoscored_match_ids": 2,
+      "fotmob_match_ids": 63,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 61,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Primeira Liga",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 63,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 60,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 63,
+      "missing_fotmob_match_ids": 3
+    },
+    {
+      "league": "Pro League",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 63,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 63,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 63,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Süper Lig",
+      "teams": 18,
+      "whoscored_team_ids": 18,
+      "fotmob_team_ids": 18,
+      "matches": 54,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 54,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 54,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Russian Premier League",
+      "teams": 16,
+      "whoscored_team_ids": 16,
+      "fotmob_team_ids": 16,
+      "matches": 65,
+      "whoscored_match_ids": 1,
+      "fotmob_match_ids": 64,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 64,
+      "missing_fotmob_match_ids": 1
+    },
+    {
+      "league": "Scottish Premiership",
+      "teams": 12,
+      "whoscored_team_ids": 12,
+      "fotmob_team_ids": 12,
+      "matches": 42,
+      "whoscored_match_ids": 5,
+      "fotmob_match_ids": 42,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 37,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "Brasileirão Série A",
+      "teams": 20,
+      "whoscored_team_ids": 20,
+      "fotmob_team_ids": 20,
+      "matches": 70,
+      "whoscored_match_ids": 0,
+      "fotmob_match_ids": 70,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 70,
+      "missing_fotmob_match_ids": 0
+    },
+    {
+      "league": "MLS",
+      "teams": 30,
+      "whoscored_team_ids": 30,
+      "fotmob_team_ids": 30,
+      "matches": 134,
+      "whoscored_match_ids": 1,
+      "fotmob_match_ids": 134,
+      "missing_whoscored_team_ids": 0,
+      "missing_fotmob_team_ids": 0,
+      "missing_whoscored_match_ids": 133,
+      "missing_fotmob_match_ids": 0
+    }
+  ],
+  "missing_team_provider_ids": [],
+  "duplicate_candidates": [
+    {
+      "left": {
+        "id": 838,
+        "name": "Internacional",
+        "leagues": [
+          "Brasileirão Série A"
+        ]
+      },
+      "right": {
+        "id": 1578,
+        "name": "Internazionale",
+        "leagues": [
+          "Serie A"
+        ]
+      },
+      "similarity": 0.8889,
+      "provider_overlap": {}
+    }
+  ]
+}

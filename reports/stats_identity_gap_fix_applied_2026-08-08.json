@@ -1,0 +1,334 @@
+{
+  "applied_at": "2026-08-08",
+  "match_canonical_updates": [
+    {
+      "league": "Chilean Primera División",
+      "team": "Universidad Católica",
+      "canonical_team_id": 1327,
+      "home_ids": [
+        25714,
+        25584,
+        25650,
+        25605,
+        25727,
+        25681,
+        25707,
+        25713,
+        25635,
+        25560,
+        25517,
+        25533,
+        25538,
+        14019,
+        14182,
+        23670,
+        14131,
+        22559,
+        14145,
+        9908,
+        9894,
+        14032,
+        14069,
+        14075,
+        9874,
+        14116,
+        14102,
+        22911,
+        14217,
+        46717,
+        14233,
+        15573,
+        14207,
+        22555,
+        14175,
+        14250,
+        20872,
+        14195,
+        46703
+      ],
+      "away_ids": [
+        25718,
+        25733,
+        25691,
+        25698,
+        25663,
+        25670,
+        25628,
+        25641,
+        25611,
+        25568,
+        25594,
+        25546,
+        25565,
+        14023,
+        14038,
+        14053,
+        14060,
+        14084,
+        14091,
+        14109,
+        14122,
+        14137,
+        14151,
+        14166,
+        14192,
+        14203,
+        14222,
+        14238,
+        9884,
+        9900,
+        9919,
+        9925,
+        19696,
+        20877,
+        22144,
+        22565,
+        23404,
+        46709,
+        46719,
+        46728
+      ],
+      "updated": 79
+    },
+    {
+      "league": "Liga Profesional",
+      "team": "River Plate",
+      "canonical_team_id": 1175,
+      "home_ids": [
+        20579,
+        21180,
+        10985,
+        15424,
+        22380,
+        20562,
+        22377,
+        22378,
+        21996,
+        46539,
+        9598,
+        48917,
+        46585,
+        9549,
+        9623,
+        46555,
+        22831,
+        23101
+      ],
+      "away_ids": [
+        10997,
+        19574,
+        9584,
+        9611,
+        9636,
+        9663,
+        9543,
+        9568,
+        23652,
+        46567,
+        46591,
+        23087
+      ],
+      "updated": 30
+    },
+    {
+      "league": "Liga BetPlay",
+      "team": "Alianza FC",
+      "canonical_team_id": 340,
+      "home_ids": [
+        15146,
+        20840,
+        20856,
+        10038,
+        23698,
+        46813,
+        46792,
+        9980,
+        10022,
+        9950,
+        46781,
+        48155,
+        9944,
+        10003,
+        23377,
+        23372
+      ],
+      "away_ids": [
+        15564,
+        19686,
+        20854,
+        9959,
+        9969,
+        9988,
+        10029,
+        10047,
+        9933,
+        10600,
+        23689,
+        46767,
+        46802
+      ],
+      "updated": 29
+    }
+  ],
+  "team_stats_updates": [
+    {
+      "league": "Liga 1 Peru",
+      "team_name": "Universidad Técnica de Cajamarca",
+      "old_canonical_team_id": 1879,
+      "new_canonical_team_id": 1883,
+      "sofascore_team_id": 87854,
+      "row_ids": [
+        1255,
+        2421,
+        2622
+      ],
+      "updated": 3
+    },
+    {
+      "league": "Brasileirão Série B",
+      "team_name": "Athletic Club",
+      "old_canonical_team_id": 375,
+      "new_canonical_team_id": 1868,
+      "sofascore_team_id": 342775,
+      "row_ids": [
+        1364,
+        2480
+      ],
+      "updated": 2
+    }
+  ],
+  "provider_upserts": [
+    {
+      "canonical_team_id": 1327,
+      "provider": "sofascore",
+      "provider_team_id": "3151",
+      "provider_team_name": "Universidad Católica",
+      "source": "stats_identity_gap_fix:next14_audit"
+    },
+    {
+      "canonical_team_id": 1327,
+      "provider": "espn",
+      "provider_team_id": "885",
+      "provider_team_name": "Universidad Católica",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 1327,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 1327,
+      "provider": "espn",
+      "provider_team_id": "name:Universidad Católica",
+      "provider_team_name": "Universidad Católica",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 1327,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 1327,
+      "provider": "fotmob",
+      "provider_team_id": "6458",
+      "provider_team_name": "Universidad Catolica",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 1327,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 1175,
+      "provider": "sofascore",
+      "provider_team_id": "3211",
+      "provider_team_name": "River Plate",
+      "source": "stats_identity_gap_fix:next14_audit"
+    },
+    {
+      "canonical_team_id": 1175,
+      "provider": "espn",
+      "provider_team_id": "16",
+      "provider_team_name": "River Plate",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 1175,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 1175,
+      "provider": "espn",
+      "provider_team_id": "name:River Plate",
+      "provider_team_name": "River Plate",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 1175,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 1175,
+      "provider": "fotmob",
+      "provider_team_id": "10076",
+      "provider_team_name": "River Plate",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 1175,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 340,
+      "provider": "sofascore",
+      "provider_team_id": "504899",
+      "provider_team_name": "Alianza FC",
+      "source": "stats_identity_gap_fix:next14_audit"
+    },
+    {
+      "canonical_team_id": 340,
+      "provider": "espn",
+      "provider_team_id": "9761",
+      "provider_team_name": "Alianza FC",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 340,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 340,
+      "provider": "espn",
+      "provider_team_id": "name:Alianza FC",
+      "provider_team_name": "Alianza FC",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 340,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 340,
+      "provider": "fotmob",
+      "provider_team_id": "193029",
+      "provider_team_name": "Alianza FC",
+      "source": "stats_identity_gap_fix:next14_audit",
+      "old_owner": 340,
+      "old_status": "CANDIDATE"
+    },
+    {
+      "canonical_team_id": 1883,
+      "provider": "whoscored",
+      "provider_team_id": "13024",
+      "provider_team_name": "CD UT Cajamarca",
+      "old_owner": 1879,
+      "source": "stats_identity_gap_fix:UTC split from FC Cajamarca"
+    }
+  ],
+  "alias_moves": [
+    {
+      "alias": "Universidad Técnica de Cajamarca",
+      "old_canonical_team_id": 1879,
+      "new_canonical_team_id": 1883,
+      "rows": 1
+    }
+  ],
+  "merges": [
+    {
+      "survivor": 795,
+      "loser": 2275,
+      "reason": "Hamarkameratene <- HamKam duplicate; aligns current match refs with Sofascore stats",
+      "result": {
+        "aliases": 1,
+        "providers": 1,
+        "refs": 63,
+        "skipped": false
+      }
+    }
+  ],
+  "skipped": []
+}

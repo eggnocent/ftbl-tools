@@ -1,5 +1,7 @@
 """Regression coverage for production Over/Under decision invariants."""
 
+import json
+
 from backend.core.math.ensemble import _compute_ensemble_markets
 from backend.services.market_service import _python_select_markets
 from backend.core.totals_quote import resolve_totals_quote
@@ -50,12 +52,13 @@ def test_totals_quote_requires_exact_line_for_execution():
     quote = resolve_totals_quote(
         3.5,
         "Under",
-        {"line": 2.5, "implied_under": 0.50},
-        [{"line": 2.5, "implied_under": 0.50}],
+        {"line": 2.5, "under": 1.90, "implied_under": 0.50},
+        [{"line": 2.5, "under": 1.90, "implied_under": 0.50}],
     )
 
     assert quote == {
         "implied_prob": None,
+        "raw_odds": None,
         "source": "missing",
         "executable": False,
     }
@@ -81,11 +84,12 @@ def test_exact_main_totals_quote_is_executable():
     quote = resolve_totals_quote(
         2.5,
         "Over",
-        {"line": 2.5, "implied_over": 0.52},
+        {"line": 2.5, "over": 1.92, "implied_over": 0.52},
         [],
     )
 
     assert quote["implied_prob"] == 0.52
+    assert quote["raw_odds"] == 1.92
     assert quote["source"] == "exact_main"
     assert quote["executable"] is True
 
@@ -129,6 +133,125 @@ def test_value_bet_detector_does_not_cross_line_for_totals_quote():
     assert prediction.is_value_bet is False
     assert prediction.market_implied_prob is None
     assert prediction.value_bet_edge == 0.0
+
+
+def test_generic_clv_does_not_cross_from_selected_line_to_main_total():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.models.database import Base, Match, Prediction
+    from backend.services.odds_service import compute_clv
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    db.add(Match(id=1, home_team="H", away_team="A", league="Test"))
+    db.add(Prediction(
+        match_id=1,
+        prediction_type="over_under",
+        prediction_value="Under 3.5",
+        odds_at_prediction=json.dumps({"totals": {"line": 2.5, "implied_under": 0.48}}),
+        odds_at_close=json.dumps({"totals": {"line": 2.5, "implied_under": 0.52}}),
+    ))
+    db.commit()
+
+    assert compute_clv(1, db) is None
+    db.close()
+
+
+def test_generic_clv_uses_exact_selected_line_from_new_totals_snapshot():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from backend.models.database import Base, Match, Prediction
+    from backend.services.odds_service import build_clv_snapshot, compute_clv
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    db.add(Match(id=1, home_team="H", away_team="A", league="Test"))
+    open_snapshot = build_clv_snapshot({
+        "fetched_at": "2026-08-08T10:00:00",
+        "totals": {"line": 2.5, "over": 1.9, "under": 1.9, "implied_over": 0.52, "implied_under": 0.48},
+        "totals_lines": [{"line": 3.5, "over": 2.1, "under": 1.7, "implied_over": 0.28, "implied_under": 0.72}],
+    })
+    close_snapshot = build_clv_snapshot({
+        "fetched_at": "2026-08-08T11:00:00",
+        "totals": {"line": 2.5, "over": 1.9, "under": 1.9, "implied_over": 0.52, "implied_under": 0.48},
+        "totals_lines": [{"line": 3.5, "over": 2.2, "under": 1.65, "implied_over": 0.23, "implied_under": 0.77}],
+    })
+    db.add(Prediction(
+        match_id=1,
+        prediction_type="over_under",
+        prediction_value="Under 3.5",
+        odds_at_prediction=json.dumps(open_snapshot),
+        odds_at_close=json.dumps(close_snapshot),
+    ))
+    db.commit()
+
+    assert compute_clv(1, db)["over_under"]["book_clv_pp"] == 5.0
+    db.close()
+
+
+def test_min_odds_does_not_gate_an_interpolated_totals_line():
+    probabilities = _compute_ensemble_markets(0.8, 0.8)
+    probabilities["ou_table"].update({"2.5": 30.0, "3.5": 10.0})
+    market_odds = {
+        "totals": {
+            "line": 2.5, "over": 10.0, "under": 1.10,
+            "implied_over": 0.10, "implied_under": 0.90,
+        },
+        "totals_lines": [
+            {"line": 3.0, "over": 1.90, "under": 1.10, "implied_over": 0.55, "implied_under": 0.45},
+            {"line": 4.0, "over": 1.90, "under": 1.20, "implied_over": 0.35, "implied_under": 0.75},
+        ],
+    }
+
+    result = _python_select_markets(probabilities, market_odds, [], "", "Home", "Away")
+    over_under = result["over_under"]
+
+    assert over_under["implied_source"] == "interpolated"
+    assert over_under["gated"] is False
+    assert "MinOdds" not in over_under.get("reasoning", "")
+
+
+def test_ai_analysis_does_not_present_interpolated_totals_odds_as_executable():
+    from backend.services.ai_analysis_service import _pick_odds
+
+    summary = {
+        "totals": {"line": 2.5, "over": 1.9, "under": 1.9},
+        "totals_lines": [
+            {"line": 3.0, "over": 1.9, "under": 1.10},
+            {"line": 4.0, "over": 1.9, "under": 1.20},
+        ],
+    }
+
+    assert _pick_odds("over_under", "Under 3.5", summary) is None
+
+
+def test_selector_exposes_exact_totals_execution_contract():
+    probabilities = _compute_ensemble_markets(0.8, 0.8)
+    probabilities["ou_table"].update({"2.5": 30.0, "3.5": 10.0})
+    result = _python_select_markets(
+        probabilities,
+        {
+            "totals": {
+                "line": 2.5, "over": 10.0, "under": 1.10,
+                "implied_over": 0.10, "implied_under": 0.90,
+            },
+            "totals_lines": [
+                {"line": 3.5, "over": 2.1, "under": 1.8, "implied_over": 0.25, "implied_under": 0.75},
+            ],
+        },
+        [], "", "Home", "Away",
+    )
+
+    over_under = result["over_under"]
+    assert over_under["prediction"] == "Under"
+    assert over_under["line"] == "3.5"
+    assert over_under["execution_status"] == "EXECUTABLE"
+    assert over_under["quote_source"] == "exact_ladder"
+    assert over_under["entry_odds"] == 1.8
 
 
 def test_readiness_blocks_o_u_best_bet_without_exact_quote():

@@ -35,8 +35,8 @@ def test_h2h_pair_is_not_lost_outside_global_latest_500_window():
 def test_ou_edge_gate_survives_platt_calibration():
     probabilities = _compute_ensemble_markets(1.60, 1.59)
     odds = {
-        "totals": {"line": 2.5, "implied_over": 0.63, "implied_under": 0.37},
-        "totals_lines": [{"line": 2.5, "implied_over": 0.63, "implied_under": 0.37}],
+        "totals": {"line": 2.5, "over": 1.59, "under": 2.70, "implied_over": 0.63, "implied_under": 0.37},
+        "totals_lines": [{"line": 2.5, "over": 1.59, "under": 2.70, "implied_over": 0.63, "implied_under": 0.37}],
     }
     with patch("backend.core.eval.calibration.load_platt_coeffs", return_value={
         "over_under": {"a": 0.0, "b": 1.0},

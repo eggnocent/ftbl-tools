@@ -20,9 +20,9 @@ def _audit(*, result="WARN", warnings=None, odds_status="AVAILABLE", ready=True)
 def _fresh_1xbet():
     return {
         "h2h": {"implied_home": 0.5, "implied_draw": 0.25, "implied_away": 0.25},
-        "totals": {"line": 2.5, "implied_over": 0.52, "implied_under": 0.48},
+        "totals": {"line": 2.5, "over": 1.92, "under": 2.08, "implied_over": 0.52, "implied_under": 0.48},
         "totals_lines": [
-            {"line": 2.5, "implied_over": 0.52, "implied_under": 0.48},
+            {"line": 2.5, "over": 1.92, "under": 2.08, "implied_over": 0.52, "implied_under": 0.48},
         ],
         "spreads": {"implied_home": 0.5, "implied_away": 0.5},
         "btts": {"implied_yes": 0.51, "implied_no": 0.49},

@@ -18,6 +18,9 @@ from backend.models.database import Match, OuForwardEvaluation, Prediction
 BOOKMAKER = "1xBet"
 CLOSE_OPEN_BEFORE = timedelta(minutes=15)
 CLOSE_OPEN_AFTER = timedelta(minutes=5)
+DEFAULT_SELECTOR_ARM = "production_exact_v1"
+EVIDENCE_ELIGIBLE = "ELIGIBLE"
+EVIDENCE_INELIGIBLE = "INELIGIBLE"
 
 
 def _as_float(value: Any) -> float | None:
@@ -48,7 +51,12 @@ def _exact_totals_quote(summary: dict[str, Any] | None, line: float, direction: 
         odds = _as_float(item.get("over" if direction == "Over" else "under"))
         implied = _as_float(item.get("implied_over" if direction == "Over" else "implied_under"))
         if odds is not None and odds > 1.0 and implied is not None and 0.0 < implied < 1.0:
-            return {"odds": odds, "devig_implied": implied, "line": item_line}
+            return {
+                "odds": odds,
+                "devig_implied": implied,
+                "line": item_line,
+                "snapshot_at": _as_datetime(item.get("fetched_at")),
+            }
     return None
 
 
@@ -69,6 +77,7 @@ def capture_entry_snapshot(
     match: Match,
     result: dict[str, Any],
     market_odds: dict[str, Any] | None,
+    selector_arm: str = DEFAULT_SELECTOR_ARM,
     captured_at: datetime | None = None,
 ) -> OuForwardEvaluation | None:
     """Freeze the selected exact O/U quote at prediction time.
@@ -89,26 +98,44 @@ def capture_entry_snapshot(
         .first()
     )
     quote = _exact_totals_quote(market_odds, line, direction)
-    snapshot_at = _as_datetime((market_odds or {}).get("fetched_at")) or now
+    snapshot_at = (quote or {}).get("snapshot_at") or _as_datetime((market_odds or {}).get("fetched_at")) or now
     kickoff_at = _as_datetime(match.match_date)
     status = "VALID"
     debug: dict[str, Any] = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat()}
-    if not kickoff_at or snapshot_at >= kickoff_at:
+    if not kickoff_at or snapshot_at >= kickoff_at or now >= kickoff_at:
         status = "EXCLUDED_NOT_PRE_KICKOFF"
     elif quote is None:
         status = "MISSING_EXACT_QUOTE"
+    evidence_status = EVIDENCE_ELIGIBLE if status == "VALID" else EVIDENCE_INELIGIBLE
+    # Every state is idempotent. A later transition (e.g. missing → valid) is
+    # still recorded because it has a different entry_status, while repeated
+    # refreshes cannot manufacture duplicate evidence or diagnostics.
+    existing_query = db.query(OuForwardEvaluation).filter(
+        OuForwardEvaluation.match_id == match.id,
+        OuForwardEvaluation.selector_arm == selector_arm,
+        OuForwardEvaluation.entry_status == status,
+    )
+    if status == "VALID":
+        existing_query = existing_query.filter(
+            OuForwardEvaluation.evidence_status == EVIDENCE_ELIGIBLE,
+        )
+    existing = existing_query.order_by(OuForwardEvaluation.id).first()
+    if existing is not None:
+        return existing
     row = OuForwardEvaluation(
         prediction_id=prediction.id if prediction else None,
         match_id=match.id,
         bookmaker=BOOKMAKER,
+        selector_arm=selector_arm,
+        evidence_status=evidence_status,
         direction=direction,
         line=line,
         model_probability=_exact_model_probability(result, line, direction),
         model_edge=_as_float(selected.get("edge")),
         confidence=_as_float(selected.get("confidence")),
         is_gated=bool(selected.get("gated")),
-        entry_odds=quote["odds"] if quote else None,
-        entry_devig_implied_prob=quote["devig_implied"] if quote else None,
+        entry_odds=quote["odds"] if quote and status == "VALID" else None,
+        entry_devig_implied_prob=quote["devig_implied"] if quote and status == "VALID" else None,
         entry_snapshot_at=snapshot_at,
         entry_status=status,
         entry_debug_json=debug,
@@ -129,19 +156,30 @@ def capture_closing_snapshots(
     now = (captured_at or datetime.utcnow()).replace(tzinfo=None)
     rows = db.query(OuForwardEvaluation).filter(
         OuForwardEvaluation.match_id == match.id,
+        OuForwardEvaluation.evidence_status == EVIDENCE_ELIGIBLE,
         OuForwardEvaluation.entry_status == "VALID",
         OuForwardEvaluation.closing_status == "PENDING",
     ).all()
     kickoff_at = _as_datetime(match.match_date)
-    stats = {"updated": 0, "valid": 0, "missing_exact_quote": 0, "outside_window": 0}
+    stats = {
+        "updated": 0,
+        "valid": 0,
+        "retry_pending": 0,
+        "missing_exact_quote": 0,
+        "outside_window": 0,
+    }
     for row in rows:
         quote = _exact_totals_quote(closing_odds, float(row.line), row.direction)
-        snapshot_at = _as_datetime((closing_odds or {}).get("fetched_at")) or now
+        snapshot_at = quote.get("snapshot_at") if quote else None
+        snapshot_at = snapshot_at or _as_datetime((closing_odds or {}).get("fetched_at")) or now
         row.closing_snapshot_at = snapshot_at
         row.closing_debug_json = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat()}
         if quote is None:
-            row.closing_status = "MISSING_EXACT_QUOTE"
-            stats["missing_exact_quote"] += 1
+            if kickoff_at and now <= kickoff_at + CLOSE_OPEN_AFTER:
+                stats["retry_pending"] += 1
+            else:
+                row.closing_status = "MISSING_EXACT_QUOTE"
+                stats["missing_exact_quote"] += 1
         elif not kickoff_at or not (kickoff_at - CLOSE_OPEN_BEFORE <= snapshot_at <= kickoff_at + CLOSE_OPEN_AFTER):
             row.closing_odds = quote["odds"]
             row.closing_devig_implied_prob = quote["devig_implied"]
@@ -175,6 +213,7 @@ def _asian_total_result(total: int, line: float, direction: str) -> tuple[str, f
 def settle_finished_evaluations(db: Session, *, limit: int | None = None) -> dict[str, int]:
     """Settle finished exact-line rows; no odds retrieval and no selector writes."""
     query = db.query(OuForwardEvaluation, Match).join(Match, Match.id == OuForwardEvaluation.match_id).filter(
+        OuForwardEvaluation.evidence_status == EVIDENCE_ELIGIBLE,
         OuForwardEvaluation.settlement_status == "PENDING",
         Match.status == "finished", Match.home_score.isnot(None), Match.away_score.isnot(None),
     ).order_by(OuForwardEvaluation.id)

@@ -1,0 +1,328 @@
+{
+  "league_key_internal": "rus.1",
+  "season": "2026-2027",
+  "region_id": 182,
+  "tournament_id": 77,
+  "season_id": "11195",
+  "stage_id": "25631",
+  "teams_found": 16,
+  "matches_found": 8,
+  "duplicate_match_ids": 0,
+  "source_duplicate_match_ids": 0,
+  "missing_match_ids": 0,
+  "skipped_stage_matches": [
+    {
+      "match_id": 1991005,
+      "match_url": "https://www.whoscored.com/matches/1991005/show/russia-premier-league-2026-2027-krylya-sovetov-samara-baltika",
+      "home_team": "Krylya Sovetov Samara",
+      "away_team": "Baltika",
+      "kickoff_time": "2026-08-08T00:00:00+00:00",
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991007,
+      "match_url": "https://www.whoscored.com/matches/1991007/show/russia-premier-league-2026-2027-lokomotiv-moscow-akron-togliatti",
+      "home_team": "Lokomotiv Moscow",
+      "away_team": "Akron Togliatti",
+      "kickoff_time": "2026-08-08T00:00:00+00:00",
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991135,
+      "match_url": "https://www.whoscored.com/matches/1991135/show/russia-premier-league-2026-2027-cska-moscow-fc-rostov",
+      "home_team": "CSKA Moscow",
+      "away_team": "FC Rostov",
+      "kickoff_time": "2026-08-08T00:00:00+00:00",
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990999,
+      "match_url": "https://www.whoscored.com/matches/1990999/show/russia-premier-league-2026-2027-dinamo-moscow-dynamo-makhachkala",
+      "home_team": "Dinamo Moscow",
+      "away_team": "Dynamo Makhachkala",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991024,
+      "match_url": "https://www.whoscored.com/matches/1991024/show/russia-premier-league-2026-2027-zenit-st-petersburg-rodina",
+      "home_team": "Zenit St. Petersburg",
+      "away_team": "Rodina",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991021,
+      "match_url": "https://www.whoscored.com/matches/1991021/show/russia-premier-league-2026-2027-spartak-moscow-fc-krasnodar",
+      "home_team": "Spartak Moscow",
+      "away_team": "FC Krasnodar",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991009,
+      "match_url": "https://www.whoscored.com/matches/1991009/show/russia-premier-league-2026-2027-rubin-kazan-fc-orenburg",
+      "home_team": "Rubin Kazan",
+      "away_team": "FC Orenburg",
+      "kickoff_time": "2026-08-09T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991001,
+      "match_url": "https://www.whoscored.com/matches/1991001/show/russia-premier-league-2026-2027-fakel-fk-akhmat",
+      "home_team": "Fakel",
+      "away_team": "FK Akhmat",
+      "kickoff_time": "2026-08-10T00:00:00+00:00",
+      "status": "SCHEDULED",
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991005,
+      "match_url": "https://www.whoscored.com/matches/1991005/show/russia-premier-league-2026-2027-krylya-sovetov-samara-baltika",
+      "home_team": "Krylya Sovetov",
+      "away_team": "Samara Baltika",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991007,
+      "match_url": "https://www.whoscored.com/matches/1991007/show/russia-premier-league-2026-2027-lokomotiv-moscow-akron-togliatti",
+      "home_team": "Lokomotiv Moscow",
+      "away_team": "Akron Togliatti",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991135,
+      "match_url": "https://www.whoscored.com/matches/1991135/show/russia-premier-league-2026-2027-cska-moscow-fc-rostov",
+      "home_team": "Cska Moscow",
+      "away_team": "Fc Rostov",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990999,
+      "match_url": "https://www.whoscored.com/matches/1990999/show/russia-premier-league-2026-2027-dinamo-moscow-dynamo-makhachkala",
+      "home_team": "Dinamo Moscow",
+      "away_team": "Dynamo Makhachkala",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991024,
+      "match_url": "https://www.whoscored.com/matches/1991024/show/russia-premier-league-2026-2027-zenit-st-petersburg-rodina",
+      "home_team": "Zenit St",
+      "away_team": "Petersburg Rodina",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991021,
+      "match_url": "https://www.whoscored.com/matches/1991021/show/russia-premier-league-2026-2027-spartak-moscow-fc-krasnodar",
+      "home_team": "Spartak Moscow",
+      "away_team": "Fc Krasnodar",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991009,
+      "match_url": "https://www.whoscored.com/matches/1991009/show/russia-premier-league-2026-2027-rubin-kazan-fc-orenburg",
+      "home_team": "Rubin Kazan",
+      "away_team": "Fc Orenburg",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991001,
+      "match_url": "https://www.whoscored.com/matches/1991001/show/russia-premier-league-2026-2027-fakel-fk-akhmat",
+      "home_team": "Fakel",
+      "away_team": "Fk Akhmat",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990990,
+      "match_url": "https://www.whoscored.com/matches/1990990/live/russia-premier-league-2026-2027-akron-togliatti-zenit-st-petersburg",
+      "home_team": "Akron Togliatti",
+      "away_team": "Zenit St Petersburg",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1990995,
+      "match_url": "https://www.whoscored.com/matches/1990995/live/russia-premier-league-2026-2027-fc-orenburg-zenit-st-petersburg",
+      "home_team": "Fc Orenburg",
+      "away_team": "Zenit St Petersburg",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991004,
+      "match_url": "https://www.whoscored.com/matches/1991004/live/russia-premier-league-2026-2027-spartak-moscow-rodina",
+      "home_team": "Spartak",
+      "away_team": "Moscow Rodina",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    },
+    {
+      "match_id": 1991006,
+      "match_url": "https://www.whoscored.com/matches/1991006/live/russia-premier-league-2026-2027-fk-akhmat-spartak-moscow",
+      "home_team": "Fk Akhmat",
+      "away_team": "Spartak Moscow",
+      "kickoff_time": null,
+      "status": null,
+      "source_stage_id": null,
+      "requested_stage_id": "25631",
+      "reason": "SKIPPED_UNVERIFIED_STAGE",
+      "discovery_source": "seed_page"
+    }
+  ],
+  "warnings": [
+    "match_count_mismatch: found=8 expected=240"
+  ],
+  "audit": {
+    "summary": [
+      {
+        "League": "rus.1",
+        "Season": "2026-2027",
+        "Region ID": 182,
+        "Tournament ID": 77,
+        "Season ID": "11195",
+        "Stage ID": "25631",
+        "Teams": 16,
+        "Matches": 8,
+        "Status": "WARN",
+        "Expected Matches Mode": "fixed",
+        "Fixture Count Status": "WARN_PARTIAL"
+      }
+    ],
+    "details": [
+      {
+        "league_key_internal": "rus.1",
+        "season_id": "11195",
+        "stage_id": "25631",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL",
+        "teams": {
+          "expected": null,
+          "found": 16,
+          "duplicate": 0,
+          "missing_expected_count": 0,
+          "aliases_generated": 16
+        },
+        "matches": {
+          "expected_matches": null,
+          "found_matches": 8,
+          "missing_matches": null,
+          "finished_matches": 0,
+          "scheduled_matches": 8,
+          "duplicate_match_ids": 0,
+          "missing_match_ids": 0,
+          "missing_kickoff_time": 0,
+          "missing_team_id": 0
+        },
+        "stages": {
+          "found_season_id": "11195",
+          "current_stage_id": "25631",
+          "stage_name": "Russian Premier League 2026-2027",
+          "scan_status": "OK",
+          "scan_error": null
+        },
+        "status": "WARN"
+      }
+    ],
+    "active_stages": [
+      {
+        "league_key_internal": "rus.1",
+        "competition_name": "Russian Premier League",
+        "season_label_raw": "2026-2027",
+        "season_key_canonical": "2026-2027",
+        "season": "2026-2027",
+        "stage_id": "25631",
+        "scan_status": "OK",
+        "is_stale": false,
+        "teams_count": 16,
+        "matches_count": 8,
+        "expected_matches_mode": "fixed",
+        "fixture_count_status": "WARN_PARTIAL"
+      }
+    ]
+  }
+}
