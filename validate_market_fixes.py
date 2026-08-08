@@ -1,9 +1,10 @@
-"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-07-29) — Case A-M.
+"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-08-08) — Case A-O.
 
 Panggil _python_select_markets langsung (pure function) dengan input sintetis.
 Case A-F = fix major #1-#6; Case G-J = fix moderate A/B/C;
 Case K = gate xGA data-driven; Case L = killswitch XGA_GATE_LEGACY (subprocess);
-Case M = EU dicabut dari remap Platt.
+Case M = EU dicabut dari remap Platt;
+Case N = form-blend no-xGA menimpa _p_btts_yes; Case O = band borderline simetris.
 Jalankan: venv/bin/python validate_market_fixes.py
 """
 import sys, logging, os, subprocess
@@ -330,9 +331,75 @@ if not _ou_diff:
 if not _dc_diff:
     fails.append("M-kontrol: DC tak di-remap (koefisien double_chance tak aktif)")
 
+# ── Case N (2026-08-08): hasil form-blend no-xGA WAJIB menimpa `_p_btts_yes` ──
+# Dulu `_p_btts_blended` dipakai gate + ditulis sbg `eff=` tapi tak pernah menimpa
+# `_p_btts_yes` → `model_pct`/`edge`/`conf` memakai nilai un-blended (161/162 baris
+# korpus). Kontrol WAJIB: keputusan gate TIDAK boleh bergeser (gate sudah lama
+# membaca nilai blended), dan jalur ini tak boleh menyala saat xGA ada.
+def _btts_nb(p_yes, xga, h_rate, a_rate, gap=None):
+    _pd = {
+        "p1x2": {"home": 40.0, "draw": 25.0, "away": 35.0},
+        "p_btts": {"yes": p_yes},
+        # Over + P(1-1)≥8 → resolusi konflik cross-market TIDAK ikut campur;
+        # tanpa ini yang teruji jadi cross-market, bukan logika BTTS.
+        "ou_table": {"1.5": 85.0, "2.5": 62.0, "3.5": 30.0},
+        "at_table": {}, "ah_table": {}, "eu_table": {},
+        "lambda_home": 1.3, "lambda_away": 1.1, "expected_margin": 0.2,
+        "top_scores": [{"score": "1-0", "prob_pct": 9.0}], "p_1_1_pct": 10.0,
+    }
+    if gap is not None:
+        _pd["gap_btts_pct"] = gap
+    return _python_select_markets(
+        poisson_data=_pd, market_odds=None, h2h=[], turn1_verdict="",
+        home_team="TeamA", away_team="TeamB", match_league="Championship",
+        home_xga_pm=xga, away_xga_pm=xga, n_home_matches=20, n_away_matches=20,
+        home_btts_rate=h_rate, away_btts_rate=a_rate)["btts"]
+
+
+print("\nCASE N — form-blend no-xGA menimpa _p_btts_yes (eff == model)")
+_n_hit = _btts_nb(60.0, 0.2, 0.40, 0.40)        # baseline 40 → blend 52.0 → Yes
+_n_rej = _btts_nb(59.0, 0.2, 0.40, 0.40)        # blend 51.4 → No (kontrol gate)
+_n_xga = _btts_nb(60.0, 1.0, 0.40, 0.40)        # xGA ada → jalur tak menyala
+_n_gap = _btts_nb(60.0, 0.2, 0.40, 0.40, 40.0)  # GAP 50.0 → form 46.0 → No
+print(f"  lolos   : pick={_n_hit['prediction']} model={_n_hit['model_pct']} edge={_n_hit['edge']}")
+print(f"  ditolak : pick={_n_rej['prediction']} model={_n_rej['model_pct']} (gate tak bergeser)")
+print(f"  xGA ada : model={_n_xga['model_pct']} form-blend={'no-xGA form-blend' in _n_xga['reasoning']}")
+print(f"  GAP+form: model={_n_gap['model_pct']} (rantai 60→50→46)")
+if _n_hit["model_pct"] != 52.0:
+    fails.append(f"N: model_pct={_n_hit['model_pct']} != 52.0 (blend tak dipakai)")
+if abs(_n_hit["edge"] - 12.0) > 0.05:
+    fails.append(f"N: edge={_n_hit['edge']} != 12.0 (= 0.6×(60−40))")
+if _n_hit["prediction"] != "Yes" or _n_rej["prediction"] != "No":
+    fails.append("N-kontrol: keputusan gate BERGESER (seharusnya identik)")
+if "no-xGA form-blend" in _n_xga["reasoning"] or _n_xga["model_pct"] != 40.0:
+    fails.append("N-kontrol: form-blend menyala padahal xGA tersedia")
+if abs(_n_gap["model_pct"] - 54.0) > 0.05:
+    fails.append(f"N: komposisi GAP→form salah (model={_n_gap['model_pct']}, harap 54.0)")
+
+# ── Case O (2026-08-08): band borderline BTTS simetris di sekitar 50% ──
+# Band lama `50 ≤ p_yes ≤ 57` menguji sisi YES, bukan sisi yang DIPILIH → cerminan
+# [43,50) dgn pick No lolos clamp (korpus: 20% vs 5%, hit 48,7% vs 51,4%).
+# Kontrol WAJIB: di LUAR band tetap tak ter-clamp — kalau tidak, `conf = 0.57`
+# tanpa syarat juga lolos dan daya beda confidence BTTS mati diam-diam.
+print("\nCASE O — band borderline simetris (|p_yes − 50| ≤ 7)")
+_o_mirror = _btts_nb(45.0, 0.2, None, None)   # cerminan: dulu 0.65
+_o_orig = _btts_nb(55.0, 0.2, None, None)     # band lama: tetap 0.57
+_o_out_lo = _btts_nb(42.0, 0.2, None, None)   # tepat di luar: harus tetap 0.65
+_o_out_hi = _btts_nb(58.0, 0.2, None, None)   # tepat di luar: harus tetap 0.65
+print(f"  cermin p=45 : raw={_o_mirror['raw_confidence']} (harus 0.57)")
+print(f"  band  p=55  : raw={_o_orig['raw_confidence']} (harus 0.57)")
+print(f"  luar  p=42  : raw={_o_out_lo['raw_confidence']} (harus 0.65)")
+print(f"  luar  p=58  : raw={_o_out_hi['raw_confidence']} (harus 0.65)")
+if abs(_o_mirror["raw_confidence"] - 0.57) > 1e-6:
+    fails.append(f"O: cerminan tak ter-clamp (raw={_o_mirror['raw_confidence']})")
+if abs(_o_orig["raw_confidence"] - 0.57) > 1e-6:
+    fails.append(f"O-regresi: band lama rusak (raw={_o_orig['raw_confidence']})")
+if abs(_o_out_lo["raw_confidence"] - 0.65) > 1e-6 or abs(_o_out_hi["raw_confidence"] - 0.65) > 1e-6:
+    fails.append("O-kontrol: di luar band ikut ter-clamp (band terlalu lebar)")
+
 if fails:
     print("FAIL:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("ALL PASS - cases A-M")
+print("ALL PASS - cases A-O")

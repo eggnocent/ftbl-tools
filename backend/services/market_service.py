@@ -427,6 +427,20 @@ _BTTS_GATE_REASONS = frozenset({
 # ambang" — keduanya mendarat di cabang `else` yang sama dan tanpa ini tampak identik.
 _BTTS_BASE_YES_THR = 50.0
 
+# Setengah-lebar zona ragu confidence, diukur dari titik NETRAL 50% — bukan dari
+# `_BTTS_BASE_YES_THR`. Angkanya kebetulan sama-sama berpangkal di 50, maknanya
+# tidak: yang satu ambang GATE (pick Yes atau tidak), yang satu titik lempar-koin
+# untuk SIZING. Menyatukannya adalah kesalahan "kategori terlalu kasar" yang sudah
+# dua kali jadi bug di repo ini (`_XGA_LEAGUES`, tag biner ws-vs-proxy).
+#
+# Band lama ditulis `50.0 <= _p_btts_yes <= 57.0` — menguji sisi YES, bukan sisi
+# yang DIPILIH. Cerminannya (p_yes ∈ [43,50) dengan pick No, sama-sama ≤7pp dari
+# lempar koin) lolos clamp: korpus 2026-08-08 mencatat conf >0,57 pada 20,0% dari
+# n=850 kelompok cerminan vs 5,0% dari n=1014 kelompok yang dijaga — sementara
+# hit-nya justru lebih rendah (48,7% vs 51,4%). Jadi proteksinya bukan cuma
+# asimetris, ia absen persis di sisi yang lebih membutuhkannya.
+_BTTS_BORDERLINE_PP = 7.0
+
 # AH_AWAY_M025_EXCLUDE: exclusion `Away -0.25` dari best-bet. Default **1 (aktif)**.
 # Sempat di-set 0 pada 2026-08-07 atas angka 63,8% stake-weighted, lalu DIPULIHKAN
 # hari yang sama: angka itu dari populasi BB-only (subset yang sudah memenangkan
@@ -1461,16 +1475,28 @@ def _python_select_markets(
                 # lebih stabil. Threshold 52% (sebelumnya 56%) — backtest 31 match lower-div:
                 # 15 FN dengan ensemble avg 51.2%, banyak di range 50-58% diblok oleh threshold
                 # lama. Actual Yes rate Championship/League One = 83-88% di sample.
-                _p_btts_blended = round(0.60 * _p_btts_yes + 0.40 * _btts_league_baseline, 1)
+                # FIX (2026-08-08): hasil blend MENIMPA `_p_btts_yes`.
+                # Dulu disimpan di `_p_btts_blended` yang hanya dibaca gate di bawah
+                # dan ditulis sebagai `eff=` — sementara `model_pct`/`edge`/`conf`
+                # tetap memakai nilai un-blended. Terukur 161 dari 162 baris korpus:
+                # nilai `eff=` tak pernah jadi `model=`. Kasus terparah (id=245379):
+                # gate memutus dari eff=44,1% → pick No, tapi melaporkan P(Yes)=58%
+                # → sistem memasang No sambil menyatakan P(No)=42%.
+                # Dua saudara kandungnya (GAP-fallback & xGA-blend, di atas) memang
+                # menimpa `_p_btts_yes` — jadi ini kelalaian, bukan pilihan desain.
+                # KEPUTUSAN GATE TIDAK BERGESER: baris `_both_attack_ok` membaca
+                # angka yang sama persis seperti sebelumnya.
+                _poi_before_form = _p_btts_yes   # pra-blend — HANYA untuk note & log
+                _p_btts_yes = round(0.60 * _p_btts_yes + 0.40 * _btts_league_baseline, 1)
                 _btts_xga_blend_note += (
-                    f" [no-xGA form-blend: Poi={_p_btts_yes:.1f}% "
-                    f"formBTTS={_btts_league_baseline:.1f}% → eff={_p_btts_blended:.1f}%]"
+                    f" [no-xGA form-blend: Poi={_poi_before_form:.1f}% "
+                    f"formBTTS={_btts_league_baseline:.1f}% → eff={_p_btts_yes:.1f}%]"
                 )
                 logger.info(
-                    f"[BTTS-NoXGA] No xGA data — form-blend (60/40): Poi={_p_btts_yes:.1f}% "
-                    f"form={_btts_league_baseline:.1f}% → eff={_p_btts_blended:.1f}%"
+                    f"[BTTS-NoXGA] No xGA data — form-blend (60/40): Poi={_poi_before_form:.1f}% "
+                    f"form={_btts_league_baseline:.1f}% → eff={_p_btts_yes:.1f}%"
                 )
-                _both_attack_ok = _p_btts_blended >= 52.0 or _cup_btts_leg2_boosted
+                _both_attack_ok = _p_btts_yes >= 52.0 or _cup_btts_leg2_boosted
                 if not _both_attack_ok:
                     _btts_gate_reason = "form_blend"
             else:
@@ -1584,9 +1610,15 @@ def _python_select_markets(
         return _btts_league_baseline if pk == "Yes" else round(100.0 - _btts_league_baseline, 1)
 
     implied_btts = _btts_implied(pick_btts)
-    # Borderline zone (50-57%): turunkan confidence mencerminkan ketidakpastian
+    # Zona ragu (±7pp dari lempar koin): turunkan confidence mencerminkan
+    # ketidakpastian. SIMETRIS di sekitar 50 — band lama `50 ≤ _p_btts_yes ≤ 57`
+    # menguji sisi YES, bukan sisi yang DIPILIH, sehingga pick No dengan
+    # p_yes ∈ [43,50) lolos meski sama-sama borderline (lihat _BTTS_BORDERLINE_PP).
     _edge_btts_raw = round(model_pct_btts - implied_btts, 1)
-    conf_btts = 0.57 if 50.0 <= _p_btts_yes <= 57.0 else _calibrate_confidence(model_pct_btts, edge=_edge_btts_raw, market="btts")
+    conf_btts = (
+        0.57 if abs(_p_btts_yes - 50.0) <= _BTTS_BORDERLINE_PP
+        else _calibrate_confidence(model_pct_btts, edge=_edge_btts_raw, market="btts")
+    )
     edge_btts = _edge_btts_raw
     # Jika edge BTTS < 5% vs league baseline → tidak ada conviction, paksa confidence ke minimum
     if abs(edge_btts) < 5.0:
