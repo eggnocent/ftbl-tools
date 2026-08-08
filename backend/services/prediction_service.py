@@ -1557,6 +1557,31 @@ class PredictionService:
                     )
             except Exception as _ou_eval_error:
                 logger.warning("       [OU-FwdEval] entry snapshot failed (non-critical): %s", _ou_eval_error)
+            try:
+                from backend.services.ah_forward_evaluation_service import (
+                    capture_entry_snapshot,
+                    capture_target_matched_shadow_snapshot,
+                )
+                _ah_eval = capture_entry_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _ah_eval:
+                    logger.info(
+                        "       [AH-FwdEval] entry=%s side=%s line=%s %s",
+                        _ah_eval.entry_status, _ah_eval.side, _ah_eval.line,
+                        "quote_bound" if _ah_eval.entry_odds is not None else "quote_missing",
+                    )
+                _ah_shadow_eval = capture_target_matched_shadow_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _ah_shadow_eval:
+                    logger.info(
+                        "       [AH-ExactShadow] entry=%s side=%s line=%s %s",
+                        _ah_shadow_eval.entry_status, _ah_shadow_eval.side, _ah_shadow_eval.line,
+                        "quote_bound" if _ah_shadow_eval.entry_odds is not None else "quote_missing",
+                    )
+            except Exception as _ah_eval_error:
+                logger.warning("       [AH-FwdEval] entry snapshot failed (non-critical): %s", _ah_eval_error)
 
         # 10. Simpan best_bet ke kolom Match — HANYA bila persist=True.
         # BB selection is now handled by score system in market_service.py.
@@ -3835,6 +3860,9 @@ class PredictionService:
                 # None utk jalur single-shot LLM (tak lewat _python_select_markets)
                 raw_confidence=pred_data.get("raw_confidence"),
                 is_gated=bool(pred_data.get("gated")),
+                execution_status=pred_data.get("execution_status"),
+                quote_source=pred_data.get("quote_source"),
+                entry_odds=pred_data.get("entry_odds"),
                 reasoning=pred_data.get("reasoning"),
                 ollama_model=self.model,
             ))

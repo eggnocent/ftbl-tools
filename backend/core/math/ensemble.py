@@ -225,11 +225,19 @@ def _compute_ensemble_markets(
     # Expected margin = E[Home goals] - E[Away goals] from joint matrix
     # Positive → Home stronger, negative → Away stronger.
     _exp_margin = sum((h - a) * p for (h, a), p in matrix.items())
+    _margin_distribution: dict[str, float] = {}
+    for (h, a), probability in matrix.items():
+        key = str(h - a)
+        _margin_distribution[key] = _margin_distribution.get(key, 0.0) + probability
+    _margin_distribution = {
+        key: round(value, 8) for key, value in sorted(_margin_distribution.items(), key=lambda item: int(item[0]))
+    }
 
     return {
         "lambda_home": round(lam_home, 2),
         "lambda_away": round(lam_away, 2),
         "expected_margin": round(_exp_margin, 3),
+        "margin_distribution": _margin_distribution,
         "model_used":  model_used,
         "var_home":    var_home,
         "var_away":    var_away,

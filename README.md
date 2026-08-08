@@ -244,6 +244,38 @@ venv/bin/python -m backend.tools.refresh_stale_results --probe-upcoming   # tand
 venv/bin/python -m backend.tools.refresh_stale_results --apply
 ```
 
+### Operasional evidence Asian Handicap
+
+AH hanya memakai quote pada line quarter-ball yang identik. Evidence forward
+dibekukan sebagai satu entry executable pertama per pertandingan dan selector
+arm; selector `exact_shadow` tidak mengubah pick produksi.
+
+```bash
+# Wajib dijalankan saat deployment baru: preflight tidak menulis apa pun.
+venv/bin/python -m backend.tools.migrate_ah_forward_evidence_integrity
+
+# Hanya bila preflight melaporkan planned (bukan duplicate): buat constraint DB.
+venv/bin/python -m backend.tools.migrate_ah_forward_evidence_integrity --apply
+
+# Recovery settlement bila cron pernah berhenti.
+venv/bin/python -m backend.tools.settle_ah_forward_evaluations
+
+# Report read-only untuk menilai arm exact-shadow; tidak melakukan cutover.
+venv/bin/python -m backend.tools.evaluate_ah_forward_evidence --output-dir reports
+```
+
+Jalankan closing capture melalui external cron setiap dua menit. Gunakan lock
+agar invocation tidak overlap; sesuaikan `/path/to/footballTools` dengan lokasi
+deploy sebenarnya:
+
+```cron
+*/2 * * * * flock -n /tmp/football-ah-evidence.lock sh -lc 'cd /path/to/footballTools && venv/bin/python -m backend.tools.capture_ah_closing_odds --limit 100 >> logs/ah-forward-evidence-cron.log 2>&1'
+```
+
+Cutover dilarang sampai arm `exact_shadow` memiliki 100 match unique dengan
+entry exact executable dan settled, sekurangnya 70 close valid, serta report
+tidak melaporkan duplicate valid match-arm.
+
 > **Backup sebelum `--apply`.** `football.db` ber-`journal_mode=wal`, jadi `cp football.db`
 > TIDAK menyalin `football.db-wal` dan salinannya kehilangan transaksi terakhir. Pakai:
 > `sqlite3 football.db ".backup 'backups/football-$(date +%F-%H%M).db'"`

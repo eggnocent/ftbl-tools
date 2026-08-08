@@ -278,6 +278,7 @@ def build_shadow_probabilities_v2(
             "away": round(lambda_away, 3),
         },
         "score_matrix": score_matrix,
+        "margin_distribution": ens.get("margin_distribution", {}),
         "markets": {
             "1x2": {
                 "home": home_p,
@@ -326,6 +327,7 @@ def build_shadow_probabilities_v2(
             "rho_source":    _dc_source if rho_override is None else "caller_override_not_applied",
             "truncation_mass":              trunc,
             "matrix_sum_before_normalization": round(1.0 - trunc, 6),
+            "margin_surface": "full_score_matrix",
             "normalized": True,
             "calibration": {
                 "applied": False,

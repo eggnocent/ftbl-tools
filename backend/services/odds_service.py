@@ -19,6 +19,7 @@ from backend.core.eu_anchor import (
     eu_level_from_line as _eu_level,
     is_real_anchor as _eu_src_is_real,
 )
+from backend.core.ah_quote import resolve_ah_quote
 from backend.core.totals_quote import resolve_totals_quote
 from backend.models.database import Match, MatchOdds, MatchLineup, Prediction
 
@@ -645,37 +646,26 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                         f"non-real → edge tak diketahui, skip"
                     )
 
-        elif pred.prediction_type == "asian_handicap" and "spreads" in summary:
-            # Implied di GARIS PILIHAN (interpolasi ladder spreads_lines), bukan main
-            # line ekstrem (spreads_lines[0]). Konsisten dgn market_service._ah_implied_at.
+        elif pred.prediction_type == "asian_handicap":
+            # Sebuah quote AH hanya executable bila ada di garis pilihan persis.
+            # Interpolasi/clamp menciptakan kontrak taruhan berbeda, sehingga tidak
+            # boleh dipakai untuk edge/value-bet ataupun menimpa derived fields.
             _side = "Home" if "home" in pred_value else ("Away" if "away" in pred_value else None)
             _m = re.search(r'([+-]?\d+\.?\d*)', pred.prediction_value or "")
-            _ladder = summary.get("spreads_lines") or []
-            if _side and _m and _ladder:
-                _L = float(_m.group(1))
-                _target = _L if _side == "Home" else -_L
-                _field = "implied_home" if _side == "Home" else "implied_away"
-                _pts = sorted(
-                    (float(s["line"]), float(s[_field])) for s in _ladder
-                    if s.get("line") is not None and s.get(_field) is not None
+            if _side and _m:
+                _quote = resolve_ah_quote(
+                    _side,
+                    float(_m.group(1)),
+                    summary.get("spreads"),
+                    summary.get("spreads_lines"),
                 )
-                if _pts:
-                    if _target <= _pts[0][0]:
-                        implied_prob = _pts[0][1]
-                    elif _target >= _pts[-1][0]:
-                        implied_prob = _pts[-1][1]
-                    else:
-                        implied_prob = _pts[-1][1]
-                        for _i in range(len(_pts) - 1):
-                            _x0, _y0 = _pts[_i]; _x1, _y1 = _pts[_i + 1]
-                            if abs(_x0 - _target) < 0.01:
-                                implied_prob = _y0; break
-                            if _x0 <= _target <= _x1:
-                                _t = (_target - _x0) / (_x1 - _x0) if _x1 != _x0 else 0.0
-                                implied_prob = _y0 + _t * (_y1 - _y0); break
-            elif _side:  # fallback main line
-                spreads = summary["spreads"]
-                implied_prob = spreads["implied_home"] if _side == "Home" else spreads["implied_away"]
+                if _quote["executable"]:
+                    implied_prob = _quote["implied_prob"]
+                else:
+                    logger.info(
+                        "[ValueBet] AH %s: exact quote unavailable; skip edge",
+                        pred.prediction_value,
+                    )
 
         elif pred.prediction_type == "btts" and "btts" in summary:
             btts = summary["btts"]
@@ -721,6 +711,13 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             # Clear stale derived fields when the selected line has no executable quote.
             pred.market_implied_prob = None
             pred.value_bet_edge = 0.0
+            pred.is_value_bet = False
+        elif pred.prediction_type == "asian_handicap":
+            # AH is not a value bet without an exact selected-line quote.  Use
+            # null instead of an artificial zero so reports can distinguish an
+            # unknown price from a measured no-edge price.
+            pred.market_implied_prob = None
+            pred.value_bet_edge = None
             pred.is_value_bet = False
 
     db.commit()
@@ -1278,6 +1275,15 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
         # Closing odds remains useful for the existing generic CLV path even
         # when the isolated exact-line evaluator cannot persist its record.
         logger.warning("[OU-FwdEval] closing snapshot failed match %s: %s", match_id, exc)
+    try:
+        from backend.services.ah_forward_evaluation_service import capture_closing_snapshot
+        ah_result = capture_closing_snapshot(db, match=match, closing_odds=close_summary)
+        logger.info(
+            "[AH-FwdEval] closing match %s: valid=%s missing=%s outside_window=%s",
+            match_id, ah_result["valid"], ah_result["missing_exact_quote"], ah_result["outside_window"],
+        )
+    except Exception as exc:
+        logger.warning("[AH-FwdEval] closing snapshot failed match %s: %s", match_id, exc)
     logger.info(f"[CLV] Closing odds saved for match {match_id}: {updated} predictions updated")
     return updated
 
@@ -1339,11 +1345,11 @@ def _get_relevant_implied(pred_type: str, pred_value: str, snap: dict) -> float 
             return h2h.get("implied_away")
 
     elif pred_type == "asian_handicap":
-        spreads = snap.get("spreads", {})
-        if "home" in pred_lower:
-            return spreads.get("implied_home")
-        elif "away" in pred_lower:
-            return spreads.get("implied_away")
+        # Legacy snapshots retain only the main AH line, not the raw exact
+        # selected-line quote.  Returning it here would silently turn a
+        # different handicap into a fake CLV observation.  Exact AH CLV is
+        # recorded in AhForwardEvaluation instead.
+        return None
 
     elif pred_type == "over_under":
         totals = snap.get("totals", {})

@@ -760,6 +760,11 @@ class Prediction(Base):
     is_value_bet = Column(Boolean, nullable=True, default=False)
     value_bet_edge = Column(Float, nullable=True)   # selisih confidence vs implied prob
     market_implied_prob = Column(Float, nullable=True)  # implied prob dari bookmaker
+    # Execution provenance for a market selection.  AH uses this to distinguish
+    # an exact executable quote from an analysis-only line.
+    execution_status = Column(String, nullable=True)
+    quote_source = Column(String, nullable=True)
+    entry_odds = Column(Float, nullable=True)
 
     # CLV tracking — odds snapshot saat prediksi dibuat vs closing (kickoff)
     odds_at_prediction = Column(Text, nullable=True)  # JSON: {h2h:{}, spreads:{}, totals:{}, btts:{}}
@@ -827,6 +832,60 @@ class OuForwardEvaluation(Base):
         Index("ix_ou_forward_eval_match_pending", "match_id", "closing_status", "settlement_status"),
         Index("ix_ou_forward_eval_entry_status", "entry_status", "created_at"),
         Index("ix_ou_forward_eval_line_direction", "line", "direction"),
+    )
+
+
+class AhForwardEvaluation(Base):
+    """Immutable forward evidence for one selected Asian Handicap line.
+
+    This table is separate from ``Prediction`` because predictions may be
+    regenerated.  It freezes the executable selected-line quote, model
+    probability, close quote, CLV, and granular AH settlement without feeding
+    any of those values back into market selection.
+    """
+
+    __tablename__ = "ah_forward_evaluations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prediction_id = Column(Integer, ForeignKey("predictions.id", ondelete="SET NULL"), nullable=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
+    bookmaker = Column(String, nullable=False, default="1xBet")
+    selector_arm = Column(String, nullable=False, default="legacy_production")
+    side = Column(String, nullable=False)  # Home | Away
+    line = Column(Float, nullable=False)
+    home_perspective_line = Column(Float, nullable=False)
+    model_probability = Column(Float, nullable=True)
+    model_edge = Column(Float, nullable=True)
+    confidence = Column(Float, nullable=True)
+    is_gated = Column(Boolean, nullable=False, default=False)
+
+    entry_odds = Column(Float, nullable=True)
+    entry_devig_implied_prob = Column(Float, nullable=True)
+    entry_snapshot_at = Column(DateTime, nullable=True)
+    entry_status = Column(String, nullable=False, default="PENDING")
+    entry_debug_json = Column(JSON, nullable=True)
+
+    closing_odds = Column(Float, nullable=True)
+    closing_devig_implied_prob = Column(Float, nullable=True)
+    closing_snapshot_at = Column(DateTime, nullable=True)
+    closing_status = Column(String, nullable=False, default="PENDING")
+    closing_debug_json = Column(JSON, nullable=True)
+    clv = Column(Float, nullable=True)
+
+    settlement_status = Column(String, nullable=False, default="PENDING")
+    settlement_result = Column(String, nullable=True)
+    profit_units = Column(Float, nullable=True)
+    actual_home_score = Column(Integer, nullable=True)
+    actual_away_score = Column(Integer, nullable=True)
+    settled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("side IN ('Home', 'Away')", name="ck_ah_forward_eval_side"),
+        Index("ix_ah_forward_eval_match_pending", "match_id", "closing_status", "settlement_status"),
+        Index("ix_ah_forward_eval_entry_status", "entry_status", "created_at"),
+        Index("ix_ah_forward_eval_line_side", "side", "line"),
     )
 
 
@@ -2316,8 +2375,12 @@ def init_db():
             ("predictions",  "is_value_bet",          "BOOLEAN"),
             ("predictions",  "value_bet_edge",         "REAL"),
             ("predictions",  "market_implied_prob",    "REAL"),
+            ("predictions",  "execution_status",       "TEXT"),
+            ("predictions",  "quote_source",           "TEXT"),
+            ("predictions",  "entry_odds",             "REAL"),
             ("predictions",  "odds_at_prediction",    "TEXT"),
             ("predictions",  "odds_at_close",         "TEXT"),
+            ("ah_forward_evaluations", "selector_arm", "TEXT NOT NULL DEFAULT 'legacy_production'"),
             ("matches",      "best_bet",               "TEXT"),
             ("matches",      "best_bet_suppressed",    "TEXT"),
             ("matches",      "ai_analysis",            "TEXT"),

@@ -8,6 +8,7 @@ from backend.core.eu_anchor import (
     eu_implied as _eu_implied,
     is_real_anchor as _eu_src_is_real,
 )
+from backend.core.ah_quote import resolve_ah_quote
 from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
@@ -2588,53 +2589,24 @@ def _python_select_markets(
     logger.info(f"[PySelect] AH candidates after -{_ah_depth_cap} cap: {[(lk, round(pct,1)) for lk, pct in ah_candidates]}")
     spreads_odds = (market_odds or {}).get("spreads", {})
     _spreads_lines_ah = (market_odds or {}).get("spreads_lines") or []
-    # FIX audit #4 (2026-07-03): mirror _ou_has_any_odds — bedakan edge riil vs
-    # edge fiktif. Tanpa spreads/ladder sama sekali, implied jatuh ke konstanta 50
-    # sementara seleksi L*-target by construction pilih garis pct≈62% → edge
-    # "struktural" ≈ +12% palsu di SEMUA match odds-less.
-    _ah_has_real_odds = bool(spreads_odds) or bool(_spreads_lines_ah)
+    # A ladder existing is not enough to make a selection executable: every AH
+    # line is its own contract.  This flag is set only after the final selected
+    # line is resolved through the exact-quote contract below.
+    _ah_has_real_odds = False
+
+    def _ah_quote_at(line_str: str, side: str) -> dict:
+        return resolve_ah_quote(side, line_str, spreads_odds, _spreads_lines_ah)
 
     def _ah_implied_at(line_str: str, side: str) -> float | None:
-        """Implied% (0-100) utk bet (side, line) di GARIS PILIHAN, interpolasi dari
-        ladder spreads_lines (monotonik di home-line). FIX: dulu implied_ah pakai
-        spreads_lines[0] (garis paling negatif, mis. −2.5) → edge bandingin model di
-        garis pilihan vs implied di garis ekstrem → sampah (15768: −33.7%).
-        Konvensi: ladder.line = home-perspective. 'Away +L' ≡ home-line −L, field
-        implied_away. Return None bila ladder absen → caller fallback main line."""
-        try:
-            L = float(line_str)
-        except (TypeError, ValueError):
+        """Implied% only when the selected AH contract has an exact quote."""
+        quote = _ah_quote_at(line_str, side)
+        if not quote["executable"]:
             return None
-        target = L if side == "Home" else -L
-        field = "implied_home" if side == "Home" else "implied_away"
-        pts = sorted(
-            (float(s["line"]), float(s[field])) for s in _spreads_lines_ah
-            if s.get("line") is not None and s.get(field) is not None
-        )
-        if not pts:
-            return None
-        for lv, val in pts:
-            if abs(lv - target) < 0.01:
-                return round(val * 100, 1)
-        if target <= pts[0][0]:
-            return round(pts[0][1] * 100, 1)
-        if target >= pts[-1][0]:
-            return round(pts[-1][1] * 100, 1)
-        for i in range(len(pts) - 1):
-            x0, y0 = pts[i]; x1, y1 = pts[i + 1]
-            if x0 <= target <= x1:
-                t = (target - x0) / (x1 - x0) if x1 != x0 else 0.0
-                return round((y0 + t * (y1 - y0)) * 100, 1)
-        return None
+        return round(float(quote["implied_prob"]) * 100, 1)
 
-    # implied_ah awal = main line (fallback). Di-OVERRIDE ke implied garis PILIHAN
-    # setelah best_ah_line ditentukan (sebelum edge_ah).
-    if spreads_odds:
-        implied_ah = float(
-            spreads_odds.get("implied_home" if ah_side == "Home" else "implied_away", 0.5)
-        ) * 100
-    else:
-        implied_ah = 50.0
+    # Placeholder sebelum selected line diketahui.  It must never escape as an
+    # AH market price: the final result below is bound to an exact quote only.
+    implied_ah: float | None = None
     # Pick: pilih line dengan model_pct terdekat ke target 62%.
     # Rationale: implied_ah dari spreads_odds hanya satu nilai (bukan per-line),
     # jadi edge-based selection menjadi bias ke shallowest. Target 62% memberikan
@@ -2774,24 +2746,23 @@ def _python_select_markets(
     # ── Margin-aware confidence scaling (replaces draw gate) ────────────────
     # With margin-based side selection, |margin| < 0.15 already backs underdog.
     # No need for draw gate flip. Instead, scale confidence by margin magnitude.
-    # FIX: implied di GARIS PILIHAN (interpolasi ladder), bukan main line ekstrem.
-    _impl_picked = _ah_implied_at(best_ah_line, ah_side)
-    if _impl_picked is not None:
-        implied_ah = _impl_picked
-    # FIX audit #4 (2026-07-03): edge hanya dihitung bila ada odds AH riil.
-    # Dulu tanpa odds: edge = pct − 50 ≈ +12% fiktif → lolos carve-out tier-gate
-    # (edge≥3.5) + BB edge-fallback (edge≥5) + inflasi tier _calibrate_confidence
-    # → AH sistematis jadi BB ber-edge palsu di match odds-less. Kini edge=0
-    # (unknown): conf murni dari pct, jalur edge-dependent tak terpicu; AH masih
-    # bisa BB via conf×prior (pct≥60 → conf 0.67 lolos minconv) — NT tanpa odds
-    # tetap hidup, tapi jujur soal ketiadaan sinyal pasar.
+    # Bind price and edge to the exact final line.  A nearby/main-line quote is
+    # only market context, never the price of this selected AH contract.
+    _ah_quote = _ah_quote_at(best_ah_line, ah_side)
+    _ah_has_real_odds = bool(_ah_quote["executable"])
+    _ah_execution_status = "EXECUTABLE" if _ah_has_real_odds else (
+        "MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES"
+    )
     if _ah_has_real_odds:
+        implied_ah = round(float(_ah_quote["implied_prob"]) * 100, 1)
         edge_ah = round(best_ah_pct - implied_ah, 1)
     else:
+        implied_ah = None
         edge_ah = 0.0
         logger.info(
-            f"[AH-NoOdds] spreads/ladder absen → edge di-nol-kan "
-            f"(pct={best_ah_pct:.1f}% vs implied konstanta {implied_ah:.1f}% = fiktif)"
+            "[AH-ExactQuote] selected %s %s has no exact quote; edge disabled",
+            ah_side,
+            best_ah_line,
         )
     conf_ah = _calibrate_confidence(best_ah_pct, edge=edge_ah, market="asian_handicap")
     if edge_ah < 0:
@@ -2863,21 +2834,24 @@ def _python_select_markets(
                 best_ah_line = _flip_line_key
                 best_ah_pct = float(_flip_pct)
                 _ah_flipped = True
-                # implied di garis flip (ladder) → fallback main line
-                _impl_flip = _ah_implied_at(best_ah_line, ah_side)
-                if _impl_flip is not None:
-                    implied_ah = _impl_flip
-                elif spreads_odds:
-                    implied_ah = float(spreads_odds.get(
-                        "implied_home" if ah_side == "Home" else "implied_away", 0.5
-                    )) * 100
+                # A flip changes the AH contract, so it must resolve a fresh
+                # exact quote rather than inherit the pre-flip/main-line price.
+                _ah_quote = _ah_quote_at(best_ah_line, ah_side)
+                _ah_has_real_odds = bool(_ah_quote["executable"])
+                _ah_execution_status = "EXECUTABLE" if _ah_has_real_odds else (
+                    "MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES"
+                )
+                if _ah_has_real_odds:
+                    implied_ah = round(float(_ah_quote["implied_prob"]) * 100, 1)
+                    edge_ah = round(best_ah_pct - implied_ah, 1)
                 else:
-                    implied_ah = 50.0
-                edge_ah = round(best_ah_pct - implied_ah, 1)
+                    implied_ah = None
+                    edge_ah = 0.0
                 conf_ah = 0.60
                 logger.info(
-                    f"[AH-FwB] FLIP (edge 5-8% bucket): margin={_margin_ah_side} → LLM={ah_side} "
-                    f"| new line={best_ah_line} pct={best_ah_pct:.1f}% edge={edge_ah:+.1f}% | conf→0.60"
+                    f"[AH-FwB] FLIP: margin={_margin_ah_side} → LLM={ah_side} "
+                    f"| new line={best_ah_line} pct={best_ah_pct:.1f}% "
+                    f"execution={_ah_execution_status} edge={edge_ah:+.1f}% | conf→0.60"
                 )
             else:
                 conf_ah = 0.52
@@ -3025,13 +2999,23 @@ def _python_select_markets(
             )
 
     _ah_flip_note = f" [FwB-FLIP from {_margin_ah_side}]" if _ah_flipped else ""
-    _ah_noodds_tag = "" if _ah_has_real_odds else " [AH-no-odds: implied konstanta, edge di-nol-kan]"
+    _ah_quote_tag = "" if _ah_has_real_odds else f" [AH-{_ah_execution_status}]"
+    _ah_price_reason = (
+        f"model={best_ah_pct:.1f}% vs implied={implied_ah:.1f}% → edge={edge_ah:+.1f}%"
+        if _ah_has_real_odds
+        else f"model={best_ah_pct:.1f}% vs exact quote unavailable → edge=unknown"
+    )
     result_ah = {
         "side": ah_side, "line": best_ah_line, "confidence": conf_ah,
+        "model_pct": round(best_ah_pct, 1),
+        "implied_pct": round(implied_ah, 1) if implied_ah is not None else None,
+        "edge": round(edge_ah, 1) if _ah_has_real_odds else None,
+        "entry_odds": _ah_quote["raw_odds"] if _ah_has_real_odds else None,
+        "quote_source": _ah_quote["source"],
+        "execution_status": _ah_execution_status,
         "reasoning": (
             f"margin={_exp_margin:+.3f}; side={ah_side} line={best_ah_line} "
-            f"model={best_ah_pct:.1f}% vs implied={implied_ah:.1f}% → edge={edge_ah:+.1f}%"
-            f" [{_ah_agree_tag}]{_ah_flip_note}{_ah_noodds_tag}"
+            f"{_ah_price_reason} [{_ah_agree_tag}]{_ah_flip_note}{_ah_quote_tag}"
         ),
     }
 
@@ -3687,6 +3671,15 @@ def _python_select_markets(
     # ─────────────────────────────────────────────────────────────────────────
 
     _BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}
+    if not _ah_has_real_odds:
+        # Analysis-only AH has no executable price.  It cannot participate in
+        # confidence×prior scoring or any edge-based rescue path.
+        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _gate_reason_ah = _gate_reason_ah or f"AH-{_ah_execution_status}: exact selected-line quote unavailable"
+        conf_ah = 0.52
+        result_ah["confidence"] = conf_ah
+        market_confs["asian_handicap"] = conf_ah
+        logger.info("[BB-Score] AH hard-excluded: %s", _gate_reason_ah)
     # AH FwB calls these edge buckets explicit "skip BB" decisions.  Keeping
     # only the confidence collapse is insufficient: a high market edge could
     # otherwise still win the score-based best-bet competition.
@@ -4295,21 +4288,14 @@ def _python_select_markets(
             t = mo.get("totals") or {}
             return t.get(_ou_key)
         elif market == "asian_handicap":
-            # FIX (audit 2026-06): dulu exact-match ladder (perspektif HOME) ke
-            # best_ah_line (perspektif SISI) TANPA negasi → 100% pick AH (quarter line)
-            # dapat None → gate MinOdds SKIP utk SEMUA AH (31% pick <1.30 lolos).
-            # Kini: negasi garis utk Away (Away+X ≡ home-line −X) + interpolasi ladder.
-            try:
-                _ah_line_f = float(best_ah_line) if best_ah_line else None
-            except (TypeError, ValueError):
-                _ah_line_f = None
-            if _ah_line_f is not None:
-                _ladder_line = _ah_line_f if ah_side == "Home" else -_ah_line_f
-                _o = _interp_ladder_odds(
-                    mo.get("spreads_lines"), _ladder_line,
-                    "home" if ah_side == "Home" else "away")
-                if _o is not None:
-                    return round(_o, 3)
+            _quote = resolve_ah_quote(
+                ah_side,
+                best_ah_line,
+                mo.get("spreads"),
+                mo.get("spreads_lines"),
+            )
+            if _quote["executable"]:
+                return round(float(_quote["raw_odds"]), 3)
         elif market == "btts":
             b = mo.get("btts") or {}
             return b.get("home_odds" if pick_btts == "Yes" else "away_odds")
