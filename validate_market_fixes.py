@@ -41,15 +41,27 @@ def base_poisson(p_btts_yes: float, ah_table: dict | None = None,
 
 def base_odds(implied_yes: float, under_odds: float | None = None,
               spreads_lines: list | None = None):
+    # HARGA MENTAH (`over`/`under`) WAJIB ADA, bukan hiasan: sejak commit b9db39c
+    # ("enforce exact quotes") sebuah garis hanya `executable` bila punya kuotasi
+    # EKSAK — dan `_valid_exact_quote` menuntut harga, bukan cuma implied. Ladder
+    # tanpa harga = kontrak yang tak bisa dipasang → `edge` di-nol-kan dengan tag
+    # `[OU-line-no-quote src=constant]`. Fixture lama hanya ber-implied sehingga
+    # Case A & F gagal BUKAN karena fix-nya regresi, tapi karena fixture-nya
+    # mendahului kontrak itu. Nilai harga dipilih konsisten dengan implied-nya
+    # (≈1/implied plus vig) dan di atas `_MIN_PICK_ODDS` 1.30 supaya gate MinOdds
+    # tidak ikut fire dan mencemari case yang bukan tentang MinOdds.
     lines = [
-        {"line": 2.5, "implied_over": 0.42, "implied_under": 0.58},
-        {"line": 3.5, "implied_over": 0.20, "implied_under": 0.80},
+        {"line": 2.5, "implied_over": 0.42, "implied_under": 0.58,
+         "over": 2.30, "under": 1.66},
+        {"line": 3.5, "implied_over": 0.20, "implied_under": 0.80,
+         "over": 4.75, "under": 1.20},
     ]
-    if under_odds is not None:  # Case C: raw odds utk gate MinOdds
+    if under_odds is not None:  # Case C: harga Under sengaja di bawah 1.30
         lines[0]["under"] = under_odds
         lines[1]["under"] = 1.10
     odds = {
-        "totals": {"line": 2.5, "implied_over": 0.42, "implied_under": 0.58},
+        "totals": {"line": 2.5, "implied_over": 0.42, "implied_under": 0.58,
+                   "over": 2.30, "under": 1.66},
         "totals_lines": lines,
         "btts": {"implied_yes": implied_yes, "implied_no": round(1 - implied_yes, 2)},
     }
@@ -127,16 +139,32 @@ if res_c2["over_under"].get("gated") or not bb_c2 or bb_c2.get("market") != "ove
 
 # ── Case D (#4): AH no-odds → edge 0, bukan phantom pct−50 ──
 print("\nCASE D — fix #4: AH no-odds edge di-nol-kan")
+# Sama seperti ladder totals: `home`/`away` adalah HARGA, dan tanpanya
+# `resolve_ah_quote` menolak garisnya sebagai tak-executable (`[AH-ExactQuote]`)
+# sehingga edge di-nol-kan dan AH kolaps ke 0.52 — itu yang dulu memerahkan
+# D-kontrol serta Case E, bukan regresi pada fix #4/#5.
 _LADDER = [
-    {"line": -0.25, "implied_home": 0.55, "implied_away": 0.45},
-    {"line": 0.25, "implied_home": 0.62, "implied_away": 0.38},
+    {"line": -0.25, "implied_home": 0.55, "implied_away": 0.45,
+     "home": 1.75, "away": 2.10},
+    {"line": 0.25, "implied_home": 0.62, "implied_away": 0.38,
+     "home": 1.55, "away": 2.45},
 ]
 ah_d1 = run("Championship", 40.0, 0.42, ah_table={"-0.25": 42.0})["asian_handicap"]
 ah_d2 = run("Championship", 40.0, 0.42, ah_table={"-0.25": 42.0}, spreads_lines=_LADDER)["asian_handicap"]
 print(f"  no-odds: raw={ah_d1.get('raw_confidence')} gated={ah_d1.get('gated')} | "
       f"ladder: raw={ah_d2.get('raw_confidence')} gated={bool(ah_d2.get('gated'))}")
-if "edge=+0.0%" not in ah_d1["reasoning"] or "[AH-no-odds" not in ah_d1["reasoning"]:
-    fails.append("D: edge tidak di-nol-kan / tag absen")
+# Kontrak di-update oleh b9db39c ("enforce exact quotes"), dan arahnya LEBIH
+# ketat, bukan longgar: `edge` kini None = TAK DIKETAHUI (dulu 0.0, yang bisa
+# dibaca keliru sebagai "edge nol"), dan tag membedakan `NO_AH_QUOTES` (tak ada
+# ladder sama sekali) dari `MISSING_EXACT_QUOTE` (ladder ada tapi garis pilihan
+# tak diquote). Maksud fix #4 tak berubah: TIDAK ADA phantom edge pct−50.
+if ah_d1.get("edge") is not None or "edge=unknown" not in ah_d1["reasoning"]:
+    fails.append(f"D: edge tidak 'unknown' (edge={ah_d1.get('edge')})")
+if "[AH-NO_AH_QUOTES" not in ah_d1["reasoning"]:
+    fails.append("D: tag sebab-tak-ada-kuotasi absen")
+# Kunci anti-phantom yang sesungguhnya: bug aslinya menghasilkan pct−50 = +8.0%.
+if "edge=+" in ah_d1["reasoning"]:
+    fails.append("D: phantom edge positif muncul kembali")
 if not ah_d1.get("gated") or ah_d1.get("raw_confidence") != 0.52:
     fails.append("D: phantom edge lolos carve-out")
 if "edge=+13.0%" not in ah_d2["reasoning"] or ah_d2.get("gated"):
