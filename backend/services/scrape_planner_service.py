@@ -264,18 +264,12 @@ class ScrapePlannerService:
                 "execution_status": "SKIPPED_NOT_AVAILABLE",
             },
         ]
-        history_plan = self.build_match_history_context_plan(match_id)
-        if history_plan.get("status") == "READY":
-            steps.extend(history_plan["steps"])
-        else:
-            steps.append({
-                "provider": "whoscored",
-                "action": "scrape_match_context",
-                "match_id": match_id,
-                "execution_status": "SKIPPED_NOT_AVAILABLE",
-                "reason": f"{history_plan.get('status')}: whoscored_match_id",
-                "missing": history_plan.get("missing", []),
-            })
+        # Match-detail all-data is FotMob-only. WhoScored belongs to Tier A team
+        # stats/stage stats, not per-match context discovery. Keeping
+        # `whoscored/scrape_match_context` here made Tier A all-data jobs open
+        # WhoScored LiveScores via Playwright (slow + wrong source) whenever the
+        # match had no whoscored_match_id. The dedicated history-context endpoint
+        # can still scrape WhoScored explicitly when requested.
         steps.extend(lineup_plan["steps"])
         player_stats_plan = self.build_match_player_stats_plan(match_id)
         if player_stats_plan.get("status") == "READY":

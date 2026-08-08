@@ -53,9 +53,21 @@ def mapped_match(session):
     return match
 
 
-def test_match_all_data_history_context_step_not_not_implemented(session):
+def test_match_all_data_excludes_whoscored_match_context(session):
     match = mapped_match(session)
     plan = ScrapePlannerService(session).build_match_all_data_plan(match.id)
+
+    history_steps = [
+        step for step in plan["steps"]
+        if step.get("provider") == "whoscored" and step.get("action") == "scrape_match_context"
+    ]
+
+    assert history_steps == []
+
+
+def test_dedicated_history_context_plan_can_still_use_whoscored(session):
+    match = mapped_match(session)
+    plan = ScrapePlannerService(session).build_match_history_context_plan(match.id)
 
     history_steps = [
         step for step in plan["steps"]

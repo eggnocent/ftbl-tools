@@ -402,6 +402,18 @@ def _execute_match_step(db, job: ScrapeJob, step: dict[str, Any]) -> dict[str, A
             }
         return scrape_manager_context_for_match(db, step.get("match_id") or job.scope_key, mode=job.mode)
     if step.get("provider") == "whoscored" and step.get("action") == "scrape_match_context":
+        if job.job_type == "MATCH_ALL_DATA":
+            # All-data match detail is FotMob-only. This guard protects already
+            # queued/persisted legacy plans that still contain a WhoScored
+            # match-context step, preventing expensive LiveScores auto-discovery.
+            return {
+                "status": "SKIPPED_NOT_AVAILABLE",
+                "job_type": job.job_type,
+                "provider": "whoscored",
+                "action": "scrape_match_context",
+                "match_id": step.get("match_id") or job.scope_key,
+                "reason": "match_all_data_detail_is_fotmob_only",
+            }
         if step.get("execution_status") == "SKIPPED_NOT_AVAILABLE" and "whoscored_match_id" in step.get("missing", []):
             # Auto-discover WhoScored match URL via LiveScores page
             return _execute_whoscored_match_context_auto_discover(db, step, job)

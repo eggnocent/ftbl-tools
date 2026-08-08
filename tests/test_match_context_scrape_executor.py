@@ -168,7 +168,7 @@ def test_scrape_all_fotmob_team_autoresolve_ignores_non_verified_team_mapping(mo
     assert verified_home is not None
 
 
-def test_match_all_data_includes_context_steps_no_not_implemented(monkeypatch, session):
+def test_match_all_data_is_fotmob_only_for_match_detail(monkeypatch, session):
     match = mapped_match(session)
     session.add_all([
         FotMobMatchLineup(match_id=str(match.id), fotmob_match_id="4667825", canonical_team_id=match.home_canonical_team_id, fotmob_team_id="hf", team_name="England", side="home", manager_name="Thomas Tuchel", fotmob_manager_id="179347"),
@@ -183,10 +183,47 @@ def test_match_all_data_includes_context_steps_no_not_implemented(monkeypatch, s
     plan = ScrapePlannerService(session).build_match_all_data_plan(match.id)
 
     actions = [(step.get("provider"), step.get("action")) for step in plan["steps"]]
-    assert ("whoscored", "scrape_match_context") in actions
+    assert ("whoscored", "scrape_match_context") not in actions
     assert ("fotmob", "scrape_manager_context") in actions
     assert all(step.get("execution_status") != "SKIPPED_NOT_IMPLEMENTED" for step in plan["steps"])
     assert config.PREDICTION_RECENT_FORM_PRIOR_ENABLED is False
     assert config.PREDICTION_H2H_PRIOR_ENABLED is False
     assert config.PREDICTION_MANAGER_PRIOR_ENABLED is False
     assert config.PREDICTION_VENUE_CONTEXT_PRIOR_ENABLED is False
+
+
+def test_match_all_data_legacy_whoscored_context_step_is_skipped(monkeypatch, session):
+    match = mapped_match(session)
+
+    def fail_discover(*_args, **_kwargs):
+        raise AssertionError("MATCH_ALL_DATA must not auto-discover WhoScored match URLs")
+
+    monkeypatch.setattr(
+        "backend.services.scrape_executor_service._execute_whoscored_match_context_auto_discover",
+        fail_discover,
+    )
+    plan = {
+        "status": "READY",
+        "steps": [{
+            "provider": "whoscored",
+            "action": "scrape_match_context",
+            "match_id": match.id,
+            "execution_status": "SKIPPED_NOT_AVAILABLE",
+            "missing": ["whoscored_match_id"],
+        }],
+    }
+    job = ScrapeJobService(session).create_scrape_job(
+        "MATCH_ALL_DATA",
+        "match",
+        match.id,
+        "missing_only",
+        {"plan": plan},
+        total_items=1,
+    )
+
+    execute_scrape_job(job.id)
+    session.refresh(job)
+
+    item = job.result_json["items"][0]
+    assert item["status"] == "SKIPPED_NOT_AVAILABLE"
+    assert item["reason"] == "match_all_data_detail_is_fotmob_only"
