@@ -23,7 +23,12 @@ def _now_wib_naive() -> datetime:
     return datetime.now(_WIB).replace(tzinfo=None)
 
 from backend.models.database import Match, TeamStats, Prediction, AccuracyLog, Standing, MatchStatistics, MatchLineup, PlayerStats, MatchOdds
-from backend.scraper.espn import canonical_season, season_date_bounds
+from backend.scraper.espn import (
+    TIER_A_LEAGUES,
+    TIER_B_LEAGUES,
+    canonical_season,
+    season_date_bounds,
+)
 from backend.services.llm_service import predict_match
 from backend.services.team_identity_service import resolve_team_stats_row
 from backend.services.form_calculator import (
@@ -82,11 +87,16 @@ _SENTINEL_SEASONS = ("PIT", "NT_PIT")
 # UEFA group stage maks ~8 match — naikkan threshold agar tim UEFA fallback ke liga domestik
 _MIN_MATCHES_FOR_COMPETITION_STATS = 20
 
-# Liga yang skip LLM Turn 1 — Poisson lebih akurat dari LLM untuk liga ini.
+# Liga legacy yang pernah di-skip LLM Turn 1 — Poisson lebih akurat dari LLM
+# pada backtest lama. Mulai 2026-08-08, kontrak produksi user berubah:
+# semua liga Tier A (WhoScored) dan Tier B (Sofascore) WAJIB pakai DeepSeek/LLM
+# tanpa terkecuali. Karena itu daftar ini hanya boleh berlaku untuk liga di luar
+# Tier A/B.
 # Backtest qwen3.5:4b lama: LLM solo 33% vs Poisson 42%, LLM DIVERGE 11%.
 # Re-tested 2026-04-25 dengan gpt-4.1-mini di J1 (n=100): BB drop 64% (LLM_OFF)
 # → 59% (LLM_ON). LLM still hurts J1 selection meski model lebih baru — likely
-# karena training data underweight di J-League teams. Keep skip.
+# karena training data underweight di J-League teams. Historical note only; Tier
+# A/B override di bawah menang atas skip-list ini.
 _SKIP_LLM_LEAGUES: set[str] = {
     "J1 League",
     "J2 League",
@@ -97,6 +107,21 @@ _SKIP_LLM_LEAGUES: set[str] = {
     "Chinese Super League",
     "A-League",
 }
+_LLM_REQUIRED_LEAGUES: set[str] = set(TIER_A_LEAGUES) | set(TIER_B_LEAGUES)
+
+
+def _should_skip_llm_turn1(league: str | None) -> bool:
+    """Return True hanya untuk legacy skip di luar Tier A/B.
+
+    Tier A/B adalah liga produksi utama yang datanya sudah kita harden lewat
+    WhoScored/Sofascore/FotMob identities; user explicitly wants DeepSeek for
+    both tiers without exceptions.
+    """
+    if not league:
+        return False
+    if league in _LLM_REQUIRED_LEAGUES:
+        return False
+    return league in _SKIP_LLM_LEAGUES
 
 # ESPN match name → TeamStats name untuk liga yang nama timnya beda antara ESPN vs Sofascore scraper.
 # None = skip (tim tidak ada di TeamStats, hindari false fuzzy match ke tim lain).
@@ -363,10 +388,11 @@ class PredictionService:
             if match.match_date else None
         )
 
-        # Override LLM untuk liga yang backtest-nya menunjukkan LLM kalah dari Poisson
-        if use_llm_turn1 and match.league in _SKIP_LLM_LEAGUES:
+        # Override LLM untuk legacy skip di luar Tier A/B.
+        # Tier A/B wajib tetap DeepSeek/LLM sesuai kontrak produksi.
+        if use_llm_turn1 and _should_skip_llm_turn1(match.league):
             use_llm_turn1 = False
-            logger.info(f"  [LLM-SKIP] Liga '{match.league}' masuk _SKIP_LLM_LEAGUES → LLM Turn 1 dimatikan")
+            logger.info(f"  [LLM-SKIP] Liga '{match.league}' masuk legacy skip-list non-Tier A/B → LLM Turn 1 dimatikan")
 
         # 1. Ambil & enrich stats
         logger.info(f"  [1/8] Loading team stats...")

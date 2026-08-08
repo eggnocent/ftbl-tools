@@ -911,10 +911,10 @@ def _react_predict(
         t1 = "llm_skipped"
         t1_verdict = t1_1x2 = t1_ou = t1_ou_conv = t1_ah_side = ""
         t1_1x2_conv = t1_ah_conv = ""
-        # `off` mencakup dua sebab yang sengaja TAK dibedakan di sini karena
-        # keduanya keputusan sadar caller: _SKIP_LLM_LEAGUES dan use_llm_turn1=False
-        # (backtest LLM-off). Yang penting terbaca: arah 1x2 pada baris ini BUKAN
-        # dari LLM sama sekali → jangan dihitung sebagai bukti kualitas model.
+        # `off` mencakup keputusan sadar caller: legacy non-Tier A/B skip-list,
+        # backtest LLM-off, atau override eksplisit use_llm_turn1=False. Yang
+        # penting terbaca: arah 1x2 pada baris ini BUKAN dari LLM sama sekali →
+        # jangan dihitung sebagai bukti kualitas model.
         _t1_arm = "off"
         _conv_src = "none"
     logger.info(
