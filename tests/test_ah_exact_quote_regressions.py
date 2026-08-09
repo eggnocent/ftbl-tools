@@ -1,5 +1,6 @@
 """Regression coverage for executable Asian Handicap pricing."""
 
+import pytest
 import json
 
 from sqlalchemy import create_engine
@@ -136,13 +137,27 @@ def test_selector_marks_unquoted_ah_line_as_analysis_only_and_excludes_best_bet(
         match_league="Test",
     )
 
+    # KONTRAK DIPERBARUI 2026-08-09 (snap ke kuotasi eksak). Sebelumnya test ini
+    # mengunci: target `Home -0.25` DIPERTAHANKAN walau tak dikuotasi, dengan
+    # `execution_status=MISSING_EXACT_QUOTE` dan edge/odds None. Kebijakan itu
+    # SENGAJA digantikan — ladder di fixture ini memuat `-1.0` dan `0.0`, jadi
+    # target `-0.25` kini di-snap ke `0.0` (terdekat; tie → lebih dangkal) dan
+    # kontraknya jadi bisa dipasang. `AH_SNAP_LEGACY=1` memulihkan perilaku lama.
+    #
+    # MAKSUD ASLI test ini tetap dijaga, dan justru lebih kuat: AH tak boleh
+    # dijual sebagai executable di garis yang tak dikuotasi — sekarang dipenuhi
+    # dengan MEMINDAHKANNYA ke garis yang dikuotasi, bukan dengan menandainya.
+    # Assertion terakhir (AH bukan best_bet) TIDAK berubah: `0.00` tak punya
+    # entri `_AH_PRIOR`, jadi guard prior menahannya keluar dari argmax.
+    # Kasus "benar-benar tak ada kuotasi di sisi ini" kini dijaga
+    # `tests/test_ah_exact_quote_snap.py::test_no_ladder_stays_unexecutable_and_gated`.
     ah = result["asian_handicap"]
     assert ah["side"] == "Home"
-    assert ah["line"] == "-0.25"
-    assert ah["execution_status"] == "MISSING_EXACT_QUOTE"
-    assert ah["entry_odds"] is None
-    assert ah["implied_pct"] is None
-    assert ah["edge"] is None
+    assert ah["line"] == "+0.00"
+    assert ah["execution_status"] == "EXECUTABLE"
+    assert ah["entry_odds"] == 1.60
+    assert ah["implied_pct"] == 60.0
+    assert ah["edge"] == pytest.approx(ah["model_pct"] - 60.0, abs=0.11)
     assert result["best_bet"] is None or result["best_bet"]["market"] != "asian_handicap"
 
 

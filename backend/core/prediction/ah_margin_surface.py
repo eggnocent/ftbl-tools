@@ -198,12 +198,26 @@ def select_target_matched_exact_ah(
     *,
     side: str,
     target_line: float,
+    for_production: bool = False,
 ) -> dict[str, Any]:
-    """Choose the nearest exact quote to a production AH target, shadow-only.
+    """Choose the nearest exact quote to a production AH target.
 
     This mirrors the agreed first-cutover policy: preserve the current target
     depth logic while restricting the executable contract to a quoted line.
     Ties prefer the shallower handicap, then the larger model probability.
+
+    `for_production` menyetel penanda hasil (`used_for_final_prediction`,
+    `production_write`, `warning_banner`) sesuai kenyataan. Penandanya BUKAN
+    hiasan: begitu fungsi ini dipakai produksi tapi tetap melaporkan
+    "SHADOW_ONLY / NOT_PRODUCTION", keluarannya berbohong tentang statusnya
+    sendiri — kelas "alat ukur yang berbohong" yang berulang di repo ini.
+    Membiarkan pemanggil sekadar mengabaikan field itu tidak cukup, karena
+    pembaca BERIKUTNYA yang memeriksa jejak akan tertipu.
+
+    SATUAN (jangan tertukar — konsumen produksi memakai POIN PERSEN):
+      `model_probability` / `probability_edge` / `implied_probability` = fraksi 0-1
+      `edge`                                                          = EV/odds,
+      besaran yang BERBEDA dan bukan padanan `edge_ah` produksi.
     """
     try:
         target = float(target_line)
@@ -240,8 +254,8 @@ def select_target_matched_exact_ah(
     )
     return {
         "selector": "ah_target_matched_exact_selector_v1",
-        "used_for_final_prediction": False,
-        "production_write": False,
+        "used_for_final_prediction": bool(for_production),
+        "production_write": bool(for_production),
         "bookmaker": "1xBet",
         "target": {"side": side, "line": target},
         "best_candidate": best,
@@ -251,5 +265,8 @@ def select_target_matched_exact_ah(
             "ranking": "nearest_target_line_then_shallower_then_model_probability",
             "margin_surface": "granular_settlement_v1",
         },
-        "warning_banner": ["SHADOW_ONLY", "NOT_PRODUCTION", "DO_NOT_PLACE_BET_AUTOMATICALLY"],
+        "warning_banner": (
+            [] if for_production
+            else ["SHADOW_ONLY", "NOT_PRODUCTION", "DO_NOT_PLACE_BET_AUTOMATICALLY"]
+        ),
     }

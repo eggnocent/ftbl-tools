@@ -9,6 +9,7 @@ from backend.core.eu_anchor import (
     is_real_anchor as _eu_src_is_real,
 )
 from backend.core.ah_quote import resolve_ah_quote
+from backend.core.prediction.ah_margin_surface import select_target_matched_exact_ah
 from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
@@ -449,6 +450,24 @@ _BTTS_BORDERLINE_PP = 7.0
 # Sengaja TERPISAH dari `AH_SHALLOW_GATE`: satu toggle untuk dua seleksi yang
 # buktinya berbeda kelas membuat rollback salah satu memaksa rollback keduanya.
 _AH_AWAY_M025_EXCLUDE_CFG = int(os.environ.get("AH_AWAY_M025_EXCLUDE", "1"))
+
+# AH_SNAP_LEGACY=1 memulihkan perilaku pra-2026-08-09: garis AH dipilih murni dari
+# `ah_table` tanpa memedulikan apakah bandar benar-benar menguotasinya.
+#
+# Kenapa jalur lama itu ditinggalkan — terukur, bukan dugaan: di 33 match upcoming
+# ber-ladder, **33/33** target produksi TIDAK ada di ladder bandar (dan di tabel
+# `ah_forward_evaluations`, arm `legacy_production` 27/27 `MISSING_EXACT_QUOTE`
+# sementara arm `exact_shadow` 25/27 `VALID`). Mekanismenya: model memilih
+# ±0.25/±0.50/±0.75 sementara ladder 1xBet untuk match-match itu berisi
+# `0.0, ±1.0, ±1.5, −2.0…`. Akibatnya `edge` selalu tak diketahui → seluruh
+# konsumen ber-edge (routing FwB DISAGREE, carve-out tier-gate, BB edge-fallback)
+# mati, dan garis yang direkomendasikan tak bisa dipasang di harga yang dinyatakan.
+#
+# Killswitch WAJIB ada di sini karena ini perubahan KEBIJAKAN (kontrak taruhan yang
+# direkomendasikan berubah), bukan sekadar menyinkronkan angka dengan gate yang
+# sudah ada. Default kode = snap AKTIF; ditaruh di kode, bukan `.env` (gitignored →
+# keputusan tak terekam di version control).
+_AH_SNAP_LEGACY = os.environ.get("AH_SNAP_LEGACY", "0").lower() in ("1", "true", "yes")
 
 # ─── Python-First Market Selection ─────────────────────────────────────────────
 
@@ -2656,6 +2675,47 @@ def _python_select_markets(
             return None
         return round(float(quote["implied_prob"]) * 100, 1)
 
+    def _snap_ah_to_quoted(line_str: str, side: str) -> tuple[str, float] | None:
+        """Geser garis TARGET ke kuotasi eksak TERDEKAT di sisi yang sama.
+
+        Mengembalikan `(line_key, model_pct)` untuk garis snapped, atau None bila
+        sisi itu tak punya satu pun kuotasi (→ jalur suppress di pemanggil).
+
+        `model_pct` DIHITUNG ULANG untuk garis hasil snap lewat
+        `select_target_matched_exact_ah` — mewarisi pct garis target akan
+        melaporkan probabilitas kontrak yang BERBEDA dari yang dipasang, kelas
+        kesalahan yang sama dengan bug form-blend BTTS (gate memutus pakai satu
+        angka, laporan pakai angka lain).
+
+        Sisi TIDAK PERNAH berubah: `select_target_matched_exact_ah` memfilter
+        kandidat ke `side` yang diminta.
+        """
+        if _AH_SNAP_LEGACY:
+            return None
+        _md = poisson_data.get("margin_distribution") or {}
+        if not _md or not _spreads_lines_ah:
+            return None
+        try:
+            _sel = select_target_matched_exact_ah(
+                _md, market_odds, side=side,
+                target_line=float(line_str), for_production=True,
+            )
+        except (TypeError, ValueError):
+            return None
+        _cand = _sel.get("best_candidate")
+        if not _cand:
+            return None
+        # SATUAN: modul memakai fraksi 0-1, produksi memakai poin persen.
+        # `_cand["edge"]` di modul adalah EV/odds — BUKAN padanan `edge_ah`;
+        # edge produksi tetap dihitung `pct − implied` di pemanggil.
+        # Normalisasi −0.0 → 0.0 SEBELUM format: `f"{-0.0:+.2f}"` menghasilkan
+        # "-0.00", garis yang tak pernah ada di `ah_table` (kuncinya "+0.00") dan
+        # tampil sebagai "Away -0.00" di UI. Sisi Away pada garis level selalu
+        # menghasilkan −0.0 karena mirror `-home_line`.
+        _ln = float(_cand["line"]) or 0.0
+        return (f"{_ln:+.2f}",
+                round(float(_cand["model_probability"]) * 100, 1))
+
     # Placeholder sebelum selected line diketahui.  It must never escape as an
     # AH market price: the final result below is bound to an exact quote only.
     implied_ah: float | None = None
@@ -2800,8 +2860,28 @@ def _python_select_markets(
     # No need for draw gate flip. Instead, scale confidence by margin magnitude.
     # Bind price and edge to the exact final line.  A nearby/main-line quote is
     # only market context, never the price of this selected AH contract.
+    # Snap ke kuotasi eksak TERDEKAT sebelum mengikat harga (2026-08-09). Garis
+    # final baru pasti di titik ini — sesudah seleksi L*/target-depth dan sesudah
+    # penyesuaian surge/missing-striker.
+    _ah_snapped_from = None
+    _snap = _snap_ah_to_quoted(best_ah_line, ah_side)
+    if _snap is not None and _snap[0] != best_ah_line:
+        _ah_snapped_from = best_ah_line
+        best_ah_line, best_ah_pct = _snap
+        logger.info(
+            "[AH-Snap] %s %s → %s (garis target tak dikuotasi; pct dihitung ulang → %.1f%%)",
+            ah_side, _ah_snapped_from, best_ah_line, best_ah_pct,
+        )
     _ah_quote = _ah_quote_at(best_ah_line, ah_side)
     _ah_has_real_odds = bool(_ah_quote["executable"])
+    # Suppress (tak ada kontrak yang bisa dipasang → jangan rekomendasikan apa pun)
+    # SUDAH ditangani jalur yang ada: `if not _ah_has_real_odds` di blok BB
+    # hard-exclusion menambahkan `asian_handicap` ke `_BB_HARD_EXCLUDED`, mengunci
+    # conf ke 0.52, dan mengisi `_gate_reason_ah`; tag `[AH-MISSING_EXACT_QUOTE]` /
+    # `[AH-NO_AH_QUOTES]` juga sudah ditulis ke reasoning. Sengaja TIDAK ditambah
+    # flag/tag baru di sini — itu akan jadi salinan kedua dari keadaan yang sama.
+    # Yang berubah pasca-snap hanyalah MAKNANYA: "tak executable" kini berarti
+    # sudah dicoba di-snap dan tetap tak ada kuotasi di sisi ini.
     _ah_execution_status = "EXECUTABLE" if _ah_has_real_odds else (
         "MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES"
     )
@@ -2810,11 +2890,16 @@ def _python_select_markets(
         edge_ah = round(best_ah_pct - implied_ah, 1)
     else:
         implied_ah = None
+        # `edge_ah` internal TETAP 0.0, bukan None: ada 12 titik pembanding
+        # numerik hilir (`edge_ah < 0`, `5.0 <= edge_ah <= 8.0`, `edge_ah >= 3.5`,
+        # …) yang akan melempar TypeError. Yang DILAPORKAN (`result_ah["edge"]`)
+        # tetap None = tak diketahui; `_ah_suppressed` yang membawa maknanya.
         edge_ah = 0.0
         logger.info(
-            "[AH-ExactQuote] selected %s %s has no exact quote; edge disabled",
+            "[AH-ExactQuote] selected %s %s has no exact quote; edge disabled%s",
             ah_side,
             best_ah_line,
+            "" if _AH_SNAP_LEGACY else " (sesudah snap → sisi ini tak dikuotasi sama sekali)",
         )
     conf_ah = _calibrate_confidence(best_ah_pct, edge=edge_ah, market="asian_handicap")
     if edge_ah < 0:
@@ -2888,6 +2973,16 @@ def _python_select_markets(
                 _ah_flipped = True
                 # A flip changes the AH contract, so it must resolve a fresh
                 # exact quote rather than inherit the pre-flip/main-line price.
+                # Snap juga harus diulang di sini: garis hasil flip adalah TARGET
+                # baru, dan menyalin hasil snap pra-flip akan mengikat harga
+                # kontrak yang sudah tidak dipilih lagi.
+                _snap_f = _snap_ah_to_quoted(best_ah_line, ah_side)
+                if _snap_f is not None and _snap_f[0] != best_ah_line:
+                    logger.info(
+                        "[AH-Snap] pasca-FLIP %s %s → %s (pct → %.1f%%)",
+                        ah_side, best_ah_line, _snap_f[0], _snap_f[1],
+                    )
+                    best_ah_line, best_ah_pct = _snap_f
                 _ah_quote = _ah_quote_at(best_ah_line, ah_side)
                 _ah_has_real_odds = bool(_ah_quote["executable"])
                 _ah_execution_status = "EXECUTABLE" if _ah_has_real_odds else (
@@ -3928,6 +4023,26 @@ def _python_select_markets(
         "Away +0.25": 0.58, "Away +0.50": 0.58, "Away +0.75": 0.66,
     }
     _ah_prior = _AH_PRIOR.get(_ah_sel_str, 0.55)
+
+    # Garis TANPA prior terukur tak boleh memenangkan argmax `conf × prior`
+    # (2026-08-09). Fallback 0.55 itu angka KARANGAN — tak pernah diukur — dan
+    # sebelum snap ia nyaris tak pernah terpakai karena seleksi selalu mendarat
+    # di 12 garis yang ada priornya. Sesudah snap, tujuan tersering justru garis
+    # level `0.00` (26 dari 33 di A/B) yang NOL entri prior, karena garis itu tak
+    # pernah bisa dipilih sebelumnya sehingga tak punya satu pun baris korpus.
+    # Terukur di A/B: tanpa guard ini, match 23720 menjadikan AH best_bet pada
+    # `Home +0.00` dengan edge **−9,8pp** — pasar menghargainya jauh lebih baik
+    # daripada model, dan yang memenangkannya cuma prior karangan itu.
+    # Konsekuensi yang DISENGAJA: AH praktis keluar dari best-bet sampai prior
+    # garis `0.00` benar-benar diukur dari korpus pasca-cutover. Itu posisi yang
+    # jujur — bukan menahan taruhan bagus, melainkan berhenti memasang taruhan
+    # yang tak punya bukti sama sekali.
+    if _ah_sel_str not in _AH_PRIOR:
+        _BB_HARD_EXCLUDED.add("asian_handicap")
+        logger.info(
+            "[BB-Score] AH hard-excluded: garis '%s' tak punya prior terukur "
+            "(fallback 0.55 tidak dipakai untuk seleksi BB)", _ah_sel_str,
+        )
 
     # AH hard exclusions
     if _ah_line_abs >= 1.00:

@@ -1,10 +1,11 @@
-"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-08-08) — Case A-O.
+"""Regression suite fix audit 6-market (2026-07-03/04 → 2026-08-09) — Case A-P.
 
 Panggil _python_select_markets langsung (pure function) dengan input sintetis.
 Case A-F = fix major #1-#6; Case G-J = fix moderate A/B/C;
 Case K = gate xGA data-driven; Case L = killswitch XGA_GATE_LEGACY (subprocess);
 Case M = EU dicabut dari remap Platt;
-Case N = form-blend no-xGA menimpa _p_btts_yes; Case O = band borderline simetris.
+Case N = form-blend no-xGA menimpa _p_btts_yes; Case O = band borderline simetris;
+Case P = AH snap ke kuotasi eksak + guard prior garis baru.
 Jalankan: venv/bin/python validate_market_fixes.py
 """
 import sys, logging, os, subprocess
@@ -425,9 +426,70 @@ if abs(_o_orig["raw_confidence"] - 0.57) > 1e-6:
 if abs(_o_out_lo["raw_confidence"] - 0.65) > 1e-6 or abs(_o_out_hi["raw_confidence"] - 0.65) > 1e-6:
     fails.append("O-kontrol: di luar band ikut ter-clamp (band terlalu lebar)")
 
+# ── Case P (2026-08-09): AH di-snap ke kuotasi eksak; garis tanpa prior tak jadi BB ──
+# Selektor AH memilih dari `ah_table` tanpa peduli apakah bandar menguotasinya:
+# 33/33 match upcoming ber-ladder punya target yang TIDAK ada di ladder → edge
+# selalu unknown & taruhannya tak bisa dipasang. Fix: snap ke kuotasi eksak
+# terdekat di sisi yang SAMA, pct dihitung ulang untuk garis hasil snap.
+# Kontrol WAJIB: target yang SUDAH terkuotasi tak boleh bergeser — tanpa itu,
+# implementasi yang selalu memindahkan garis juga lolos hijau.
+print("\nCASE P — AH snap ke kuotasi eksak + guard prior")
+_P_MD = {"-2": 0.10, "-1": 0.20, "0": 0.28, "1": 0.24, "2": 0.18}
+_P_TABLE = {"+0.25": 58.0, "+0.50": 62.0, "+0.75": 66.0, "+1.00": 70.0,
+            "-0.25": 42.0, "-0.50": 38.0, "-0.75": 34.0, "-1.00": 30.0, "+0.00": 50.0}
+
+
+def _ah_snap(ladder):
+    _pd = {
+        "p1x2": {"home": 40.0, "draw": 25.0, "away": 35.0}, "p_btts": {"yes": 45.0},
+        "ou_table": {"1.5": 85.0, "2.5": 62.0, "3.5": 30.0},
+        "at_table": {}, "ah_table": _P_TABLE, "eu_table": {},
+        "lambda_home": 1.3, "lambda_away": 1.1, "expected_margin": 0.20,
+        "margin_distribution": _P_MD,
+        "top_scores": [{"score": "1-0", "prob_pct": 9.0}], "p_1_1_pct": 10.0,
+    }
+    return _python_select_markets(
+        poisson_data=_pd, market_odds=({"spreads_lines": ladder} if ladder else None),
+        h2h=[], turn1_verdict="", home_team="TeamA", away_team="TeamB",
+        match_league="Championship", n_home_matches=20, n_away_matches=20)
+
+
+# ladder kasar (tanpa quarter) — meniru 1xBet di korpus
+_P_COARSE = [
+    {"line": -1.0, "home": 1.95, "away": 1.85, "implied_home": 0.50, "implied_away": 0.50},
+    {"line": 0.0, "home": 1.61, "away": 2.30, "implied_home": 0.558, "implied_away": 0.442},
+    {"line": 1.0, "home": 1.30, "away": 3.40, "implied_home": 0.75, "implied_away": 0.25},
+]
+# ladder yang MEMUAT garis target ±0.25 → snap harus no-op
+_P_FINE = [
+    {"line": -0.25, "home": 1.90, "away": 1.90, "implied_home": 0.50, "implied_away": 0.50},
+    {"line": 0.25, "home": 1.80, "away": 2.00, "implied_home": 0.53, "implied_away": 0.47},
+]
+_res_p = _ah_snap(_P_COARSE)
+_p_ah = _res_p["asian_handicap"]
+_p_ctl = _ah_snap(_P_FINE)["asian_handicap"]
+print(f"  kasar : {_p_ah['side']} {_p_ah['line']} exec={_p_ah['execution_status']} "
+      f"edge={_p_ah['edge']} odds={_p_ah['entry_odds']}")
+print(f"  kontrol (target sudah diquote): {_p_ctl['side']} {_p_ctl['line']} "
+      f"exec={_p_ctl['execution_status']}")
+print(f"  best_bet={_res_p.get('best_bet', {}).get('market') if _res_p.get('best_bet') else None}")
+if _p_ah["execution_status"] != "EXECUTABLE" or float(_p_ah["line"]) not in (-1.0, 0.0, 1.0):
+    fails.append(f"P: snap gagal (line={_p_ah['line']} exec={_p_ah['execution_status']})")
+if _p_ah["edge"] is None or _p_ah["implied_pct"] is None:
+    fails.append("P: edge/implied tetap unknown padahal garis sudah terkuotasi")
+elif abs(_p_ah["edge"] - (_p_ah["model_pct"] - _p_ah["implied_pct"])) > 0.11:
+    fails.append("P: satuan edge salah (bukan poin persen pct−implied)")
+if _p_ah["side"] != _p_ctl["side"]:
+    fails.append("P: sisi berubah oleh snap")
+if abs(float(_p_ctl["line"])) != 0.25:
+    fails.append(f"P-kontrol: garis yang SUDAH terkuotasi ikut digeser ({_p_ctl['line']})")
+_bb_p = _res_p.get("best_bet")
+if _bb_p and _bb_p.get("market") == "asian_handicap":
+    fails.append("P: AH jadi best_bet di garis tanpa prior terukur")
+
 if fails:
     print("FAIL:")
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("ALL PASS - cases A-O")
+print("ALL PASS - cases A-P")
