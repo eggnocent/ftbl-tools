@@ -104,22 +104,19 @@ def test_no_pick_contradicts_its_own_probability():
     assert r["model_pct"] > 50.0, "pick No dilaporkan dgn P(No) < 50%"
 
 
-# ── 2. KONTROL: keputusan gate tidak bergeser ────────────────────────────────
+# ── 2. KONTROL: gate menjadi No Bet, arah tetap probabilitas ─────────────────
 
 @pytest.mark.parametrize("p_yes,blend,pick,gate", [
     (60.0, 52.0, "Yes", "pass"),        # tepat di ambang 52 → lolos
-    (59.0, 51.4, "No", "form_blend"),   # tepat di bawah    → ditolak
+    (59.0, 51.4, "Yes", "form_blend"),  # tepat di bawah → No Bet, bukan No palsu
 ])
-def test_gate_decision_is_unchanged(p_yes, blend, pick, gate):
-    """Gate SUDAH membaca nilai blended sebelum fix → pick tak boleh bergeser.
-
-    Kontrol terpenting di file ini. Kasus dipilih mengapit ambang 52 supaya
-    pergeseran sekecil apa pun pada angka yang dibaca gate akan memerahkannya.
-    """
+def test_form_gate_preserves_probability_direction_and_marks_no_bet(p_yes, blend, pick, gate):
+    """Form quality boleh menahan eksekusi, tidak boleh membalik event."""
     r = btts(p_yes)
     assert effs(r)[-1] == pytest.approx(blend, abs=0.05)
     assert r["prediction"] == pick
     assert gate_of(r) == gate
+    assert r["gated"] is (gate == "form_blend")
 
 
 # ── 3. log tak boleh berbohong ───────────────────────────────────────────────
@@ -164,7 +161,9 @@ def test_blend_skipped_when_xga_present():
     r = btts(60.0, xga=1.0)
     assert "no-xGA form-blend" not in r["reasoning"]
     assert effs(r) == []
-    assert r["model_pct"] == 40.0            # pick No → 100 − 60 (un-blended, benar)
+    assert r["prediction"] == "Yes"
+    assert r["model_pct"] == 60.0
+    assert r["gated"] is True                # xGA rendah = No Bet, bukan flip No
 
 
 def test_blend_skipped_without_btts_rates():
@@ -175,13 +174,11 @@ def test_blend_skipped_without_btts_rates():
     assert r["model_pct"] == 60.0
 
 
-def test_gap_fallback_then_form_blend_compose():
-    """Dua blend berurutan di jalur tanpa xGA — hasil AKHIR yang dipakai.
-
-    GAP: 0.5×60 + 0.5×40 = 50.0  →  form: 0.6×50 + 0.4×40 = 46.0  → <52 → No.
-    Sebelum fix `model_pct` melaporkan 50.0 (nilai GAP; form dibuang senyap).
-    """
+def test_legacy_gap_is_quarantined_from_production_selector():
+    """GAP lama boleh ada di input diagnostik, tetapi tak boleh memengaruhi pick."""
+    without_gap = btts(60.0)
     r = btts(60.0, gap=40.0)
-    assert effs(r) == [50.0, 46.0]
-    assert r["prediction"] == "No"
-    assert r["model_pct"] == pytest.approx(54.0, abs=0.05)   # 100 − 46.0
+    assert effs(r) == effs(without_gap) == [52.0]
+    assert r["prediction"] == without_gap["prediction"] == "Yes"
+    assert r["model_pct"] == without_gap["model_pct"] == 52.0
+    assert r["edge"] == without_gap["edge"]

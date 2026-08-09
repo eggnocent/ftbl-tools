@@ -1599,6 +1599,48 @@ class PredictionService:
                     )
             except Exception as _ah_eval_error:
                 logger.warning("       [AH-FwdEval] entry snapshot failed (non-critical): %s", _ah_eval_error)
+            try:
+                from backend.services.btts_forward_evaluation_service import capture_entry_snapshot
+                from backend.services.btts_pit_shadow_service import (
+                    capture_feature_snapshot,
+                    capture_shadow_entry_snapshot,
+                )
+
+                _btts_features = capture_feature_snapshot(
+                    self.db,
+                    match=match,
+                    poisson_data=result.get("poisson_probs"),
+                )
+                logger.info(
+                    "       [BTTS-PIT] snapshot=%s status=%s",
+                    _btts_features.id,
+                    _btts_features.status,
+                )
+                _btts_eval = capture_entry_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _btts_eval:
+                    logger.info(
+                        "       [BTTS-FwdEval] entry=%s direction=%s %s",
+                        _btts_eval.entry_status,
+                        _btts_eval.direction,
+                        "quote_bound" if _btts_eval.entry_odds is not None else "quote_missing",
+                    )
+                _btts_shadow = capture_shadow_entry_snapshot(
+                    self.db,
+                    match=match,
+                    production_result=result,
+                    market_odds=market_odds,
+                )
+                if _btts_shadow:
+                    logger.info(
+                        "       [BTTS-PIT-Shadow] entry=%s direction=%s %s",
+                        _btts_shadow.entry_status,
+                        _btts_shadow.direction,
+                        "quote_bound" if _btts_shadow.entry_odds is not None else "quote_missing",
+                    )
+            except Exception as _btts_eval_error:
+                logger.warning("       [BTTS-FwdEval] entry snapshot failed (non-critical): %s", _btts_eval_error)
 
         # 10. Simpan best_bet ke kolom Match — HANYA bila persist=True.
         # BB selection is now handled by score system in market_service.py.

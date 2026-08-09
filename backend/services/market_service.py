@@ -398,13 +398,14 @@ _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 # pick `No` hit 47,3% (n=1.154) — di bawah lempar koin di 4 dari 5 bucket. Tapi
 # **88% penolakan tak meninggalkan jejak apa pun di korpus**, sehingga pertanyaan
 # lanjutannya — gate MANA yang merusak — tak bisa dijawab tanpa menjalankan ulang
-# seluruh pipeline. Tag ini menutup lubang itu: murni observabilitas, NOL pengaruh
-# ke pick/confidence/best-bet (dijaga test).
+# seluruh pipeline. Tag ini menutup lubang itu. Sejak directional-v2, tag juga
+# menjadi alasan abstain: sebuah gate tidak lagi membalik arah menjadi taruhan
+# lawan, melainkan membuat market berstatus ``No Bet``.
 #
-# Tag merekam keputusan CASCADE, bukan pick final. Flip di hilir (ContraMarket,
-# cross-market) punya tag sendiri (`[ContraMarket-flip]`, `[cross→No`), jadi tag
-# gate + tag flip bersama-sama menceritakan keseluruhannya. Baris pra-2026-08-07
-# tak ber-tag → ketiadaan tag berarti "tak terekam", bukan di-default ke tebakan.
+# Tag merekam keputusan CASCADE, bukan pick final. Konflik ContraMarket dan
+# cross-market menambah alasan No Bet sendiri, jadi reasoning menyimpan keduanya.
+# Baris pra-2026-08-07 tak ber-tag → ketiadaan tag berarti "tak terekam", bukan
+# di-default ke tebakan.
 _BTTS_GATE_REASONS = frozenset({
     # lolos → Yes
     "pass",              # cascade utama meloloskan (xGA / form-blend / poisson)
@@ -421,6 +422,23 @@ _BTTS_GATE_REASONS = frozenset({
     "drought",           # scoring drought, syarat override tak terpenuhi
     # ditolak → No, BUKAN kandidat
     "below_thr",         # p_yes di bawah ambang DASAR → No yang genuine
+})
+
+# Alasan di bawah adalah kebijakan *abstain*, bukan bukti bahwa event lawannya
+# lebih mungkin. Arah selalu diputuskan dari ``effective_p_yes``; alasan ini
+# hanya menghapus kandidat dari Best Bet dan value-bet. ``below_thr`` sengaja
+# tidak ada: P(No) yang benar-benar > 50% tetap sebuah arah model, bukan gate.
+_BTTS_NO_BET_REASONS = frozenset({
+    "xga_low",
+    "lam_away",
+    "form_blend",
+    "poisson_noxga",
+    "lopsided",
+    "cup_leg1",
+    "drought",
+    "gray_rescue",
+    "contra_market",
+    "cross_market",
 })
 
 # Ambang DASAR pick Yes. Dipisah jadi konstanta supaya atribusi "ditolak karena
@@ -1234,24 +1252,18 @@ def _python_select_markets(
     _p_btts_yes = p_btts_yes  # effective value — bisa di-adjust oleh xGA/GAP blend
     _btts_xga_blend_note = ""
 
-    # GAP BTTS blend — aktif HANYA untuk liga tanpa xGA data (Eerste Divisie, Süper Lig, dll).
-    # Untuk liga dengan xGA (PL, Bundesliga, dll), xGA-blend di bawah sudah cukup.
-    # Blend 50/50 Ensemble + GAP jika divergensi > 10pp dan GAP valid (> 0).
+    # Legacy GAP-BTTS is quarantined from production selection.  Its historical
+    # fit read mutable season aggregates, so it may be logged for diagnosis but
+    # must not affect probability, confidence, edge, gates, or Best Bet.  The
+    # replacement is a separately frozen PIT shadow arm.
     _gap_btts_pct = float(poisson_data.get("gap_btts_pct") or -1)
-    # #2: magnitude disagreement BTTS (Ensemble goal-rate vs GAP-BTTS shot-process).
-    # Pakai p_btts_yes ASLI (pre-blend) vs GAP. None bila GAP-BTTS absen.
-    _btts_disagreement = round(abs(_gap_btts_pct - p_btts_yes), 1) if _gap_btts_pct > 0 else None
-    _has_xga_btts = h_xga >= 0.5 and a_xga >= 0.5  # sama dengan _has_xga di bawah
-    if _gap_btts_pct > 0 and not _has_xga_btts and not has_drought:
-        if abs(_gap_btts_pct - p_btts_yes) > 10.0:
-            _p_btts_yes = round(0.50 * p_btts_yes + 0.50 * _gap_btts_pct, 1)
-            _btts_xga_blend_note = (
-                f" [GAP-BTTS fallback: Ensemble={p_btts_yes:.1f}% GAP={_gap_btts_pct:.1f}% → eff={_p_btts_yes:.1f}%]"
-            )
-            logger.info(
-                f"[PySelect] BTTS GAP-fallback (no xGA): Ensemble={p_btts_yes:.1f}% "
-                f"GAP={_gap_btts_pct:.1f}% → blend={_p_btts_yes:.1f}%"
-            )
+    _btts_disagreement = None
+    if _gap_btts_pct > 0:
+        logger.info(
+            "[PySelect] BTTS legacy GAP quarantined: Ensemble=%.1f%% GAP=%.1f%% "
+            "(diagnostic-only; no production effect)",
+            p_btts_yes, _gap_btts_pct,
+        )
     if p_btts_yes >= 34.0 and h_xga >= 1.2 and a_xga >= 1.2 and not has_drought:
         _p_score_away_xga = (1.0 - math.exp(-h_xga)) * 100  # P(away ≥ 1) dari h_xga
         _p_score_home_xga = (1.0 - math.exp(-a_xga)) * 100  # P(home ≥ 1) dari a_xga
@@ -1415,9 +1427,16 @@ def _python_select_markets(
         _is_uefa_club_btts = match_league in {
             "Champions League", "Europa League", "Conference League",
         }
-        _btts_yes_threshold = 53.0 if _is_uefa_club_btts else 60.0
-        _btts_thr_raiser = "cup_leg1"
-        logger.info(f"[Cup-BTTS] Leg 1 threshold raised: 50% → 60% (effective BTTS={_p_btts_yes:.1f}%)")
+        _cup_leg1_threshold = 53.0 if _is_uefa_club_btts else 60.0
+        _old_btts_yes_threshold = _btts_yes_threshold
+        _btts_yes_threshold = max(_btts_yes_threshold, _cup_leg1_threshold)
+        if _btts_yes_threshold > _old_btts_yes_threshold:
+            _btts_thr_raiser = "cup_leg1"
+        logger.info(
+            f"[Cup-BTTS] Leg 1 threshold: {_old_btts_yes_threshold:.0f}% "
+            f"→ {_btts_yes_threshold:.0f}% (cup={_cup_leg1_threshold:.0f}%, "
+            f"effective BTTS={_p_btts_yes:.1f}%)"
+        )
 
     # _has_xga: True jika league punya xG data (PL, Bundesliga, dll).
     # Championship/lower leagues: h_xga/a_xga ≈ 0 → jangan pakai xGA sebagai gate.
@@ -1567,15 +1586,28 @@ def _python_select_markets(
                 if (_btts_thr_raiser and _p_btts_yes >= _BTTS_BASE_YES_THR)
                 else "below_thr"
             )
-    # BTTS No skeptic gate: jika P(Yes) > league baseline tapi kita pick No → conf capped
+    # Keputusan cascade di atas dipertahankan semata-mata untuk MENILAI kualitas
+    # kandidat dan memberi alasan abstain. Ia tidak boleh memutus arah taruhan.
+    # Contoh bug lama: P(Yes)=51.5% + xGA rendah berakhir sebagai pick No dengan
+    # P(No)=48.5%. Arah sekarang satu-satunya fungsi dari probabilitas final.
+    _cascade_gate_reason = _btts_gate_reason
+    _btts_gate_reasons: list[str] = []
+    if _cascade_gate_reason in _BTTS_NO_BET_REASONS:
+        _btts_gate_reasons.append(_cascade_gate_reason)
+    pick_btts = "Yes" if _p_btts_yes >= _BTTS_BASE_YES_THR else "No"
+
+    # BTTS No skeptic gate: jika P(Yes) > league baseline tapi arah model adalah No
+    # → confidence capped. Ini bukan pembalik arah.
     if pick_btts == "No" and _p_btts_yes > _btts_league_baseline:
         logger.info(
-            f"[PySelect] BTTS No skeptic: p_yes={_p_btts_yes:.1f}% > baseline={_btts_league_baseline:.0f}% tapi pick No → conf capped"
+            f"[PySelect] BTTS No skeptic: p_yes={_p_btts_yes:.1f}% > baseline={_btts_league_baseline:.0f}% → conf capped"
         )
 
     # ── Contra-market gate (NT-ONLY) ──────────────────────────────────────────
-    # Jika model pick No tapi market net lean Yes (implied_yes > 50%) dan model
-    # LEBIH conservative dari market (≥5pp gap) → flip ke Yes.
+    # Jika arah model No tapi market net lean Yes dan model ≥5pp lebih
+    # conservative, ini adalah konflik data. Jangan membalik arah ke Yes (pasar
+    # bukan bukti probabilitas model); tandai sebagai No Bet agar keputusan dapat
+    # dievaluasi forward tanpa taruhan lawan yang artifisial.
     # Rationale: DC-NT systematically underestimate λ_away underdog; market
     # (liquid WC/major NT) lebih cepat update dari model. Gap ≥5pp = signal nyata,
     # bukan noise round-trip devig. Tidak berlaku saat market juga lean No.
@@ -1596,15 +1628,15 @@ def _python_select_markets(
         and _cm_implied_yes > 50.0                     # market net lean Yes
         and _p_btts_yes < _cm_implied_yes - 5.0        # model ≥5pp lebih conservative
     ):
-        pick_btts = "Yes"
+        _btts_gate_reasons.append("contra_market")
         _btts_xga_blend_note += (
-            f" [ContraMarket-flip: mkt_yes={_cm_implied_yes:.1f}%>50% "
-            f"model_yes={_p_btts_yes:.1f}% gap={_cm_implied_yes - _p_btts_yes:.1f}pp → flip No→Yes]"
+            f" [ContraMarket-no-bet: mkt_yes={_cm_implied_yes:.1f}%>50% "
+            f"model_yes={_p_btts_yes:.1f}% gap={_cm_implied_yes - _p_btts_yes:.1f}pp → No Bet]"
         )
         logger.info(
-            f"[BTTS-ContraMarket] Flip No→Yes: mkt_implied_yes={_cm_implied_yes:.1f}%>50% "
+            f"[BTTS-ContraMarket] No Bet: mkt_implied_yes={_cm_implied_yes:.1f}%>50% "
             f"model_yes={_p_btts_yes:.1f}% (gap={_cm_implied_yes - _p_btts_yes:.1f}pp≥5pp) "
-            f"→ market lebih informatif untuk underdog attack"
+            f"→ direction model dipertahankan, konflik di-abstain"
         )
 
     model_pct_btts = _p_btts_yes if pick_btts == "Yes" else (100.0 - _p_btts_yes)
@@ -1693,6 +1725,13 @@ def _python_select_markets(
             f"Δ={_btts_disagreement:.1f}pp ({_lbl}) → conf {_old_cb:.3f}→{conf_btts:.3f}"
         )
 
+    # Gate = abstain. Confidence 0.52 is a sentinel for a structurally
+    # ineligible market, not an estimate of the selected direction's accuracy.
+    _btts_is_gated = bool(_btts_gate_reasons)
+    _btts_primary_gate_reason = _btts_gate_reasons[0] if _btts_gate_reasons else None
+    if _btts_is_gated:
+        conf_btts = 0.52
+
     result_btts = {
         "prediction": pick_btts, "confidence": conf_btts,
         # model_pct/edge eksplisit, paritas dgn result_ou. Observabilitas saja untuk
@@ -1701,6 +1740,9 @@ def _python_select_markets(
         # tetap regex-parse `reasoning`. Berguna kalau nanti angka ini dipersist.
         "model_pct": round(model_pct_btts, 1),
         "edge": edge_btts,
+        "gated": _btts_is_gated,
+        "gate_reason": _btts_primary_gate_reason,
+        "gate_reasons": list(_btts_gate_reasons),
         "reasoning": (
             f"Ensemble BTTS={p_btts_yes:.1f}%{_btts_xga_blend_note}; home xGA={h_xga:.2f} away xGA={a_xga:.2f}; "
             f"pick={pick_btts} model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}%"
@@ -2384,31 +2426,29 @@ def _python_select_markets(
                 else model_pct_btts <= best_ou_model_pct
             )
             if _btts_weaker:
-                # BTTS edge lebih lemah → flip BTTS Yes → No
-                pick_btts = "No"
-                model_pct_btts = round(100.0 - _p_btts_yes, 1)
-                implied_btts = _btts_implied("No")   # implied No (real odds / komplemen baseline)
-                edge_btts = round(model_pct_btts - implied_btts, 1)
-                conf_btts = 0.55
+                # BTTS candidate lebih lemah → jangan flip Yes menjadi No.
+                # Konflik BTTS Yes + Under 2.5 ketika P(1-1) rendah adalah alasan
+                # untuk abstain, bukan bukti P(No) bertambah. Arah/probabilitas
+                # tetap konsisten dengan ``effective_p_yes`` dan market ini tidak
+                # boleh menjadi Best Bet ataupun value bet.
+                if "cross_market" not in _btts_gate_reasons:
+                    _btts_gate_reasons.append("cross_market")
+                _btts_is_gated = True
+                _btts_primary_gate_reason = _btts_primary_gate_reason or "cross_market"
+                conf_btts = 0.52
                 result_btts.update({
-                    "prediction": "No",
                     "confidence": conf_btts,
-                    "model_pct": model_pct_btts,
-                    "edge": edge_btts,
-                    # Tulis ULANG model/implied/edge pasca-flip. Dulu hanya tag yang
-                    # di-append sehingga `model=` tetap P(Yes) pra-flip — itu tak jadi
-                    # masalah selama `_parse_model_prob` meng-invert BUTA setiap pick
-                    # BTTS No. Begitu inversi buta itu dihapus (audit kelas-1 #2),
-                    # jalur ini WAJIB menulis P(No)-nya sendiri.
-                    "reasoning": result_btts["reasoning"] + (
-                        f" [cross→No: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%; "
-                        f"model={model_pct_btts:.1f}% vs implied={implied_btts:.1f}% "
-                        f"→ edge={edge_btts:+.1f}%]"
-                    ),
+                    "gated": True,
+                    "gate_reason": _btts_primary_gate_reason,
+                    "gate_reasons": list(_btts_gate_reasons),
                 })
+                result_btts["reasoning"] = result_btts["reasoning"] + (
+                    f" [cross→NoBet: BTTS Yes+Under2.5, P(1-1)={_p_1_1:.1f}%<8%; "
+                    f"direction=Yes P(Yes)={model_pct_btts:.1f}% preserved]"
+                )
                 logger.info(
-                    f"[Cross-market] BTTS Yes→No (edge_btts={edge_btts:+.1f}% ≤ edge_ou={edge_ou:+.1f}%,"
-                    f" P(1-1)={_p_1_1:.1f}%)"
+                    f"[Cross-market] BTTS No Bet (direction=Yes P(Yes)={model_pct_btts:.1f}%, "
+                    f"P(1-1)={_p_1_1:.1f}%)"
                 )
             else:
                 # O/U edge lebih lemah → flip Under 2.5 → Over 2.5
@@ -4223,8 +4263,10 @@ def _python_select_markets(
         _has_xga                                               # xGA data tersedia (≥0.5)
         or (home_btts_rate is not None and away_btts_rate is not None)  # atau team BTTS rate dari form history
     )
-    _btts_yes_eligible = (pick_btts == "Yes" and conf_btts >= 0.65)
+    _btts_yes_eligible = (not _btts_is_gated and pick_btts == "Yes" and conf_btts >= 0.65)
     _btts_no_eligible  = (
+        not _btts_is_gated
+        and
         pick_btts == "No"
         and edge_btts >= 3.0
         and model_pct_btts >= 58.0
@@ -4534,13 +4576,17 @@ def _python_select_markets(
             _minodds_gated.add(_mkt_key)
             logger.info(f"[MinOdds] {_mkt_key} {_raw:.3f} < {_MIN_PICK_ODDS:.2f} → gated")
 
-    # Apply BTTS min-odds gate (BTTS tidak punya _gate_reason_btts variable, pakai manual)
+    # Apply BTTS min-odds gate. Preserve an earlier BTTS structural reason instead
+    # of overwriting it; the complete ordered list remains in ``gate_reasons``.
     if "btts" in _gate_reason_minodds:
         _r_btts = _gate_reason_minodds["btts"]
         result_btts["confidence"] = min(result_btts.get("confidence", 0.52), 0.52)
         result_btts["gated"] = True
-        result_btts["gate_reason"] = _r_btts
-        result_btts["reasoning"] = (result_btts.get("reasoning") or "") + f" [GATED: {_r_btts}]"
+        result_btts["gate_reason"] = result_btts.get("gate_reason") or _r_btts
+        result_btts["gate_reasons"] = [
+            *(result_btts.get("gate_reasons") or []),
+            *([] if _r_btts in (result_btts.get("gate_reasons") or []) else [_r_btts]),
+        ]
 
     # FIX audit #1: best_bet di pick short-priced → re-select dari _bb_scores tanpa
     # market ter-gate MinOdds (minconv gate identik seleksi awal); tanpa kandidat → null.
@@ -4584,12 +4630,17 @@ def _python_select_markets(
     # (boost pasca-gate, mis. CAI/TCI, membatalkan flag).
     for _gres, _greason in ((result_1x2, None), (result_ou, _gate_reason_ou),
                             (result_ah, _gate_reason_ah), (result_eu, _gate_reason_eu),
-                            (result_btts, None), (result_double_chance, None)):
-        _is_g = bool(_greason) and (_gres.get("confidence") or 1.0) <= 0.521
+                            (result_btts, result_btts.get("gate_reason")),
+                            (result_double_chance, None)):
+        _is_g = bool(_gres.get("gated")) or (
+            bool(_greason) and (_gres.get("confidence") or 1.0) <= 0.521
+        )
         _gres["gated"] = _is_g
         if _is_g:
-            _gres["gate_reason"] = _greason
-            _gres["reasoning"] = (_gres.get("reasoning") or "") + f" [GATED: {_greason}]"
+            _gres["gate_reason"] = _gres.get("gate_reason") or _greason
+            _marker = f"[GATED: {_gres.get('gate_reason')}]"
+            if _marker not in (_gres.get("reasoning") or ""):
+                _gres["reasoning"] = (_gres.get("reasoning") or "") + f" {_marker}"
 
     # Simpan RAW confidence (pre-Platt) per market — dipersist ke kolom
     # Prediction.raw_confidence; refit Platt fit di nilai ini (anti double-cal).

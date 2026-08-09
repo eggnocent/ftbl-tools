@@ -84,10 +84,22 @@ def test_mirror_side_is_now_clamped(p_yes):
 
 # ── 2. anti-regresi: band lama tetap dijaga ──────────────────────────────────
 
-@pytest.mark.parametrize("p_yes", [50.0, 53.0, 55.0, 57.0])
+@pytest.mark.parametrize("p_yes", [53.0, 55.0, 57.0])
 def test_original_band_still_clamped(p_yes):
     r = btts(p_yes)
     assert r["raw_confidence"] == pytest.approx(CLAMP, abs=1e-6)
+
+
+def test_structural_no_bet_overrides_borderline_confidence_sentinel():
+    """Di p=50 tanpa xGA/form, kualitas input tak cukup untuk dieksekusi.
+
+    Band confidence tetap simetris untuk kandidat yang layak, tetapi abstain
+    struktural harus menang agar 0.57 tidak disalahartikan sebagai confidence.
+    """
+    r = btts(50.0)
+    assert r["gated"] is True
+    assert r["gate_reason"] == "poisson_noxga"
+    assert r["raw_confidence"] == pytest.approx(0.52, abs=1e-6)
 
 
 # ── 3. KONTROL DISKRIMINATIF: di luar band tak boleh ter-clamp ───────────────
@@ -113,6 +125,9 @@ def test_band_is_symmetric_around_fifty():
         r = btts(p)
         inside = abs(p - 50.0) <= ms._BTTS_BORDERLINE_PP
         clamped = r["raw_confidence"] == pytest.approx(CLAMP, abs=1e-6)
+        if r["gated"]:
+            assert r["raw_confidence"] == pytest.approx(0.52, abs=1e-6)
+            continue
         if inside:
             assert clamped, f"p_yes={p} di dalam band tapi tidak ter-clamp"
         else:

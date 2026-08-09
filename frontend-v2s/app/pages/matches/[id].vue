@@ -2317,9 +2317,9 @@ onUnmounted(() => {
                       <span
                         v-if="pred.is_gated"
                         class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-red-100 text-red-700"
-                        title="Confidence di-collapse oleh gate sistem — market ini sengaja dikecualikan dari best bet; 52% bukan estimasi terkalibrasi. Detail di reasoning."
+                        title="NO BET: arah/probabilitas tetap ditampilkan untuk audit, tetapi market ini sengaja dikecualikan dari Best Bet dan value bet. 52% adalah sentinel gate, bukan estimasi terkalibrasi. Detail di reasoning."
                       >
-                        ⛔ GATED
+                        ⛔ NO BET
                       </span>
                       <span
                         v-if="pred.is_value_bet"

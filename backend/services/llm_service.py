@@ -1934,7 +1934,7 @@ def predict_match(
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──
     from backend.core.math.gap import (
         compute_gap_score, predict_ou_gap, load_gap_coeffs,
-        compute_gap_btts_pressures, predict_btts_gap, load_gap_btts_coeffs,
+        compute_gap_btts_pressures,
     )
     try:
         _gap = compute_gap_score(home_stats, away_stats)
@@ -1961,25 +1961,18 @@ def predict_match(
                 f"→ P(O2.5)={_gap_ou}%"
             )
 
-            # ── GAP BTTS ──
+            # ── GAP BTTS pressure snapshot ──
+            # The old GAP-BTTS probability included bookmaker odds and coefficients
+            # fitted from mutable TeamStats.  It is deliberately no longer emitted
+            # into production selection.  Only raw non-market pressures are kept
+            # for the PIT shadow feature capture performed by prediction_service.
             _pressures = compute_gap_btts_pressures(_gap)
             if _pressures is not None:
-                _bk_btts = None
-                if market_odds and "btts" in market_odds:
-                    _btts_odds = market_odds["btts"]
-                    _bk_btts = _btts_odds.get("implied_yes")
-                _gap_btts = predict_btts_gap(
-                    _pressures["home_pressure"],
-                    _pressures["away_pressure"],
-                    _bk_btts,
-                    load_gap_btts_coeffs(),
-                )
-                poisson_data["gap_btts_pct"]    = _gap_btts
                 poisson_data["gap_btts_pressures"] = _pressures
                 logger.info(
                     f"[GAP-BTTS] home_pressure={_pressures['home_pressure']} "
                     f"away_pressure={_pressures['away_pressure']} "
-                    f"→ P(BTTS Yes)={_gap_btts}%"
+                    "→ PIT shadow feature ready (production selector untouched)"
                 )
     except Exception as _e:
         logger.warning(f"[GAP] skipped: {_e}")

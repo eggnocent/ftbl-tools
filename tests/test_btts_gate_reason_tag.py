@@ -33,6 +33,41 @@ import backend.services.market_service as ms
 TAG_RE = re.compile(r"\[btts-gate:(\w+) p=([\d.]+) thr=([\d.]+)\]")
 
 
+def _poisson_for_btts_gate(*, p_yes: float, home_win: float = 45.0,
+                           away_win: float = 27.0, lam_home: float = 1.4,
+                           lam_away: float = 1.2) -> dict:
+    return {
+        "p1x2": {"home": home_win, "draw": max(0.0, 100.0 - home_win - away_win), "away": away_win},
+        "p_btts": {"yes": p_yes},
+        "ou_table": {"1.5": 70.0, "2.5": 45.0, "3.5": 22.0},
+        "at_table": {},
+        "ah_table": {},
+        "eu_table": {},
+        "lambda_home": lam_home,
+        "lambda_away": lam_away,
+        "expected_margin": lam_home - lam_away,
+        "top_scores": [{"score": "2-0", "prob_pct": 13.0}],
+        "p_1_1_pct": 5.0,
+    }
+
+
+def _run_btts_gate_probe(poisson_data: dict, *, cup_context: dict | None = None) -> dict:
+    return ms._python_select_markets(
+        poisson_data=poisson_data,
+        market_odds=None,
+        h2h=[],
+        turn1_verdict="",
+        home_team="Home",
+        away_team="Away",
+        match_league="Champions League",
+        cup_context=cup_context,
+        home_xga_pm=0.0,
+        away_xga_pm=0.0,
+        n_home_matches=30,
+        n_away_matches=30,
+    )["btts"]
+
+
 # ── 1. vokabulari tertutup & terpakai ────────────────────────────────────────
 
 def test_vocabulary_is_closed_and_documented():
@@ -66,28 +101,14 @@ def test_no_reason_written_outside_the_vocabulary():
     assert not extra, f"alasan di luar vokabulari: {sorted(extra)}"
 
 
-# ── 2. KONTROL TERPENTING: penanda, bukan gate ───────────────────────────────
+# ── 2. KONTROL TERPENTING: gate menahan eksekusi, bukan arah ─────────────────
 
-def test_tag_is_a_marker_and_never_feeds_a_decision():
-    """`_btts_gate_reason` hanya boleh dibaca saat merakit string reasoning.
-
-    Kalau ia pernah muncul di sebuah kondisi (`if`), ia berhenti jadi observasi
-    dan mulai menyetir keputusan — persis yang membuat tag ini tak bisa dipercaya
-    sebagai alat audit. Dicek di SUMBER karena inilah kelas kesalahan yang tak
-    terlihat di output mana pun.
-    """
+def test_cascade_reason_can_only_control_no_bet_not_direction():
+    """Cascade menjadi alasan No Bet; arah berasal dari effective probability."""
     src = inspect.getsource(ms)
-    for ln in src.splitlines():
-        st = ln.strip()
-        if "_btts_gate_reason" not in st or st.startswith("#"):
-            continue
-        if st.startswith("_btts_gate_reason =") or "_btts_gate_reason = " in st:
-            continue  # assignment
-        if "btts-gate:" in st:
-            continue  # perakitan string reasoning
-        if st.startswith("if _btts_gate_reason else") or "if _btts_gate_reason else" in st:
-            continue  # guard string kosong di f-string
-        pytest.fail(f"`_btts_gate_reason` dipakai di luar assignment/reasoning: {st}")
+    assert "_cascade_gate_reason = _btts_gate_reason" in src
+    assert "if _cascade_gate_reason in _BTTS_NO_BET_REASONS:" in src
+    assert 'pick_btts = "Yes" if _p_btts_yes >= _BTTS_BASE_YES_THR else "No"' in src
 
 
 def test_thr_raiser_never_feeds_the_threshold_itself():
@@ -151,3 +172,36 @@ def test_absent_tag_means_unrecorded_not_a_default():
     """Baris pra-2026-08-07 tak ber-tag. Ketiadaan tag harus terbaca sebagai
     'tak terekam', bukan di-default ke salah satu alasan."""
     assert TAG_RE.search("Ensemble BTTS=48.0%; pick=No model=52.0% vs implied=50.0%") is None
+
+
+def test_lopsided_threshold_not_lowered_by_cup_leg1():
+    """Jika lopsided sudah menaikkan threshold ke 60, cup leg1 tak boleh
+    menurunkannya ke threshold UEFA 53.
+
+    Repro audit: favorit 80%, λ_sum 2.60, UCL leg 1, BTTS efektif 53.1%.
+    Sebelum fix, cup leg1 overwrite ambang 60→53 sehingga pick lolos Yes.
+    """
+    result = _run_btts_gate_probe(
+        _poisson_for_btts_gate(p_yes=56.5, home_win=80.0, away_win=8.0, lam_home=1.9, lam_away=0.7),
+        cup_context={"first_leg": None, "single_match": False, "competition_type": "uefa"},
+    )
+
+    tag = TAG_RE.search(result["reasoning"])
+    assert result["prediction"] == "Yes"
+    assert result["gated"] is True
+    assert result["gate_reason"] == "lopsided"
+    assert tag
+    assert tag.group(1) == "lopsided"
+    assert float(tag.group(3)) == 60.0
+
+
+def test_cup_leg1_can_still_raise_threshold_when_lopsided_inactive():
+    result = _run_btts_gate_probe(
+        _poisson_for_btts_gate(p_yes=56.0, home_win=52.0, away_win=23.0, lam_home=1.45, lam_away=1.05),
+        cup_context={"first_leg": None, "single_match": False, "competition_type": "uefa"},
+    )
+
+    tag = TAG_RE.search(result["reasoning"])
+    assert tag
+    assert tag.group(1) == "cup_leg1"
+    assert float(tag.group(3)) == 53.0

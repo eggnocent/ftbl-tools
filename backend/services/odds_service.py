@@ -1313,6 +1313,16 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
         )
     except Exception as exc:
         logger.warning("[AH-FwdEval] closing snapshot failed match %s: %s", match_id, exc)
+    try:
+        from backend.services.btts_forward_evaluation_service import capture_closing_snapshots
+        btts_result = capture_closing_snapshots(db, match=match, closing_odds=close_summary)
+        logger.info(
+            "[BTTS-FwdEval] closing match %s: valid=%s retry=%s missing=%s outside_window=%s",
+            match_id, btts_result["valid"], btts_result["retry_pending"],
+            btts_result["missing_exact_quote"], btts_result["outside_window"],
+        )
+    except Exception as exc:
+        logger.warning("[BTTS-FwdEval] closing snapshot failed match %s: %s", match_id, exc)
     logger.info(f"[CLV] Closing odds saved for match {match_id}: {updated} predictions updated")
     return updated
 
