@@ -180,21 +180,59 @@ def test_missing_canonical_identity_is_hard_block():
     assert readiness["blocking_reason_codes"] == ["IDENTITY_CANONICAL_MISSING"]
 
 
-def test_eu_handicap_only_uses_supported_quote_proxies():
+def test_eu_handicap_requires_an_exact_executable_proxy_contract():
     active = build_prediction_readiness(
         audit_snapshot=_audit(),
         market_odds=_fresh_1xbet(),
         model_result={**_model_result(), "best_bet": {"market": "eu_handicap", "selection": "Home +1"}},
         persist_requested=False,
     )
+    negative_odds = _fresh_1xbet()
+    negative_odds["spreads_lines"] = [{
+        "line": -1.5,
+        "home": 1.90,
+        "away": 2.00,
+        "implied_home": 0.51,
+        "implied_away": 0.49,
+    }]
+    negative_active = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=negative_odds,
+        model_result={**_model_result(), "best_bet": {"market": "eu_handicap", "selection": "Home -1"}},
+        persist_requested=False,
+    )
+    negative_two_odds = _fresh_1xbet()
+    negative_two_odds["spreads_lines"] = [{
+        "line": -2.5,
+        "home": 3.10,
+        "away": 1.42,
+        "implied_home": 0.31,
+        "implied_away": 0.69,
+    }]
+    negative_two_active = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=negative_two_odds,
+        model_result={**_model_result(), "best_bet": {"market": "eu_handicap", "selection": "Home -2"}},
+        persist_requested=False,
+    )
+    wrong_line_odds = _fresh_1xbet()
+    wrong_line_odds["spreads_lines"] = [{
+        "line": -1.25,
+        "home": 1.90,
+        "away": 2.00,
+        "implied_home": 0.51,
+        "implied_away": 0.49,
+    }]
     blocked = build_prediction_readiness(
         audit_snapshot=_audit(),
-        market_odds=_fresh_1xbet(),
+        market_odds=wrong_line_odds,
         model_result={**_model_result(), "best_bet": {"market": "eu_handicap", "selection": "Home -1"}},
         persist_requested=False,
     )
 
     assert active["ready_for_market_selection"] is True
+    assert negative_active["ready_for_market_selection"] is True
+    assert negative_two_active["ready_for_market_selection"] is True
     assert blocked["ready_for_market_selection"] is False
     assert "MARKET_EU_HANDICAP_MISSING" in blocked["blocking_reason_codes"]
 

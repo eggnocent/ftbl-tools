@@ -232,12 +232,20 @@ def _compute_ensemble_markets(
     _margin_distribution = {
         key: round(value, 8) for key, value in sorted(_margin_distribution.items(), key=lambda item: int(item[0]))
     }
+    _total_distribution: dict[str, float] = {}
+    for (h, a), probability in matrix.items():
+        key = str(h + a)
+        _total_distribution[key] = _total_distribution.get(key, 0.0) + probability
+    _total_distribution = {
+        key: round(value, 8) for key, value in sorted(_total_distribution.items(), key=lambda item: int(item[0]))
+    }
 
     return {
         "lambda_home": round(lam_home, 2),
         "lambda_away": round(lam_away, 2),
         "expected_margin": round(_exp_margin, 3),
         "margin_distribution": _margin_distribution,
+        "total_distribution": _total_distribution,
         "model_used":  model_used,
         "var_home":    var_home,
         "var_away":    var_away,

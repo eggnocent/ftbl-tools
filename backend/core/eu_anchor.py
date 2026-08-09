@@ -1,4 +1,4 @@
-"""Anchor implied-probability untuk market EU Handicap — SATU sumber kebenaran.
+"""Anchor analitis implied-probability untuk market EU Handicap.
 
 Kenapa modul terpisah: anchor EU dulu ditulis DUA KALI dengan hasil BERBEDA untuk
 market yang sama (audit EU garis 0, 2026-07-28):
@@ -23,7 +23,9 @@ klasifikasi value-bet. Ini pola mixed-anchor yang ditutup audit kelas-2 untuk se
 garis EU, terulang di jalur value-bet.
 
 Menambal `detect_value_bets` saja tidak cukup — dua implementasi akan drift lagi. Jadi
-logikanya diangkat ke sini dan KEDUA pemanggil wajib lewat `eu_implied()`.
+logika analitisnya diangkat ke sini. Batas actionability (quote exact vs interpolasi/
+derivasi) berada di `backend.core.eu_quote.resolve_eu_quote` dan wajib dipakai oleh
+selector, value-bet, dan forward evaluation.
 
 Padanan pasar riil per garis (semantik EU sistem ini = 3-arah, seri setelah handicap =
 LOSS — lihat `prediction_service._evaluate_prediction`, cabang eu_handicap):
@@ -31,9 +33,9 @@ LOSS — lihat `prediction_service._evaluate_prediction`, cabang eu_handicap):
     EU  0 ↔ 1X2 menang outright (h2h, Shin de-vig)
     EU −1 ↔ AH −1.5 (menang ≥2)    EU −2 ↔ AH −2.5 (menang ≥3)
 
-Sumber REAL = kuotasi pasar ({dc, 1x2, 1x2c, ah±x}); NON-REAL = {const, base} →
-pemanggil WAJIB men-nol-kan edge (audit kelas-2, paritas AH fix #4). Pakai
-`is_real_anchor()` — jangan hardcode daftar tag di pemanggil.
+`eu_implied()` dipertahankan untuk pembaca legacy/analitis. Jangan memakai tag
+sumbernya untuk menilai apakah taruhan executable: interpolasi AH dan komplemen
+1X2 dapat market-informed tetapi bukan kontrak yang dapat dipasang.
 
 CATATAN: 1xBet (sumber odds utama) tak pernah menguotasi EU handicap maupun Draw-No-Bet
 — group G2-nya Asian handicap, terverifikasi 0/617 baris punya harga seri dan tak ada

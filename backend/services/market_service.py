@@ -4,10 +4,7 @@ import os
 import json
 from pathlib import Path
 
-from backend.core.eu_anchor import (
-    eu_implied as _eu_implied,
-    is_real_anchor as _eu_src_is_real,
-)
+from backend.core.eu_quote import resolve_eu_quote
 from backend.core.ah_quote import resolve_ah_quote
 from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
@@ -114,7 +111,7 @@ def nt_xconf_market_divergence(
 # Bobot shrink λ DC-NT → λ pasar saat DC-NT lawan pasar likuid (lihat llm_service
 # [NT-MktAnchor]). 0.75 = pasar-dominan tapi pertahankan 25% DC-NT (sinyal
 # independen tervalidasi 54.5%). HARUS cukup tinggi utk meng-FLIP favorit Poisson
-# ke arah pasar (kalau tidak, stat_fav tetap arah DC-NT → AH/EU/DC ikut arah lama →
+# ke arah pasar (kalau tidak, poisson_side_fav tetap arah DC-NT → AH/EU/DC ikut arah lama →
 # kartu incoherent — justru cacat #1 yang mau dibasmi). UNVALIDATED (NT-odds n≈5) — tunable.
 NT_MARKET_ANCHOR_W = float(os.getenv("NT_MARKET_ANCHOR_W", "0.75"))
 
@@ -676,8 +673,20 @@ def _python_select_markets(
     lam_away = float(poisson_data.get("lambda_away", 1.3))
     lam_gap  = abs(lam_home - lam_away)
     lam_sum  = lam_home + lam_away
-    stat_fav = "Home" if ph >= pa else "Away"
-    poisson_fav = stat_fav   # simpan sebelum di-overwrite oleh pick_1x2 — dipakai EU HDP
+    # "Sisi tim yang lebih kuat" bukan selalu outcome 1X2 paling mungkin: pada
+    # match ketat, Draw bisa menjadi argmax walau Away sedikit di atas Home.
+    # Handicap/EU hanya menerima sisi Home/Away, sedangkan semua keputusan 1X2
+    # wajib memakai argmax tiga outcome agar Draw tidak diklasifikasikan Away.
+    poisson_side_fav = "Home" if ph >= pa else "Away"
+    poisson_fav = poisson_side_fav   # EU HDP tetap hanya memakai Home/Away.
+    # Rounded ensemble probabilities can tie.  Draw takes precedence whenever
+    # it shares the maximum, matching the draw-zone policy below; Home keeps
+    # the historic tie-break only for a Home/Away tie without Draw.
+    _draw_is_highest = pd_ >= ph and pd_ >= pa
+    poisson_1x2_pick = (
+        "Draw" if _draw_is_highest
+        else ("Home" if ph >= pa else "Away")
+    )
 
     # ── 1X2 — Hybrid LLM + Python ──
     # LLM Turn 1 direction dipakai sebagai pick awal — LLM punya konteks kualitatif
@@ -728,9 +737,8 @@ def _python_select_markets(
             }
             logger.info(f"[Knockout] Leg 2 1x2 shift: Home+5, Draw-3, Away-2 ({match_league})")
 
-    # Ambil arah dari LLM Turn 1; fallback ke stat_fav jika LLM tidak valid.
+    # Ambil arah dari LLM Turn 1; fallback ke outcome Poisson 1X2 jika LLM tidak valid.
     _llm_valid = turn1_1x2 in ("Home", "Away", "Draw")
-    _draw_is_highest = pd_ >= ph and pd_ >= pa
     # Cleanup dead-code (moderate audit, 2026-07-04): dulu ada rencana two-tier
     # ambiguity (<3pp coinflip / 3-7pp moderate / >=8pp normal) via
     # _true_coinflip/_moderate_ambig/_match_ambiguous — didefinisikan tapi tak
@@ -750,8 +758,12 @@ def _python_select_markets(
     )
 
     # ── LLM-Poisson agreement signals ──
-    _llm_poi_agree = _llm_valid and turn1_1x2 == stat_fav
-    _scenario_d = _llm_valid and turn1_1x2 == "Draw" and stat_fav == "Away"
+    _llm_poi_agree = _llm_valid and turn1_1x2 == poisson_1x2_pick
+    _scenario_d = (
+        _llm_valid
+        and turn1_1x2 == "Draw"
+        and poisson_1x2_pick == "Away"
+    )
 
     # ── LLM conviction signal dari Turn 1 verdict text ──
     # "Home advantage" / "Away likely" = strong → trust LLM direction
@@ -774,7 +786,7 @@ def _python_select_markets(
     _away_l5_wins = _count_l5_wins(away_form)
 
     _bad_form_flag = (
-        stat_fav == "Home"
+        poisson_side_fav == "Home"
         and _home_l5_wins <= 1
         and lam_gap < 1.0
         and ph < 60.0
@@ -813,7 +825,7 @@ def _python_select_markets(
                 )
             else:
                 logger.info(
-                    f"[PySelect] LLM DIVERGE: LLM={turn1_1x2} vs Poi={stat_fav} "
+                    f"[PySelect] LLM DIVERGE: LLM={turn1_1x2} vs Poi={poisson_1x2_pick} "
                     f"(ph={ph:.1f}% pd={pd_:.1f}% pa={pa:.1f}%, gap={_ph_pa_gap:.1f}pp)"
                 )
     else:
@@ -825,8 +837,8 @@ def _python_select_markets(
                 f"ph={ph:.1f}% pa={pa:.1f}% < 50% → Draw"
             )
         else:
-            pick_1x2 = stat_fav
-            logger.info(f"[PySelect] LLM off → Poisson: {stat_fav}")
+            pick_1x2 = poisson_1x2_pick
+            logger.info(f"[PySelect] LLM off → Poisson: {poisson_1x2_pick}")
 
     # [0.6] NT lintas-konfederasi: trust Poisson opponent-adjusted saat DISAGREE.
     # Deep-dive 2026-06-13 (620 match NT): pipeline LLM-primary menang tipis di
@@ -840,7 +852,7 @@ def _python_select_markets(
     _nt_xconf_override = False
     _nt_label_deferred = False   # cacat #3: [0.6a] defer (no-ladder) → guard akhir suppress
     if (_llm_valid and not _llm_poi_agree and not _scenario_d
-            and pick_1x2 != stat_fav
+            and pick_1x2 != poisson_1x2_pick
             and poisson_data.get("dc_source") == "nt"):
         try:
             from backend.core.math.dc_ratings_nt import confederation_of as _conf_of
@@ -876,7 +888,7 @@ def _python_select_markets(
             _mkt_fav = max((k for k in _imp if _imp[k] is not None),
                            key=lambda k: _imp[k], default=None) if _mkt_liquid else None
             _llm_pick = pick_1x2   # blm di-override → masih pick LLM
-            _lead_pp = ((_imp.get(_llm_pick) or 0.0) - (_imp.get(stat_fav) or 0.0)) * 100 \
+            _lead_pp = ((_imp.get(_llm_pick) or 0.0) - (_imp.get(poisson_1x2_pick) or 0.0)) * 100 \
                 if _mkt_liquid else 0.0
             if _mkt_liquid and _llm_pick == _mkt_fav and _lead_pp >= 10.0:
                 # cacat #3: arah 1x2 di-defer ke LLM/pasar, TAPI ph/pd/pa + EU/O-U/BTTS
@@ -887,15 +899,15 @@ def _python_select_markets(
                 logger.info(
                     f"[PySelect] NT x-confed override SKIPPED — konsensus LLM+pasar: "
                     f"LLM={_llm_pick}=mkt_fav (implied {(_imp[_llm_pick] or 0)*100:.1f}% vs "
-                    f"DC-NT {stat_fav} {(_imp.get(stat_fav) or 0)*100:.1f}%, lead {_lead_pp:+.1f}pp) "
+                    f"DC-NT {poisson_1x2_pick} {(_imp.get(poisson_1x2_pick) or 0)*100:.1f}%, lead {_lead_pp:+.1f}pp) "
                     f"→ trust 2-vs-1, arah TAK di-flip, no-bet ({_hcf} vs {_acf})"
                 )
             else:
                 logger.info(
-                    f"[PySelect] NT x-confed override: LLM={pick_1x2} → Poisson(adj)={stat_fav} "
+                    f"[PySelect] NT x-confed override: LLM={pick_1x2} → Poisson(adj)={poisson_1x2_pick} "
                     f"({_hcf} vs {_acf}; PIT adj 54.5% vs raw 42.9%, n=303)"
                 )
-                pick_1x2 = stat_fav
+                pick_1x2 = poisson_1x2_pick
                 _nt_xconf_override = True
 
     # [0.5] Draw override — Python inject Draw ketika _draw_zone aktif + LLM conviction tidak kuat
@@ -914,9 +926,9 @@ def _python_select_markets(
     if pick_1x2 == "Draw" and pd_ < 20.0 and not _draw_is_highest:
         logger.info(
             f"[PySelect] Draw safety: pd={pd_:.1f}%<20% dan bukan tertinggi "
-            f"→ override ke {stat_fav}"
+            f"→ override ke {poisson_1x2_pick}"
         )
-        pick_1x2 = stat_fav
+        pick_1x2 = poisson_1x2_pick
 
     # [2] Home skeptic gate — hindari Home pick yang lemah ketika lambda gap kecil.
     # Backtest: ph 45-50% dengan lam_gap 0.29-0.41 = 67% wrong rate.
@@ -951,15 +963,17 @@ def _python_select_markets(
             )
             pick_1x2 = _skeptic_new
 
-    # stat_fav tetap = Poisson favorite (line 117). Tidak di-overwrite oleh
+    # poisson_side_fav tetap = sisi statistik Home/Away. Tidak di-overwrite oleh
     # pick_1x2 agar AH/EU downstream tidak tercemar oleh 1x2 gates.
-    # AH direction ikut pick_1x2 langsung (line ~1110); EU ikut poisson_fav (line ~1438).
+    # AH follows its own expected-margin policy; EU follows poisson_fav.
 
     model_pct_1x2 = ph if pick_1x2 == "Home" else (pa if pick_1x2 == "Away" else pd_)
 
     # [5] Bookmaker odds untuk edge calculation + edge-flip jika negative edge besar
     h2h_odds = (market_odds or {}).get("h2h", {})
     _1x2_noodds_tag = ""
+    _draw_value_flip_shadow: dict | None = None
+    _draw_value_shadow_tag = ""
     if h2h_odds:
         implied_home = float(h2h_odds.get("implied_home", _bl_1x2["Home"] / 100)) * 100
         implied_draw = float(h2h_odds.get("implied_draw", _bl_1x2["Draw"] / 100)) * 100
@@ -1034,11 +1048,41 @@ def _python_select_markets(
                 pick_1x2 = _best_ha
                 model_pct_1x2 = _best_ha_pct
                 implied_1x2 = implied_home if _best_ha == "Home" else implied_away
+
+        # The production odds-flip intentionally evaluates only Home/Away.  Do
+        # not change the pick until forward evidence exists, but preserve a
+        # complete counterfactual whenever Draw was the omitted best-value leg.
+        _draw_edge = pd_ - implied_draw
+        _best_home_away_edge = max(ph - implied_home, pa - implied_away)
+        _final_pick_edge = model_pct_1x2 - implied_1x2
+        if (
+            _current_odds_edge < -5.0
+            and pick_1x2 != "Draw"
+            and _draw_edge > 0.0
+            and _draw_edge > _best_home_away_edge
+        ):
+            _draw_value_flip_shadow = {
+                "candidate": "Draw",
+                "model_probability": round(pd_ / 100.0, 8),
+                "implied_probability": round(implied_draw / 100.0, 8),
+                "edge": round(_draw_edge, 1),
+                "production_prediction": pick_1x2,
+                "production_edge": round(_final_pick_edge, 1),
+                "reason": "h2h_odds_flip_home_away_only",
+            }
+            _draw_value_shadow_tag = (
+                f" [DRAW-VALUE-SHADOW candidate=Draw edge={_draw_edge:+.1f}% "
+                f"production={pick_1x2} edge={_final_pick_edge:+.1f}%]"
+            )
+            logger.info(
+                f"[PySelect] draw-value shadow: Draw edge={_draw_edge:+.1f}% "
+                f"> best H/A={_best_home_away_edge:+.1f}% while production stays {pick_1x2}"
+            )
     else:
         implied_1x2 = _bl_1x2.get(pick_1x2, 46.0)
         # Audit kelas-2: tag-only (KEEP-FLAGGED). edge_1x2 vs baseline liga tetap
-        # dihitung — konsumennya kosmetik: conf final 1x2 di-override P(pick), 1x2
-        # BB-hard-excluded, odds-flip di dalam `if h2h_odds`, VB skip tanpa odds.
+        # dihitung — tanpa quote ia hanya konteks; 1X2 BB-hard-excluded, odds-flip
+        # ada di dalam `if h2h_odds`, dan value-bet skip tanpa odds.
         # Uji sinyal: edge-vs-baseline tak menambah info di atas model% (LRT negatif).
         _1x2_noodds_tag = " [1x2-no-odds: implied=baseline liga]"
 
@@ -1075,6 +1119,10 @@ def _python_select_markets(
         else:
             # Disagreement penalty → SHADOW (produksi tak di-penalti)
             _fwb_delta = -(0.025 if _llm_conviction == "weak" else 0.015)
+    # Keep the pre-cap value separate from the reported final confidence.  The
+    # reconciliation block later can then state whether the boost survived all
+    # risk caps instead of merely whether it was attempted here.
+    _conf_after_fwb_pre_cap = conf_1x2
 
     # ── Generic caps (tetap berlaku setelah agreement modifiers) ──
     if lam_gap < 0.3:
@@ -1147,16 +1195,22 @@ def _python_select_markets(
         if (turn1_arm or turn1_conv_src) else ""
     )
     result_1x2 = {
-        "prediction": pick_1x2, "confidence": conf_1x2,
+        "prediction": pick_1x2,
+        # Exact probability is a model fact; confidence is a separate
+        # risk-calibrated recommendation score and may be capped below it.
+        "model_probability": round(model_pct_1x2 / 100.0, 8),
+        "confidence": conf_1x2,
+        "confidence_basis": "risk_adjusted",
+        "draw_value_flip_shadow": _draw_value_flip_shadow,
         "fwb_shadow_delta": round(_fwb_delta, 4),
         "form_disagreement_flag": _form_disagree,
         "form_disagreement_haircut": _form_hc,
         "reasoning": (
-            f"LLM={turn1_1x2 or 'n/a'} Poi={stat_fav} [{_agree_tag}] conv={_llm_conviction} → final={pick_1x2}; "
+            f"LLM={turn1_1x2 or 'n/a'} Poi={poisson_1x2_pick} [{_agree_tag}] conv={_llm_conviction} → final={pick_1x2}; "
             f"Poisson: H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%; "
             f"λ_gap={lam_gap:.2f}; "
             f"model={model_pct_1x2:.1f}% vs implied={implied_1x2:.1f}% → edge={edge_1x2:+.1f}%"
-            + _1x2_noodds_tag + _shadow_tag + _fdis_tag + _t1_arm_tag
+            + _1x2_noodds_tag + _draw_value_shadow_tag + _shadow_tag + _fdis_tag + _t1_arm_tag
         ),
     }
 
@@ -3360,8 +3414,8 @@ def _python_select_markets(
     #    bug AH pra-fix-2026-06-13: home fav → implied ~21% → EU 0 edge +49 phantom
     #    (terverifikasi eksekusi di riset kelas-2, state spreads-only).
     #  - `h2h` = implied menang-OUTRIGHT → salah arah utk garis −1/−2 (butuh
-    #    P(menang ≥2/≥3), bukan P(menang)); utk garis 0 jalur [1x2] di
-    #    _eu_implied_fn sudah menangani h2h dgn benar.
+    #    P(menang ≥2/≥3), bukan P(menang)); legacy garis 0 memakai resolver
+    #    kontrak exact 1X2.
     # (Nilai konstantanya kini `eu_anchor.IMPLIED_EU_BASE`.)
     _dc_odds = (market_odds or {}).get("double_chance") or {}
 
@@ -3373,22 +3427,18 @@ def _python_select_markets(
     # Tanpa anchor riil, edge(+1) dihitung vs konstanta 63/58 sementara
     # P(menang∪seri) favorit ≈ 75-80% → edge fiktif +15pp → "+1 untuk favorit"
     # selalu menang seleksi. Dengan anchor, perbandingan antar garis jadi fair.
-    # Implementasi diangkat ke `backend/core/eu_anchor.py` (2026-07-28) karena anchor
-    # EU dulu ditulis dua kali dengan hasil BERBEDA: `detect_value_bets` meng-anchor
-    # EU ke ladder AH di garis numerik mentah (EU 0 → AH 0.0 yang push-refunded; EU +1
-    # → AH ±1.0 padahal padanannya Double Chance). Error dua arah, terbesar di +1 —
-    # 25/92 baris korpus berubah klasifikasi value-bet. Menambal satu sisi = drift lagi, jadi
-    # KEDUA pemanggil sekarang lewat `eu_anchor.eu_implied`. Refactor ini WAJIB no-op
-    # di sini — diverifikasi identik byte-per-byte di validate_eu_line0.py.
-    def _eu_implied_fn(side: str, n: int) -> tuple[float, str]:
-        return _eu_implied(side, n, market_odds)
+    # Actionability wajib lewat resolver kontrak bersama.  Estimasi hasil
+    # interpolasi/komplemen boleh dipakai sebagai konteks analisis, tetapi bukan
+    # harga taruhan dan tidak boleh menghasilkan edge/value-bet.
+    def _eu_quote_fn(side: str, n: int) -> dict:
+        return resolve_eu_quote(side, n, market_odds)
 
     def _eu_pct_fn(side: str, n: int) -> float | None:
         """P(side covers EU line at level n.
         n=-1: EU +1 (win OR draw, DNB)  → eu_table["+1.0"] / 100-eu_table["+0.0"]
         n= 0: EU  0 (win outright)      → eu_table["+0.0"] / pa
-        n= 1: EU -1 (win by 2+)         → eu_table["-1.0"] / 1-eu_table["+2.0"]
-        n= 2: EU -2 (win by 3+)         → eu_table["-2.0"] / 1-eu_table["+3.0"]
+        n= 1: EU -1 (win by 2+)         → eu_table["-1.0"] / 1-eu_table["+1.5"]
+        n= 2: EU -2 (win by 3+)         → eu_table["-2.0"] / 1-eu_table["+2.5"]
         """
         if side == "Home":
             if n == -1:
@@ -3404,9 +3454,11 @@ def _python_select_markets(
                 return round(100.0 - float(val), 1) if val is not None else None
             if n == 0:
                 return round(pa, 1)
-            # Away n≥1: P(away wins by n+1 goals) = 1 - eu_table[f"+{n+1:.1f}"]
-            # Bug fix: was "+{n:.1f}" (off by one — returned pa instead of P(win by 2+))
-            mirror_key = f"+{n + 1:.1f}"
+            # Away n≥1: use the equivalent half-line on the Home side.
+            # For integer score differences, 1-P(Home +(n+.5) wins) is exactly
+            # P(Away wins by n+1+).  The former +{n+1} lookup made Away -2
+            # request +3.0 even though both Poisson tables stop at +2.5.
+            mirror_key = f"+{n + 0.5:.1f}"
             val = eu_table.get(mirror_key)
             return round(100.0 - float(val), 1) if val is not None else None
 
@@ -3441,7 +3493,7 @@ def _python_select_markets(
         # aman daripada memaksa garis dalam ber-probabilitas rendah.
         eu_candidates = [0, 1, 2] if _EU_LINE0_LEGACY else [1, 2]
 
-    _eu_cands: list[tuple[int, float, float, str, bool]] = []  # (n, pct, implied, src, real)
+    _eu_cands: list[tuple[int, float, dict]] = []  # (n, model_pct, quote contract)
     for n in eu_candidates:
         pct_n = _eu_pct_fn(eu_side, n)
         if pct_n is None:
@@ -3465,37 +3517,41 @@ def _python_select_markets(
                     f" → skip to EU -1"
                 )
                 continue
-        implied_n, _imp_src = _eu_implied_fn(eu_side, n)
-        _real_n = _eu_src_is_real(_imp_src)
-        logger.debug(
-            f"[PySelect] EU n={n}: pct={pct_n:.1f}% implied={implied_n:.1f}%({_imp_src}) "
-            f"edge={pct_n - implied_n:+.1f}%{'' if _real_n else ' [non-real]'}"
+        _quote_n = _eu_quote_fn(eu_side, n)
+        _analysis_imp = _quote_n.get("analysis_implied_prob")
+        _analysis_text = f"{float(_analysis_imp) * 100:.1f}%" if _analysis_imp is not None else "n/a"
+        _edge_text = (
+            f"{pct_n - float(_quote_n['implied_prob']) * 100:+.1f}%"
+            if _quote_n.get("executable") else "n/a"
         )
-        _eu_cands.append((n, pct_n, implied_n, _imp_src, _real_n))
+        logger.debug(
+            f"[PySelect] EU n={n}: pct={pct_n:.1f}% implied={_analysis_text}"
+            f"[{_quote_n['source']}] edge={_edge_text} status={_quote_n['status']}"
+        )
+        _eu_cands.append((n, pct_n, _quote_n))
 
-    # Audit kelas-2 — seleksi garis dua rezim:
-    #  (1) Ada kandidat ber-anchor RIIL → EDGE-MAX hanya di antara kandidat riil.
-    #      Menutup mixed-anchor bias: dulu garis ber-implied konstanta (edge fiktif
-    #      +20..+49) bisa MENGALAHKAN garis ber-anchor pasar riil di loop yang sama.
-    #  (2) Nol kandidat riil (no-odds) → pct-target argmin|pct−62| (paritas
-    #      L*-target AH yang by-design edge-independent). Menghapus bias struktural
-    #      "+1 selalu menang vs konstanta 63/58".
-    #  Legacy arm (EDGE_NOODDS_LEGACY=1): edge-max campur seperti dulu.
+    # Ada quote kontrak persis → pilih edge tertinggi hanya di antara quote itu.
+    # Tanpa quote executable, line tetap boleh tampil sebagai analysis-only dengan
+    # target probabilitas; estimasi interpolasi tidak boleh menyamar sebagai edge.
     if _eu_cands:
-        _eu_real_cands = [c for c in _eu_cands if c[4]]
-        if _EDGE_NOODDS_LEGACY or _eu_real_cands == _eu_cands:
-            _eu_pick = max(_eu_cands, key=lambda c: c[1] - c[2])
-        elif _eu_real_cands:
-            _eu_pick = max(_eu_real_cands, key=lambda c: c[1] - c[2])
+        _eu_exec_cands = [c for c in _eu_cands if c[2].get("executable")]
+        if _eu_exec_cands:
+            _eu_pick = max(
+                _eu_exec_cands,
+                key=lambda c: c[1] - float(c[2]["implied_prob"]) * 100,
+            )
         else:
             _eu_pick = min(_eu_cands, key=lambda c: abs(c[1] - 62.0))
             logger.info(
-                f"[PySelect] EU no-real-anchor → pct-target: n={_eu_pick[0]} "
+                f"[PySelect] EU no-exact-quote → pct-target: n={_eu_pick[0]} "
                 f"pct={_eu_pick[1]:.1f}% (|pct−62| min di antara {len(_eu_cands)} kandidat)"
             )
         best_eu_n = _eu_pick[0]
         best_eu_pct_val = _eu_pick[1]
-        best_eu_edge_val = _eu_pick[1] - _eu_pick[2]
+        best_eu_edge_val = (
+            _eu_pick[1] - float(_eu_pick[2]["implied_prob"]) * 100
+            if _eu_pick[2].get("executable") else 0.0
+        )
 
     # Fallback: nothing passed gates
     # Favorit: coba -1 dulu, tapi hanya jika P(win by 2+) >= 35%.
@@ -3509,7 +3565,11 @@ def _python_select_markets(
             # P(win by 2+) cukup → gunakan EU -1
             best_eu_n = 1
             best_eu_pct_val = _pct_m1
-            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 1)[0]
+            _fallback_quote = _eu_quote_fn(eu_side, 1)
+            best_eu_edge_val = (
+                best_eu_pct_val - float(_fallback_quote["implied_prob"]) * 100
+                if _fallback_quote.get("executable") else 0.0
+            )
             logger.info(f"[PySelect] EU fav fallback to -1: pct={best_eu_pct_val:.1f}%")
         elif _EU_LINE0_LEGACY:
             # Arm legacy: garis 0 (outright win) sebagai catch-all seperti dulu.
@@ -3517,7 +3577,11 @@ def _python_select_markets(
             _pside = ph if eu_side == "Home" else pa
             best_eu_n = 0
             best_eu_pct_val = pct_0 if pct_0 is not None else round(_pside, 1)
-            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, 0)[0]
+            _fallback_quote = _eu_quote_fn(eu_side, 0)
+            best_eu_edge_val = (
+                best_eu_pct_val - float(_fallback_quote["implied_prob"]) * 100
+                if _fallback_quote.get("executable") else 0.0
+            )
             logger.info(
                 f"[PySelect] EU fav fallback to 0 (outright, LEGACY): "
                 f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU 0 pct={best_eu_pct_val:.1f}%"
@@ -3538,7 +3602,11 @@ def _python_select_markets(
             _pside = ph if eu_side == "Home" else pa
             best_eu_n = -1
             best_eu_pct_val = pct_p1 if pct_p1 is not None else round(_pside + pd_, 1)
-            best_eu_edge_val = best_eu_pct_val - _eu_implied_fn(eu_side, -1)[0]
+            _fallback_quote = _eu_quote_fn(eu_side, -1)
+            best_eu_edge_val = (
+                best_eu_pct_val - float(_fallback_quote["implied_prob"]) * 100
+                if _fallback_quote.get("executable") else 0.0
+            )
             logger.info(
                 f"[PySelect] EU fav fallback to +1 (menang∪seri): "
                 f"P(win by 2+)={_pct_m1:.1f}% < 35% → EU +1 pct={best_eu_pct_val:.1f}%"
@@ -3551,20 +3619,21 @@ def _python_select_markets(
     else:
         best_eu_line_fmt = f"-{best_eu_n}"
 
-    implied_eu, _eu_imp_src = _eu_implied_fn(eu_side, best_eu_n)
-    # Audit kelas-2: paritas AH fix #4 — implied konstanta bukan kuotasi pasar →
-    # edge = 0 (unknown). Konsekuensi disengaja: SEMUA pintu BB EU (rescue edge≥3/5)
-    # mati struktural di no-odds — EU tak punya prior conf×prior, dan uji sinyal
-    # menunjukkan edge-vs-konstanta = transformasi affine dari pct (corr +1.0 per
-    # side/line, LRT chi²=0) alias pct-threshold terselubung asimetris 66/61/53.
-    _eu_has_real_anchor = _eu_src_is_real(_eu_imp_src)
+    eu_quote = _eu_quote_fn(eu_side, best_eu_n)
+    _eu_imp_src = str(eu_quote["source"])
+    _analysis_implied_eu = eu_quote.get("analysis_implied_prob")
+    implied_eu = float(_analysis_implied_eu) * 100 if _analysis_implied_eu is not None else None
+    _eu_has_exact_quote = bool(eu_quote.get("executable"))
     _eu_noodds_tag = ""
-    if not _eu_has_real_anchor and not _EDGE_NOODDS_LEGACY:
-        _eu_noodds_tag = " [EU-no-odds: implied konstanta, edge di-nol-kan]"
+    if not _eu_has_exact_quote:
+        _eu_noodds_tag = f" [EU-{eu_quote['status']}: exact equivalent quote unavailable]"
         best_eu_edge_val = 0.0
-    edge_eu    = round(best_eu_edge_val, 1)
+    edge_eu = round(best_eu_edge_val, 1)
     conf_eu    = _calibrate_confidence(best_eu_pct_val, edge=edge_eu, market="eu_handicap")
-    if edge_eu < 0:
+    if not _eu_has_exact_quote:
+        conf_eu = min(conf_eu, 0.52)
+        _gate_reason_eu = f"EU-{eu_quote['status']}: exact equivalent quote unavailable"
+    elif edge_eu < 0:
         conf_eu = min(conf_eu, 0.52)
         _gate_reason_eu = f"EU edge negatif vs pasar ({edge_eu:+.1f}%)"
     # EU Away 0 historically underperforms (41.6% accuracy; korpus penuh kini 48,0%
@@ -3619,11 +3688,22 @@ def _python_select_markets(
             f"exact-margin-1 events → AH+1 would push (refund) instead of lose"
         )
 
+    _eu_implied_text = f"{implied_eu:.1f}%" if implied_eu is not None else "n/a"
     result_eu = {
-        "side": eu_side, "line": best_eu_line_fmt, "confidence": conf_eu,
+        "side": eu_side,
+        "line": best_eu_line_fmt,
+        "model_pct": round(best_eu_pct_val, 1),
+        "implied_pct": round(implied_eu, 1) if _eu_has_exact_quote and implied_eu is not None else None,
+        "analysis_implied_pct": round(implied_eu, 1) if implied_eu is not None else None,
+        "edge": edge_eu if _eu_has_exact_quote else None,
+        "entry_odds": eu_quote.get("raw_odds") if _eu_has_exact_quote else None,
+        "quote_source": _eu_imp_src,
+        "execution_status": eu_quote["status"],
+        "confidence": conf_eu,
         "reasoning": (
             f"EU line {best_eu_line_fmt} model={best_eu_pct_val:.1f}% "
-            f"vs implied={implied_eu:.1f}%[{_eu_imp_src}] → edge={edge_eu:+.1f}%"
+            f"vs implied={_eu_implied_text}[{_eu_imp_src}] → edge="
+            f"{edge_eu:+.1f}%{' [analysis-only]' if not _eu_has_exact_quote else ''}"
             f"{_eu_noodds_tag}{_eu_push_trap_note}"
         ),
     }
@@ -3638,17 +3718,19 @@ def _python_select_markets(
     # karena EU +1 hilang HANYA jika pihak lawan kalah ≥ 2 gol.
     _eu_flip_applied = False
     if best_eu_n == -1:  # only +1 line makes sense to flip (≥0 & ≤-1 lines too sticky)
-        _mo = market_odds or {}
-        _dc_mo = _mo.get("double_chance") or {}
-        _eu_nat_odds = _dc_mo.get("1X" if eu_side == "Home" else "X2")
+        _eu_nat_odds = eu_quote.get("raw_odds") if eu_quote.get("executable") else None
         if _eu_nat_odds is not None and _eu_nat_odds < _MIN_PICK_ODDS:
             # Coba flip ke sisi lawan +1
             _flip_side = "Away" if eu_side == "Home" else "Home"
-            _flip_dc_key = "X2" if eu_side == "Home" else "1X"
-            _flip_raw_odds = _dc_mo.get(_flip_dc_key)
-            _flip_implied, _ = _eu_implied_fn(_flip_side, -1)  # +1 line di sisi flip
+            _flip_quote = _eu_quote_fn(_flip_side, -1)
+            _flip_raw_odds = _flip_quote.get("raw_odds") if _flip_quote.get("executable") else None
+            _flip_implied = (
+                float(_flip_quote["implied_prob"]) * 100
+                if _flip_quote.get("implied_prob") is not None else None
+            )
             _flip_pct = _eu_pct_fn(_flip_side, -1)
-            if _flip_raw_odds is not None and _flip_raw_odds > _MIN_PICK_ODDS and _flip_pct is not None:
+            if (_flip_raw_odds is not None and _flip_raw_odds > _MIN_PICK_ODDS
+                    and _flip_pct is not None and _flip_implied is not None):
                 _flip_edge = round(_flip_pct - _flip_implied, 1)
                 if _flip_edge > 0:
                     _old_eu = f"{eu_side} +1 odds={_eu_nat_odds:.3f}<{_MIN_PICK_ODDS}"
@@ -3659,14 +3741,26 @@ def _python_select_markets(
                     best_eu_edge_val = _flip_edge
                     edge_eu = _flip_edge
                     implied_eu = _flip_implied
+                    eu_quote = _flip_quote
+                    _eu_imp_src = str(eu_quote["source"])
+                    _eu_has_exact_quote = True
                     conf_eu = _calibrate_confidence(_flip_pct, edge=_flip_edge, market="eu_handicap")
                     _gate_reason_eu = None  # reset negative-edge gate jika ada
                     _eu_flip_applied = True
                     result_eu = {
-                        "side": eu_side, "line": "+1", "confidence": conf_eu,
+                        "side": eu_side,
+                        "line": "+1",
+                        "model_pct": round(_flip_pct, 1),
+                        "implied_pct": round(_flip_implied, 1),
+                        "analysis_implied_pct": round(_flip_implied, 1),
+                        "edge": _flip_edge,
+                        "entry_odds": _flip_raw_odds,
+                        "quote_source": _eu_imp_src,
+                        "execution_status": eu_quote["status"],
+                        "confidence": conf_eu,
                         "reasoning": (
                             f"EU +1 flip → {eu_side} (lawan terlalu murah: {_old_eu}); "
-                            f"model={_flip_pct:.1f}% vs implied={_flip_implied:.1f}%[dc] "
+                            f"model={_flip_pct:.1f}% vs implied={_flip_implied:.1f}%[{_eu_imp_src}] "
                             f"→ edge={_flip_edge:+.1f}% [EU-FlipMinOdds]"
                         ),
                     }
@@ -4560,7 +4654,7 @@ def _python_select_markets(
         "over_under":     _ou_has_real_odds,
         "asian_handicap": _ah_has_real_odds,
         "btts":           _btts_has_real_odds,
-        "eu_handicap":    _eu_has_real_anchor,
+        "eu_handicap":    _eu_has_exact_quote,
         "double_chance":  bool(_dc_odds),
         "1x2":            bool(h2h_odds),
     }
@@ -4627,26 +4721,11 @@ def _python_select_markets(
             b = mo.get("btts") or {}
             return b.get("home_odds" if pick_btts == "Yes" else "away_odds")
         elif market == "eu_handicap":
-            # EU tidak punya raw odds langsung — proxy dari market anchor:
-            # EU +1 ↔ double_chance (1X/X2), EU 0 ↔ h2h outright
-            eu_line_val = result_eu.get("line", "+1")
-            if eu_line_val in ("+1",):
-                dc = mo.get("double_chance") or {}
-                _side_key = "1X" if eu_side == "Home" else "X2"
-                return dc.get(_side_key)
-            elif eu_line_val in ("+0", "0", "0.0"):
-                # FIX B2 (2026-07-28): dulu baca `h2h["home_odds"]`/`["away_odds"]`,
-                # padahal `get_odds_summary` menghasilkan `h2h["home"/"draw"/"away"]`
-                # (odds_service.py:281-283 — hanya `btts` yang pakai suffiks _odds).
-                # Akibatnya SELALU None → gate MinOdds tak pernah fire untuk EU-0,
-                # jadi pick EU-0 ber-odds 1.15 lolos. Pola identik bug audit #1 yang
-                # sudah difix untuk AH (garis perspektif salah → None → gate skip).
-                _h2h = mo.get("h2h") or {}
-                return _h2h.get("home" if eu_side == "Home" else "away")
-            # EU -1/-2: TAK ADA harga di mana pun — bandar tak menguotasi EU handicap
-            # (1xBet G2 = Asian, 0/617 baris punya harga seri), dan anchor −1/−2 cuma
-            # implied turunan ladder AH, bukan kuotasi. Menurunkan "harga" dari implied
-            # = mengarang kuotasi → tetap None (gate skip, disengaja).
+            # +1/DC, legacy 0/1x2, dan -1/-2/AH half-line all have an exact
+            # equivalent single-market contract.  The shared resolver keeps
+            # MinOdds aligned with selector and value-bet actionability.
+            if eu_quote.get("executable") and eu_quote.get("raw_odds") is not None:
+                return float(eu_quote["raw_odds"])
         return None
 
     _min_odds_gates = {
@@ -5005,27 +5084,38 @@ def _python_select_markets(
             f"conf cap {_NT_DIV_CONF_CAP}"
         )
 
-    # ── LLM boost reconciliation (#5 production-limited): blocked_reason + applied ──
-    # Boost ditambahkan early (AGREE) lalu di-clamp caps. Di sini tentukan apakah ke-block
-    # oleh guard / market-family-suppress / totals-hard-disagree → llm_boost_applied=false.
+    # ── LLM boost reconciliation ──────────────────────────────────────────────
+    # A boost is only "applied" when it survives every later cap and therefore
+    # raises the confidence returned to the caller.  Intent alone is retained as
+    # telemetry, but must not claim an effect that a confidence cap erased.
     _guard_fired_flag = bool(_nt_anchored or _nt_label_deferred or _nt_div_fired)
     _boost_blocked = None
     if _guard_fired_flag:
         _boost_blocked = "guard_fired"            # 1x2 = SIDE family → selalu suppressed
     elif _ou_dis_lvl >= 2 or _btts_dis_lvl >= 2:
         _boost_blocked = "totals_hard_disagreement"
-    _boost_applied = bool(_fwb_applied_intent and _boost_blocked is None)
     _r1x2 = _final_markets.get("1x2")
     if isinstance(_r1x2, dict):
-        _conf_after = _r1x2.get("confidence")
-        _conf_before = round(_conf_after - _fwb_delta, 4) if _boost_applied else _conf_after
+        _conf_final = _r1x2.get("confidence")
+        _boost_applied = bool(
+            _fwb_applied_intent
+            and _boost_blocked is None
+            and _conf_final is not None
+            and float(_conf_final) > float(_conf_pre_fwb) + 1e-9
+        )
+        if _fwb_applied_intent and not _boost_applied and _boost_blocked is None:
+            _boost_blocked = "confidence_cap"
         _r1x2["llm_boost"] = {
             "llm_direction": (turn1_1x2 or None),
             "llm_agrees_with_model": bool(_llm_poi_agree),
             "llm_boost_shadow": round(_fwb_delta, 4),
+            "llm_boost_intended": bool(_fwb_applied_intent),
             "llm_boost_applied": _boost_applied,
-            "confidence_before_llm": _conf_before,
-            "confidence_after_llm": _conf_after,
+            "confidence_before_llm": round(_conf_pre_fwb, 4),
+            "confidence_after_llm_pre_cap": round(_conf_after_fwb_pre_cap, 4),
+            # Retained for clients of the old key; it now truthfully means final.
+            "confidence_after_llm": _conf_final,
+            "confidence_final": _conf_final,
             "llm_boost_blocked_reason": _boost_blocked,
         }
         if _fwb_applied_intent and _boost_blocked:
@@ -5175,25 +5265,22 @@ def _python_select_markets(
         best_bet = None
         best_mkt = None
 
-    # ── 1x2 confidence = P(pick) [keputusan user 2026-06-27] ────────────────────
-    # Confidence 1x2 yang DILAPORKAN = probabilitas model utk outcome terpilih
-    # (P(pick menang)) — informatif & self-calibrating, ganti skala conviction
-    # (tier + Platt + cap humility Cup-E/NT-hard/floor) yang dulu meratakan SEMUA
-    # 1x2 NT ke 0.55 (dan kolaps liga ke floor 0.52 via Platt). Di-set di SINI,
-    # setelah semua cap humility, dari pick FINAL + ensemble p1x2 (robust thd
-    # Scenario-D / x-confed override). TIDAK di-floor (Norway 41% → 0.41 = jujur).
-    # Suppression STRUKTURAL tetap dihormati: gated (unreliable-league / no-bet)
-    # & nt_xconf_divergence (model lawan pasar) → biarkan capped, JANGAN override.
+    # ── 1X2 probability vs confidence finalisation ────────────────────────────
+    # P(pick) dan confidence memiliki kontrak berbeda.  `model_probability`
+    # selalu menyimpan probabilitas ensemble untuk outcome FINAL; dipakai oleh
+    # reasoning/value-bet.  `confidence` tetap skor risiko yang telah melalui
+    # seluruh cap epistemik (cup, NT, early-season, data-poor, unreliable).
+    # Jangan overwrite confidence dengan P(pick): itu sebelumnya membocorkan
+    # semua cap tetapi reasoning masih mengklaim "conf capped".
     _r1x2_final = _final_markets.get("1x2")
-    if (isinstance(_r1x2_final, dict)
-            and not _r1x2_final.get("gated")
-            and not _r1x2_final.get("nt_xconf_divergence")):
+    if isinstance(_r1x2_final, dict):
         _ppick_pct = {"Home": ph, "Draw": pd_, "Away": pa}.get(_r1x2_final.get("prediction"))
         if _ppick_pct is not None:
-            _conf_ppick = round(float(_ppick_pct) / 100.0, 3)
-            _r1x2_final["confidence"] = _conf_ppick
-            _r1x2_final["raw_confidence"] = _conf_ppick
-            _r1x2_final["confidence_basis"] = "model_prob_pick"
+            _r1x2_final["model_probability"] = round(float(_ppick_pct) / 100.0, 8)
+        _r1x2_final["confidence_basis"] = "risk_adjusted"
+        # 1X2 is deliberately excluded from Platt.  Its final risk confidence
+        # is therefore also the raw value eligible for any future re-fit.
+        _r1x2_final["raw_confidence"] = _r1x2_final.get("confidence")
 
     # Keep the Best Bet decision observable without reusing this telemetry as a
     # future gate.  Forward evidence can now distinguish "quoted but held out

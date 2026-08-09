@@ -3895,6 +3895,7 @@ def scrape_today_match_all_data_job(
 def scrape_match_all_data_job(
     match_id: int,
     background_tasks: BackgroundTasks,
+    mode: str = "force_refresh",
     db: Session = Depends(get_db),
 ):
     # Fix hang (2026-07): build_match_all_data_plan + _autoresolve_fotmob (kini juga
@@ -3903,8 +3904,10 @@ def scrape_match_all_data_job(
     # (insert DB cepat), return job_id, SEMUA kerja berat (plan+autoresolve+eksekusi
     # graph ATAU fallback Sofascore) di background _run_match_all_data → frontend
     # poll /scrape/jobs/{id} spt biasa (respons selalu {QUEUED, job_id}).
+    if mode not in {"missing_only", "force_refresh", "dry_run"}:
+        raise HTTPException(status_code=400, detail="mode harus missing_only, force_refresh, atau dry_run")
     job = ScrapeJobService(db).create_scrape_job(
-        "MATCH_ALL_DATA", "match", match_id, "missing_only", {"phase": "resolving"},
+        "MATCH_ALL_DATA", "match", match_id, mode, {"phase": "resolving"},
     )
     job_id = job.id
     background_tasks.add_task(_run_match_all_data, job_id, match_id)

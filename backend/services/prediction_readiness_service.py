@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from backend.core.eu_quote import resolve_eu_quote
 from backend.core.totals_quote import resolve_totals_quote
 
 
@@ -18,8 +19,8 @@ _MARKET_REASON_CODES = {
     "spreads": "MARKET_AH_MISSING",
     "btts": "MARKET_BTTS_MISSING",
     "double_chance": "MARKET_DC_MISSING",
-    # European handicap only maps to a real quote for the +1/0 proxy cases
-    # handled below. Other lines deliberately remain unavailable for selection.
+    # European handicap resolves to an executable equivalent contract: Double
+    # Chance (+1), 1X2 (legacy 0), or Asian Handicap (-1/-2).
     "eu_handicap": "MARKET_EU_HANDICAP_MISSING",
 }
 
@@ -151,6 +152,15 @@ def build_prediction_readiness(
         and not _candidate_ou_quote_is_executable(candidate, odds)
     ):
         blocking_reason_codes.append("MARKET_OU_LINE_MISSING")
+    if (
+        candidate
+        and candidate.get("market") == "eu_handicap"
+        and not _candidate_eu_quote_is_executable(candidate, odds)
+    ):
+        # A quoted AH ladder is not enough: EU -1/-2 needs its exact AH
+        # half-line equivalent.  This keeps readiness aligned with the shared
+        # resolver used by market selection, MinOdds, and value-bet detection.
+        blocking_reason_codes.append("MARKET_EU_HANDICAP_MISSING")
 
     ready_for_market_selection = (
         ready_for_probability_model
@@ -302,6 +312,37 @@ def _candidate_ou_quote_is_executable(
     return bool(quote["executable"])
 
 
+def _candidate_eu_quote_is_executable(
+    candidate: dict[str, Any],
+    odds: dict[str, Any],
+) -> bool:
+    """Verify the exact executable contract behind an EU Best Bet.
+
+    Displayed EU lines use the inverse of ``resolve_eu_quote``'s selector
+    level: ``+1`` → ``-1``, ``0`` → ``0``, and ``-1/-2`` → ``1/2``.
+    """
+    if not odds:
+        # The broader missing-odds / required-market blocker remains the
+        # authoritative explanation for a wholly absent odds payload.
+        return True
+    match = re.fullmatch(
+        r"\s*(Home|Away)\s+([+-]?\d+(?:\.0+)?)\s*",
+        str(candidate.get("selection") or ""),
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return False
+    side = match.group(1).title()
+    try:
+        displayed_line = float(match.group(2))
+    except ValueError:
+        return False
+    if not displayed_line.is_integer():
+        return False
+    quote = resolve_eu_quote(side, -int(displayed_line), odds)
+    return bool(quote["executable"])
+
+
 def _json_dict(value: Any) -> dict[str, Any] | None:
     if isinstance(value, dict):
         return value
@@ -322,11 +363,26 @@ def _required_markets_from_candidate(model_result: dict[str, Any] | None) -> tup
     if market != "eu_handicap":
         return (market,) if market in _MARKET_REASON_CODES else ()
     selection = str(candidate.get("selection") or "")
-    if "+1" in selection or " 1" in selection:
+    match = re.fullmatch(
+        r"\s*(Home|Away)\s+([+-]?\d+(?:\.0+)?)\s*",
+        selection,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return ("eu_handicap",)
+    try:
+        displayed_line = float(match.group(2))
+    except ValueError:
+        return ("eu_handicap",)
+    if not displayed_line.is_integer():
+        return ("eu_handicap",)
+    if displayed_line == 1:
         return ("double_chance",)
-    if selection.endswith(" 0") or selection.endswith(" +0"):
+    if displayed_line == 0:
         return ("1x2",)
-    # European handicap tanpa quote market riil tidak boleh menjadi Best Bet aktif.
+    if displayed_line in {-1, -2}:
+        return ("asian_handicap",)
+    # Unsupported EU lines have no executable equivalent contract.
     return ("eu_handicap",)
 
 
@@ -350,14 +406,16 @@ def _available_markets(market_odds: dict[str, Any]) -> set[str]:
         "1x2": "1x2",
         "totals": "over_under",
         "over_under": "over_under",
+        "totals_lines": "over_under",
         "spreads": "asian_handicap",
         "asian_handicap": "asian_handicap",
+        "spreads_lines": "asian_handicap",
         "btts": "btts",
         "double_chance": "double_chance",
     }
     for key, alias in key_aliases.items():
         value = market_odds.get(key)
-        if isinstance(value, dict) and value:
+        if isinstance(value, (dict, list)) and value:
             out.add(alias)
     return out
 

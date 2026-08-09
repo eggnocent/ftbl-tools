@@ -946,6 +946,62 @@ class BttsForwardEvaluation(Base):
     )
 
 
+class EuForwardEvaluation(Base):
+    """Frozen forward evidence for one European Handicap contract.
+
+    ``contract_market`` records the exact executable equivalent (Double Chance,
+    1X2, or AH half-line), never an interpolated synthetic price.
+    """
+
+    __tablename__ = "eu_forward_evaluations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prediction_id = Column(Integer, ForeignKey("predictions.id", ondelete="SET NULL"), nullable=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
+    bookmaker = Column(String, nullable=False, default="1xBet")
+    selector_arm = Column(String, nullable=False, default="production_exact_equivalent_v1")
+    evidence_status = Column(String, nullable=False, default="INELIGIBLE")
+    side = Column(String, nullable=False)  # Home | Away
+    line = Column(Float, nullable=False)   # EU line: +1, 0, -1, -2
+    contract_market = Column(String, nullable=True)
+    contract_line = Column(Float, nullable=True)
+    model_probability = Column(Float, nullable=True)
+    model_edge = Column(Float, nullable=True)
+    confidence = Column(Float, nullable=True)
+    is_gated = Column(Boolean, nullable=False, default=False)
+    gate_reason = Column(String, nullable=True)
+
+    entry_odds = Column(Float, nullable=True)
+    entry_devig_implied_prob = Column(Float, nullable=True)
+    entry_snapshot_at = Column(DateTime, nullable=True)
+    entry_status = Column(String, nullable=False, default="PENDING")
+    entry_debug_json = Column(JSON, nullable=True)
+
+    closing_odds = Column(Float, nullable=True)
+    closing_devig_implied_prob = Column(Float, nullable=True)
+    closing_snapshot_at = Column(DateTime, nullable=True)
+    closing_status = Column(String, nullable=False, default="PENDING")
+    closing_debug_json = Column(JSON, nullable=True)
+    clv = Column(Float, nullable=True)
+
+    settlement_status = Column(String, nullable=False, default="PENDING")
+    settlement_result = Column(String, nullable=True)  # WIN | LOSS
+    profit_units = Column(Float, nullable=True)
+    actual_home_score = Column(Integer, nullable=True)
+    actual_away_score = Column(Integer, nullable=True)
+    settled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("side IN ('Home', 'Away')", name="ck_eu_forward_eval_side"),
+        CheckConstraint("line IN (-2, -1, 0, 1)", name="ck_eu_forward_eval_line"),
+        Index("ix_eu_forward_eval_match_pending", "match_id", "closing_status", "settlement_status"),
+        Index("ix_eu_forward_eval_entry_status", "entry_status", "created_at"),
+        Index("ix_eu_forward_eval_line_side", "line", "side"),
+    )
+
+
 class BttsPitFeatureSnapshot(Base):
     """Frozen, non-market BTTS features captured before kickoff.
 
@@ -2260,6 +2316,52 @@ class ScrapeJob(Base):
                 "AND status IN ('QUEUED', 'RUNNING')"
             ),
         ),
+    )
+
+
+class BestBetDecisionSnapshot(Base):
+    """Append-only economic Best Bet decision and shadow diagnostics.
+
+    ``Match.best_bet`` is a mutable UI cache. This ledger is the immutable
+    point-in-time record used to compare legacy and robust-EV selector arms.
+    """
+    __tablename__ = "best_bet_decision_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
+    decision_id = Column(String, nullable=False, unique=True)
+    selector_arm = Column(String, nullable=False, default="legacy")
+    policy_version = Column(String, nullable=False, default="robust_ev_v1")
+    feature_version = Column(String, nullable=True)
+    computed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    kickoff_at = Column(DateTime, nullable=True)
+    selection_status = Column(String, nullable=False, default="NO_BET")
+    active_contract_key = Column(String, nullable=True)
+    active_market = Column(String, nullable=True)
+    active_selection = Column(String, nullable=True)
+    active_line = Column(Float, nullable=True)
+    active_odds = Column(Float, nullable=True)
+    quote_source = Column(String, nullable=True)
+    model_probability = Column(Float, nullable=True)
+    calibrated_probability = Column(Float, nullable=True)
+    robust_probability = Column(Float, nullable=True)
+    implied_probability = Column(Float, nullable=True)
+    expected_value = Column(Float, nullable=True)
+    robust_expected_value = Column(Float, nullable=True)
+    candidate_payload = Column(JSON, nullable=True)
+    legacy_candidate_payload = Column(JSON, nullable=True)
+    settlement_status = Column(String, nullable=False, default="PENDING")
+    profit_units = Column(Float, nullable=True)
+    closing_odds = Column(Float, nullable=True)
+    clv = Column(Float, nullable=True)
+    evaluated_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    match = relationship("Match", foreign_keys=[match_id])
+
+    __table_args__ = (
+        Index("ix_best_bet_snapshot_match", "match_id", "computed_at"),
+        Index("ix_best_bet_snapshot_arm_status", "selector_arm", "selection_status"),
     )
 
 

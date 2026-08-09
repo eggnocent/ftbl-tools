@@ -63,6 +63,7 @@ def test_match_all_data_excludes_whoscored_match_context(session):
     ]
 
     assert history_steps == []
+    assert all(step.get("provider") != "whoscored" for step in plan["steps"])
 
 
 def test_dedicated_history_context_plan_can_still_use_whoscored(session):

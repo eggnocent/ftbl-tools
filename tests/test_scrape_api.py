@@ -265,7 +265,8 @@ def test_match_15711_all_creates_stubbed_job_when_ready(client):
 
     payload = response.json()
     assert payload["status"] == "QUEUED"
-    assert db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15711").count() == 1
+    job = db.query(ScrapeJob).filter_by(job_type="MATCH_ALL_DATA", scope_key="15711").one()
+    assert job.mode == "force_refresh"
 
 
 def test_match_15719_all_always_queues_and_defers_mapping_check(client):

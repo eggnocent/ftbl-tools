@@ -184,6 +184,7 @@ def test_match_all_data_is_fotmob_only_for_match_detail(monkeypatch, session):
 
     actions = [(step.get("provider"), step.get("action")) for step in plan["steps"]]
     assert ("whoscored", "scrape_match_context") not in actions
+    assert all(step.get("provider") != "whoscored" for step in plan["steps"])
     assert ("fotmob", "scrape_manager_context") in actions
     assert all(step.get("execution_status") != "SKIPPED_NOT_IMPLEMENTED" for step in plan["steps"])
     assert config.PREDICTION_RECENT_FORM_PRIOR_ENABLED is False

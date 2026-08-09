@@ -244,26 +244,7 @@ class ScrapePlannerService:
         lineup_plan = self.build_match_lineup_plan(match_id)
         if lineup_plan.get("status") != "READY":
             return lineup_plan
-        steps = [
-            {
-                "provider": "whoscored",
-                "action": "scrape_team_stats",
-                "match_id": match_id,
-                "side": "home",
-                "canonical_team_id": deps["home"]["canonical_team_id"],
-                "provider_team_id": deps["home"]["whoscored_team_id"],
-                "execution_status": "SKIPPED_NOT_AVAILABLE",
-            },
-            {
-                "provider": "whoscored",
-                "action": "scrape_team_stats",
-                "match_id": match_id,
-                "side": "away",
-                "canonical_team_id": deps["away"]["canonical_team_id"],
-                "provider_team_id": deps["away"]["whoscored_team_id"],
-                "execution_status": "SKIPPED_NOT_AVAILABLE",
-            },
-        ]
+        steps = []
         # Match-detail all-data is FotMob-only. WhoScored belongs to Tier A team
         # stats/stage stats, not per-match context discovery. Keeping
         # `whoscored/scrape_match_context` here made Tier A all-data jobs open

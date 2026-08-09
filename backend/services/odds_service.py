@@ -14,11 +14,8 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 
-from backend.core.eu_anchor import (
-    eu_implied as _eu_implied,
-    eu_level_from_line as _eu_level,
-    is_real_anchor as _eu_src_is_real,
-)
+from backend.core.eu_anchor import eu_level_from_line as _eu_level
+from backend.core.eu_quote import resolve_eu_quote
 from backend.core.ah_quote import resolve_ah_quote
 from backend.core.totals_quote import resolve_totals_quote
 from backend.models.database import Match, MatchOdds, MatchLineup, Prediction
@@ -623,29 +620,19 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                 )
 
         elif pred.prediction_type == "eu_handicap":
-            # EU DIPISAH dari cabang AH (2026-07-28). Dulu ikut cabang di bawah →
-            # di-anchor ke ladder AH di garis numerik MENTAH, tiga-tiganya salah market:
-            #   EU  0 → implied AH 0.0 (market PUSH-REFUNDED ≈ P(win|no draw)),
-            #           padahal padanannya h2h menang outright
-            #   EU +1 → implied AH ±1.0, padahal padanannya Double Chance
-            #   EU −1 → implied AH −1.0, padahal padanannya AH −1.5 (menang ≥2)
-            # Errornya DUA ARAH (bukan bias satu sisi) dan terbesar di garis +1:
-            # 25 dari 92 baris EU korpus berubah klasifikasi value-bet; contoh 22702
-            # "Home +1" edge +22,5% → −21,6%. Angka lengkap per garis di eu_anchor.py.
-            # Sekarang SATU sumber kebenaran dgn market_service: core/eu_anchor.py.
-            # Anchor non-real (const/base) → implied dibiarkan None = TAK DIKETAHUI,
-            # bukan 0/positif (paritas audit kelas-2: edge butuh kuotasi pasar).
+            # EU can be value-bet only through an exact executable equivalent:
+            # Double Chance (+1), 1X2 (legacy 0), or AH half-line (-1/-2).
             _side = "Home" if "home" in pred_value else ("Away" if "away" in pred_value else None)
             _m = re.search(r'([+-]?\d+\.?\d*)', pred.prediction_value or "")
             _n = _eu_level(_m.group(1)) if _m else None
             if _side and _n is not None:
-                _imp_pct, _imp_src = _eu_implied(_side, _n, summary)
-                if _eu_src_is_real(_imp_src):
-                    implied_prob = _imp_pct / 100.0
+                _quote = resolve_eu_quote(_side, _n, summary)
+                if _quote["executable"]:
+                    implied_prob = _quote["implied_prob"]
                 else:
                     logger.debug(
-                        f"[ValueBet] EU {pred.prediction_value}: anchor '{_imp_src}' "
-                        f"non-real → edge tak diketahui, skip"
+                        f"[ValueBet] EU {pred.prediction_value}: {_quote['status']} "
+                        "→ exact quote unavailable, skip"
                     )
 
         elif pred.prediction_type == "asian_handicap":
@@ -714,10 +701,11 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             pred.market_implied_prob = None
             pred.value_bet_edge = 0.0
             pred.is_value_bet = False
-        elif pred.prediction_type == "asian_handicap":
+        elif pred.prediction_type in {"asian_handicap", "eu_handicap"}:
             # AH is not a value bet without an exact selected-line quote.  Use
             # null instead of an artificial zero so reports can distinguish an
-            # unknown price from a measured no-edge price.
+            # unknown price from a measured no-edge price.  EU obeys the same
+            # rule via its exact equivalent contract resolver.
             pred.market_implied_prob = None
             pred.value_bet_edge = None
             pred.is_value_bet = False
@@ -1323,6 +1311,15 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
         )
     except Exception as exc:
         logger.warning("[BTTS-FwdEval] closing snapshot failed match %s: %s", match_id, exc)
+    try:
+        from backend.services.best_bet_forward_evaluation_service import capture_closing_snapshots
+        bb_result = capture_closing_snapshots(db, match=match, closing_odds=close_summary)
+        logger.info(
+            "[BestBet-Econ] closing match %s: updated=%s missing=%s",
+            match_id, bb_result["updated"], bb_result["missing_exact_quote"],
+        )
+    except Exception as exc:
+        logger.warning("[BestBet-Econ] closing snapshot failed match %s: %s", match_id, exc)
     logger.info(f"[CLV] Closing odds saved for match {match_id}: {updated} predictions updated")
     return updated
 

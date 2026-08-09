@@ -106,14 +106,10 @@ def test_best_bet_confidence_never_exceeds_its_market():
     assert bb["confidence"] <= mkt["confidence"] + 1e-9, (bb, mkt["confidence"])
 
 
-# ── Bug 4 ────────────────────────────────────────────────────────────────────
+# ── 1X2 probability / confidence contract ───────────────────────────────────
 
-def test_1x2_confidence_is_pick_probability_and_exempt_from_floor():
-    """Kontrak yang sempat salah di dokumen, kini diuji.
-
-    `1x2.confidence` = P(pick) apa adanya, boleh di BAWAH floor 0.52 — sementara
-    5 market lain tetap di floor. Asimetri itu yang dulu tak tercatat.
-    """
+def test_1x2_exposes_pick_probability_without_bypassing_risk_confidence():
+    """P(pick) tetap dapat diaudit tanpa membocorkan floor/cap confidence."""
     res = _run(_poisson(p1x2={"home": 45.0, "draw": 24.0, "away": 31.0}),
                turn1_1x2="Away")
     r1x2 = res["1x2"]
@@ -121,9 +117,10 @@ def test_1x2_confidence_is_pick_probability_and_exempt_from_floor():
         import pytest
         pytest.skip("payload tak menghasilkan pick Away yang un-gated")
 
-    assert r1x2["confidence"] < 0.52, f"1x2 seharusnya BEBAS floor: {r1x2['confidence']}"
-    assert abs(r1x2["confidence"] - 0.31) < 0.011, r1x2["confidence"]
-    assert r1x2.get("confidence_basis") == "model_prob_pick", r1x2
+    assert abs(r1x2["model_probability"] - 0.31) < 0.011, r1x2
+    assert r1x2["confidence"] >= 0.52, r1x2["confidence"]
+    assert r1x2["raw_confidence"] == r1x2["confidence"]
+    assert r1x2.get("confidence_basis") == "risk_adjusted", r1x2
 
 
 def test_other_markets_still_respect_the_global_floor():

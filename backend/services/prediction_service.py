@@ -1519,12 +1519,52 @@ class PredictionService:
                 }
             result["best_bet"] = None
 
+        # Explicit production cutover: robust EV replaces the legacy Best Bet
+        # only after global readiness has passed.  Its own exact-quote and
+        # per-market gates are rechecked inside the economic selector; an
+        # economic no-bet is therefore a deliberate abstention, not fallback.
+        _legacy_best_bet_for_economics = (
+            dict(result["best_bet"]) if isinstance(result.get("best_bet"), dict) else None
+        )
+        if _prediction_readiness.get("ready_for_market_selection"):
+            try:
+                from backend.services.best_bet_economics_service import apply_configured_selector
+                _economic_diagnostic = apply_configured_selector(result, market_odds, db=self.db)
+                if _economic_diagnostic is not None:
+                    result["best_bet_economics"] = _economic_diagnostic
+                    logger.info(
+                        "       [BestBet-Econ] arm=%s status=%s market=%s",
+                        _economic_diagnostic.get("selector_arm"),
+                        _economic_diagnostic.get("selection_status"),
+                        (result.get("best_bet") or {}).get("market"),
+                    )
+            except Exception as _bb_econ_select_err:
+                # The approved production arm still fails closed if the
+                # deterministic economic contract cannot be constructed.
+                logger.error("       [BestBet-Econ] selector failed closed: %s", _bb_econ_select_err)
+                result["best_bet_suppressed"] = {
+                    "candidate": _legacy_best_bet_for_economics,
+                    "blocking_reason_codes": ["ROBUST_EV_SELECTOR_FAILED"],
+                }
+                result["best_bet"] = None
+
         # 10. Hapus prediksi lama + simpan baru — HANYA bila persist=True.
         # Mode no-persist (default backtest): state produksi tak disentuh sama sekali.
         if not persist:
             saved_types = []
             logger.info("       [No-persist] Hasil TIDAK ditulis ke DB (mode backtest/eksperimen)")
         else:
+            # Robust-EV selector is shadow-only until forward promotion criteria
+            # are met. It is intentionally captured before mutable UI fields are
+            # written, and never replaces the legacy production decision here.
+            try:
+                from backend.services.best_bet_economics_service import capture_economic_shadow
+                capture_economic_shadow(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                    legacy_best_bet=_legacy_best_bet_for_economics,
+                )
+            except Exception as _bb_econ_err:
+                logger.warning("       [BestBet-Econ] shadow snapshot failed (non-critical): %s", _bb_econ_err)
             # Hapus AccuracyLog terkait dulu agar tidak jadi orphan / double-count
             old_pred_ids = [
                 p.id for p in self.db.query(Prediction.id).filter(Prediction.match_id == match_id).all()
@@ -1574,6 +1614,19 @@ class PredictionService:
                     )
             except Exception as _ou_eval_error:
                 logger.warning("       [OU-FwdEval] entry snapshot failed (non-critical): %s", _ou_eval_error)
+            try:
+                from backend.services.eu_forward_evaluation_service import capture_entry_snapshot
+                _eu_eval = capture_entry_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _eu_eval:
+                    logger.info(
+                        "       [EU-FwdEval] entry=%s side=%s line=%s %s",
+                        _eu_eval.entry_status, _eu_eval.side, _eu_eval.line,
+                        "quote_bound" if _eu_eval.entry_odds is not None else "quote_missing",
+                    )
+            except Exception as _eu_eval_error:
+                logger.warning("       [EU-FwdEval] entry snapshot failed (non-critical): %s", _eu_eval_error)
             try:
                 from backend.services.ah_forward_evaluation_service import (
                     PRODUCTION_SELECTOR_ARM,
