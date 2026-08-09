@@ -9,7 +9,10 @@ from backend.core.eu_anchor import (
     is_real_anchor as _eu_src_is_real,
 )
 from backend.core.ah_quote import resolve_ah_quote
-from backend.core.prediction.ah_margin_surface import select_target_matched_exact_ah
+from backend.core.prediction.ah_margin_surface import (
+    TARGET_MATCHED_EXACT_SELECTOR_ARM,
+    select_target_matched_exact_ah,
+)
 from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
@@ -486,6 +489,8 @@ _AH_AWAY_M025_EXCLUDE_CFG = int(os.environ.get("AH_AWAY_M025_EXCLUDE", "1"))
 # sudah ada. Default kode = snap AKTIF; ditaruh di kode, bukan `.env` (gitignored →
 # keputusan tak terekam di version control).
 _AH_SNAP_LEGACY = os.environ.get("AH_SNAP_LEGACY", "0").lower() in ("1", "true", "yes")
+_AH_SELECTOR_ARM = TARGET_MATCHED_EXACT_SELECTOR_ARM
+_AH_LEGACY_SELECTOR_ARM = "legacy_target_depth_v1"
 
 # ─── Python-First Market Selection ─────────────────────────────────────────────
 
@@ -2715,11 +2720,12 @@ def _python_select_markets(
             return None
         return round(float(quote["implied_prob"]) * 100, 1)
 
-    def _snap_ah_to_quoted(line_str: str, side: str) -> tuple[str, float] | None:
-        """Geser garis TARGET ke kuotasi eksak TERDEKAT di sisi yang sama.
+    def _snap_ah_to_quoted(line_str: str, side: str) -> dict:
+        """Bind target AH only to a quoted contract inside the active policy cap.
 
-        Mengembalikan `(line_key, model_pct)` untuk garis snapped, atau None bila
-        sisi itu tak punya satu pun kuotasi (→ jalur suppress di pemanggil).
+        The return always includes a diagnostic status.  This lets production
+        distinguish a missing market quote from a quote that exists but is
+        prohibited by the depth/sign policy.
 
         `model_pct` DIHITUNG ULANG untuk garis hasil snap lewat
         `select_target_matched_exact_ah` — mewarisi pct garis target akan
@@ -2727,24 +2733,44 @@ def _python_select_markets(
         kesalahan yang sama dengan bug form-blend BTTS (gate memutus pakai satu
         angka, laporan pakai angka lain).
 
-        Sisi TIDAK PERNAH berubah: `select_target_matched_exact_ah` memfilter
-        kandidat ke `side` yang diminta.
+        Sisi dan tanda handicap tidak pernah berubah: the target-matched
+        selector filters to `side`, applies `_ah_depth_cap`, and rejects 0.00
+        or the opposite handicap sign as a fallback.
         """
         if _AH_SNAP_LEGACY:
-            return None
+            return {
+                "candidate": None,
+                "status": "LEGACY_DISABLED",
+                "policy_rejections": {},
+            }
         _md = poisson_data.get("margin_distribution") or {}
-        if not _md or not _spreads_lines_ah:
-            return None
+        if not _md or not (_spreads_lines_ah or spreads_odds):
+            return {
+                "candidate": None,
+                "status": "NO_QUOTES" if not (_spreads_lines_ah or spreads_odds) else "MARGIN_DISTRIBUTION_MISSING",
+                "policy_rejections": {},
+            }
         try:
             _sel = select_target_matched_exact_ah(
                 _md, market_odds, side=side,
                 target_line=float(line_str), for_production=True,
+                max_abs_line=_ah_depth_cap,
+                require_target_sign=True,
+                require_shallower_fallback=True,
             )
         except (TypeError, ValueError):
-            return None
+            return {
+                "candidate": None,
+                "status": "INVALID_TARGET",
+                "policy_rejections": {},
+            }
         _cand = _sel.get("best_candidate")
         if not _cand:
-            return None
+            return {
+                "candidate": None,
+                "status": str(_sel.get("selection_status") or "NO_EXACT_SIDE_QUOTE"),
+                "policy_rejections": dict(_sel.get("policy_rejections") or {}),
+            }
         # SATUAN: modul memakai fraksi 0-1, produksi memakai poin persen.
         # `_cand["edge"]` di modul adalah EV/odds — BUKAN padanan `edge_ah`;
         # edge produksi tetap dihitung `pct − implied` di pemanggil.
@@ -2753,8 +2779,14 @@ def _python_select_markets(
         # tampil sebagai "Away -0.00" di UI. Sisi Away pada garis level selalu
         # menghasilkan −0.0 karena mirror `-home_line`.
         _ln = float(_cand["line"]) or 0.0
-        return (f"{_ln:+.2f}",
-                round(float(_cand["model_probability"]) * 100, 1))
+        return {
+            "candidate": (
+                f"{_ln:+.2f}",
+                round(float(_cand["model_probability"]) * 100, 1),
+            ),
+            "status": str(_sel.get("selection_status") or "FALLBACK_QUOTED"),
+            "policy_rejections": dict(_sel.get("policy_rejections") or {}),
+        }
 
     # Placeholder sebelum selected line diketahui.  It must never escape as an
     # AH market price: the final result below is bound to an exact quote only.
@@ -2903,11 +2935,15 @@ def _python_select_markets(
     # Snap ke kuotasi eksak TERDEKAT sebelum mengikat harga (2026-08-09). Garis
     # final baru pasti di titik ini — sesudah seleksi L*/target-depth dan sesudah
     # penyesuaian surge/missing-striker.
+    _ah_target_line = best_ah_line
     _ah_snapped_from = None
     _snap = _snap_ah_to_quoted(best_ah_line, ah_side)
-    if _snap is not None and _snap[0] != best_ah_line:
+    _snap_candidate = _snap.get("candidate")
+    _ah_snap_status = str(_snap.get("status") or "NO_EXACT_SIDE_QUOTE")
+    _ah_snap_policy_rejections = dict(_snap.get("policy_rejections") or {})
+    if _snap_candidate is not None and _snap_candidate[0] != best_ah_line:
         _ah_snapped_from = best_ah_line
-        best_ah_line, best_ah_pct = _snap
+        best_ah_line, best_ah_pct = _snap_candidate
         logger.info(
             "[AH-Snap] %s %s → %s (garis target tak dikuotasi; pct dihitung ulang → %.1f%%)",
             ah_side, _ah_snapped_from, best_ah_line, best_ah_pct,
@@ -2923,7 +2959,9 @@ def _python_select_markets(
     # Yang berubah pasca-snap hanyalah MAKNANYA: "tak executable" kini berarti
     # sudah dicoba di-snap dan tetap tak ada kuotasi di sisi ini.
     _ah_execution_status = "EXECUTABLE" if _ah_has_real_odds else (
-        "MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES"
+        "MISSING_ALLOWED_EXACT_QUOTE"
+        if _ah_snap_status == "NO_ALLOWED_QUOTE"
+        else ("MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES")
     )
     if _ah_has_real_odds:
         implied_ah = round(float(_ah_quote["implied_prob"]) * 100, 1)
@@ -2964,14 +3002,83 @@ def _python_select_markets(
             f"boost conf {_old_conf:.2f}→{conf_ah:.2f}"
         )
 
-    # Framework B-AH: confidence adjustment based on LLM agreement
-    # Sprint 1: LLM self-reported conviction dipakai differential
-    #   strong AGREE  → +0.04 boost
-    #   moderate AGREE→ +0.02 boost (default / current)
-    #   lean AGREE    → +0.01 (LLM mild lean, Poisson confirm = weak cumulative)
-    #   lean DISAGREE → treat as LLM_OFF (trust margin, no flip/skip/penalty)
-    #   strong/moderate DISAGREE → edge-bucket routing (with flip)
-    _ah_disagree_skip = False  # True = DISAGREE routing eksplisit skip BB (jangan di-rescue carve-out)
+    # Framework B-AH: only an AGREE confidence boost may influence production.
+    # The former DISAGREE flip/skip routing was fitted on tiny, pre-v2 edge
+    # buckets (n=5/10/21/12) and is now quarantined as forward evidence.  In
+    # particular, it must not mutate side, line, confidence, or Best Bet before
+    # it is revalidated with the effective-cover metric.
+    _ah_disagree_skip = False
+    _fwb_policy_shadow: dict | None = None
+    _fwb_base_selection = {
+        "side": ah_side,
+        "line": best_ah_line,
+        "target_line": _ah_target_line,
+        "was_snapped": bool(_ah_snapped_from),
+        "model_pct": round(best_ah_pct, 1),
+        "model_probability": round(best_ah_pct / 100.0, 8),
+        "implied_pct": round(implied_ah, 1) if implied_ah is not None else None,
+        "edge": round(edge_ah, 1) if _ah_has_real_odds else None,
+        "confidence": conf_ah,
+        "entry_odds": _ah_quote["raw_odds"] if _ah_has_real_odds else None,
+        "quote_source": _ah_quote["source"],
+        "execution_status": _ah_execution_status,
+    }
+
+    def _fwb_counterfactual(
+        *,
+        side: str,
+        target_line: str,
+        model_pct: float,
+        confidence: float,
+        action: str,
+        reason: str,
+        bucket: str,
+    ) -> dict:
+        """Build the former FwB contract without mutating production state."""
+        selected_line = target_line
+        selected_pct = float(model_pct)
+        snapped = False
+        snapped_from = None
+        snap = _snap_ah_to_quoted(selected_line, side)
+        snap_candidate = snap.get("candidate")
+        snap_status = str(snap.get("status") or "NO_EXACT_SIDE_QUOTE")
+        snap_rejections = dict(snap.get("policy_rejections") or {})
+        if snap_candidate is not None and snap_candidate[0] != selected_line:
+            snapped_from = selected_line
+            selected_line, selected_pct = snap_candidate
+            snapped = True
+        quote = _ah_quote_at(selected_line, side)
+        executable = bool(quote["executable"])
+        implied = round(float(quote["implied_prob"]) * 100, 1) if executable else None
+        return {
+            "side": side,
+            "line": selected_line,
+            "target_line": target_line,
+            "was_snapped": snapped,
+            "snapped_from": snapped_from,
+            "model_pct": round(selected_pct, 1),
+            "model_probability": round(selected_pct / 100.0, 8),
+            "implied_pct": implied,
+            "edge": round(selected_pct - implied, 1) if implied is not None else None,
+            "confidence": confidence,
+            "entry_odds": quote["raw_odds"] if executable else None,
+            "quote_source": quote["source"],
+            "execution_status": "EXECUTABLE" if executable else (
+                "MISSING_ALLOWED_EXACT_QUOTE"
+                if snap_status == "NO_ALLOWED_QUOTE"
+                else ("MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES")
+            ),
+            "depth_cap": _ah_depth_cap,
+            "snap_status": snap_status,
+            "snap_policy_rejections": snap_rejections,
+            "snap_fallback_used": snapped,
+            "gated": action == "SKIP",
+            "fwb_action": action,
+            "fwb_reason": reason,
+            "fwb_bucket": bucket,
+            "fwb_base_selection": _fwb_base_selection,
+        }
+
     if _llm_ah_agree:
         _old_conf_ah = conf_ah
         _agree_boost = {"strong": 0.04, "moderate": 0.02, "lean": 0.01}.get(turn1_ah_conv, 0.02)
@@ -2987,13 +3094,9 @@ def _python_select_markets(
             f"[AH-FwB] DISAGREE but conviction=lean → treat as LLM_OFF, trust margin direction"
         )
     elif _llm_ah_disagree and not _ah_flipped:
-        # Data-driven DISAGREE routing (100-match GPT-4o-mini backtest, analysis_phase1.py):
-        #   edge <3%:    margin 80% correct (n=5)  → trust margin, no penalty
-        #   edge 3-5%:   margin 40% correct (n=10) → toss-up, skip BB
-        #   edge 5-8%:   margin 24% correct (n=21) → FLIP ke LLM direction (sweet spot)
-        #   edge ≥8%:    margin 50% correct (n=12) → toss-up, skip BB
+        # Reconstruct the retired routing exactly enough to study it.  It is a
+        # shadow *decision*, not a production intervention.
         if 5.0 <= edge_ah <= 8.0 and _llm_ah_valid:
-            # FLIP: re-select shallow line on LLM side; LLM wins 76% di bucket ini
             _llm_side = turn1_ah_side
             _llm_is_fav = not _margin_is_fav
             _flip_line_key = "-0.25" if _llm_is_fav else "+0.25"
@@ -3003,63 +3106,58 @@ def _python_select_markets(
                 _mirror_key = _flip_line_key.replace("-", "X").replace("+", "-").replace("X", "+")
                 _mirror = ah_table.get(_mirror_key)
                 _flip_pct = round(100.0 - float(_mirror), 1) if _mirror is not None else None
-            # Flip threshold dihapus: Phase 1 data tunjukkan margin-model pct tidak reliable
-            # di bucket ini (76% actual win rate untuk LLM side). Trust data > model pct.
             if _flip_pct is not None:
-                ah_side = _llm_side
-                is_ah_fav = _llm_is_fav
-                best_ah_line = _flip_line_key
-                best_ah_pct = float(_flip_pct)
-                _ah_flipped = True
-                # A flip changes the AH contract, so it must resolve a fresh
-                # exact quote rather than inherit the pre-flip/main-line price.
-                # Snap juga harus diulang di sini: garis hasil flip adalah TARGET
-                # baru, dan menyalin hasil snap pra-flip akan mengikat harga
-                # kontrak yang sudah tidak dipilih lagi.
-                _snap_f = _snap_ah_to_quoted(best_ah_line, ah_side)
-                if _snap_f is not None and _snap_f[0] != best_ah_line:
-                    logger.info(
-                        "[AH-Snap] pasca-FLIP %s %s → %s (pct → %.1f%%)",
-                        ah_side, best_ah_line, _snap_f[0], _snap_f[1],
-                    )
-                    best_ah_line, best_ah_pct = _snap_f
-                _ah_quote = _ah_quote_at(best_ah_line, ah_side)
-                _ah_has_real_odds = bool(_ah_quote["executable"])
-                _ah_execution_status = "EXECUTABLE" if _ah_has_real_odds else (
-                    "MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES"
+                _fwb_policy_shadow = _fwb_counterfactual(
+                    side=_llm_side,
+                    target_line=_flip_line_key,
+                    model_pct=float(_flip_pct),
+                    confidence=0.60,
+                    action="FLIP",
+                    reason="LLM_MARGIN_DISAGREE_EDGE_5_TO_8",
+                    bucket="EDGE_5_TO_8",
                 )
-                if _ah_has_real_odds:
-                    implied_ah = round(float(_ah_quote["implied_prob"]) * 100, 1)
-                    edge_ah = round(best_ah_pct - implied_ah, 1)
-                else:
-                    implied_ah = None
-                    edge_ah = 0.0
-                conf_ah = 0.60
                 logger.info(
-                    f"[AH-FwB] FLIP: margin={_margin_ah_side} → LLM={ah_side} "
-                    f"| new line={best_ah_line} pct={best_ah_pct:.1f}% "
-                    f"execution={_ah_execution_status} edge={edge_ah:+.1f}% | conf→0.60"
+                    "[AH-FwB] shadow FLIP: margin=%s → LLM=%s | line=%s (production unchanged)",
+                    _margin_ah_side, _llm_side, _fwb_policy_shadow["line"],
                 )
             else:
-                conf_ah = 0.52
-                _ah_disagree_skip = True
-                _gate_reason_ah = "AH-FwB: flip abort (line sisi LLM absen di tabel)"
+                _fwb_policy_shadow = _fwb_counterfactual(
+                    side=ah_side,
+                    target_line=best_ah_line,
+                    model_pct=best_ah_pct,
+                    confidence=0.52,
+                    action="SKIP",
+                    reason="LLM_SIDE_LINE_UNAVAILABLE",
+                    bucket="EDGE_5_TO_8",
+                )
                 logger.info(
-                    f"[AH-FwB] FLIP abort: ah_table missing LLM-side shallow line → skip BB"
+                    "[AH-FwB] shadow SKIP: LLM-side shallow line unavailable (production unchanged)"
                 )
         elif 3.0 <= edge_ah < 5.0 and not _nt_ah_off:
-            conf_ah = 0.52
-            _ah_disagree_skip = True
-            _gate_reason_ah = "AH-FwB: LLM vs margin DISAGREE edge 3-5% (toss-up)"
+            _fwb_policy_shadow = _fwb_counterfactual(
+                side=ah_side,
+                target_line=best_ah_line,
+                model_pct=best_ah_pct,
+                confidence=0.52,
+                action="SKIP",
+                reason="LLM_MARGIN_DISAGREE_EDGE_3_TO_5",
+                bucket="EDGE_3_TO_5",
+            )
             logger.info(
-                f"[AH-FwB] DISAGREE edge 3-5%: margin 40%/LLM 60% toss-up → skip BB (conf→0.52)"
+                "[AH-FwB] shadow SKIP: disagree edge 3-5%% (production unchanged)"
             )
         elif edge_ah > 8.0 and not _nt_ah_off:
-            conf_ah = 0.52
-            _ah_disagree_skip = True
-            _gate_reason_ah = "AH-FwB: LLM vs margin DISAGREE edge ≥8% (toss-up)"
+            _fwb_policy_shadow = _fwb_counterfactual(
+                side=ah_side,
+                target_line=best_ah_line,
+                model_pct=best_ah_pct,
+                confidence=0.52,
+                action="SKIP",
+                reason="LLM_MARGIN_DISAGREE_EDGE_AT_LEAST_8",
+                bucket="EDGE_AT_LEAST_8",
+            )
             logger.info(
-                f"[AH-FwB] DISAGREE edge ≥8%: margin 50% (toss-up) → skip BB (conf→0.52)"
+                "[AH-FwB] shadow SKIP: disagree edge >=8%% (production unchanged)"
             )
         elif _nt_ah_off and (3.0 <= edge_ah < 5.0 or edge_ah > 8.0):
             logger.info(f"[AH-FwB] DISAGREE skip DIMATIKAN (NT_AH_GATES_OFF) — AH dipertahankan")
@@ -3185,7 +3283,7 @@ def _python_select_markets(
                 f"(market AH 46%, EU HDP 78% — force BB ke EU/O-U)"
             )
 
-    _ah_flip_note = f" [FwB-FLIP from {_margin_ah_side}]" if _ah_flipped else ""
+    _ah_flip_note = ""
     _ah_quote_tag = "" if _ah_has_real_odds else f" [AH-{_ah_execution_status}]"
     _ah_price_reason = (
         f"model={best_ah_pct:.1f}% vs implied={implied_ah:.1f}% → edge={edge_ah:+.1f}%"
@@ -3194,12 +3292,24 @@ def _python_select_markets(
     )
     result_ah = {
         "side": ah_side, "line": best_ah_line, "confidence": conf_ah,
+        "target_line": _ah_target_line,
+        "was_snapped": bool(_ah_snapped_from),
+        "selector_arm": _AH_LEGACY_SELECTOR_ARM if _AH_SNAP_LEGACY else _AH_SELECTOR_ARM,
+        "edge_metric": "effective_cover_pp",
         "model_pct": round(best_ah_pct, 1),
         "implied_pct": round(implied_ah, 1) if implied_ah is not None else None,
         "edge": round(edge_ah, 1) if _ah_has_real_odds else None,
         "entry_odds": _ah_quote["raw_odds"] if _ah_has_real_odds else None,
         "quote_source": _ah_quote["source"],
         "execution_status": _ah_execution_status,
+        "depth_cap": _ah_depth_cap,
+        "snap_status": _ah_snap_status,
+        "snap_policy_rejections": _ah_snap_policy_rejections,
+        "snap_fallback_used": bool(
+            _ah_snapped_from
+            and abs(float(best_ah_line)) < abs(float(_ah_snapped_from))
+        ),
+        "fwb_policy_shadow": _fwb_policy_shadow,
         "reasoning": (
             f"margin={_exp_margin:+.3f}; side={ah_side} line={best_ah_line} "
             f"{_ah_price_reason} [{_ah_agree_tag}]{_ah_flip_note}{_ah_quote_tag}"
@@ -3858,26 +3968,34 @@ def _python_select_markets(
     # ─────────────────────────────────────────────────────────────────────────
 
     _BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}
+    _ah_bb_exclusion_reasons: list[str] = []
+
+    def _exclude_ah_from_best_bet(reason: str) -> None:
+        _BB_HARD_EXCLUDED.add("asian_handicap")
+        if reason not in _ah_bb_exclusion_reasons:
+            _ah_bb_exclusion_reasons.append(reason)
+
     if not _ah_has_real_odds:
         # Analysis-only AH has no executable price.  It cannot participate in
         # confidence×prior scoring or any edge-based rescue path.
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet(
+            "MISSING_ALLOWED_EXACT_QUOTE"
+            if _ah_execution_status == "MISSING_ALLOWED_EXACT_QUOTE"
+            else "MISSING_EXACT_QUOTE"
+        )
         _gate_reason_ah = _gate_reason_ah or f"AH-{_ah_execution_status}: exact selected-line quote unavailable"
         conf_ah = 0.52
         result_ah["confidence"] = conf_ah
         market_confs["asian_handicap"] = conf_ah
         logger.info("[BB-Score] AH hard-excluded: %s", _gate_reason_ah)
-    # AH FwB calls these edge buckets explicit "skip BB" decisions.  Keeping
-    # only the confidence collapse is insufficient: a high market edge could
-    # otherwise still win the score-based best-bet competition.
-    if _ah_disagree_skip:
-        _BB_HARD_EXCLUDED.add("asian_handicap")
-        logger.info("[BB-Score] AH hard-excluded: FwB disagreement routing marked skip BB")
+    # FwB disagreement flip/skip is intentionally shadow-only.  It cannot
+    # exclude AH from the production Best Bet pool until forward evidence
+    # validates the recalibrated effective-cover edge buckets.
     if _ah_2b_hard_skip:
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet("TWO_BUNDESLIGA_HIGH_EDGE")
         logger.info("[BB-Score] AH hard-excluded: 2.Bundesliga high-edge guard triggered")
     if _ah_pl_hard_skip:
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet("PREMIER_LEAGUE_DEPRIORITIZED")
         logger.info("[BB-Score] AH hard-excluded: PL AH market 46% — force BB ke EU HDP / O/U")
 
     # ── NT extreme mismatch: AH-only BB (opsi 1+2) ───────────────────────────
@@ -4078,7 +4196,7 @@ def _python_select_markets(
     # jujur — bukan menahan taruhan bagus, melainkan berhenti memasang taruhan
     # yang tak punya bukti sama sekali.
     if _ah_sel_str not in _AH_PRIOR:
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet("LINE_PRIOR_UNMEASURED")
         logger.info(
             "[BB-Score] AH hard-excluded: garis '%s' tak punya prior terukur "
             "(fallback 0.55 tidak dipakai untuk seleksi BB)", _ah_sel_str,
@@ -4086,13 +4204,13 @@ def _python_select_markets(
 
     # AH hard exclusions
     if _ah_line_abs >= 1.00:
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet("LINE_DEPTH_AT_LEAST_ONE")
         logger.info(f"[BB-Score] AH hard-excluded: |line|={_ah_line_abs:.2f} ≥ 1.00 (29% win rate)")
     # Away +0.50 — exclusion BERTAHAN. 54,2% (n=227) dan ini garis .5: TAK ADA
     # half/push yang mungkin (`half=0` di audit), jadi angkanya identik di konvensi
     # kasar maupun stake-weighted. Exclusion-nya berdiri di atas ukuran yang benar.
     if _AH_SHALLOW_GATE_CFG and _ah_sel_str == "Away +0.50":
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet("AWAY_PLUS_HALF")
         logger.info(f"[BB-Score] AH hard-excluded: Away +0.50 (54.2% stake-weighted, n=227)")
 
     # Away -0.25 — exclusion BERTAHAN. Sempat DICABUT lalu DIPULIHKAN di hari yang
@@ -4125,7 +4243,7 @@ def _python_select_markets(
     # convention-neutral (nol half), `Away -0.25` tidak. Set `AH_AWAY_M025_EXCLUDE=0`
     # untuk mematikannya tanpa ikut menyentuh `Away +0.50`.
     if _AH_AWAY_M025_EXCLUDE_CFG and _ah_sel_str == "Away -0.25":
-        _BB_HARD_EXCLUDED.add("asian_handicap")
+        _exclude_ah_from_best_bet("AWAY_MINUS_QUARTER")
         logger.info(
             "[BB-Score] AH hard-excluded: Away -0.25 "
             "(53.1% stake-weighted, n=736 populasi penuh)"
@@ -4161,7 +4279,7 @@ def _python_select_markets(
         if (ah_side == "Away"
                 and _ah_line_val > 0          # positive = Away underdog protection
                 and _ah_line_val <= 0.50):
-            _BB_HARD_EXCLUDED.add("asian_handicap")
+            _exclude_ah_from_best_bet("NT_AWAY_UNDERDOG_SHALLOW")
             logger.info(
                 f"[AH-NT] BB exclude Gate NT-1: Away underdog {_ah_sel_str} "
                 f"(WC2026 Away+0.25/+0.50: home fav wins by 1+ more than DC-NT predicts)"
@@ -4170,7 +4288,7 @@ def _python_select_markets(
         # Gate NT-2: model_pct < 62% (applies to all NT AH picks)
         # DIMATIKAN bila NT_AH_GATES_OFF — audit leak-free: gate ini buang 24 AH yg menang 75%.
         elif best_ah_pct < 62.0 and not _nt_ah_off:
-            _BB_HARD_EXCLUDED.add("asian_handicap")
+            _exclude_ah_from_best_bet("NT_MODEL_PCT_BELOW_62")
             logger.info(
                 f"[AH-NT] BB exclude Gate NT-2: model_pct={best_ah_pct:.1f}%<62% "
                 f"(WC2026 55-62% zone: 5W/7L=42%; NT noise too high for low conviction)"
@@ -4181,7 +4299,7 @@ def _python_select_markets(
               and _ah_line_abs <= 0.50       # only -0.25 and -0.50 (not -0.75)
               and _pd_ah >= 20.0):
             _line_risk = "half-loss" if _ah_line_abs == 0.25 else "full loss"
-            _BB_HARD_EXCLUDED.add("asian_handicap")
+            _exclude_ah_from_best_bet("NT_SHORT_FAV_HIGH_DRAW")
             logger.info(
                 f"[AH-NT] BB exclude Gate NT-3: {_ah_sel_str} fav with pd={_pd_ah:.1f}%≥20% "
                 f"(draw = {_line_risk}; WC2026: Iran -0.25 pd=25%, Portugal -0.50 pd=22% both drew)"
@@ -4217,7 +4335,7 @@ def _python_select_markets(
                 f"[BB-Score] AH cover-form bypass: FLIP active (LLM direction override) → preserve AH"
             )
         else:
-            _BB_HARD_EXCLUDED.add("asian_handicap")
+            _exclude_ah_from_best_bet("COVER_FORM_BELOW_40")
             logger.info(
                 f"[BB-Score] AH hard-excluded: cover rate={_cover_rate:.0%} < 40% "
                 f"(bypass syarat: AGREE={_llm_ah_agree}, edge={edge_ah:+.1f}%, flipped={_ah_flipped})"
@@ -4241,7 +4359,7 @@ def _python_select_markets(
                 )
                 _h2h_rate = _h2h_covered / len(_h2h_home)
                 if _h2h_rate < 0.33:
-                    _BB_HARD_EXCLUDED.add("asian_handicap")
+                    _exclude_ah_from_best_bet("H2H_COVER_BELOW_33")
                     logger.info(
                         f"[BB-Score] AH hard-excluded: H2H cover margin≥{_required_margin} "
                         f"only {_h2h_covered}/{len(_h2h_home)} ({_h2h_rate:.0%})"
@@ -5076,6 +5194,23 @@ def _python_select_markets(
             _r1x2_final["confidence"] = _conf_ppick
             _r1x2_final["raw_confidence"] = _conf_ppick
             _r1x2_final["confidence_basis"] = "model_prob_pick"
+
+    # Keep the Best Bet decision observable without reusing this telemetry as a
+    # future gate.  Forward evidence can now distinguish "quoted but held out
+    # by policy" from "never had an executable contract".
+    result_ah["best_bet_hard_eligible"] = "asian_handicap" not in _BB_HARD_EXCLUDED
+    result_ah["best_bet_hard_exclusion_reasons"] = list(_ah_bb_exclusion_reasons)
+    # Do not relax these Best Bet guards yet.  A candidate becomes a shadow
+    # counterfactual only when the line policy is its *sole* blocker; missing
+    # quotes and all data-quality/league/form gates remain hard stops.
+    _ah_line_policy_reasons = {"LINE_PRIOR_UNMEASURED", "LINE_DEPTH_AT_LEAST_ONE"}
+    _ah_exclusion_set = set(_ah_bb_exclusion_reasons)
+    result_ah["best_bet_line_policy_shadow_eligible"] = bool(
+        _ah_exclusion_set
+        and _ah_exclusion_set.issubset(_ah_line_policy_reasons)
+        and not result_ah.get("gated")
+        and (abs(float(best_ah_line)) == 0.0 or abs(float(best_ah_line)) >= 1.0)
+    )
 
     # ── Trace per-market FINAL (diagnosa "ngaco" tanpa ngulik DB) ──────────────
     # Satu blok: tiap market pick | conf-final | edge | gated | gate-reason.

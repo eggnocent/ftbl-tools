@@ -16,10 +16,22 @@ from sqlalchemy.orm import Session
 
 from backend.core.ah_settlement import settle_ah
 from backend.core.ah_quote import resolve_ah_quote
+from backend.core.prediction.ah_margin_surface import (
+    TARGET_MATCHED_EXACT_SELECTOR_ARM,
+    select_price_aware_ah,
+)
 from backend.models.database import AhForwardEvaluation, Match, Prediction
 
 
 BOOKMAKER = "1xBet"
+PRODUCTION_SELECTOR_ARM = TARGET_MATCHED_EXACT_SELECTOR_ARM
+PRICE_AWARE_SELECTOR_ARM = "price_aware_shadow_v1"
+FWB_POLICY_SELECTOR_ARM = "fwb_policy_shadow_v1"
+BEST_BET_LINE_POLICY_SELECTOR_ARM = "best_bet_line_policy_shadow_v1"
+# The shadow selector's rule is intentionally fixed in code for the duration of
+# an experiment.  Changing this threshold would create incomparable rows under
+# one selector arm.
+PRICE_AWARE_MIN_EDGE = 0.05
 CLOSE_OPEN_BEFORE = timedelta(minutes=15)
 CLOSE_OPEN_AFTER = timedelta(minutes=5)
 _REASONING = re.compile(
@@ -74,6 +86,7 @@ def _exact_ah_quote(summary: dict[str, Any] | None, side: str, line: float) -> d
         "odds": float(quote["raw_odds"]),
         "devig_implied": float(quote["implied_prob"]),
         "line": float(quote["line"]),
+        "source": str(quote["source"]),
     }
 
 
@@ -105,13 +118,19 @@ def capture_entry_snapshot(
     result: dict[str, Any],
     market_odds: dict[str, Any] | None,
     selection: dict[str, Any] | None = None,
-    selector_arm: str = "legacy_production",
+    selector_arm: str | None = None,
+    entry_debug: dict[str, Any] | None = None,
     captured_at: datetime | None = None,
 ) -> AhForwardEvaluation | None:
     """Freeze the selected AH line and exact quote, including missing evidence."""
     selected = _normalise_selection(selection) if selection is not None else _selected_ah(result)
     if selected is None:
         return None
+    selector_arm = str(
+        selector_arm
+        or selected.get("selector_arm")
+        or PRODUCTION_SELECTOR_ARM
+    )
 
     now = (captured_at or datetime.utcnow()).replace(tzinfo=None)
     prediction = (
@@ -127,7 +146,11 @@ def capture_entry_snapshot(
     if not kickoff_at or snapshot_at >= kickoff_at or now >= kickoff_at:
         status = "EXCLUDED_NOT_PRE_KICKOFF"
     elif quote is None:
-        status = "MISSING_EXACT_QUOTE"
+        status = (
+            "MISSING_ALLOWED_EXACT_QUOTE"
+            if selected.get("execution_status") == "MISSING_ALLOWED_EXACT_QUOTE"
+            else "MISSING_EXACT_QUOTE"
+        )
     else:
         status = "VALID"
 
@@ -148,6 +171,35 @@ def capture_entry_snapshot(
     if existing is not None:
         return existing
 
+    target_line = _as_float(selected.get("target_line"))
+    if target_line is None:
+        target_line = selected["line"]
+    debug = {
+        "quote_source": quote["source"] if quote else "missing",
+        "captured_at": now.isoformat(),
+        "selector_arm": selector_arm,
+        "edge_metric": selected.get("edge_metric", "legacy_unlabelled"),
+        "selected_line": selected["line"],
+        "target_line": target_line,
+        "was_snapped": bool(selected.get("was_snapped")),
+        "depth_cap": _as_float(selected.get("depth_cap")),
+        "snap_status": selected.get("snap_status"),
+        "snap_policy_rejections": dict(selected.get("snap_policy_rejections") or {}),
+        "snap_fallback_used": bool(selected.get("snap_fallback_used")),
+        "home_perspective_line": (selected["line"] if selected["side"] == "Home" else -selected["line"]),
+        "best_bet_selected": bool(
+            ((result.get("best_bet") or {}).get("market")) == "asian_handicap"
+        ),
+        "best_bet_hard_eligible": selected.get("best_bet_hard_eligible"),
+        "best_bet_hard_exclusion_reasons": list(
+            selected.get("best_bet_hard_exclusion_reasons") or []
+        ),
+        "decision_role": selected.get("decision_role", "PRODUCTION"),
+        "decision_status": selected.get("decision_status", "BET"),
+    }
+    if entry_debug:
+        debug.update(entry_debug)
+
     row = AhForwardEvaluation(
         prediction_id=prediction.id if prediction else None,
         match_id=match.id,
@@ -164,12 +216,7 @@ def capture_entry_snapshot(
         entry_devig_implied_prob=quote["devig_implied"] if quote and status == "VALID" else None,
         entry_snapshot_at=snapshot_at,
         entry_status=status,
-        entry_debug_json={
-            "quote_source": "exact_spreads_ladder",
-            "captured_at": now.isoformat(),
-            "selected_line": selected["line"],
-            "home_perspective_line": (selected["line"] if selected["side"] == "Home" else -selected["line"]),
-        },
+        entry_debug_json=debug,
     )
     db.add(row)
     db.commit()
@@ -221,24 +268,181 @@ def capture_target_matched_shadow_snapshot(
             "confidence": target.get("confidence"),
             "gated": False,
         }
-    row = capture_entry_snapshot(
+    return capture_entry_snapshot(
         db,
         match=match,
         result=result,
         market_odds=market_odds,
         selection=selection,
         selector_arm="exact_shadow",
-        captured_at=captured_at,
-    )
-    if row is not None:
-        row.entry_debug_json = {
-            **(row.entry_debug_json or {}),
+        entry_debug={
             "shadow_selector": selector.get("selector"),
             "shadow_target": {"side": target["side"], "line": target["line"]},
             "shadow_candidate_found": candidate is not None,
-        }
-        db.commit()
-    return row
+            "decision_role": "LEGACY_TARGET_MATCHED_COUNTERFACTUAL",
+        },
+        captured_at=captured_at,
+    )
+
+
+def capture_price_aware_shadow_snapshot(
+    db: Session,
+    *,
+    match: Match,
+    result: dict[str, Any],
+    market_odds: dict[str, Any] | None,
+    captured_at: datetime | None = None,
+) -> AhForwardEvaluation | None:
+    """Freeze the EV-ranked exact-line alternative without changing production.
+
+    The production ensemble margin distribution is deliberately reused here.
+    This isolates the selection-policy question (target depth vs price-aware)
+    from any simultaneous model change.
+    """
+    target = _selected_ah(result)
+    margin_distribution = ((result.get("poisson_probs") or {}).get("margin_distribution") or {})
+    if target is None or not margin_distribution:
+        return None
+
+    selector = select_price_aware_ah(
+        margin_distribution,
+        market_odds,
+        min_edge=PRICE_AWARE_MIN_EDGE,
+    )
+    candidate = selector.get("best_candidate")
+    # A no-bet is still a decision.  Freeze the best observed contract (or the
+    # production target when no quote exists) as a diagnostic-only row, then
+    # exclude it from ROI/CLV comparison.  Without this marker, price-aware
+    # coverage would be inflated by silently dropping every rejected fixture.
+    observed = candidate
+    if observed is None:
+        def _observed_profit(item: dict[str, Any]) -> float:
+            value = _as_float(item.get("conservative_expected_profit"))
+            return value if value is not None else float("-inf")
+
+        observed = max(
+            selector.get("candidates") or [],
+            key=_observed_profit,
+            default=None,
+        )
+    selected = observed or target
+    decision_status = "BET" if candidate is not None else "NO_BET"
+    production_depth_cap = _as_float(target.get("depth_cap"))
+    selected_line = _as_float(selected.get("line"))
+    outside_production_depth_cap = bool(
+        production_depth_cap is not None
+        and selected_line is not None
+        and abs(selected_line) > production_depth_cap + 1e-9
+    )
+    selection = {
+        "side": selected["side"],
+        "line": selected["line"],
+        "target_line": selected["line"],
+        "model_probability": selected.get("model_probability", target.get("model_probability")),
+        # Store the directly comparable effective-cover probability edge.  EV
+        # remains in debug because it has different units from production edge.
+        "edge": selected.get("probability_edge", target.get("edge")),
+        "edge_metric": "effective_cover_probability_minus_devig",
+        "confidence": target.get("confidence"),
+        "gated": decision_status == "NO_BET",
+        "decision_role": "PRICE_AWARE_COUNTERFACTUAL",
+        "decision_status": decision_status,
+    }
+    return capture_entry_snapshot(
+        db,
+        match=match,
+        result=result,
+        market_odds=market_odds,
+        selection=selection,
+        selector_arm=PRICE_AWARE_SELECTOR_ARM,
+        entry_debug={
+            "price_aware_selector": selector.get("selector"),
+            "price_aware_decision": decision_status,
+            "price_aware_min_edge": PRICE_AWARE_MIN_EDGE,
+            "price_aware_expected_profit": selected.get("expected_profit"),
+            "price_aware_conservative_expected_profit": selected.get("conservative_expected_profit"),
+            "price_aware_normalized_ev": selected.get("edge"),
+            "price_aware_probability_edge": selected.get("probability_edge"),
+            "price_aware_target": {"side": target["side"], "line": target["line"]},
+            "price_aware_candidate_count": len(selector.get("candidates") or []),
+            "production_depth_cap": production_depth_cap,
+            "price_aware_outside_production_depth_cap": outside_production_depth_cap,
+            "price_aware_ineligible_reasons": selector.get("ineligible_reasons") or {},
+        },
+        captured_at=captured_at,
+    )
+
+
+def capture_fwb_policy_shadow_snapshot(
+    db: Session,
+    *,
+    match: Match,
+    result: dict[str, Any],
+    market_odds: dict[str, Any] | None,
+    captured_at: datetime | None = None,
+) -> AhForwardEvaluation | None:
+    """Freeze the former FwB flip/skip counterfactual, if one was triggered."""
+    ah = _selected_ah(result)
+    counterfactual = (ah or {}).get("fwb_policy_shadow")
+    if not isinstance(counterfactual, dict):
+        return None
+    selection = _normalise_selection(counterfactual)
+    if selection is None:
+        return None
+    selection = {
+        **selection,
+        "edge_metric": "effective_cover_pp",
+        "decision_role": "FWB_COUNTERFACTUAL",
+    }
+    return capture_entry_snapshot(
+        db,
+        match=match,
+        result=result,
+        market_odds=market_odds,
+        selection=selection,
+        selector_arm=FWB_POLICY_SELECTOR_ARM,
+        entry_debug={
+            "fwb_action": counterfactual.get("fwb_action"),
+            "fwb_reason": counterfactual.get("fwb_reason"),
+            "fwb_bucket": counterfactual.get("fwb_bucket"),
+            "fwb_base_selection": counterfactual.get("fwb_base_selection"),
+        },
+        captured_at=captured_at,
+    )
+
+
+def capture_best_bet_line_policy_shadow_snapshot(
+    db: Session,
+    *,
+    match: Match,
+    result: dict[str, Any],
+    market_odds: dict[str, Any] | None,
+    captured_at: datetime | None = None,
+) -> AhForwardEvaluation | None:
+    """Freeze a line-policy-only Best Bet exclusion as a counterfactual."""
+    ah = _selected_ah(result)
+    if ah is None or not ah.get("best_bet_line_policy_shadow_eligible"):
+        return None
+    selection = {
+        **ah,
+        "decision_role": "BEST_BET_LINE_POLICY_COUNTERFACTUAL",
+        "gated": False,
+    }
+    return capture_entry_snapshot(
+        db,
+        match=match,
+        result=result,
+        market_odds=market_odds,
+        selection=selection,
+        selector_arm=BEST_BET_LINE_POLICY_SELECTOR_ARM,
+        entry_debug={
+            "counterfactual_reason": "BEST_BET_LINE_POLICY_ONLY",
+            "best_bet_line_policy_reasons": list(
+                ah.get("best_bet_hard_exclusion_reasons") or []
+            ),
+        },
+        captured_at=captured_at,
+    )
 
 
 def capture_closing_snapshot(
@@ -261,7 +465,10 @@ def capture_closing_snapshot(
         quote = _exact_ah_quote(closing_odds, row.side, float(row.line))
         snapshot_at = _as_datetime((closing_odds or {}).get("fetched_at")) or now
         row.closing_snapshot_at = snapshot_at
-        row.closing_debug_json = {"quote_source": "exact_spreads_ladder", "captured_at": now.isoformat()}
+        row.closing_debug_json = {
+            "quote_source": quote["source"] if quote else "missing",
+            "captured_at": now.isoformat(),
+        }
         if quote is None:
             row.closing_status = "MISSING_EXACT_QUOTE"
             stats["missing_exact_quote"] += 1
@@ -319,7 +526,14 @@ def settle_finished_evaluations(db: Session, *, limit: int | None = None) -> dic
         row.actual_home_score = int(match.home_score)
         row.actual_away_score = int(match.away_score)
         row.settlement_result = outcome.outcome
-        row.profit_units = _profit_units(row.entry_odds, outcome.outcome)
+        # Price-aware NO_BET diagnostics may have an executable observed quote,
+        # but they were not a counterfactual stake and must never enter ROI.
+        decision_status = (row.entry_debug_json or {}).get("decision_status", "BET")
+        row.profit_units = (
+            _profit_units(row.entry_odds, outcome.outcome)
+            if decision_status == "BET"
+            else None
+        )
         row.settlement_status = "SETTLED"
         row.settled_at = datetime.utcnow()
         settled += 1

@@ -1576,11 +1576,18 @@ class PredictionService:
                 logger.warning("       [OU-FwdEval] entry snapshot failed (non-critical): %s", _ou_eval_error)
             try:
                 from backend.services.ah_forward_evaluation_service import (
+                    PRODUCTION_SELECTOR_ARM,
                     capture_entry_snapshot,
-                    capture_target_matched_shadow_snapshot,
                 )
                 _ah_eval = capture_entry_snapshot(
-                    self.db, match=match, result=result, market_odds=market_odds,
+                    self.db,
+                    match=match,
+                    result=result,
+                    market_odds=market_odds,
+                    selector_arm=(
+                        (result.get("asian_handicap") or {}).get("selector_arm")
+                        or PRODUCTION_SELECTOR_ARM
+                    ),
                 )
                 if _ah_eval:
                     logger.info(
@@ -1588,17 +1595,68 @@ class PredictionService:
                         _ah_eval.entry_status, _ah_eval.side, _ah_eval.line,
                         "quote_bound" if _ah_eval.entry_odds is not None else "quote_missing",
                     )
-                _ah_shadow_eval = capture_target_matched_shadow_snapshot(
-                    self.db, match=match, result=result, market_odds=market_odds,
-                )
-                if _ah_shadow_eval:
-                    logger.info(
-                        "       [AH-ExactShadow] entry=%s side=%s line=%s %s",
-                        _ah_shadow_eval.entry_status, _ah_shadow_eval.side, _ah_shadow_eval.line,
-                        "quote_bound" if _ah_shadow_eval.entry_odds is not None else "quote_missing",
-                    )
             except Exception as _ah_eval_error:
                 logger.warning("       [AH-FwdEval] entry snapshot failed (non-critical): %s", _ah_eval_error)
+            # Every experimental AH policy is captured independently from the
+            # production pick.  A failure in one shadow arm must never prevent
+            # the executable production evidence from being frozen.
+            try:
+                from backend.services.ah_forward_evaluation_service import (
+                    capture_price_aware_shadow_snapshot,
+                )
+                _ah_price_shadow = capture_price_aware_shadow_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _ah_price_shadow:
+                    logger.info(
+                        "       [AH-FwdEval:PriceShadow] entry=%s side=%s line=%s",
+                        _ah_price_shadow.entry_status,
+                        _ah_price_shadow.side,
+                        _ah_price_shadow.line,
+                    )
+            except Exception as _ah_price_shadow_error:
+                logger.warning(
+                    "       [AH-FwdEval:PriceShadow] snapshot failed (non-critical): %s",
+                    _ah_price_shadow_error,
+                )
+            try:
+                from backend.services.ah_forward_evaluation_service import (
+                    capture_fwb_policy_shadow_snapshot,
+                )
+                _ah_fwb_shadow = capture_fwb_policy_shadow_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _ah_fwb_shadow:
+                    logger.info(
+                        "       [AH-FwdEval:FwBShadow] entry=%s side=%s line=%s",
+                        _ah_fwb_shadow.entry_status,
+                        _ah_fwb_shadow.side,
+                        _ah_fwb_shadow.line,
+                    )
+            except Exception as _ah_fwb_shadow_error:
+                logger.warning(
+                    "       [AH-FwdEval:FwBShadow] snapshot failed (non-critical): %s",
+                    _ah_fwb_shadow_error,
+                )
+            try:
+                from backend.services.ah_forward_evaluation_service import (
+                    capture_best_bet_line_policy_shadow_snapshot,
+                )
+                _ah_bb_policy_shadow = capture_best_bet_line_policy_shadow_snapshot(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                )
+                if _ah_bb_policy_shadow:
+                    logger.info(
+                        "       [AH-FwdEval:BestBetLineShadow] entry=%s side=%s line=%s",
+                        _ah_bb_policy_shadow.entry_status,
+                        _ah_bb_policy_shadow.side,
+                        _ah_bb_policy_shadow.line,
+                    )
+            except Exception as _ah_bb_policy_shadow_error:
+                logger.warning(
+                    "       [AH-FwdEval:BestBetLineShadow] snapshot failed (non-critical): %s",
+                    _ah_bb_policy_shadow_error,
+                )
             try:
                 from backend.services.btts_forward_evaluation_service import capture_entry_snapshot
                 from backend.services.btts_pit_shadow_service import (

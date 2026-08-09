@@ -56,6 +56,22 @@ FULL_TABLE = {
     "+0.00": 50.0,
 }
 
+# Strong home favourite with an L* target at -0.75.  It gives the snap
+# regression a meaningful *shallower* fallback (-0.50), rather than relying on
+# the former (unsafe) behaviour of jumping an underdog +0.25 to +0.50.
+STRONG_TABLE = {
+    "-1.50": 45.0, "-1.25": 55.0, "-1.00": 62.0, "-0.75": 68.0,
+    "-0.50": 74.0, "-0.25": 80.0, "+0.00": 85.0, "+0.25": 89.0,
+    "+0.50": 92.0, "+0.75": 95.0,
+}
+STRONG_MARGIN_DIST = {
+    "-3": 0.01, "-2": 0.03, "-1": 0.10, "0": 0.18, "1": 0.24,
+    "2": 0.24, "3": 0.14, "4": 0.06,
+}
+SHALLOW_FALLBACK_LADDER = [
+    {"line": -0.50, "home": 1.90, "away": 2.00, "implied_home": 0.51, "implied_away": 0.49},
+]
+
 
 def _poisson(ah_table, margin=0.20):
     # margin_distribution WAJIB — snap menghitung ulang model_pct darinya.
@@ -81,13 +97,39 @@ def ah(ah_table, *, ladder=LADDER, margin=0.20):
     )["asian_handicap"]
 
 
+def strong_favourite_ah(*, ladder, league="Championship"):
+    poisson = _poisson(STRONG_TABLE, 1.40)
+    poisson.update({
+        "p1x2": {"home": 70.0, "draw": 18.0, "away": 12.0},
+        "lambda_home": 2.4,
+        "lambda_away": 0.6,
+        "margin_distribution": STRONG_MARGIN_DIST,
+    })
+    return _python_select_markets(
+        poisson_data=poisson,
+        market_odds={"spreads_lines": ladder},
+        h2h=[], turn1_verdict="", home_team="A", away_team="B",
+        match_league=league, n_home_matches=20, n_away_matches=20,
+    )["asian_handicap"]
+
+
 # ── 1-2. snap terjadi & pct dihitung ulang ──────────────────────────────────
 
 def test_snap_moves_to_quoted_line_and_becomes_executable():
-    r = ah(FULL_TABLE)
+    r = strong_favourite_ah(ladder=SHALLOW_FALLBACK_LADDER)
     assert r["execution_status"] == "EXECUTABLE"
-    assert float(r["line"]) in {-1.0, 0.0, 1.0}, f"garis {r['line']} tak ada di ladder"
+    assert r["side"] == "Home"
+    assert float(r["line"]) == -0.50
+    assert r["target_line"] == "-0.75"
     assert r["entry_odds"] is not None and r["quote_source"] == "exact_ladder"
+    assert r["selector_arm"] == "target_matched_exact_v2"
+    assert r["edge_metric"] == "effective_cover_pp"
+    assert r["was_snapped"] is True
+    assert r["target_line"] != r["line"]
+    assert r["depth_cap"] == 0.75
+    assert r["snap_status"] == "FALLBACK_QUOTED"
+    assert r["snap_fallback_used"] is True
+    assert "MISSING_ALLOWED_EXACT_QUOTE" not in r["best_bet_hard_exclusion_reasons"]
 
 
 def test_model_pct_is_recomputed_for_the_snapped_line():
@@ -98,12 +140,14 @@ def test_model_pct_is_recomputed_for_the_snapped_line():
     test ini memakai `not in table.values()`, yang lolos/gagal karena kebetulan
     angka dan tak menyatakan apa pun tentang kebenaran nilainya.
     """
-    from backend.core.ah_settlement import HALF_WIN, WIN
-    from backend.core.prediction.ah_margin_surface import settlement_probabilities
+    from backend.core.prediction.ah_margin_surface import (
+        effective_cover_probability,
+        settlement_probabilities,
+    )
 
-    r = ah(FULL_TABLE)
-    probs = settlement_probabilities(MARGIN_DIST, r["side"], float(r["line"]))
-    expected = (probs[WIN] + 0.5 * probs[HALF_WIN]) * 100
+    r = strong_favourite_ah(ladder=SHALLOW_FALLBACK_LADDER)
+    probs = settlement_probabilities(STRONG_MARGIN_DIST, r["side"], float(r["line"]))
+    expected = effective_cover_probability(probs, float(r["line"])) * 100
     assert r["model_pct"] == pytest.approx(expected, abs=0.11), (
         f"model_pct={r['model_pct']} bukan probabilitas garis {r['side']} {r['line']} "
         f"(seharusnya {expected:.1f}) — kemungkinan diwarisi dari ah_table"
@@ -118,7 +162,7 @@ def test_edge_is_percentage_points_not_fraction_or_ev():
     Modul surface mengembalikan fraksi 0-1 dan punya field `edge` yang artinya
     EV/odds. Menukarnya menggeser setiap gate ber-edge dua orde besaran.
     """
-    r = ah(FULL_TABLE)
+    r = strong_favourite_ah(ladder=SHALLOW_FALLBACK_LADDER)
     assert r["edge"] is not None and r["implied_pct"] is not None
     assert r["edge"] == pytest.approx(r["model_pct"] - r["implied_pct"], abs=0.11)
     assert abs(r["edge"]) > 0.001 or r["model_pct"] == r["implied_pct"]
@@ -150,6 +194,94 @@ def test_already_quoted_target_is_left_alone():
     r = ah(FULL_TABLE, ladder=lad)
     assert abs(float(r["line"])) == 0.25, f"garis bergeser ke {r['line']} padahal sudah diquote"
     assert r["execution_status"] == "EXECUTABLE"
+
+
+def test_snap_does_not_use_zero_main_quote_as_fallback():
+    result = _python_select_markets(
+        poisson_data=_poisson(FULL_TABLE, 0.20),
+        market_odds={
+            "spreads": {
+                "line": 0.0,
+                "home": 1.61,
+                "away": 2.30,
+                "implied_home": 0.558,
+                "implied_away": 0.442,
+            },
+        },
+        h2h=[],
+        turn1_verdict="",
+        home_team="A",
+        away_team="B",
+        match_league="Championship",
+        n_home_matches=20,
+        n_away_matches=20,
+    )
+
+    ah_result = result["asian_handicap"]
+    assert ah_result["execution_status"] == "MISSING_ALLOWED_EXACT_QUOTE"
+    assert float(ah_result["line"]) == 0.25
+    assert ah_result["entry_odds"] is None
+    assert ah_result["quote_source"] == "missing"
+    assert ah_result["snap_status"] == "NO_ALLOWED_QUOTE"
+    assert ah_result["snap_policy_rejections"] == {"ZERO_LINE_FORBIDDEN": 1}
+
+
+def test_normal_club_depth_cap_refuses_only_deeper_quote():
+    r = strong_favourite_ah(ladder=[
+        {"line": -1.25, "home": 2.10, "away": 1.70, "implied_home": 0.45, "implied_away": 0.55},
+    ])
+
+    assert r["execution_status"] == "MISSING_ALLOWED_EXACT_QUOTE"
+    assert r["target_line"] == "-0.75"
+    assert r["line"] == "-0.75"
+    assert r["entry_odds"] is None
+    assert r["depth_cap"] == 0.75
+    assert r["snap_status"] == "NO_ALLOWED_QUOTE"
+    assert r["snap_policy_rejections"] == {"OUTSIDE_DEPTH_CAP": 1}
+    assert r["best_bet_hard_exclusion_reasons"] == ["MISSING_ALLOWED_EXACT_QUOTE"]
+
+
+def test_nt_extreme_mismatch_can_execute_explicit_deep_quote():
+    r = strong_favourite_ah(
+        league="FIFA World Cup",
+        ladder=[
+            {"line": -1.25, "home": 2.10, "away": 1.70, "implied_home": 0.45, "implied_away": 0.55},
+        ],
+    )
+
+    assert r["execution_status"] == "EXECUTABLE"
+    assert r["side"] == "Home"
+    assert r["line"] == "-1.25"
+    assert r["target_line"] == "-1.25"
+    assert r["depth_cap"] == 2.75
+    assert r["snap_status"] == "TARGET_QUOTED"
+
+
+def test_fwb_disagreement_flip_is_quarantined_as_shadow_not_production():
+    ladder = [
+        {"line": -0.25, "home": 2.10, "away": 1.92, "implied_home": 0.48, "implied_away": 0.52},
+        *[dict(item) for item in LADDER],
+    ]
+    for item in ladder:
+        if item["line"] == 0.0:
+            item.update({"home": 1.61, "away": 2.63, "implied_home": 0.62, "implied_away": 0.38})
+
+    result = _python_select_markets(
+        poisson_data=_poisson(FULL_TABLE, 0.20),
+        market_odds={"spreads_lines": ladder},
+        h2h=[], turn1_verdict="", turn1_ah_side="Home", turn1_ah_conv="strong",
+        home_team="A", away_team="B", match_league="Championship",
+        n_home_matches=20, n_away_matches=20,
+    )["asian_handicap"]
+
+    # Margin's Away contract remains the production recommendation; the old
+    # 5-8pp FwB flip is preserved only as an auditable counterfactual.
+    assert result["side"] == "Away"
+    assert result["fwb_policy_shadow"]["fwb_action"] == "FLIP"
+    assert result["fwb_policy_shadow"]["side"] == "Home"
+    assert "FWB_DISAGREEMENT_SKIP" not in result["best_bet_hard_exclusion_reasons"]
+    assert result["gated"] is False
+    assert result["best_bet_line_policy_shadow_eligible"] is False
 
 
 # ── 6. tanpa ladder → tetap tak executable & ter-gate ───────────────────────

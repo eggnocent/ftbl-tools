@@ -73,7 +73,10 @@ def test_capture_entry_freezes_exact_selected_line_quote(mem_db):
     kickoff = datetime(2026, 8, 8, 12, 0)
     _seed(TestSession, dbmod, kickoff=kickoff)
 
-    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+    from backend.services.ah_forward_evaluation_service import (
+        PRODUCTION_SELECTOR_ARM,
+        capture_entry_snapshot,
+    )
 
     session = TestSession()
     row = capture_entry_snapshot(
@@ -91,6 +94,8 @@ def test_capture_entry_freezes_exact_selected_line_quote(mem_db):
     assert row.entry_devig_implied_prob == 0.5128
     assert row.model_probability == 0.58
     assert row.model_edge == 0.067
+    assert row.selector_arm == PRODUCTION_SELECTOR_ARM
+    assert row.entry_debug_json["edge_metric"] == "legacy_unlabelled"
     session.close()
 
 
@@ -116,6 +121,80 @@ def test_capture_keeps_missing_quote_visible_and_does_not_interpolate(mem_db):
     assert row.entry_status == "MISSING_EXACT_QUOTE"
     assert row.entry_odds is None
     assert row.entry_devig_implied_prob is None
+    session.close()
+
+
+def test_capture_labels_policy_blocked_quote_and_preserves_cap_diagnostics(mem_db):
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+
+    result = _result()
+    result["asian_handicap"].update({
+        "execution_status": "MISSING_ALLOWED_EXACT_QUOTE",
+        "depth_cap": 0.75,
+        "snap_status": "NO_ALLOWED_QUOTE",
+        "snap_policy_rejections": {"OUTSIDE_DEPTH_CAP": 1},
+        "snap_fallback_used": False,
+    })
+    session = TestSession()
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=result,
+        market_odds={
+            "fetched_at": kickoff - timedelta(hours=1),
+            "spreads_lines": [
+                {"line": -1.25, "home": 2.10, "away": 1.70, "implied_home": 0.45, "implied_away": 0.55},
+            ],
+        },
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert row.entry_status == "MISSING_ALLOWED_EXACT_QUOTE"
+    assert row.entry_odds is None
+    assert row.entry_debug_json["depth_cap"] == 0.75
+    assert row.entry_debug_json["snap_status"] == "NO_ALLOWED_QUOTE"
+    assert row.entry_debug_json["snap_policy_rejections"] == {"OUTSIDE_DEPTH_CAP": 1}
+    session.close()
+
+
+def test_price_aware_shadow_records_when_its_contract_exceeds_production_cap(mem_db):
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import (
+        PRICE_AWARE_SELECTOR_ARM,
+        capture_price_aware_shadow_snapshot,
+    )
+
+    result = _result(line="-0.75")
+    result["asian_handicap"]["depth_cap"] = 0.75
+    result["poisson_probs"] = {
+        "margin_distribution": {"0": 0.10, "1": 0.20, "2": 0.30, "3": 0.25, "4": 0.15},
+    }
+    session = TestSession()
+    row = capture_price_aware_shadow_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=result,
+        market_odds={
+            "fetched_at": kickoff - timedelta(hours=1),
+            "spreads_lines": [
+                {"line": -1.25, "home": 2.10, "away": 1.70, "implied_home": 0.40, "implied_away": 0.60},
+            ],
+        },
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert row.selector_arm == PRICE_AWARE_SELECTOR_ARM
+    assert row.entry_status == "VALID"
+    assert row.line == -1.25
+    assert row.entry_debug_json["production_depth_cap"] == 0.75
+    assert row.entry_debug_json["price_aware_outside_production_depth_cap"] is True
     session.close()
 
 
@@ -263,6 +342,110 @@ def test_capture_target_matched_shadow_uses_nearest_exact_quote(mem_db):
     assert row.line == 0.0
     assert row.entry_status == "VALID"
     assert row.entry_odds == 1.70
+    session.close()
+
+
+def test_capture_research_shadow_arms_are_separate_and_keep_production_unchanged(mem_db):
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import (
+        BEST_BET_LINE_POLICY_SELECTOR_ARM,
+        FWB_POLICY_SELECTOR_ARM,
+        PRICE_AWARE_SELECTOR_ARM,
+        capture_best_bet_line_policy_shadow_snapshot,
+        capture_fwb_policy_shadow_snapshot,
+        capture_price_aware_shadow_snapshot,
+    )
+
+    result = _result()
+    result["poisson_probs"] = {
+        "margin_distribution": {"-1": 0.10, "0": 0.20, "1": 0.70},
+    }
+    result["asian_handicap"].update({
+        "best_bet_line_policy_shadow_eligible": True,
+        "best_bet_hard_exclusion_reasons": ["LINE_PRIOR_UNMEASURED"],
+        "fwb_policy_shadow": {
+            "side": "Away",
+            "line": "+0.25",
+            "model_pct": 58.0,
+            "edge": 0.04,
+            "confidence": 0.52,
+            "gated": True,
+            "fwb_action": "SKIP",
+            "fwb_reason": "LLM_MARGIN_DISAGREE_EDGE_3_TO_5",
+            "fwb_bucket": "EDGE_3_TO_5",
+            "fwb_base_selection": {"side": "Home", "line": -0.25},
+        },
+    })
+    summary = _summary(
+        line=-0.25,
+        home=2.50,
+        away=1.60,
+        implied_home=0.40,
+        implied_away=0.60,
+        fetched_at=kickoff - timedelta(hours=1),
+    )
+    session = TestSession()
+    match = session.get(dbmod.Match, 10)
+    price = capture_price_aware_shadow_snapshot(
+        session, match=match, result=result, market_odds=summary,
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+    fwb = capture_fwb_policy_shadow_snapshot(
+        session, match=match, result=result, market_odds=summary,
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+    policy = capture_best_bet_line_policy_shadow_snapshot(
+        session, match=match, result=result, market_odds=summary,
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert price is not None and price.selector_arm == PRICE_AWARE_SELECTOR_ARM
+    assert price.entry_debug_json["decision_role"] == "PRICE_AWARE_COUNTERFACTUAL"
+    assert price.entry_debug_json["price_aware_expected_profit"] > 0
+    assert fwb is not None and fwb.selector_arm == FWB_POLICY_SELECTOR_ARM
+    assert fwb.side == "Away" and fwb.line == 0.25
+    assert fwb.entry_debug_json["fwb_action"] == "SKIP"
+    assert policy is not None and policy.selector_arm == BEST_BET_LINE_POLICY_SELECTOR_ARM
+    assert policy.entry_debug_json["counterfactual_reason"] == "BEST_BET_LINE_POLICY_ONLY"
+    assert result["asian_handicap"]["side"] == "Home"
+    assert session.query(dbmod.AhForwardEvaluation).count() == 3
+    session.close()
+
+
+def test_price_aware_no_bet_is_retained_as_coverage_not_a_stake(mem_db):
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_price_aware_shadow_snapshot
+
+    result = _result()
+    result["poisson_probs"] = {
+        "margin_distribution": {"-1": 0.25, "0": 0.50, "1": 0.25},
+    }
+    session = TestSession()
+    row = capture_price_aware_shadow_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=result,
+        market_odds=_summary(
+            home=1.20,
+            away=1.20,
+            implied_home=0.80,
+            implied_away=0.80,
+            fetched_at=kickoff - timedelta(hours=1),
+        ),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert row is not None
+    assert row.entry_status == "VALID"
+    assert row.is_gated is True
+    assert row.entry_debug_json["decision_status"] == "NO_BET"
+    assert row.entry_debug_json["price_aware_decision"] == "NO_BET"
     session.close()
 
 

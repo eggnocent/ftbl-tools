@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import defaultdict
+import random
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
 from backend.core.ah_settlement import HALF_LOSS, HALF_WIN, LOSS, PUSH, WIN
+from backend.core.prediction.ah_margin_surface import TARGET_MATCHED_EXACT_SELECTOR_ARM
+from backend.services.ah_forward_evaluation_service import (
+    PRICE_AWARE_SELECTOR_ARM,
+)
 
 
 _SETTLEMENT_STAKE = {
@@ -19,6 +24,12 @@ _SETTLEMENT_STAKE = {
     HALF_LOSS: (0.0, 0.5),
     LOSS: (0.0, 1.0),
 }
+_PROMOTION_ARM = TARGET_MATCHED_EXACT_SELECTOR_ARM
+_PRICE_AWARE_ARM = PRICE_AWARE_SELECTOR_ARM
+_MIN_EXECUTABLE_ROWS = 200
+_MIN_VALID_CLOSING_ROWS = 140
+_MIN_EXECUTABLE_COVERAGE = 0.70
+_BOOTSTRAP_ITERATIONS = 2_000
 
 
 def _selection(row: Any) -> str:
@@ -29,6 +40,42 @@ def _selection(row: Any) -> str:
 
 def _arm(row: Any) -> str:
     return str(getattr(row, "selector_arm", None) or "legacy_production")
+
+
+def _debug(row: Any) -> dict[str, Any]:
+    value = getattr(row, "entry_debug_json", None)
+    return value if isinstance(value, dict) else {}
+
+
+def _is_bet_decision(row: Any) -> bool:
+    """No-bet diagnostics retain quote coverage but cannot enter performance."""
+    return _debug(row).get("decision_status", "BET") == "BET"
+
+
+def _effective_cover_actual(outcome: str | None) -> float | None:
+    """Map settlement to the same effective-cover scale as model_probability."""
+    return {
+        WIN: 1.0,
+        HALF_WIN: 0.75,
+        PUSH: 0.5,
+        HALF_LOSS: 0.25,
+        LOSS: 0.0,
+    }.get(outcome)
+
+
+def _brier_score(rows: list[Any]) -> float | None:
+    values: list[float] = []
+    for row in rows:
+        probability = getattr(row, "model_probability", None)
+        actual = _effective_cover_actual(getattr(row, "settlement_result", None))
+        try:
+            probability = float(probability)
+        except (TypeError, ValueError):
+            probability = None
+        if probability is None or not 0.0 <= probability <= 1.0 or actual is None:
+            continue
+        values.append((probability - actual) ** 2)
+    return sum(values) / len(values) if values else None
 
 
 def _unique_metric_rows(rows: list[Any]) -> tuple[list[Any], list[dict[str, Any]]]:
@@ -61,7 +108,11 @@ def _summary(rows: list[Any]) -> dict[str, Any]:
     settled = [row for row in rows if getattr(row, "settlement_status", None) == "SETTLED"]
     executable = [
         row for row in settled
-        if getattr(row, "entry_status", None) == "VALID" and getattr(row, "entry_odds", None) is not None
+        if (
+            getattr(row, "entry_status", None) == "VALID"
+            and getattr(row, "entry_odds", None) is not None
+            and _is_bet_decision(row)
+        )
     ]
     profits = [float(row.profit_units) for row in executable if getattr(row, "profit_units", None) is not None]
     clv_values = [float(row.clv) for row in executable if getattr(row, "clv", None) is not None]
@@ -72,11 +123,155 @@ def _summary(rows: list[Any]) -> dict[str, Any]:
         "profit_units": sum(profits) if profits else 0.0,
         "roi": sum(profits) / len(executable) if executable and profits else None,
         "clv_mean": sum(clv_values) / len(clv_values) if clv_values else None,
+        "brier_effective_cover": _brier_score(executable),
         "effective_rate": won / risked if risked else None,
         "outcomes": {
             outcome: sum(1 for row in executable if getattr(row, "settlement_result", None) == outcome)
             for outcome in (WIN, HALF_WIN, PUSH, HALF_LOSS, LOSS)
         },
+    }
+
+
+def _coverage(rows: list[Any]) -> dict[str, Any]:
+    """Describe selector availability without treating un-settled rows as ROI."""
+    valid = [row for row in rows if getattr(row, "entry_status", None) == "VALID"]
+    debug_rows = [_debug(row) for row in rows]
+    exclusion_reasons = Counter(
+        str(reason)
+        for debug in debug_rows
+        for reason in (debug.get("best_bet_hard_exclusion_reasons") or [])
+    )
+    decision_roles = Counter(
+        str(debug.get("decision_role", "PRODUCTION"))
+        for debug in debug_rows
+    )
+    counterfactual_actions = Counter(
+        str(debug["fwb_action"])
+        for debug in debug_rows
+        if debug.get("fwb_action")
+    )
+    decision_statuses = Counter(
+        str(debug.get("decision_status", "BET"))
+        for debug in debug_rows
+    )
+    snap_statuses = Counter(
+        str(debug["snap_status"])
+        for debug in debug_rows
+        if debug.get("snap_status")
+    )
+    snap_policy_rejections = Counter()
+    for debug in debug_rows:
+        for reason, raw_count in (debug.get("snap_policy_rejections") or {}).items():
+            try:
+                count = max(0, int(raw_count))
+            except (TypeError, ValueError):
+                count = 1
+            snap_policy_rejections[str(reason)] += count
+    return {
+        "rows": len(rows),
+        "valid_entry_rows": len(valid),
+        "missing_quote_rows": sum(
+            1 for row in rows if getattr(row, "entry_status", None) == "MISSING_EXACT_QUOTE"
+        ),
+        "missing_allowed_quote_rows": sum(
+            1 for row in rows if getattr(row, "entry_status", None) == "MISSING_ALLOWED_EXACT_QUOTE"
+        ),
+        "valid_closing_rows": sum(
+            1 for row in valid if getattr(row, "closing_status", None) == "VALID"
+        ),
+        "settled_rows": sum(
+            1 for row in valid if getattr(row, "settlement_status", None) == "SETTLED"
+        ),
+        "snapped_rows": sum(1 for debug in debug_rows if debug.get("was_snapped") is True),
+        "shallow_fallback_rows": sum(
+            1 for debug in debug_rows if debug.get("snap_fallback_used") is True
+        ),
+        "best_bet_selected_rows": sum(
+            1 for debug in debug_rows if debug.get("best_bet_selected") is True
+        ),
+        "edge_metrics": sorted({
+            str(debug.get("edge_metric"))
+            for debug in debug_rows if debug.get("edge_metric")
+        }),
+        "hard_exclusion_reasons": dict(sorted(exclusion_reasons.items())),
+        "decision_roles": dict(sorted(decision_roles.items())),
+        "counterfactual_actions": dict(sorted(counterfactual_actions.items())),
+        "decision_statuses": dict(sorted(decision_statuses.items())),
+        "snap_statuses": dict(sorted(snap_statuses.items())),
+        "snap_policy_rejections": dict(sorted(snap_policy_rejections.items())),
+        "price_aware_outside_production_depth_cap_rows": sum(
+            1 for debug in debug_rows
+            if debug.get("price_aware_outside_production_depth_cap") is True
+        ),
+    }
+
+
+def _valid_settled_by_match(rows: list[Any], arm: str) -> dict[int, Any]:
+    result: dict[int, Any] = {}
+    for row in rows:
+        if (
+            _arm(row) != arm
+            or getattr(row, "entry_status", None) != "VALID"
+            or getattr(row, "settlement_status", None) != "SETTLED"
+            or getattr(row, "entry_odds", None) is None
+            or not _is_bet_decision(row)
+        ):
+            continue
+        try:
+            match_id = int(getattr(row, "match_id", None))
+        except (TypeError, ValueError):
+            continue
+        result.setdefault(match_id, row)
+    return result
+
+
+def _bootstrap_lower_bound(values: list[float]) -> float | None:
+    """Deterministic paired-bootstrap 95% lower bound for a mean delta."""
+    if not values:
+        return None
+    rng = random.Random(20260809)
+    size = len(values)
+    means = [
+        sum(values[rng.randrange(size)] for _ in range(size)) / size
+        for _ in range(_BOOTSTRAP_ITERATIONS)
+    ]
+    means.sort()
+    return means[max(0, int(0.025 * len(means)) - 1)]
+
+
+def _paired_selector_comparison(rows: list[Any]) -> dict[str, Any]:
+    """Compare the production and price-aware arms on identical fixtures only."""
+    production = _valid_settled_by_match(rows, _PROMOTION_ARM)
+    candidate = _valid_settled_by_match(rows, _PRICE_AWARE_ARM)
+    shared_ids = sorted(set(production) & set(candidate))
+    paired = [(production[match_id], candidate[match_id]) for match_id in shared_ids]
+    profit_deltas = [
+        float(candidate_row.profit_units) - float(production_row.profit_units)
+        for production_row, candidate_row in paired
+        if production_row.profit_units is not None and candidate_row.profit_units is not None
+    ]
+    clv_deltas = [
+        float(candidate_row.clv) - float(production_row.clv)
+        for production_row, candidate_row in paired
+        if production_row.clv is not None and candidate_row.clv is not None
+    ]
+    changed_contracts = sum(
+        1
+        for production_row, candidate_row in paired
+        if (
+            getattr(production_row, "side", None) != getattr(candidate_row, "side", None)
+            or float(getattr(production_row, "line", 0.0)) != float(getattr(candidate_row, "line", 0.0))
+        )
+    )
+    return {
+        "baseline_arm": _PROMOTION_ARM,
+        "candidate_arm": _PRICE_AWARE_ARM,
+        "paired_settled_rows": len(paired),
+        "changed_contract_rows": changed_contracts,
+        "profit_delta_mean": sum(profit_deltas) / len(profit_deltas) if profit_deltas else None,
+        "profit_delta_lower_95": _bootstrap_lower_bound(profit_deltas),
+        "clv_delta_mean": sum(clv_deltas) / len(clv_deltas) if clv_deltas else None,
+        "clv_delta_lower_95": _bootstrap_lower_bound(clv_deltas),
     }
 
 
@@ -87,28 +282,68 @@ def build_report(rows: Iterable[Any]) -> dict[str, Any]:
     settled = [row for row in metric_rows if getattr(row, "settlement_status", None) == "SETTLED"]
     executable_settled = [
         row for row in settled
-        if getattr(row, "entry_status", None) == "VALID" and getattr(row, "entry_odds", None) is not None
+        if (
+            getattr(row, "entry_status", None) == "VALID"
+            and getattr(row, "entry_odds", None) is not None
+            and _is_bet_decision(row)
+        )
     ]
     by_selection: dict[str, list[Any]] = defaultdict(list)
     by_arm: dict[str, list[Any]] = defaultdict(list)
+    coverage_by_arm: dict[str, list[Any]] = defaultdict(list)
+    for row in metric_rows:
+        coverage_by_arm[_arm(row)].append(row)
     for row in executable_settled:
         by_selection[_selection(row)].append(row)
         by_arm[_arm(row)].append(row)
-    shadow_rows = by_arm.get("exact_shadow", [])
-    shadow_close_rows = [row for row in shadow_rows if getattr(row, "clv", None) is not None]
+    production_rows = list(_valid_settled_by_match(metric_rows, _PROMOTION_ARM).values())
+    price_aware_rows = list(_valid_settled_by_match(metric_rows, _PRICE_AWARE_ARM).values())
+    production_close_rows = [row for row in production_rows if getattr(row, "clv", None) is not None]
+    price_aware_close_rows = [row for row in price_aware_rows if getattr(row, "clv", None) is not None]
+    production_coverage = _coverage(coverage_by_arm.get(_PROMOTION_ARM, []))
+    price_aware_coverage = _coverage(coverage_by_arm.get(_PRICE_AWARE_ARM, []))
+    comparison = _paired_selector_comparison(metric_rows)
+    production_coverage_rate = (
+        production_coverage["valid_entry_rows"] / production_coverage["rows"]
+        if production_coverage["rows"] else 0.0
+    )
+    price_aware_coverage_rate = (
+        price_aware_coverage["valid_entry_rows"] / price_aware_coverage["rows"]
+        if price_aware_coverage["rows"] else 0.0
+    )
     promotion_eligible = (
         not duplicate_valid_match_arms
-        and len(shadow_rows) >= 100
-        and len(shadow_close_rows) >= 70
+        and len(production_rows) >= _MIN_EXECUTABLE_ROWS
+        and len(price_aware_rows) >= _MIN_EXECUTABLE_ROWS
+        and len(production_close_rows) >= _MIN_VALID_CLOSING_ROWS
+        and len(price_aware_close_rows) >= _MIN_VALID_CLOSING_ROWS
+        and production_coverage_rate >= _MIN_EXECUTABLE_COVERAGE
+        and price_aware_coverage_rate >= _MIN_EXECUTABLE_COVERAGE
+        and comparison["profit_delta_lower_95"] is not None
+        and comparison["profit_delta_lower_95"] >= 0.0
+        and comparison["clv_delta_lower_95"] is not None
+        and comparison["clv_delta_lower_95"] >= 0.0
     )
     if duplicate_valid_match_arms:
         promotion_reason = "DUPLICATE_VALID_MATCH_ARM"
-    elif len(shadow_rows) < 100:
+    elif len(production_rows) < _MIN_EXECUTABLE_ROWS:
         promotion_reason = "INSUFFICIENT_EXECUTABLE_SAMPLE"
-    elif len(shadow_close_rows) < 70:
+    elif len(price_aware_rows) < _MIN_EXECUTABLE_ROWS:
+        promotion_reason = "INSUFFICIENT_PRICE_AWARE_SAMPLE"
+    elif len(production_close_rows) < _MIN_VALID_CLOSING_ROWS:
         promotion_reason = "INSUFFICIENT_VALID_CLOSING_SAMPLE"
+    elif len(price_aware_close_rows) < _MIN_VALID_CLOSING_ROWS:
+        promotion_reason = "INSUFFICIENT_PRICE_AWARE_CLOSING_SAMPLE"
+    elif production_coverage_rate < _MIN_EXECUTABLE_COVERAGE:
+        promotion_reason = "INSUFFICIENT_PRODUCTION_EXECUTABLE_COVERAGE"
+    elif price_aware_coverage_rate < _MIN_EXECUTABLE_COVERAGE:
+        promotion_reason = "INSUFFICIENT_PRICE_AWARE_EXECUTABLE_COVERAGE"
+    elif comparison["profit_delta_lower_95"] is None or comparison["profit_delta_lower_95"] < 0.0:
+        promotion_reason = "PRICE_AWARE_PROFIT_NOT_NONINFERIOR"
+    elif comparison["clv_delta_lower_95"] is None or comparison["clv_delta_lower_95"] < 0.0:
+        promotion_reason = "PRICE_AWARE_CLV_NOT_NONINFERIOR"
     else:
-        promotion_reason = "SAMPLE_READY_FOR_COMPARATIVE_REVIEW"
+        promotion_reason = "MANUAL_REVIEW_REQUIRED"
     report = {
         "metadata": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -126,6 +361,8 @@ def build_report(rows: Iterable[Any]) -> dict[str, Any]:
         "overall": _summary(metric_rows),
         "by_selection": {key: _summary(value) for key, value in sorted(by_selection.items())},
         "by_arm": {key: _summary(value) for key, value in sorted(by_arm.items())},
+        "coverage_by_arm": {key: _coverage(value) for key, value in sorted(coverage_by_arm.items())},
+        "price_aware_comparison": comparison,
         "integrity": {
             "duplicate_valid_match_arms": duplicate_valid_match_arms,
             "discarded_duplicate_valid_rows": sum(item["count"] - 1 for item in duplicate_valid_match_arms),
@@ -134,11 +371,17 @@ def build_report(rows: Iterable[Any]) -> dict[str, Any]:
     report["promotion_gate"] = {
         "eligible": promotion_eligible,
         "reason": promotion_reason,
-        "arm": "exact_shadow",
-        "executable_rows": len(shadow_rows),
-        "valid_closing_rows": len(shadow_close_rows),
-        "minimum_executable_rows": 100,
-        "minimum_valid_closing_rows": 70,
+        "arm": _PRICE_AWARE_ARM,
+        "executable_rows": len(production_rows),
+        "valid_closing_rows": len(production_close_rows),
+        "price_aware_executable_rows": len(price_aware_rows),
+        "price_aware_valid_closing_rows": len(price_aware_close_rows),
+        "production_executable_coverage": production_coverage_rate,
+        "price_aware_executable_coverage": price_aware_coverage_rate,
+        "minimum_executable_rows": _MIN_EXECUTABLE_ROWS,
+        "minimum_valid_closing_rows": _MIN_VALID_CLOSING_ROWS,
+        "minimum_executable_coverage": _MIN_EXECUTABLE_COVERAGE,
+        "automatic_cutover": False,
     }
     return report
 
@@ -163,6 +406,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Executable settled rows: **{report['counts']['executable_settled_rows']}**",
         f"- ROI: **{overall['roi'] if overall['roi'] is not None else '—'}**",
         f"- Mean CLV: **{overall['clv_mean'] if overall['clv_mean'] is not None else '—'}**",
+        f"- Effective-cover Brier: **{overall['brier_effective_cover'] if overall['brier_effective_cover'] is not None else '—'}**",
         f"- Effective rate: **{overall['effective_rate'] if overall['effective_rate'] is not None else '—'}**",
         f"- Promotion gate: **{report['promotion_gate']['reason']}**",
         f"- Duplicate valid match-arm rows discarded: **{report['integrity']['discarded_duplicate_valid_rows']}**",
@@ -182,15 +426,87 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "## Selector Arms",
         "",
-        "| Arm | N | ROI | CLV | Effective |",
-        "|---|---:|---:|---:|---:|",
+        "| Arm | N | ROI | CLV | Brier | Effective |",
+        "|---|---:|---:|---:|---:|---:|",
     ])
     for arm, metrics in report["by_arm"].items():
         fmt = lambda value: "—" if value is None else f"{value:.4f}"
         lines.append(
             f"| {arm} | {metrics['n']} | {fmt(metrics['roi'])} | "
-            f"{fmt(metrics['clv_mean'])} | {fmt(metrics['effective_rate'])} |"
+            f"{fmt(metrics['clv_mean'])} | {fmt(metrics['brier_effective_cover'])} | "
+            f"{fmt(metrics['effective_rate'])} |"
         )
+    lines.extend([
+        "",
+        "## Selector Coverage",
+        "",
+        "| Arm | Rows | Valid entry | Missing exact | Missing allowed | Shallow fallback | AH as Best Bet |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for arm, coverage in report["coverage_by_arm"].items():
+        lines.append(
+            f"| {arm} | {coverage['rows']} | {coverage['valid_entry_rows']} | "
+            f"{coverage['missing_quote_rows']} | {coverage['missing_allowed_quote_rows']} | "
+            f"{coverage['shallow_fallback_rows']} | "
+            f"{coverage['best_bet_selected_rows']} |"
+        )
+        if coverage["hard_exclusion_reasons"]:
+            reasons = ", ".join(
+                f"{reason}={count}"
+                for reason, count in coverage["hard_exclusion_reasons"].items()
+            )
+            lines.append(f"  - `{arm}` hard exclusions: {reasons}")
+        if coverage["decision_roles"]:
+            roles = ", ".join(
+                f"{role}={count}"
+                for role, count in coverage["decision_roles"].items()
+            )
+            lines.append(f"  - `{arm}` decision roles: {roles}")
+        if coverage["decision_statuses"]:
+            statuses = ", ".join(
+                f"{status}={count}"
+                for status, count in coverage["decision_statuses"].items()
+            )
+            lines.append(f"  - `{arm}` decision statuses: {statuses}")
+        if coverage["counterfactual_actions"]:
+            actions = ", ".join(
+                f"{action}={count}"
+                for action, count in coverage["counterfactual_actions"].items()
+            )
+            lines.append(f"  - `{arm}` FwB actions: {actions}")
+        if coverage["snap_statuses"]:
+            statuses = ", ".join(
+                f"{status}={count}"
+                for status, count in coverage["snap_statuses"].items()
+            )
+            lines.append(f"  - `{arm}` snap statuses: {statuses}")
+        if coverage["snap_policy_rejections"]:
+            rejections = ", ".join(
+                f"{reason}={count}"
+                for reason, count in coverage["snap_policy_rejections"].items()
+            )
+            lines.append(f"  - `{arm}` snap policy rejections: {rejections}")
+        if coverage["price_aware_outside_production_depth_cap_rows"]:
+            lines.append(
+                f"  - `{arm}` price-aware candidates outside production depth cap: "
+                f"{coverage['price_aware_outside_production_depth_cap_rows']}"
+            )
+    comparison = report["price_aware_comparison"]
+    fmt = lambda value: "—" if value is None else f"{value:.4f}"
+    lines.extend([
+        "",
+        "## Price-aware Comparison",
+        "",
+        "| Paired settled | Changed contract | Mean profit Δ | Profit Δ lower 95% | Mean CLV Δ | CLV Δ lower 95% |",
+        "|---:|---:|---:|---:|---:|---:|",
+        (
+            f"| {comparison['paired_settled_rows']} | {comparison['changed_contract_rows']} | "
+            f"{fmt(comparison['profit_delta_mean'])} | {fmt(comparison['profit_delta_lower_95'])} | "
+            f"{fmt(comparison['clv_delta_mean'])} | {fmt(comparison['clv_delta_lower_95'])} |"
+        ),
+        "",
+        "Promotion remains a manual decision; this report never changes the production selector.",
+    ])
     lines.extend([
         "",
         "Rows without an exact pre-kickoff selected-line quote are excluded from ROI and are retained only as coverage diagnostics.",

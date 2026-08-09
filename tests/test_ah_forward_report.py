@@ -69,7 +69,159 @@ def test_forward_report_segments_legacy_and_exact_shadow_arms():
     assert report["by_arm"]["legacy_production"]["roi"] == -1.0
     assert report["by_arm"]["exact_shadow"]["n"] == 1
     assert report["by_arm"]["exact_shadow"]["roi"] == 1.0
-    assert report["promotion_gate"]["minimum_executable_rows"] == 100
+    assert report["promotion_gate"]["minimum_executable_rows"] == 200
+
+
+def test_forward_report_keeps_v2_evidence_separate_and_tracks_coverage():
+    from backend.tools.evaluate_ah_forward_evidence import build_report
+
+    row = SimpleNamespace(
+        match_id=10,
+        selector_arm="target_matched_exact_v2",
+        entry_status="VALID",
+        closing_status="VALID",
+        settlement_status="SETTLED",
+        settlement_result="win",
+        entry_odds=2.0,
+        profit_units=1.0,
+        clv=0.03,
+        side="Home",
+        line=0.0,
+        entry_debug_json={
+            "was_snapped": True,
+            "best_bet_selected": False,
+            "edge_metric": "effective_cover_pp",
+            "best_bet_hard_exclusion_reasons": ["LINE_PRIOR_UNMEASURED"],
+        },
+    )
+
+    report = build_report([row])
+
+    coverage = report["coverage_by_arm"]["target_matched_exact_v2"]
+    assert coverage["snapped_rows"] == 1
+    assert coverage["best_bet_selected_rows"] == 0
+    assert coverage["edge_metrics"] == ["effective_cover_pp"]
+    assert coverage["hard_exclusion_reasons"] == {"LINE_PRIOR_UNMEASURED": 1}
+    assert report["promotion_gate"]["arm"] == "price_aware_shadow_v1"
+    assert report["promotion_gate"]["executable_rows"] == 1
+
+
+def test_forward_report_exposes_depth_cap_rejections_and_shadow_depth_diagnostics():
+    from backend.tools.evaluate_ah_forward_evidence import build_report, render_markdown
+
+    rows = [
+        SimpleNamespace(
+            match_id=20,
+            selector_arm="target_matched_exact_v2",
+            entry_status="MISSING_ALLOWED_EXACT_QUOTE",
+            closing_status=None,
+            settlement_status="PENDING",
+            settlement_result=None,
+            entry_odds=None,
+            profit_units=None,
+            clv=None,
+            side="Home",
+            line=-0.75,
+            entry_debug_json={
+                "depth_cap": 0.75,
+                "snap_status": "NO_ALLOWED_QUOTE",
+                "snap_policy_rejections": {"OUTSIDE_DEPTH_CAP": 1},
+            },
+        ),
+        SimpleNamespace(
+            match_id=20,
+            selector_arm="price_aware_shadow_v1",
+            entry_status="VALID",
+            closing_status="VALID",
+            settlement_status="PENDING",
+            settlement_result=None,
+            entry_odds=2.10,
+            profit_units=None,
+            clv=None,
+            side="Home",
+            line=-1.25,
+            entry_debug_json={
+                "decision_role": "PRICE_AWARE_COUNTERFACTUAL",
+                "decision_status": "BET",
+                "production_depth_cap": 0.75,
+                "price_aware_outside_production_depth_cap": True,
+            },
+        ),
+    ]
+
+    report = build_report(rows)
+    production = report["coverage_by_arm"]["target_matched_exact_v2"]
+    shadow = report["coverage_by_arm"]["price_aware_shadow_v1"]
+
+    assert production["missing_allowed_quote_rows"] == 1
+    assert production["snap_statuses"] == {"NO_ALLOWED_QUOTE": 1}
+    assert production["snap_policy_rejections"] == {"OUTSIDE_DEPTH_CAP": 1}
+    assert shadow["price_aware_outside_production_depth_cap_rows"] == 1
+    markdown = render_markdown(report)
+    assert "Missing allowed" in markdown
+    assert "snap policy rejections: OUTSIDE_DEPTH_CAP=1" in markdown
+    assert "price-aware candidates outside production depth cap: 1" in markdown
+
+
+def test_forward_report_compares_price_aware_on_paired_matches_only():
+    from backend.tools.evaluate_ah_forward_evidence import build_report
+
+    rows = [
+        SimpleNamespace(
+            match_id=11, selector_arm="target_matched_exact_v2",
+            entry_status="VALID", closing_status="VALID", settlement_status="SETTLED",
+            settlement_result="loss", entry_odds=2.0, profit_units=-1.0, clv=-0.02,
+            side="Home", line=-0.25, model_probability=0.55,
+        ),
+        SimpleNamespace(
+            match_id=11, selector_arm="price_aware_shadow_v1",
+            entry_status="VALID", closing_status="VALID", settlement_status="SETTLED",
+            settlement_result="win", entry_odds=2.0, profit_units=1.0, clv=0.03,
+            side="Away", line=0.25, model_probability=0.60,
+            entry_debug_json={"decision_role": "PRICE_AWARE_COUNTERFACTUAL"},
+        ),
+        # Unpaired rows must not influence the comparative estimates.
+        SimpleNamespace(
+            match_id=12, selector_arm="price_aware_shadow_v1",
+            entry_status="VALID", closing_status="VALID", settlement_status="SETTLED",
+            settlement_result="win", entry_odds=2.0, profit_units=1.0, clv=0.06,
+            side="Home", line=-0.50, model_probability=0.65,
+        ),
+    ]
+
+    report = build_report(rows)
+
+    comparison = report["price_aware_comparison"]
+    assert comparison["paired_settled_rows"] == 1
+    assert comparison["changed_contract_rows"] == 1
+    assert comparison["profit_delta_mean"] == 2.0
+    assert comparison["clv_delta_mean"] == 0.05
+    assert report["coverage_by_arm"]["price_aware_shadow_v1"]["decision_roles"] == {
+        "PRICE_AWARE_COUNTERFACTUAL": 1,
+        "PRODUCTION": 1,
+    }
+
+
+def test_forward_report_keeps_price_aware_no_bet_out_of_roi():
+    from backend.tools.evaluate_ah_forward_evidence import build_report
+
+    row = SimpleNamespace(
+        match_id=13, selector_arm="price_aware_shadow_v1",
+        entry_status="VALID", closing_status="VALID", settlement_status="SETTLED",
+        settlement_result="win", entry_odds=2.0, profit_units=None, clv=0.03,
+        side="Home", line=-0.25, model_probability=0.60,
+        entry_debug_json={
+            "decision_role": "PRICE_AWARE_COUNTERFACTUAL",
+            "decision_status": "NO_BET",
+        },
+    )
+
+    report = build_report([row])
+
+    assert report["by_arm"] == {}
+    coverage = report["coverage_by_arm"]["price_aware_shadow_v1"]
+    assert coverage["valid_entry_rows"] == 1
+    assert coverage["decision_statuses"] == {"NO_BET": 1}
 
 
 def test_forward_report_blocks_promotion_when_one_match_arm_is_duplicated():

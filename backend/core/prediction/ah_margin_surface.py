@@ -1,8 +1,8 @@
-"""Shadow-only Asian Handicap margin surface and price-aware selector.
+"""Asian Handicap margin surface and exact-quote selectors.
 
-The production AH selector remains untouched.  This module evaluates every
-exact quote in an odds ladder against a full goal-margin distribution and uses
-granular AH settlement to rank candidates by expected profit.
+The target-matched exact selector is used by production to bind the existing
+target-depth choice to an executable contract.  The price-aware selector stays
+shadow-only and ranks every executable quote by settlement-aware profit.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from backend.core.ah_settlement import LOSS, HALF_LOSS, HALF_WIN, PUSH, WIN, set
 
 _OUTCOMES = (WIN, HALF_WIN, PUSH, HALF_LOSS, LOSS)
 _DEFAULT_LINES = (-1.50, -1.25, -1.00, -0.75, -0.50, -0.25, 0.0, 0.25, 0.50, 0.75, 1.0, 1.25, 1.50)
+TARGET_MATCHED_EXACT_SELECTOR_ARM = "target_matched_exact_v2"
 
 
 def _normalise_distribution(margin_distribution: dict[Any, Any]) -> dict[int, float]:
@@ -51,9 +52,44 @@ def settlement_probabilities(
     return {outcome: round(result[outcome], 8) for outcome in _OUTCOMES}
 
 
-def _effective_probability(probabilities: dict[str, float]) -> float:
-    """Probability-like cover score used only for edge comparison."""
-    return probabilities[WIN] + 0.5 * probabilities[HALF_WIN]
+def effective_cover_probability(probabilities: dict[str, float], line: float) -> float:
+    """Return the canonical effective-cover probability for one AH contract.
+
+    This is deliberately *not* raw ``P(full win)``.  ``ah_table`` and the
+    implied probabilities assembled from the odds ladder represent a common
+    effective-cover convention: an integer push counts as half, while a
+    quarter line is the average of its two adjacent half-stake legs.  The
+    previous surface used ``WIN + 0.5 * HALF_WIN`` for every contract.  That
+    omitted pushes and treated the two quarter-line half outcomes
+    asymmetrically, so a snapped exact quote could be compared with a market
+    probability in a different unit.
+
+    Expressing the quarter cases through their granular settlement outcomes is
+    equivalent to averaging the adjacent legs, but keeps the calculation in
+    the same surface used for expected profit and forward settlement.
+    """
+    try:
+        value = float(line)
+    except (TypeError, ValueError):
+        return 0.0
+
+    win = float(probabilities.get(WIN, 0.0))
+    half_win = float(probabilities.get(HALF_WIN, 0.0))
+    push = float(probabilities.get(PUSH, 0.0))
+    half_loss = float(probabilities.get(HALF_LOSS, 0.0))
+    frac = round(abs(value) % 1, 2)
+
+    if frac == 0.0:
+        return win + 0.5 * push
+    if frac == 0.5:
+        return win
+    if frac == 0.25:
+        # -0.25 = avg(-0.50, 0.00); +0.25 = avg(0.00, +0.50)
+        return win + (0.25 * half_loss if value < 0 else 0.75 * half_win)
+    if frac == 0.75:
+        # -0.75 = avg(-1.00, -0.50); +0.75 = avg(+0.50, +1.00)
+        return win + (0.75 * half_win if value < 0 else 0.25 * half_loss)
+    return win
 
 
 def _expected_profit(probabilities: dict[str, float], odds: float) -> float:
@@ -83,15 +119,51 @@ def build_margin_surface(
             surface[_display_line(side, selected_line)] = {
                 "side": side,
                 "line": selected_line,
-                "model_probability": round(_effective_probability(probabilities), 8),
+                "model_probability": round(
+                    effective_cover_probability(probabilities, selected_line), 8
+                ),
                 "settlement_probabilities": probabilities,
             }
     return surface
 
 
+def _quote_entries(odds_summary: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Return each exact AH line once, including a standalone main quote.
+
+    ``resolve_ah_quote`` accepts ``spreads`` as a fallback when a full ladder
+    is absent.  The selector must see that same executable contract; otherwise
+    a valid main-only quote is incorrectly treated as unselectable.
+    """
+    summary = odds_summary or {}
+    entries: list[dict[str, Any]] = []
+    seen_lines: set[float] = set()
+
+    for item in summary.get("spreads_lines") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            line = float(item["line"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if line in seen_lines:
+            continue
+        entries.append(item)
+        seen_lines.add(line)
+
+    main = summary.get("spreads")
+    if isinstance(main, dict):
+        try:
+            main_line = float(main["line"])
+        except (KeyError, TypeError, ValueError):
+            main_line = None
+        if main_line is not None and main_line not in seen_lines:
+            entries.append(main)
+    return entries
+
+
 def _quote_candidates(odds_summary: dict[str, Any] | None) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
-    for item in (odds_summary or {}).get("spreads_lines") or []:
+    for item in _quote_entries(odds_summary):
         try:
             home_line = float(item["line"])
         except (KeyError, TypeError, ValueError):
@@ -128,8 +200,11 @@ def select_price_aware_ah(
     uncertainty_haircut: float = 0.0,
 ) -> dict[str, Any]:
     """Select the best exact-quote AH line without any production writes."""
-    surface = build_margin_surface(margin_distribution)
     quote_rows = _quote_candidates(odds_summary)
+    surface = build_margin_surface(
+        margin_distribution,
+        lines=sorted({float(quote["home_perspective_line"]) for quote in quote_rows}),
+    )
     candidates: list[dict[str, Any]] = []
     ineligible = Counter()
 
@@ -186,7 +261,7 @@ def select_price_aware_ah(
             "min_expected_profit": min_expected_profit,
             "uncertainty_haircut": uncertainty_haircut,
             "margin_surface": "granular_settlement_v1",
-            "quote_policy": "exact_spreads_ladder_only",
+            "quote_policy": "exact_ladder_or_main_quote",
         },
         "warning_banner": ["SHADOW_ONLY", "NOT_PRODUCTION", "DO_NOT_PLACE_BET_AUTOMATICALLY"],
     }
@@ -199,11 +274,25 @@ def select_target_matched_exact_ah(
     side: str,
     target_line: float,
     for_production: bool = False,
+    max_abs_line: float | None = None,
+    require_target_sign: bool = False,
+    require_shallower_fallback: bool = False,
 ) -> dict[str, Any]:
     """Choose the nearest exact quote to a production AH target.
 
     This mirrors the agreed first-cutover policy: preserve the current target
     depth logic while restricting the executable contract to a quoted line.
+    Optional policy bounds make the depth cap a contract invariant: an exact
+    quote outside that cap cannot re-enter production merely because it is the
+    nearest available ladder line.  When sign preservation is enabled, a
+    favourite/underdog target never silently falls back through 0.00.
+
+    When ``require_shallower_fallback`` is enabled, a fallback may only preserve
+    or reduce absolute handicap depth.  In other words, a target ``-0.50`` can
+    fall back to ``-0.25`` but never to ``-0.75``: a deeper contract has
+    different downside and must be explicitly selected by the production line
+    policy, rather than entering through quote availability.  It stays optional
+    so research/shadow callers can still observe the unrestricted ladder.
     Ties prefer the shallower handicap, then the larger model probability.
 
     `for_production` menyetel penanda hasil (`used_for_final_prediction`,
@@ -223,10 +312,33 @@ def select_target_matched_exact_ah(
         target = float(target_line)
     except (TypeError, ValueError):
         target = None
-    surface = build_margin_surface(margin_distribution)
+    try:
+        policy_max_abs_line = float(max_abs_line) if max_abs_line is not None else None
+    except (TypeError, ValueError):
+        policy_max_abs_line = None
+    if policy_max_abs_line is not None and policy_max_abs_line < 0.0:
+        policy_max_abs_line = None
+    quote_rows = _quote_candidates(odds_summary)
+    surface = build_margin_surface(
+        margin_distribution,
+        lines=sorted({float(quote["home_perspective_line"]) for quote in quote_rows}),
+    )
     candidates: list[dict[str, Any]] = []
-    for quote in _quote_candidates(odds_summary):
+    policy_rejections = Counter()
+    for quote in quote_rows:
         if quote["side"] != side or target is None:
+            continue
+        candidate_line = float(quote["line"])
+        if policy_max_abs_line is not None and abs(candidate_line) > policy_max_abs_line + 1e-9:
+            policy_rejections["OUTSIDE_DEPTH_CAP"] += 1
+            continue
+        if require_target_sign and target != 0.0 and candidate_line * target <= 0.0:
+            policy_rejections[
+                "ZERO_LINE_FORBIDDEN" if candidate_line == 0.0 else "OPPOSITE_HANDICAP_SIGN"
+            ] += 1
+            continue
+        if require_shallower_fallback and abs(candidate_line) > abs(target) + 1e-9:
+            policy_rejections["DEEPER_THAN_TARGET"] += 1
             continue
         model = surface.get(quote["selection"])
         if model is None:
@@ -252,6 +364,14 @@ def select_target_matched_exact_ah(
         ),
         default=None,
     )
+    if best is not None:
+        selection_status = "TARGET_QUOTED" if abs(float(best["line"]) - target) < 1e-9 else "FALLBACK_QUOTED"
+    elif policy_rejections:
+        selection_status = "NO_ALLOWED_QUOTE"
+    elif quote_rows:
+        selection_status = "NO_EXACT_SIDE_QUOTE"
+    else:
+        selection_status = "NO_QUOTES"
     return {
         "selector": "ah_target_matched_exact_selector_v1",
         "used_for_final_prediction": bool(for_production),
@@ -260,10 +380,15 @@ def select_target_matched_exact_ah(
         "target": {"side": side, "line": target},
         "best_candidate": best,
         "candidates": candidates,
+        "policy_rejections": dict(policy_rejections),
+        "selection_status": selection_status,
         "metadata": {
-            "quote_policy": "exact_spreads_ladder_only",
+            "quote_policy": "exact_ladder_or_main_quote",
             "ranking": "nearest_target_line_then_shallower_then_model_probability",
             "margin_surface": "granular_settlement_v1",
+            "max_abs_line": policy_max_abs_line,
+            "require_target_sign": require_target_sign,
+            "require_shallower_fallback": require_shallower_fallback,
         },
         "warning_banner": (
             [] if for_production
