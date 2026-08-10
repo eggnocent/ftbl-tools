@@ -1,0 +1,140 @@
+"""`1x2` & `eu_handicap` tak boleh jadi Best Bet, di JALUR MANA PUN (2026-08-09).
+
+LATAR: pengecualian ini lama ditegakkan secara STRUKTURAL — loop `_bb_scores` di
+`market_service` hanya mengiterasi 4 market, jadi keduanya tak pernah jadi
+kandidat. Ketika selektor robust-EV dipromosikan ke produksi
+(`BEST_BET_SELECTOR_ARM=robust_ev_production`), ia membangun kandidat dari
+KEENAM market dan hanya menyaring `gated` per-market. Di korpus `1x2` ter-gate
+cuma 0,1% (4/3838) dan `eu_handicap` 1,4% — jadi pengecualiannya praktis lenyap:
+terukur **3 dari 13** match upcoming keluar dengan `best_bet=eu_handicap`.
+
+Akar masalahnya DUA DAFTAR untuk satu konsep: `_BB_HARD_EXCLUDED` lokal di
+`_python_select_markets` dan tak pernah sampai ke selektor ekonomi. Kini keduanya
+membaca `POLICY_EXCLUDED_MARKETS` di `backend/core/betting_economics.py`.
+
+Yang dikunci di sini:
+  1. konstanta kebijakan berisi persis dua market itu
+  2. selektor ekonomi TIDAK PERNAH mengembalikannya sebagai `best`, bahkan ketika
+     EV-nya paling besar  ← kontrol terpenting
+  3. market yang layak TETAP bisa terpilih ← kontrol diskriminatif; tanpa ini,
+     implementasi yang memblokir SEMUANYA juga lolos hijau
+  4. market yang diblokir tetap TERLIHAT di diagnostik (analisis tak hilang)
+  5. jalur legacy `_BB_HARD_EXCLUDED` membaca sumber yang SAMA (anti-drift)
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest  # noqa: E402
+
+from backend.core.betting_economics import POLICY_EXCLUDED_MARKETS  # noqa: E402
+from backend.services.best_bet_economics_service import build_economic_shadow  # noqa: E402
+
+
+def _result(**markets):
+    """Bentuk minimal `result` yang dibaca `build_economic_shadow`."""
+    base = {
+        "poisson_probs": {
+            "total_distribution": {"0": 0.10, "1": 0.20, "2": 0.30, "3": 0.25, "4": 0.15},
+            "margin_distribution": {"-2": 0.10, "-1": 0.20, "0": 0.30, "1": 0.25, "2": 0.15},
+        },
+    }
+    base.update(markets)
+    return base
+
+
+# Harga sengaja dibuat SANGAT murah supaya EV-nya jelas paling besar — kalau guard
+# lepas, market ini pasti menang argmax dan test-nya memerah.
+_EU_RICH = {"side": "Home", "line": 1.0, "entry_odds": 5.00,
+            "model_pct": 80.0, "quote_source": "exact_ladder", "gated": False}
+_1X2_RICH = {"prediction": "Home", "model_pct": 80.0, "entry_odds": 5.00,
+             "quote_source": "market_odds_exact", "gated": False}
+_DC_OK = {"prediction": "1X", "model_pct": 70.0, "entry_odds": 1.60,
+          "quote_source": "market_odds_exact", "gated": False}
+
+
+def test_policy_constant_is_exactly_the_two_markets():
+    assert POLICY_EXCLUDED_MARKETS == frozenset({"1x2", "eu_handicap"})
+
+
+# ── 2. KONTROL TERPENTING: tak pernah jadi `best` walau EV terbesar ──────────
+
+def test_eu_handicap_never_wins_even_with_the_largest_ev():
+    d = build_economic_shadow(_result(eu_handicap=dict(_EU_RICH)), {})
+    assert (d.get("best") or {}).get("market") != "eu_handicap"
+
+
+def test_1x2_never_wins_even_with_the_largest_ev():
+    d = build_economic_shadow(
+        _result(**{"1x2": dict(_1X2_RICH)}),
+        {"h2h": {"home": 5.00, "draw": 4.00, "away": 3.00}},
+    )
+    assert (d.get("best") or {}).get("market") != "1x2"
+
+
+def test_excluded_market_does_not_win_over_an_eligible_one():
+    """EU dihargai jauh lebih baik dari DC — DC tetap yang harus menang.
+
+    Garis EU sengaja `-1.0`, BUKAN `+1.0`: `_eu_contract` memetakan `+1.0` ke
+    `contract_key` `dc:1x` — identik dengan Double Chance — sehingga keduanya
+    ter-DEDUP dan DC menang tanpa guard apa pun ikut bekerja. Versi pertama test
+    ini memakai `+1.0` dan karena itu tetap hijau saat guard dilepas: lolos
+    karena alasan yang salah.
+    """
+    # `_eu_contract` menurunkan probabilitas dari MARGIN DISTRIBUTION, bukan dari
+    # `model_pct` — jadi fixture harus membuat EU benar-benar menarik lewat margin,
+    # kalau tidak EV-nya negatif dan test lolos tanpa guard ikut bekerja (itu yang
+    # terjadi di versi kedua test ini).
+    eu_deep = {**_EU_RICH, "line": -1.0}
+    payload = _result(eu_handicap=eu_deep, double_chance=dict(_DC_OK))
+    payload["poisson_probs"]["margin_distribution"] = {
+        "-1": 0.05, "0": 0.10, "1": 0.25, "2": 0.60,   # P(Home −1) = 0.60 → EV +2.0u
+    }
+    d = build_economic_shadow(payload, {"double_chance": {"1X": 1.60}})
+    best = d.get("best")
+    assert best is not None, "tak ada kandidat sama sekali — fixture tak menguji apa pun"
+    assert best["market"] == "double_chance"
+
+
+# ── 3. KONTROL DISKRIMINATIF: yang layak tetap bisa menang ──────────────────
+
+def test_eligible_market_is_still_selectable():
+    """Tanpa test ini, implementasi yang memblokir SEMUA market juga lolos hijau."""
+    d = build_economic_shadow(
+        _result(double_chance=dict(_DC_OK)), {"double_chance": {"1X": 1.60}}
+    )
+    best = d.get("best")
+    assert best is not None and best["market"] == "double_chance"
+
+
+# ── 4. tetap terlihat di diagnostik ─────────────────────────────────────────
+
+def test_blocked_market_is_reported_not_silently_dropped():
+    """Analisis tak boleh hilang — yang dilarang cuma KELAYAKAN jadi taruhan."""
+    d = build_economic_shadow(_result(eu_handicap=dict(_EU_RICH)), {})
+    unsupported = d.get("unsupported_markets") or {}
+    assert "eu_handicap" in unsupported
+    assert "POLICY_EXCLUDED_MARKET" in unsupported["eu_handicap"]
+
+
+# ── 5. anti-drift: jalur legacy membaca sumber yang SAMA ────────────────────
+
+def test_legacy_path_reads_the_same_policy_source():
+    """Dua daftar untuk satu konsep adalah kelas bug yang berulang di repo ini.
+
+    Dijaga di tingkat SUMBER: `market_service` harus menurunkan basis
+    `_BB_HARD_EXCLUDED` dari konstanta bersama, bukan mengetik ulang literalnya.
+    """
+    import inspect
+
+    import backend.services.market_service as ms
+
+    src = inspect.getsource(ms)
+    assert "_BB_HARD_EXCLUDED = set(POLICY_EXCLUDED_MARKETS)" in src, (
+        "jalur legacy tidak lagi menurunkan exclusion dari sumber bersama"
+    )
+    assert '_BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}' not in src, (
+        "literal lama muncul kembali — dua sumber kebenaran"
+    )

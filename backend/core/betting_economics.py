@@ -12,11 +12,38 @@ from math import isfinite
 from typing import Iterable
 
 __all__ = [
+    "POLICY_EXCLUDED_MARKETS",
     "BettingContract",
     "RobustBetScore",
     "evaluate_contract",
     "evaluate_candidates",
 ]
+
+# Market yang TIDAK PERNAH boleh jadi Best Bet, apa pun EV-nya.
+#
+# Ini kebijakan tingkat-MARKET, bukan penilaian per-kontrak — karena itu ia hidup
+# di sini (satu sumber kebenaran) dan dibaca BAIK oleh jalur legacy `conf × prior`
+# di `market_service._python_select_markets` MAUPUN oleh selektor robust-EV di
+# `best_bet_economics_service`. Sebelum 2026-08-09 keduanya punya daftar sendiri:
+# jalur legacy mengecualikannya secara STRUKTURAL (loop `_bb_scores` hanya
+# mengiterasi 4 market), sementara selektor ekonomi membangun kandidat dari
+# keenam market dan hanya menyaring `gated`. Karena `1x2` ter-`gated` cuma 0,1%
+# dan `eu_handicap` 1,4% di korpus, pengecualian itu praktis lenyap begitu arm
+# `robust_ev_production` aktif — terukur 3 dari 13 match upcoming menghasilkan
+# `best_bet=eu_handicap`.
+#
+# Alasan tiap market (lihat CLAUDE.md untuk bukti lengkapnya):
+#   1x2          — akurasi 49,6% (terendah dari 6 market) + *argmax collapse*:
+#                  Draw hanya 6,8% dari pick vs base rate 26,2%, jadi `argmax(p)`
+#                  secara sistematis membuang seri. Hvattum & Arntzen (2010)
+#                  mengevaluasi 1x2 lewat RPS justru karena hit-rate menyesatkan.
+#   eu_handicap  — tak punya edge terbukti (audit NT + audit kelas-2); seluruh
+#                  implied EU sintetis karena 1xBet tak pernah menguotasi EU
+#                  handicap, dan garis 0 sudah di-retire karena menduplikasi 1x2.
+#
+# Keduanya TETAP dihitung dan dilaporkan sebagai analisis — yang dilarang hanya
+# menjadikannya taruhan yang direkomendasikan.
+POLICY_EXCLUDED_MARKETS: frozenset[str] = frozenset({"1x2", "eu_handicap"})
 
 
 @dataclass(frozen=True)

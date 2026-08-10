@@ -5,7 +5,11 @@ from __future__ import annotations
 import os
 import uuid
 
-from backend.core.betting_economics import BettingContract, evaluate_candidates
+from backend.core.betting_economics import (
+    POLICY_EXCLUDED_MARKETS,
+    BettingContract,
+    evaluate_candidates,
+)
 from backend.core.ah_settlement import HALF_LOSS, HALF_WIN, LOSS, PUSH, WIN
 from backend.core.prediction.ah_margin_surface import settlement_probabilities
 from backend.models.database import BestBetDecisionSnapshot
@@ -170,6 +174,26 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
     markets = result
     contracts = []
     unsupported = {}
+
+    # Kebijakan tingkat-market ditegakkan SEBELUM kontrak dibangun, bukan setelah
+    # ranking: `1x2`/`eu_handicap` tak boleh jadi Best Bet berapa pun EV-nya
+    # (lihat `POLICY_EXCLUDED_MARKETS` untuk buktinya). Sebelum 2026-08-09 hanya
+    # jalur legacy yang menegakkannya — secara STRUKTURAL, lewat loop `_bb_scores`
+    # yang cuma mengiterasi 4 market — sementara selektor ini membangun kandidat
+    # dari keenam market dan hanya menyaring `gated`. Karena `1x2` ter-gate cuma
+    # 0,1% dan `eu_handicap` 1,4% di korpus, pengecualiannya praktis lenyap begitu
+    # arm `robust_ev_production` aktif: terukur 3 dari 13 match upcoming keluar
+    # dengan `best_bet=eu_handicap`.
+    #
+    # Alasannya dicatat sebagai `POLICY_EXCLUDED_MARKET` di `unsupported` — jadi
+    # market-nya tetap TERLIHAT di diagnostik (analisis tak hilang), yang dilarang
+    # hanya kelayakannya jadi taruhan yang direkomendasikan.
+    def _policy_blocked(market: str) -> bool:
+        if market not in POLICY_EXCLUDED_MARKETS:
+            return False
+        if markets.get(market):
+            unsupported[market] = ["POLICY_EXCLUDED_MARKET"]
+        return True
     totals = _normalise_margins((result.get("poisson_probs") or {}).get("total_distribution"))
     ou = _asian_total_contract(markets.get("over_under") or {}, totals)
     if ou:
@@ -178,6 +202,8 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
         unsupported["over_under"] = ["TOTAL_DISTRIBUTION_OR_EXACT_QUOTE_MISSING"]
 
     for market, odds_key in (("btts", "btts"), ("double_chance", "double_chance"), ("1x2", "h2h")):
+        if _policy_blocked(market):
+            continue
         item = markets.get(market) or {}
         odds_obj = market_odds.get(odds_key) or {}
         odds = item.get("entry_odds")
@@ -206,6 +232,8 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
             contracts.append(contract)
     margins = _normalise_margins((result.get("poisson_probs") or {}).get("margin_distribution"))
     for market, builder in (("asian_handicap", _ah_contract), ("eu_handicap", _eu_contract)):
+        if _policy_blocked(market):
+            continue
         item = markets.get(market) or {}
         if not item:
             unsupported[market] = ["MARKET_RESULT_MISSING"]

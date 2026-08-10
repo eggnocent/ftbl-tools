@@ -111,15 +111,23 @@ else:
     if bb and bb.get("market") == "over_under":
         fails.append("A: O/U floored tapi jadi best_bet")
 
-# ── Case B (#3): ContraMarket flip hanya NT ──
-print("\nCASE B — fix #3: ContraMarket flip hanya NT")
+# ── Case B (#3): ContraMarket hanya NT ──
+# MEKANISME BERUBAH 2026-08-09 (commit 32cc600): dulu gate ini mem-FLIP No→Yes,
+# kini ia MEN-SUPPRESS (no-bet) — bagian dari doktrin suppress-not-flip yang
+# diterapkan menyeluruh ke BTTS. Tag `[ContraMarket-flip` sudah tak ada, diganti
+# `[ContraMarket-no-bet`. MAKSUD case ini TIDAK berubah dan itulah yang dijaga:
+# gate ini hanya boleh menyentuh kompetisi NT, tak pernah liga domestik.
+print("\nCASE B — fix #3: ContraMarket hanya NT (kini no-bet, bukan flip)")
 b_pl = run("Premier League", 44.0, 0.56)["btts"]
 b_wc = run("FIFA World Cup", 44.0, 0.56)["btts"]
-print(f"  PL pick={b_pl['prediction']}  WC pick={b_wc['prediction']}")
-if b_pl["prediction"] != "No" or "[ContraMarket-flip" in b_pl["reasoning"]:
-    fails.append("B: PL ter-flip")
-if b_wc["prediction"] != "Yes" or "[ContraMarket-flip" not in b_wc["reasoning"]:
-    fails.append("B: WC tidak flip")
+print(f"  PL gated={b_pl.get('gated')} reason={b_pl.get('gate_reason')} | "
+      f"WC gated={b_wc.get('gated')} reason={b_wc.get('gate_reason')}")
+if "[ContraMarket" in b_pl["reasoning"] or b_pl.get("gate_reason") == "contra_market":
+    fails.append("B: ContraMarket menyentuh liga domestik")
+if "[ContraMarket-no-bet" not in b_wc["reasoning"]:
+    fails.append("B: ContraMarket tidak fire di NT")
+if not b_wc.get("gated") or b_wc.get("gate_reason") != "contra_market":
+    fails.append(f"B: NT tidak di-suppress (gated={b_wc.get('gated')} reason={b_wc.get('gate_reason')})")
 
 # ── Case C (#1): MinOdds — pick odds 1.25 < 1.30 → gated + BB tidak short-priced ──
 print("\nCASE C — fix #1: MinOdds enforced")
@@ -386,24 +394,40 @@ def _btts_nb(p_yes, xga, h_rate, a_rate, gap=None):
 
 
 print("\nCASE N — form-blend no-xGA menimpa _p_btts_yes (eff == model)")
-_n_hit = _btts_nb(60.0, 0.2, 0.40, 0.40)        # baseline 40 → blend 52.0 → Yes
-_n_rej = _btts_nb(59.0, 0.2, 0.40, 0.40)        # blend 51.4 → No (kontrol gate)
-_n_xga = _btts_nb(60.0, 1.0, 0.40, 0.40)        # xGA ada → jalur tak menyala
-_n_gap = _btts_nb(60.0, 0.2, 0.40, 0.40, 40.0)  # GAP 50.0 → form 46.0 → No
+# KONTRAK DIPERBARUI 2026-08-09 (commit 32cc600). Dua mekanisme berubah, dan
+# keduanya SUPERSESSION yang disengaja, bukan regresi:
+#   (a) gate BTTS kini MEN-SUPPRESS (no-bet, `gated=True`) alih-alih membalik
+#       pick jadi `No` — doktrin suppress-not-flip; kandidat Yes yang ditolak
+#       TIDAK lagi jadi taruhan berlawanan arah.
+#   (b) GAP-BTTS legacy DIKARANTINA dari seleksi produksi (`market_service`
+#       :1315), jadi rantai "GAP → form" tak ada lagi; yang tersisa form-blend.
+# MAKSUD case ini tak berubah: nilai `eff=` WAJIB jadi `model_pct` (bug asli),
+# dan keputusan gate tak boleh bergeser.
+_n_hit = _btts_nb(60.0, 0.2, 0.40, 0.40)        # baseline 40 → blend 52.0 → lolos
+_n_rej = _btts_nb(59.0, 0.2, 0.40, 0.40)        # blend 51.4 → ditolak → SUPPRESS
+_n_xga = _btts_nb(60.0, 1.0, 0.40, 0.40)        # xGA ada → jalur form-blend mati
+_n_gap = _btts_nb(60.0, 0.2, 0.40, 0.40, 40.0)  # GAP dikarantina → form saja
 print(f"  lolos   : pick={_n_hit['prediction']} model={_n_hit['model_pct']} edge={_n_hit['edge']}")
-print(f"  ditolak : pick={_n_rej['prediction']} model={_n_rej['model_pct']} (gate tak bergeser)")
-print(f"  xGA ada : model={_n_xga['model_pct']} form-blend={'no-xGA form-blend' in _n_xga['reasoning']}")
-print(f"  GAP+form: model={_n_gap['model_pct']} (rantai 60→50→46)")
+print(f"  ditolak : gated={_n_rej.get('gated')} reason={_n_rej.get('gate_reason')} model={_n_rej['model_pct']}")
+print(f"  xGA ada : model={_n_xga['model_pct']} form-blend={'no-xGA form-blend' in _n_xga['reasoning']} "
+      f"gated={_n_xga.get('gated')}")
+print(f"  GAP     : model={_n_gap['model_pct']} (GAP dikarantina → sama dgn tanpa GAP)")
 if _n_hit["model_pct"] != 52.0:
     fails.append(f"N: model_pct={_n_hit['model_pct']} != 52.0 (blend tak dipakai)")
 if abs(_n_hit["edge"] - 12.0) > 0.05:
     fails.append(f"N: edge={_n_hit['edge']} != 12.0 (= 0.6×(60−40))")
-if _n_hit["prediction"] != "Yes" or _n_rej["prediction"] != "No":
-    fails.append("N-kontrol: keputusan gate BERGESER (seharusnya identik)")
-if "no-xGA form-blend" in _n_xga["reasoning"] or _n_xga["model_pct"] != 40.0:
+# Kandidat yang ditolak harus DI-SUPPRESS, bukan dibalik jadi taruhan `No`.
+if not _n_rej.get("gated") or _n_rej.get("gate_reason") != "form_blend":
+    fails.append(f"N-kontrol: penolakan tidak men-suppress (gated={_n_rej.get('gated')} "
+                 f"reason={_n_rej.get('gate_reason')})")
+if abs(_n_rej["model_pct"] - 51.4) > 0.05:
+    fails.append(f"N: model_pct baris ditolak={_n_rej['model_pct']} != 51.4 (eff tak dipakai)")
+if "no-xGA form-blend" in _n_xga["reasoning"] or _n_xga["model_pct"] != 60.0:
     fails.append("N-kontrol: form-blend menyala padahal xGA tersedia")
-if abs(_n_gap["model_pct"] - 54.0) > 0.05:
-    fails.append(f"N: komposisi GAP→form salah (model={_n_gap['model_pct']}, harap 54.0)")
+# GAP dikarantina → hasilnya harus IDENTIK dengan jalur tanpa GAP.
+if abs(_n_gap["model_pct"] - _n_hit["model_pct"]) > 0.05:
+    fails.append(f"N: GAP masih memengaruhi hasil (model={_n_gap['model_pct']} "
+                 f"vs tanpa-GAP {_n_hit['model_pct']}) — karantina bocor")
 
 # ── Case O (2026-08-08): band borderline BTTS simetris di sekitar 50% ──
 # Band lama `50 ≤ p_yes ≤ 57` menguji sisi YES, bukan sisi yang DIPILIH → cerminan
@@ -460,31 +484,52 @@ _P_COARSE = [
     {"line": 0.0, "home": 1.61, "away": 2.30, "implied_home": 0.558, "implied_away": 0.442},
     {"line": 1.0, "home": 1.30, "away": 3.40, "implied_home": 0.75, "implied_away": 0.25},
 ]
-# ladder yang MEMUAT garis target ±0.25 → snap harus no-op
-_P_FINE = [
+# ladder yang MEMUAT garis target ±0.25 → kuotasi diizinkan kebijakan
+_P_EXACT = [
     {"line": -0.25, "home": 1.90, "away": 1.90, "implied_home": 0.50, "implied_away": 0.50},
     {"line": 0.25, "home": 1.80, "away": 2.00, "implied_home": 0.53, "implied_away": 0.47},
 ]
-_res_p = _ah_snap(_P_COARSE)
+# KONTRAK DIPERBARUI 2026-08-09 (commit acaf600, "enforce executable handicap
+# depth policy"). Snap kini TERIKAT kebijakan: kandidat wajib BERTANDA SAMA
+# dengan target (`0.00` → `ZERO_LINE_FORBIDDEN`) dan TIDAK BOLEH lebih dalam
+# darinya. Alasannya benar dan berbasis literatur (`reports/
+# ah_line_depth_research_2026-08-09.md`): `+0.25` (quarter, seri = half-win) dan
+# `0.00` (DNB, seri = refund) adalah KONTRAK BERBEDA, jadi memindahkan target ke
+# sana mengubah risiko taruhan. Snap versi pertama (2026-08-09 pagi) terlalu
+# permisif — 26 dari 33 pick mendarat di `0.00`.
+#
+# Konsekuensinya ladder KASAR tak lagi bisa di-snap sama sekali, dan itu MEMANG
+# hasil yang diminta rekomendasi #3 laporan: lebih baik tak ada taruhan daripada
+# kontrak yang bukan yang dimaksud model.
+_res_p = _ah_snap(_P_EXACT)     # kuotasi persis di garis target → boleh
 _p_ah = _res_p["asian_handicap"]
-_p_ctl = _ah_snap(_P_FINE)["asian_handicap"]
-print(f"  kasar : {_p_ah['side']} {_p_ah['line']} exec={_p_ah['execution_status']} "
+_res_c = _ah_snap(_P_COARSE)    # hanya 0.00 & ±1.0 → keduanya dilarang kebijakan
+_p_ctl = _res_c["asian_handicap"]
+print(f"  kuotasi diizinkan : {_p_ah['side']} {_p_ah['line']} exec={_p_ah['execution_status']} "
       f"edge={_p_ah['edge']} odds={_p_ah['entry_odds']}")
-print(f"  kontrol (target sudah diquote): {_p_ctl['side']} {_p_ctl['line']} "
-      f"exec={_p_ctl['execution_status']}")
+print(f"  ladder kasar      : {_p_ctl['side']} {_p_ctl['line']} exec={_p_ctl['execution_status']} "
+      f"edge={_p_ctl['edge']}")
 print(f"  best_bet={_res_p.get('best_bet', {}).get('market') if _res_p.get('best_bet') else None}")
-if _p_ah["execution_status"] != "EXECUTABLE" or float(_p_ah["line"]) not in (-1.0, 0.0, 1.0):
-    fails.append(f"P: snap gagal (line={_p_ah['line']} exec={_p_ah['execution_status']})")
-if _p_ah["edge"] is None or _p_ah["implied_pct"] is None:
-    fails.append("P: edge/implied tetap unknown padahal garis sudah terkuotasi")
+# 1. Kuotasi yang diizinkan → benar-benar terikat harga, edge dalam POIN PERSEN.
+if _p_ah["execution_status"] != "EXECUTABLE" or _p_ah["entry_odds"] is None:
+    fails.append(f"P: kuotasi sah tak terikat (exec={_p_ah['execution_status']})")
+elif _p_ah["edge"] is None or _p_ah["implied_pct"] is None:
+    fails.append("P: edge/implied unknown padahal garis terkuotasi & diizinkan")
 elif abs(_p_ah["edge"] - (_p_ah["model_pct"] - _p_ah["implied_pct"])) > 0.11:
     fails.append("P: satuan edge salah (bukan poin persen pct−implied)")
+# 2. KONTROL: ladder kasar DITOLAK, bukan di-snap ke 0.00 atau ke garis lebih dalam.
+if _p_ctl["execution_status"] != "MISSING_ALLOWED_EXACT_QUOTE":
+    fails.append(f"P-kontrol: ladder kasar tidak ditolak (exec={_p_ctl['execution_status']})")
+if _p_ctl["edge"] is not None or _p_ctl["entry_odds"] is not None:
+    fails.append("P-kontrol: harga/edge terikat padahal tak ada kuotasi yang diizinkan")
+if float(_p_ctl["line"]) == 0.0:
+    fails.append("P-kontrol: garis level 0.00 dipakai padahal ZERO_LINE_FORBIDDEN")
+# 3. Sisi tak pernah terbalik oleh kebijakan mana pun.
 if _p_ah["side"] != _p_ctl["side"]:
-    fails.append("P: sisi berubah oleh snap")
-if abs(float(_p_ctl["line"])) != 0.25:
-    fails.append(f"P-kontrol: garis yang SUDAH terkuotasi ikut digeser ({_p_ctl['line']})")
+    fails.append("P: sisi berubah antar-ladder")
+# 4. Garis tanpa prior terukur tetap tak boleh jadi best_bet.
 _bb_p = _res_p.get("best_bet")
-if _bb_p and _bb_p.get("market") == "asian_handicap":
+if _bb_p and _bb_p.get("market") == "asian_handicap" and _p_ah["line"] not in ("-0.25", "+0.25"):
     fails.append("P: AH jadi best_bet di garis tanpa prior terukur")
 
 if fails:

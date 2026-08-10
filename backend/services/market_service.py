@@ -6,6 +6,7 @@ from pathlib import Path
 
 from backend.core.eu_quote import resolve_eu_quote
 from backend.core.ah_quote import resolve_ah_quote
+from backend.core.betting_economics import POLICY_EXCLUDED_MARKETS
 from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
     select_target_matched_exact_ah,
@@ -4061,7 +4062,11 @@ def _python_select_markets(
     # AH cover form <40%, AH H2H derby <33%.
     # ─────────────────────────────────────────────────────────────────────────
 
-    _BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}
+    # Basis kebijakan diambil dari SATU sumber (`POLICY_EXCLUDED_MARKETS`) supaya
+    # jalur legacy ini dan selektor robust-EV tak bisa berbeda pendapat soal
+    # market mana yang tak boleh jadi Best Bet. Exclusion DINAMIS per-match
+    # (guard prior AH, Away +0.50, |line|≥1.00, dst.) tetap ditambahkan di bawah.
+    _BB_HARD_EXCLUDED = set(POLICY_EXCLUDED_MARKETS)
     _ah_bb_exclusion_reasons: list[str] = []
 
     def _exclude_ah_from_best_bet(reason: str) -> None:
