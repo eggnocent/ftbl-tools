@@ -5343,5 +5343,22 @@ def _python_select_markets(
         **_final_markets,
         "best_bet":       best_bet,
         "best_bet_suppressed": best_bet_suppressed,
+        # Kanal GATE (2026-08-09) — bukan telemetri. Berisi SELURUH exclusion
+        # Best Bet yang berlaku untuk match ini: kebijakan tingkat-market
+        # (`POLICY_EXCLUDED_MARKETS`) PLUS exclusion dinamis yang terkumpul
+        # sepanjang seleksi (guard prior AH, `Away +0.50`, `|line| ≥ 1.00`,
+        # NT-guard, dst.).
+        #
+        # Sengaja TERPISAH dari `best_bet_hard_eligible` di dict AH: field itu
+        # dinyatakan eksplisit sebagai telemetri yang TIDAK boleh dipakai sebagai
+        # gate ("without reusing this telemetry as a future gate"), jadi
+        # membajaknya akan melanggar kontrak yang sudah ditulis di sana.
+        #
+        # Tanpa kanal ini, exclusion dinamis hanya ditegakkan jalur legacy
+        # `_bb_scores`; selektor robust-EV tak pernah melihatnya sehingga garis
+        # yang sengaja ditahan (mis. AH di garis TANPA prior terukur) bisa
+        # menang argmax EV — persis kelas kebocoran yang sudah ditutup untuk
+        # `1x2`/`eu_handicap`.
+        "bb_excluded_markets": sorted(_BB_HARD_EXCLUDED),
         "summary":        summary,
     }

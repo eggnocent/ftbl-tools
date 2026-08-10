@@ -188,14 +188,34 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
     # Alasannya dicatat sebagai `POLICY_EXCLUDED_MARKET` di `unsupported` — jadi
     # market-nya tetap TERLIHAT di diagnostik (analisis tak hilang), yang dilarang
     # hanya kelayakannya jadi taruhan yang direkomendasikan.
+    # Exclusion DINAMIS per-match (guard prior AH, `Away +0.50`, `|line| ≥ 1.00`,
+    # NT-guard) ikut dihormati lewat kanal gate `bb_excluded_markets` yang diisi
+    # `_python_select_markets`. Tanpa itu, exclusion tersebut hanya berlaku di
+    # jalur legacy `_bb_scores` dan selektor ini bisa memenangkan kontrak yang
+    # sengaja ditahan — mis. AH di garis yang belum punya prior terukur.
+    #
+    # Fallback ke himpunan statis saat kunci ABSEN adalah disengaja: pemanggil
+    # lama & unit test memanggil fungsi ini dengan `result` minimal, dan
+    # kebijakan tingkat-market tetap harus berlaku di sana.
+    _dynamic_excluded = set(result.get("bb_excluded_markets") or ())
+    _blocked_markets = set(POLICY_EXCLUDED_MARKETS) | _dynamic_excluded
+
     def _policy_blocked(market: str) -> bool:
-        if market not in POLICY_EXCLUDED_MARKETS:
+        if market not in _blocked_markets:
             return False
         if markets.get(market):
-            unsupported[market] = ["POLICY_EXCLUDED_MARKET"]
+            unsupported[market] = [
+                "POLICY_EXCLUDED_MARKET" if market in POLICY_EXCLUDED_MARKETS
+                else "BEST_BET_EXCLUDED_FOR_MATCH"
+            ]
         return True
     totals = _normalise_margins((result.get("poisson_probs") or {}).get("total_distribution"))
-    ou = _asian_total_contract(markets.get("over_under") or {}, totals)
+    # `over_under` juga bisa di-exclude dinamis (4 titik di `market_service`),
+    # dan ia dibangun DI LUAR loop kandidat — jadi guard-nya harus dipasang di
+    # sini juga, kalau tidak jalur ini jadi satu-satunya yang bocor.
+    ou = None if _policy_blocked("over_under") else _asian_total_contract(
+        markets.get("over_under") or {}, totals
+    )
     if ou:
         contracts.append(ou)
     elif markets.get("over_under"):

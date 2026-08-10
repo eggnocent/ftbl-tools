@@ -138,3 +138,46 @@ def test_legacy_path_reads_the_same_policy_source():
     assert '_BB_HARD_EXCLUDED = {"1x2", "eu_handicap"}' not in src, (
         "literal lama muncul kembali — dua sumber kebenaran"
     )
+
+
+# ── 6. exclusion DINAMIS per-match lewat kanal `bb_excluded_markets` ─────────
+# Exclusion yang terkumpul selama seleksi (guard prior AH, `Away +0.50`,
+# `|line| ≥ 1.00`, gate conf no-xGA O/U, NT-guard) dulu HANYA ditegakkan jalur
+# legacy `_bb_scores`; selektor robust-EV tak pernah melihatnya. Kanal gate
+# `bb_excluded_markets` menutup itu — SENGAJA terpisah dari
+# `best_bet_hard_eligible` yang di kode dinyatakan telemetri dan "must not be
+# reused as a future gate".
+
+def test_dynamic_exclusion_is_honoured():
+    payload = _result(double_chance=dict(_DC_OK))
+    payload["bb_excluded_markets"] = ["double_chance"]
+    d = build_economic_shadow(payload, {"double_chance": {"1X": 1.60}})
+    assert (d.get("best") or {}).get("market") != "double_chance"
+    assert d["unsupported_markets"]["double_chance"] == ["BEST_BET_EXCLUDED_FOR_MATCH"]
+
+
+def test_dynamic_and_policy_reasons_are_distinguishable():
+    """Kebijakan tingkat-market vs penahanan per-match harus terbedakan di jejak."""
+    payload = _result(double_chance=dict(_DC_OK), eu_handicap=dict(_EU_RICH))
+    payload["bb_excluded_markets"] = ["double_chance", "eu_handicap"]
+    d = build_economic_shadow(payload, {"double_chance": {"1X": 1.60}})
+    um = d["unsupported_markets"]
+    assert um["eu_handicap"] == ["POLICY_EXCLUDED_MARKET"]
+    assert um["double_chance"] == ["BEST_BET_EXCLUDED_FOR_MATCH"]
+
+
+def test_absent_channel_still_enforces_static_policy():
+    """Pemanggil lama & unit test mengirim `result` minimal — kebijakan tetap jalan."""
+    payload = _result(eu_handicap=dict(_EU_RICH))
+    assert "bb_excluded_markets" not in payload
+    d = build_economic_shadow(payload, {})
+    assert (d.get("best") or {}).get("market") != "eu_handicap"
+
+
+def test_dynamic_channel_does_not_block_untouched_markets():
+    """KONTROL: hanya market yang DISEBUT yang tertahan, bukan semuanya."""
+    payload = _result(double_chance=dict(_DC_OK))
+    payload["bb_excluded_markets"] = ["over_under", "btts"]
+    d = build_economic_shadow(payload, {"double_chance": {"1X": 1.60}})
+    best = d.get("best")
+    assert best is not None and best["market"] == "double_chance"
