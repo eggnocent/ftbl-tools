@@ -1,0 +1,29 @@
+{
+  "config_version": "shadow_evidence_collection_v1",
+  "enabled": false,
+  "assignment_version": "production_shadow_collection_assignment_v1",
+  "assignment_salt": "deepseek-production-shadow-2026-08-11",
+  "primary_treatment": {
+    "signal": "EVIDENCE_GROUNDED_1X2_CONTEXT",
+    "treatment_id": "a65784a10d3229f6bdc182c48fd856b794250bb5af2183d6af82b958690306e8",
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "model_fingerprint": "unknown",
+    "prompt_version": "turn1_v2",
+    "schema_version": "turn1_contract_v1",
+    "policy_version": "llm_1x2_bounded_v1",
+    "claim_registry_version": "evidence_claim_registry_v1",
+    "evidence_contract_version": "strict_evidence_v1",
+    "feature_snapshot_version": "prediction_features_v1",
+    "market_policy_version": "agreement_weight_shadow_v1:0.015000",
+    "evidence_mode": "context_only",
+    "odds_mode": "blinded",
+    "thinking_mode": true,
+    "collection_start_at": "2026-08-11T00:00:00Z",
+    "collection_end_at": null
+  },
+  "optional_comparison_treatment": {
+    "enabled": false,
+    "rule": "A comparator requires its own canonical identity and deterministic assignment; never pool it with this primary treatment."
+  }
+}

@@ -99,6 +99,8 @@ def test_sampling_preserves_want_logprobs_from_canonical(monkeypatch):
     assert all(k["options"]["temperature"] == 0.3 for k in seen)
     assert all(k["json_schema"] is ls._TURN1_SCHEMA for k in seen), \
         "schema sampel HARUS identik dgn kanonik"
+    assert all(k["allow_thinking"] is False for k in seen), \
+        "probe harus non-thinking agar temperature menjadi treatment yang efektif"
 
 
 # ─── 1 & 5. Shadow tak menyetir apa pun; tag tak berbohong ─────────────────────

@@ -1,0 +1,112 @@
+{
+  "benchmark_version": "deepseek_v3_1_semantic_benchmark_v1",
+  "generated_at": "2026-08-13T02:37:02.742658+00:00",
+  "research_only": true,
+  "production_effect": false,
+  "active_v2": {
+    "treatment_id": "477744fd11ccb7fcc15f72a9f3f9b8dce81922a52318142b5bd0ca5ebae14494",
+    "state": "CANARY",
+    "rollout_percent": 5,
+    "kill_switch_active": false,
+    "unchanged": true
+  },
+  "failed_v3": {
+    "treatment_id": "7895ec8de54981b717d0af4a3a98c93ec36642f7b4497259222ecff6c15dd66a",
+    "state": "SHADOW",
+    "reference_trials": 3,
+    "reference_schema_valid_rate": 1.0,
+    "reference_semantic_valid_rate": 0.0,
+    "unchanged": true
+  },
+  "v3_1_candidate": {
+    "treatment_id": "75b8e5478c4273d8f5d5ac2c3a4f315a8c1ab933193d0649d1977855d54dafc9",
+    "state": "SHADOW",
+    "approval": null,
+    "production_assignment_allowed": false
+  },
+  "physical_request": {
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "model_fingerprint": "fp_a18b46594c_prod0820_fp8_kvcache_20260402",
+    "thinking_type": "disabled",
+    "reasoning_effort_policy": "disabled",
+    "physical_max_tokens": 512,
+    "temperature": 0.1,
+    "top_p": 0.9,
+    "response_format": "json_object",
+    "stream": false,
+    "tools_enabled": false,
+    "thinking_headroom_applied": false
+  },
+  "snapshot_inventory": {
+    "usable_unique_snapshots": 1,
+    "snapshot_ids": [
+      "880890d19005e03c6c8fce513ab79d4b657a22fa4ecb6a51ddbe4f121ea922bc"
+    ],
+    "match_ids": [23537],
+    "trials_per_snapshot": 5,
+    "cross_match_generalization_limited": true
+  },
+  "v3_1_results": {
+    "trial_n": 5,
+    "json_schema_valid_n": 2,
+    "json_schema_valid_rate": 0.4,
+    "full_semantic_contract_valid_n": 2,
+    "full_semantic_contract_valid_rate": 0.4,
+    "completed_response_semantic_valid_rate": 1.0,
+    "claim_mismatch_n": 0,
+    "claim_mismatch_rate": 0.0,
+    "evidence_allowlist_valid_n": 2,
+    "evidence_allowlist_valid_rate": 0.4,
+    "odds_economics_leakage_n": 0,
+    "pit_invalid_n": 0,
+    "truncation_n": 3,
+    "truncation_rate": 0.6,
+    "status_counts": {
+      "VALID": 2,
+      "JSON_TRUNCATED_OR_INCOMPLETE": 3
+    },
+    "latency_ms": {
+      "median": 3576,
+      "p90": 13081,
+      "p95": 16239,
+      "min": 3363,
+      "max": 19397
+    },
+    "completion_tokens": {
+      "median": 512,
+      "min": 468,
+      "max": 512
+    },
+    "reasoning_tokens": {
+      "provider_field": null,
+      "interpretation": "not_present_for_nonthinking_requests"
+    }
+  },
+  "valid_pair_comparison": {
+    "paired_trial_n": 2,
+    "unique_snapshot_n": 1,
+    "assessment_agreement_rate": 1.0,
+    "target_outcome_agreement_rate": 1.0,
+    "scientific_limitation": "Repeated trials over one unique snapshot are not sufficient for cross-match stability."
+  },
+  "v2_latency_reference": {
+    "archived_live_snapshot_latency_ms": 47050,
+    "prior_batch_median_ms": 15017,
+    "prior_batch_p95_ms": 43846.7,
+    "source_report": "reports/deepseek_v3_latency_benchmark_2026-08-12.json"
+  },
+  "pricing": {
+    "status": "COST_PRICING_UNKNOWN",
+    "estimated_cost": null
+  },
+  "recommendation": "KEEP_V2",
+  "recommendation_reasons": [
+    "TRUNCATION_DETECTED",
+    "SCHEMA_VALIDITY_BELOW_90_PERCENT",
+    "SEMANTIC_VALIDITY_BELOW_80_PERCENT_OVER_ALL_TRIALS",
+    "EVIDENCE_ALLOWLIST_BELOW_95_PERCENT_OVER_ALL_TRIALS",
+    "VALID_PAIRED_CASES_BELOW_MINIMUM",
+    "ARCHIVED_SNAPSHOT_DIVERSITY_BELOW_3"
+  ]
+}

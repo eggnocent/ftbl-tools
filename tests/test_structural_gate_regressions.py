@@ -32,6 +32,23 @@ def test_h2h_pair_is_not_lost_outside_global_latest_500_window():
     assert summary["avg_goals"] == 4.0
 
 
+def test_h2h_cutoff_excludes_future_and_undated_rows_in_historical_replay():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    cutoff = datetime(2025, 1, 1)
+    db.add_all([
+        HeadToHead(home_team="Home", away_team="Away", match_date=cutoff - timedelta(days=7), home_score=1, away_score=0),
+        HeadToHead(home_team="Home", away_team="Away", match_date=cutoff + timedelta(days=7), home_score=4, away_score=0),
+        HeadToHead(home_team="Home", away_team="Away", match_date=None, home_score=9, away_score=0),
+    ])
+    db.commit()
+
+    rows = get_h2h_records("Home", "Away", db=db, n_last=5, cutoff_at=cutoff)
+
+    assert [(row["home_score"], row["away_score"]) for row in rows] == [(1, 0)]
+
+
 def test_ou_edge_gate_survives_platt_calibration():
     probabilities = _compute_ensemble_markets(1.60, 1.59)
     odds = {

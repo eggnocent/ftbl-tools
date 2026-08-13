@@ -58,16 +58,12 @@ def compute_legacy_lambda(
     # Step 1: Raw λ selection
     _home_keys = (
         "adj_lambda",
-        "xg_home_last5",
         "xg_home_pm",
-        "xg_last5",
         "xg_per_match",
     )
     _away_keys = (
         "adj_lambda",
-        "xg_away_last5",
         "xg_away_pm",
-        "xg_last5",
         "xg_per_match",
     )
     _home_value = _first_not_none(*(

@@ -1,0 +1,10 @@
+{
+  "provider": "deepseek",
+  "terms_document_id": "CONFIGURE_VERIFIED_PROVIDER_TERMS_DOCUMENT",
+  "provider_terms_version": null,
+  "provider_terms_effective_or_review_date": null,
+  "provider_terms_last_reviewed_at": null,
+  "provider_terms_review_due_at": null,
+  "internal_policy_version": "deepseek_compliance_policy_v1",
+  "public_branding_mode": "provider_neutral"
+}

@@ -3,8 +3,11 @@ import os
 import math
 import time
 import json
+import copy
+import hashlib
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from backend.core.config import (
     _ollama_client,
@@ -28,11 +31,681 @@ from backend.core.formatters.h2h import _format_h2h
 from backend.core.formatters.poisson import _format_poisson_section
 from backend.core.formatters.ah_form import _format_ah_form_section
 from backend.services.market_service import _python_select_markets
-from backend.core.llm_provider import chat_stream, chat_structured_logprobs, resolve_model
+from backend.core.llm_provider import (
+    chat_stream, chat_structured_logprobs, get_last_request_metadata, get_last_response_metadata,
+    provider_identity, resolve_model,
+)
+from backend.core.llm_runtime_policy import (
+    LLMContractError,
+    LLMDeferredError,
+    POLICY_VERSION,
+    PROMPT_VERSION,
+    SCHEMA_VERSION,
+    execute_canonical,
+    input_fingerprint,
+    resolve_llm_failure_policy,
+    validate_turn1_payload,
+)
+from backend.core.prediction.llm_1x2_bounded_policy import (
+    POLICY_VERSION as BOUNDED_1X2_POLICY_VERSION,
+    active_arm as bounded_1x2_active_arm,
+    experimental_policy_weight,
+    llm_signal,
+    load_settings as load_bounded_1x2_settings,
+    treatment_identity as bounded_1x2_treatment_identity,
+)
+from backend.core.bet_candidate import build_candidate, market_economic_fingerprint
+from backend.core.llm_evidence import (
+    CLAIM_REGISTRY_VERSION,
+    GROUNDED_CONTEXT_V2,
+    EvidenceValidationError,
+    allowed_claim_codes,
+    atomic_claim_registry,
+    atomic_claim_schema,
+    build_evidence_snapshot,
+    compact_atomic_claim_schema,
+    compact_semantic_evidence,
+    evidence_for_prompt,
+    evidence_sufficiency,
+    validate_atomic_claim_assessment,
+    validate_claim_assessment,
+    validate_compact_atomic_claim_assessment,
+)
+from backend.core.prediction_llm_budget import (
+    LLMBudgetError,
+    PredictionLLMBudget,
+    get_or_create_budget,
+)
+from backend.core.llm_observability import prompt_metadata
 
 import ollama
 
 logger = logging.getLogger(__name__)
+
+
+def _case5_policy_effect(treatment_identity: dict) -> dict:
+    """Case 5 runtime boundary for the bounded arm.
+
+    An environment mode/revalidated id is not a promotion authorization.  The
+    treatment must also exist in the manual Case 5 registry and be in CANARY or
+    FULL.  Any registry/schema failure is intentionally Python-only.
+    """
+    from backend.core.deepseek_compliance import compliance_policy_effect
+    _compliance = compliance_policy_effect()
+    if _compliance.get("policy_effect") != "TREATMENT_ALLOWED":
+        return {"policy_effect": "PYTHON_ONLY", "reason": _compliance.get("reason"),
+                "compliance": _compliance.get("compliance")}
+    content: str | None = None
+    _runtime: dict = {}
+    try:
+        from backend.models.database import EvaluationTreatment, SessionLocal
+        from backend.services.deepseek_evaluation_service import resolve_policy_effect
+        db = SessionLocal()
+        try:
+            row = db.query(EvaluationTreatment).filter_by(
+                treatment_id=treatment_identity.get("treatment_id")
+            ).one_or_none()
+            return resolve_policy_effect(row, treatment_identity)
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.warning("[Case5] treatment registry unavailable; fail closed to Python-only: %s", exc)
+        return {"policy_effect": "PYTHON_ONLY", "reason": "CASE5_REGISTRY_UNAVAILABLE"}
+
+
+_BOUNDED_1X2_ALLOWED_FIELDS = {
+    "confidence", "raw_confidence", "reasoning", "selection_authority",
+    "llm_signal", "experimental_policy_weight_requested",
+    "experimental_policy_weight_applied", "confidence_before_llm",
+    "confidence_after_llm", "llm_bounded", "llm_boost",
+}
+
+
+def _bounded_1x2_economic_contract(result: dict) -> dict:
+    """All fields that must remain invariant between Python-base and bounded."""
+    contract = copy.deepcopy(result)
+    one_x_two = contract.get("1x2")
+    if isinstance(one_x_two, dict):
+        for key in _BOUNDED_1X2_ALLOWED_FIELDS:
+            one_x_two.pop(key, None)
+    return contract
+
+
+def _bounded_1x2_integrity(base: dict, bounded: dict) -> dict:
+    base_contract = _bounded_1x2_economic_contract(base)
+    bounded_contract = _bounded_1x2_economic_contract(bounded)
+    def _digest(value: dict) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
+    violated = base_contract != bounded_contract
+    return {
+        "status": "BOUNDED_MUTATION_VIOLATION" if violated else "VALID",
+        "allowed_mutations": sorted(_BOUNDED_1X2_ALLOWED_FIELDS),
+        "economic_contract_equal": not violated,
+        "python_base_contract_hash": _digest(base_contract),
+        "bounded_contract_hash": _digest(bounded_contract),
+    }
+
+
+def _bind_shadow_collection(result: dict, assignment: dict | None) -> None:
+    """Bind an assigned row to its frozen research identity, never to policy effect."""
+    if not assignment or not assignment.get("assigned"):
+        return
+    from backend.core.shadow_collection import runtime_identity_status
+    policy = result.get("llm_1x2_policy") or {}
+    observed = dict(policy.get("treatment_identity") or {})
+    mismatch = runtime_identity_status(assignment, observed)
+    collection = dict(assignment)
+    collection.update({
+        "runtime_identity_status": mismatch or "VALID",
+        "llm_status": result.get("llm_status", "UNAVAILABLE"),
+        "evidence_status": (result.get("llm_1x2_context_assessment") or {}).get("validation_status", "UNAVAILABLE"),
+        "denominator_status": "ASSIGNED",
+        "observed_treatment_identity": observed,
+    })
+    result["shadow_collection"] = collection
+    if isinstance(policy, dict):
+        # The frozen identity is the cohort key.  The observed identity remains
+        # retained above for contamination detection and can make the row
+        # explicitly ineligible; it must not create a mixed treatment pool.
+        policy["treatment_identity"] = dict(assignment["treatment"])
+
+
+def _bind_paper_trading_experiment(result: dict, assignment: dict | None) -> None:
+    """Make an optional paper arm explicit even when enrichment fails early."""
+    if assignment is None or "paper_trading_experiment" in result:
+        return
+    reason = assignment.get("reason") or ("LLM_" + str(result.get("llm_status") or "UNAVAILABLE"))
+    result["paper_trading_experiment"] = {
+        "status": "PAPER_TREATMENT_UNAVAILABLE",
+        "reason": reason,
+        "policy_effect": "NONE",
+        "paper_trading": True,
+        "real_money_execution": False,
+        "treatment_id": (assignment.get("treatment") or {}).get("treatment_id"),
+    }
+
+
+def _bind_production_canary_fallback(result: dict, assignment: dict | None) -> None:
+    """Keep the assigned cohort auditable while publishing Python on failure."""
+    if assignment is None or "production_canary" in result:
+        return
+    from backend.core.production_early_canary import unavailable_production_canary
+
+    reason = assignment.get("reason") or ("LLM_" + str(result.get("llm_status") or "UNAVAILABLE"))
+    result["production_canary"] = unavailable_production_canary(
+        assignment=assignment, control_result=result, reason=reason,
+    )
+
+
+_EVIDENCE_CLAIM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "claim_code": {"type": "string"},
+        "direction": {"type": "string", "enum": ["supports", "opposes", "mixed"]},
+        "evidence_ids": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["claim_code", "direction", "evidence_ids"],
+    "additionalProperties": False,
+}
+_MARKET_CANDIDATE_SCHEMA = {"type":"object","properties":{
+    "subject_id":{"type":"string"}, "evidence_snapshot_id":{"type":"string"},
+    "assessment":{"type":"string","enum":["support","oppose","neutral","unavailable"]},
+    "claims":{"type":"array","items":_EVIDENCE_CLAIM_SCHEMA}, "analysis":{"type":"string"}},
+    "required":["subject_id","evidence_snapshot_id","assessment","claims","analysis"], "additionalProperties":False}
+_EVIDENCE_SIGNAL_V2_SCHEMA = {"type":"object","properties":{
+    "subject_id":{"type":"string"}, "evidence_snapshot_id":{"type":"string"},
+    "assessment":{"type":"string","enum":["support","oppose","neutral","unavailable"]},
+    "target_outcome":{"type":"string","enum":["Home","Draw","Away"]},
+    "reason_codes":{"type":"array","items":{"type":"string"}},
+    "claims":{"type":"array","items":_EVIDENCE_CLAIM_SCHEMA}, "analysis":{"type":"string"}},
+    "required":["subject_id","evidence_snapshot_id","assessment","target_outcome","reason_codes","claims","analysis"],
+    "additionalProperties":False}
+
+
+def _candidate_shadow_assessment(
+    *, candidate: dict, evidence_snapshot: dict, use_case: str, model: str,
+    budget: PredictionLLMBudget | None = None, priority: str | None = None,
+    min_evidence_items: int = 2, min_semantic_categories: int = 2,
+    generation_policy: dict | None = None,
+) -> dict:
+    """Exact-candidate DeepSeek assessment; never changes Python economics."""
+    _subject_id = candidate.get("candidate_evaluation_id") or candidate.get("subject_id")
+    if not _subject_id:
+        return {"validation_status": "EVIDENCE_INVALID", "raw": {
+            "subject_id": None, "evidence_snapshot_id": evidence_snapshot.get("evidence_snapshot_id"),
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }}
+    prompt_evidence = evidence_for_prompt(evidence_snapshot, use_case=use_case)
+    is_v2 = evidence_snapshot.get("mode") == GROUNDED_CONTEXT_V2
+    composition = evidence_sufficiency(
+        evidence_snapshot, use_case=use_case, min_items=min_evidence_items,
+        min_semantic_categories=min_semantic_categories,
+    ) if is_v2 else {
+        "provider_eligible": bool(prompt_evidence),
+        "reason": None if prompt_evidence else "EVIDENCE_INSUFFICIENT_ITEMS",
+        "grounded_evidence_count": len(prompt_evidence),
+        "novel_evidence_count": sum(1 for item in prompt_evidence if item.get("model_usage_role") == "NOVEL_CONTEXT"),
+        "corroborative_evidence_count": sum(1 for item in prompt_evidence if item.get("model_usage_role") == "CORROBORATIVE_MODEL_INPUT"),
+        "evidence_categories": sorted({str(item.get("semantic_type")) for item in prompt_evidence}),
+        "mutation_cap_basis": "LEGACY_EVIDENCE_POLICY", "evidence_regime": "legacy_evidence_policy",
+    }
+    if not composition["provider_eligible"]:
+        return {"validation_status": "EVIDENCE_INSUFFICIENT", "raw": {
+            "subject_id": _subject_id,
+            "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }, "evidence_composition": composition}
+    _candidate_prompt = dict(candidate)
+    if evidence_snapshot.get("odds_mode") == "blinded":
+        for _field in ("odds", "odds_source", "odds_snapshot_at", "market_snapshot_id", "python_fair_odds", "python_expected_return", "python_edge", "python_price_edge"):
+            _candidate_prompt.pop(_field, None)
+    v2_contract = (
+        " Each EvidenceItem includes model_usage_role. CORROBORATIVE_MODEL_INPUT is already reflected in the Python baseline; "
+        "never claim Python omitted or independently gained that information. NOVEL_CONTEXT is the only potentially novel input. "
+        "Return target_outcome equal to the supplied selection and reason_codes exactly matching claim_code values."
+        if is_v2 else ""
+    )
+    prompt = (
+        "Assess exactly this immutable betting candidate. Do not propose another line, odds, probability, edge, stake, or best bet. "
+        "Return only registered claim_code values supported by the supplied evidence_id values. Do not invent facts or evidence IDs; "
+        "missing data is not evidence, and probable lineup information is not confirmed. Free-text analysis has no decision authority. "
+        + v2_contract + " "
+        f"SUBJECT_ID={_subject_id}\n"
+        f"EVIDENCE_SNAPSHOT_ID={evidence_snapshot['evidence_snapshot_id']}\n"
+        f"ALLOWED_CLAIM_CODES={json.dumps(allowed_claim_codes(use_case))}\n"
+        f"CANDIDATE={json.dumps(_candidate_prompt, sort_keys=True)}\n"
+        f"EVIDENCE_ITEMS={json.dumps(prompt_evidence, sort_keys=True)}"
+    )
+    # Production V2 continues through these exact defaults.  A research-only
+    # benchmark may supply a fully explicit, treatment-bound generation policy;
+    # there is intentionally no environment/global override at this seam.
+    generation = {
+        "temperature": 0.1, "top_p": 0.9, "physical_max_tokens": 350,
+        "allow_thinking": True, "allow_strict_tool": True,
+        "purpose": f"{use_case}_assessment", "runtime_authorization": "PRODUCTION_DEFAULT",
+    }
+    if generation_policy is not None:
+        generation.update(dict(generation_policy))
+        if generation.get("runtime_authorization") != "RESEARCH_SHADOW_ONLY":
+            raise ValueError("EXPLICIT_GENERATION_POLICY_RESEARCH_ONLY")
+        if generation.get("production_assignment_allowed") is not False:
+            raise ValueError("BENCHMARK_PRODUCTION_ASSIGNMENT_FORBIDDEN")
+    try:
+        call_priority = priority or ("P1" if use_case == "1x2_context" else "P2")
+        (content, _), _runtime = execute_canonical(lambda: chat_structured_logprobs(
+            model=model, messages=[{"role":"system","content":"Return only the required JSON."},{"role":"user","content":prompt}],
+            options={"temperature":float(generation["temperature"]), "top_p":float(generation["top_p"]),
+                     "num_predict":int(generation["physical_max_tokens"]), "num_ctx":2048},
+            json_schema=_EVIDENCE_SIGNAL_V2_SCHEMA if is_v2 else _MARKET_CANDIDATE_SCHEMA,
+            want_logprobs=False,
+            allow_thinking=True if generation_policy is None else bool(generation["allow_thinking"]),
+            allow_strict_tool=True if generation_policy is None else bool(generation["allow_strict_tool"])),
+            critical=call_priority == "P0",
+            budget=budget, purpose=str(generation["purpose"]), priority=call_priority,
+            logical_id=f"{use_case}:{_subject_id}:{evidence_snapshot['evidence_snapshot_id']}",
+            observability_metadata={**prompt_metadata([{"role": "user", "content": prompt}]),
+                                     "evidence_item_count_sent": len(prompt_evidence),
+                                     "raw_evidence_count": len(evidence_snapshot.get("raw_evidence_items") or []),
+                                     "derived_evidence_count": len(evidence_snapshot.get("derived_evidence_items") or []),
+                                     "context_only_count": len(evidence_snapshot.get("context_only_items") or []),
+                                     "candidate_count": 1, "evidence_snapshot_id": evidence_snapshot.get("evidence_snapshot_id"),
+                                     "candidate_evaluation_id": _subject_id})
+        provider_meta = get_last_response_metadata()
+        request_meta = get_last_request_metadata()
+        return {
+            "validation_status":"VALID",
+            "raw":validate_claim_assessment(
+                json.loads(content), subject_id=_subject_id,
+                evidence_snapshot=evidence_snapshot, use_case=use_case,
+                target_outcome=str(candidate.get("selection") or "") if is_v2 else None,
+            ),
+            "evidence_composition": composition,
+            "provider_runtime": {**_runtime, **provider_meta, "physical_request": request_meta},
+            "provider_status": "SUCCESS",
+            "runtime_identity": {
+                "provider": provider_meta.get("provider") or provider_identity(),
+                "actual_model": provider_meta.get("response_model") or resolve_model(model),
+                "model": provider_meta.get("response_model") or resolve_model(model),
+                "model_fingerprint": provider_meta.get("system_fingerprint"),
+            },
+            "provider_latency_ms": _runtime.get("latency_ms"),
+        }
+    except LLMDeferredError as exc:
+        output = {"validation_status":exc.status, "raw":{
+            "subject_id": _subject_id,
+            "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }, "evidence_composition": composition,
+           "provider_runtime": {"status": exc.status, "detail": exc.detail}}
+        if generation_policy is not None:
+            output["provider_runtime"].update({
+                **get_last_response_metadata(), "physical_request": get_last_request_metadata(),
+            })
+        return output
+    except Exception as exc:
+        status = str(exc).split(":",1)[0]
+        output = {"validation_status":status, "raw":{
+            "subject_id": _subject_id,
+            "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }, "evidence_composition": composition}
+        if generation_policy is not None:
+            diagnostic: dict = {}
+            try:
+                parsed = json.loads(content or "")
+                if isinstance(parsed, dict):
+                    diagnostic = {
+                        "field_names": sorted(parsed),
+                        "analysis_present": isinstance(parsed.get("analysis"), str),
+                        "subject_id": parsed.get("subject_id"),
+                        "evidence_snapshot_id": parsed.get("evidence_snapshot_id"),
+                        "assessment": parsed.get("assessment"),
+                        "target_outcome": parsed.get("target_outcome"),
+                        "reason_codes": parsed.get("reason_codes"),
+                        "claims": [
+                            {key: claim.get(key) for key in ("claim_code", "direction", "evidence_ids")}
+                            for claim in (parsed.get("claims") or []) if isinstance(claim, dict)
+                        ],
+                    }
+            except (json.JSONDecodeError, TypeError):
+                diagnostic = {}
+            output.update({
+                "provider_runtime": {
+                    **_runtime, "status": status, "detail": str(exc), **get_last_response_metadata(),
+                    "physical_request": get_last_request_metadata(),
+                },
+                "invalid_payload_diagnostic": diagnostic,
+            })
+        return output
+
+
+def _candidate_semantic_assessment_v31(
+    *, candidate: dict, evidence_snapshot: dict, use_case: str, model: str,
+    budget: PredictionLLMBudget | None = None, priority: str = "P3",
+    config: dict | None = None,
+) -> dict:
+    """Research-only V3.1 producer for atomic, semantic-compatible claims.
+
+    It deliberately does not share the production V2 prompt/schema.  The
+    immutable Evidence V2 snapshot and canonical validator are reused, while
+    V3.1 changes only what the provider is asked to produce.
+    """
+    from backend.core.deepseek_semantic_candidate import load_semantic_candidate_config
+
+    config = dict(config or load_semantic_candidate_config())
+    if config.get("runtime_authorization") != "RESEARCH_SHADOW_ONLY" \
+            or config.get("production_assignment_allowed") is not False:
+        raise ValueError("V31_RESEARCH_SHADOW_ONLY_REQUIRED")
+    treatment = dict(config["treatment"])
+    if evidence_snapshot.get("mode") != GROUNDED_CONTEXT_V2 \
+            or evidence_snapshot.get("odds_mode") != "blinded":
+        return {"validation_status": "EVIDENCE_INVALID", "raw": {
+            "subject_id": candidate.get("subject_id"),
+            "evidence_snapshot_id": evidence_snapshot.get("evidence_snapshot_id"),
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }}
+    subject_id = candidate.get("candidate_evaluation_id") or candidate.get("subject_id")
+    if not subject_id:
+        return {"validation_status": "EVIDENCE_INVALID", "raw": {
+            "subject_id": None, "evidence_snapshot_id": evidence_snapshot.get("evidence_snapshot_id"),
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }}
+    composition = evidence_sufficiency(
+        evidence_snapshot, use_case=use_case,
+        min_items=int(treatment["evidence_min_items"]),
+        min_semantic_categories=int(treatment["evidence_min_semantic_categories"]),
+    )
+    semantic_evidence = compact_semantic_evidence(evidence_snapshot, use_case=use_case)
+    if not composition["provider_eligible"]:
+        return {"validation_status": "EVIDENCE_INSUFFICIENT", "raw": {
+            "subject_id": subject_id,
+            "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+            "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+        }, "evidence_composition": composition}
+    candidate_prompt = {
+        key: copy.deepcopy(value) for key, value in candidate.items()
+        if key not in {
+            "odds", "odds_source", "odds_snapshot_at", "market_snapshot_id",
+            "python_fair_odds", "python_expected_return", "python_edge", "python_price_edge",
+            "fair_odds", "expected_return", "edge", "price_edge", "stake", "best_bet",
+        }
+    }
+    registry = atomic_claim_registry(use_case)
+    prompt = (
+        "Return one JSON object only. Each claim is ONE atomic proposition and may reference only evidence whose semantic "
+        "is allowed for that claim_type. subject must match the evidence subject; subject=match is only for match-level "
+        "or two-sided comparisons of the same proposition. Never combine attack and defense in one claim. "
+        "Wrong: TEAM_ATTACKING_STRENGTH(home) -> [home_xg, away_xga]. "
+        "Correct: TEAM_ATTACKING_STRENGTH(home)->[home_xg] plus TEAM_DEFENSIVE_WEAKNESS(away)->[away_xga]. "
+        "Synthesize across atomic claims only in assessment/analysis. reason_codes must equal the unique claim_type set. "
+        "CORROBORATIVE_MODEL_INPUT is already reflected in Python; do not call it novel or claim Python omitted it. "
+        "Do not output probabilities, odds, EV, edge, stake, lines, or best bet. Keep each summary <=15 words and analysis <=40 words.\n"
+        f"SUBJECT_ID={subject_id}\n"
+        f"EVIDENCE_SNAPSHOT_ID={evidence_snapshot['evidence_snapshot_id']}\n"
+        f"CLAIM_SEMANTIC_REGISTRY={json.dumps(registry, sort_keys=True, separators=(',', ':'))}\n"
+        f"CANDIDATE={json.dumps(candidate_prompt, sort_keys=True, separators=(',', ':'))}\n"
+        f"EVIDENCE_ITEMS={json.dumps(semantic_evidence, sort_keys=True, separators=(',', ':'))}"
+    )
+    messages = [
+        {"role": "system", "content": "Return only the required atomic-claim JSON."},
+        {"role": "user", "content": prompt},
+    ]
+    content: str | None = None
+    runtime: dict = {}
+    try:
+        (content, _), runtime = execute_canonical(
+            lambda: chat_structured_logprobs(
+                model=model, messages=messages,
+                options={
+                    "temperature": float(treatment["temperature"]),
+                    "top_p": float(treatment["top_p"]),
+                    "num_predict": int(treatment["physical_max_tokens"]),
+                    "num_ctx": 2048,
+                },
+                json_schema=atomic_claim_schema(use_case), want_logprobs=False,
+                allow_thinking=False, allow_strict_tool=False,
+            ),
+            critical=False, budget=budget, purpose="latency_benchmark_v31_semantic",
+            priority=priority,
+            logical_id=f"v31:{use_case}:{subject_id}:{evidence_snapshot['evidence_snapshot_id']}",
+            observability_metadata={
+                **prompt_metadata(messages),
+                "research_only": True,
+                "production_effect": False,
+                "evidence_item_count_sent": len(semantic_evidence),
+                "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+                "candidate_evaluation_id": subject_id,
+                "treatment_id": treatment["treatment_id"],
+            },
+        )
+        provider_meta = get_last_response_metadata()
+        validated = validate_atomic_claim_assessment(
+            json.loads(content), subject_id=str(subject_id), evidence_snapshot=evidence_snapshot,
+            use_case=use_case, target_outcome=str(candidate.get("selection") or ""),
+        )
+        return {
+            "validation_status": "VALID", "raw": validated,
+            "evidence_composition": composition,
+            "provider_runtime": {
+                **runtime, **provider_meta, "physical_request": get_last_request_metadata(),
+            },
+            "runtime_identity": {
+                "provider": provider_meta.get("provider") or provider_identity(),
+                "actual_model": provider_meta.get("response_model") or resolve_model(model),
+                "model_fingerprint": provider_meta.get("system_fingerprint"),
+            },
+            "treatment_id": treatment["treatment_id"],
+            "research_only": True, "production_effect": False,
+        }
+    except LLMDeferredError as exc:
+        return {
+            "validation_status": exc.status,
+            "raw": {"subject_id": subject_id, "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+                    "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False},
+            "evidence_composition": composition,
+            "provider_runtime": {"status": exc.status, "detail": exc.detail,
+                                 **get_last_response_metadata(), "physical_request": get_last_request_metadata()},
+            "treatment_id": treatment["treatment_id"], "research_only": True, "production_effect": False,
+        }
+    except Exception as exc:
+        diagnostic: dict = {}
+        try:
+            parsed = json.loads(content or "")
+            if isinstance(parsed, dict):
+                diagnostic = {
+                    "field_names": sorted(parsed),
+                    "analysis_present": isinstance(parsed.get("analysis"), str),
+                    "subject_id": parsed.get("subject_id"),
+                    "evidence_snapshot_id": parsed.get("evidence_snapshot_id"),
+                    "assessment": parsed.get("assessment"),
+                    "target_outcome": parsed.get("target_outcome"),
+                    "reason_codes": parsed.get("reason_codes"),
+                    "claims": [
+                        {
+                            **{key: claim.get(key) for key in (
+                                "claim_type", "subject", "evidence_ids", "direction", "summary",
+                            )},
+                            "field_names": sorted(claim),
+                        }
+                        for claim in (parsed.get("claims") or []) if isinstance(claim, dict)
+                    ],
+                }
+        except (json.JSONDecodeError, TypeError):
+            diagnostic = {}
+        status = str(exc).split(":", 1)[0]
+        return {
+            "validation_status": status,
+            "raw": {"subject_id": subject_id, "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+                    "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False},
+            "evidence_composition": composition,
+            "provider_runtime": {
+                **runtime, "status": status, "detail": str(exc),
+                **get_last_response_metadata(), "physical_request": get_last_request_metadata(),
+            },
+            "invalid_payload_diagnostic": diagnostic,
+            "treatment_id": treatment["treatment_id"], "research_only": True, "production_effect": False,
+        }
+
+
+def _candidate_compact_assessment_v32(
+    *, candidate: dict, evidence_snapshot: dict, use_case: str, model: str,
+    physical_max_tokens: int, budget: PredictionLLMBudget | None = None,
+    priority: str = "P3", config: dict | None = None,
+    purpose: str | None = None,
+) -> dict:
+    """Research-only V3.2 compact producer; never enters production assignment."""
+    from backend.core.deepseek_compact_candidate import (
+        candidate_identity_for_cap,
+        load_compact_candidate_config,
+    )
+
+    config = dict(config or load_compact_candidate_config())
+    if config.get("runtime_authorization") != "RESEARCH_SHADOW_ONLY" \
+            or config.get("production_assignment_allowed") is not False:
+        raise ValueError("V32_RESEARCH_SHADOW_ONLY_REQUIRED")
+    identity = candidate_identity_for_cap(config, int(physical_max_tokens))
+    policy = dict(identity["material_extensions"])
+    if evidence_snapshot.get("mode") != GROUNDED_CONTEXT_V2 \
+            or evidence_snapshot.get("odds_mode") != "blinded":
+        return {"validation_status": "EVIDENCE_INVALID", "raw": {
+            "assessment": "unavailable", "target_outcome": candidate.get("selection"), "claims": [],
+        }, "treatment_id": identity["treatment_id"], "research_only": True,
+            "production_effect": False}
+    subject_id = candidate.get("candidate_evaluation_id") or candidate.get("subject_id")
+    if not subject_id:
+        return {"validation_status": "EVIDENCE_INVALID", "raw": {
+            "assessment": "unavailable", "target_outcome": candidate.get("selection"), "claims": [],
+        }, "treatment_id": identity["treatment_id"], "research_only": True,
+            "production_effect": False}
+    composition = evidence_sufficiency(
+        evidence_snapshot, use_case=use_case,
+        min_items=int(policy["evidence_min_items"]),
+        min_semantic_categories=int(policy["evidence_min_semantic_categories"]),
+    )
+    semantic_evidence = compact_semantic_evidence(evidence_snapshot, use_case=use_case)
+    if not composition["provider_eligible"]:
+        return {"validation_status": "EVIDENCE_INSUFFICIENT", "raw": {
+            "assessment": "unavailable", "target_outcome": candidate.get("selection"), "claims": [],
+        }, "evidence_composition": composition, "treatment_id": identity["treatment_id"],
+            "research_only": True, "production_effect": False}
+    candidate_prompt = {
+        key: copy.deepcopy(value) for key, value in candidate.items()
+        if key not in {
+            "odds", "odds_source", "odds_snapshot_at", "market_snapshot_id",
+            "python_fair_odds", "python_expected_return", "python_edge", "python_price_edge",
+            "fair_odds", "expected_return", "edge", "price_edge", "stake", "best_bet",
+        }
+    }
+    registry = atomic_claim_registry(use_case)
+    prompt = (
+        "Return exactly one compact JSON object matching the schema; do not explain reasoning outside JSON. "
+        "Choose only the strongest evidence, maximum 3 claims, and do not repeat equivalent claims. "
+        "Each claim is one atomic proposition. Use only evidence whose semantic is allowed for claim_type and whose "
+        "subject matches. Never combine attack and defense in one claim; synthesize only via assessment. "
+        "CORROBORATIVE_MODEL_INPUT is already reflected in Python and is not novel. "
+        "Do not output narrative, summaries, probabilities, odds, EV, edge, stake, lines, or best bet.\n"
+        f"TARGET_OUTCOME={candidate.get('selection')}\n"
+        f"CLAIM_SEMANTIC_REGISTRY={json.dumps(registry, sort_keys=True, separators=(',', ':'))}\n"
+        f"CANDIDATE={json.dumps(candidate_prompt, sort_keys=True, separators=(',', ':'))}\n"
+        f"EVIDENCE_ITEMS={json.dumps(semantic_evidence, sort_keys=True, separators=(',', ':'))}"
+    )
+    messages = [
+        {"role": "system", "content": "Return only compact atomic-claim JSON."},
+        {"role": "user", "content": prompt},
+    ]
+    content: str | None = None
+    runtime: dict = {}
+    try:
+        (content, _), runtime = execute_canonical(
+            lambda: chat_structured_logprobs(
+                model=model, messages=messages,
+                options={
+                    "temperature": float(policy["temperature"]),
+                    "top_p": float(policy["top_p"]),
+                    "num_predict": int(policy["physical_max_tokens"]),
+                    "num_ctx": 2048,
+                },
+                json_schema=compact_atomic_claim_schema(use_case), want_logprobs=False,
+                allow_thinking=False, allow_strict_tool=False,
+            ),
+            critical=False, budget=budget,
+            purpose=purpose or f"latency_benchmark_v32_compact_{int(physical_max_tokens)}",
+            priority=priority,
+            logical_id=(
+                f"v32:{purpose or 'latency_benchmark'}:{int(physical_max_tokens)}:{use_case}:{subject_id}:"
+                f"{evidence_snapshot['evidence_snapshot_id']}"
+            ),
+            observability_metadata={
+                **prompt_metadata(messages), "research_only": True, "production_effect": False,
+                "evidence_item_count_sent": len(semantic_evidence),
+                "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
+                "candidate_evaluation_id": subject_id,
+                "treatment_id": identity["treatment_id"],
+            },
+        )
+        provider_meta = get_last_response_metadata()
+        validated = validate_compact_atomic_claim_assessment(
+            json.loads(content), subject_id=str(subject_id), evidence_snapshot=evidence_snapshot,
+            use_case=use_case, target_outcome=str(candidate.get("selection") or ""),
+        )
+        return {
+            "validation_status": "VALID", "raw": validated,
+            "provider_payload": json.loads(content),
+            "evidence_composition": composition,
+            "provider_runtime": {
+                **runtime, **provider_meta, "physical_request": get_last_request_metadata(),
+            },
+            "runtime_identity": {
+                "provider": provider_meta.get("provider") or provider_identity(),
+                "actual_model": provider_meta.get("response_model") or resolve_model(model),
+                "model_fingerprint": provider_meta.get("system_fingerprint"),
+            },
+            "treatment_id": identity["treatment_id"],
+            "research_only": True, "production_effect": False,
+        }
+    except LLMDeferredError as exc:
+        return {
+            "validation_status": exc.status,
+            "raw": {"assessment": "unavailable", "target_outcome": candidate.get("selection"), "claims": []},
+            "evidence_composition": composition,
+            "provider_runtime": {
+                "status": exc.status, "detail": exc.detail, **get_last_response_metadata(),
+                "physical_request": get_last_request_metadata(),
+            },
+            "treatment_id": identity["treatment_id"],
+            "research_only": True, "production_effect": False,
+        }
+    except Exception as exc:
+        diagnostic: dict = {}
+        try:
+            parsed = json.loads(content or "")
+            if isinstance(parsed, dict):
+                diagnostic = {
+                    "field_names": sorted(parsed),
+                    "assessment": parsed.get("assessment"),
+                    "target_outcome": parsed.get("target_outcome"),
+                    "claims": [
+                        {**{key: claim.get(key) for key in (
+                            "claim_type", "subject", "evidence_ids", "direction",
+                        )}, "field_names": sorted(claim)}
+                        for claim in (parsed.get("claims") or []) if isinstance(claim, dict)
+                    ],
+                }
+        except (json.JSONDecodeError, TypeError):
+            diagnostic = {}
+        status = str(exc).split(":", 1)[0]
+        return {
+            "validation_status": status,
+            "raw": {"assessment": "unavailable", "target_outcome": candidate.get("selection"), "claims": []},
+            "evidence_composition": composition,
+            "provider_runtime": {
+                **runtime, "status": status, "detail": str(exc),
+                **get_last_response_metadata(), "physical_request": get_last_request_metadata(),
+            },
+            "invalid_payload_diagnostic": diagnostic,
+            "treatment_id": identity["treatment_id"],
+            "research_only": True, "production_effect": False,
+        }
 
 
 # ─── ReAct Prompt Builders ────────────────────────────────────────────────────
@@ -407,8 +1080,14 @@ _TURN1_SCHEMA = {
 # Temp 0.3 dipilih (bukan 0.7/1.0): sudah diskriminatif kuat DAN paling dekat ke temp
 # produksi 0.1, jadi sampel mendeskripsikan perilaku yang (kira-kira) sama dengan yang
 # menghasilkan pick kanonik. Di 1.0 rezimnya jelas beda — mayoritas pindah ke Draw.
-_VOTE_N = int(os.getenv("TURN1_VOTE_N", "10"))
+# Consensus probe sengaja NON-thinking: dokumentasi DeepSeek menyatakan temperature
+# tidak efektif dalam Thinking Mode. Ini bukan lagi klaim self-consistency kanonik.
+_VOTE_N = int(os.getenv("TURN1_VOTE_N", "5"))
 _VOTE_TEMP = float(os.getenv("TURN1_VOTE_TEMP", "0.3"))
+_CONSENSUS_EXECUTOR = ThreadPoolExecutor(
+    max_workers=max(1, int(os.getenv("TURN1_CONSENSUS_WORKERS", "2"))),
+    thread_name_prefix="deepseek-consensus",
+)
 
 
 def _sample_turn1_votes(
@@ -418,6 +1097,7 @@ def _sample_turn1_votes(
     n: int,
     temperature: float,
     want_logprobs: bool,
+    budget: PredictionLLMBudget | None = None,
 ) -> dict:
     """Jalankan Turn 1 n× dengan schema IDENTIK → distribusi vote pick_1x2.
 
@@ -433,16 +1113,21 @@ def _sample_turn1_votes(
     """
     def _one(_i: int) -> str | None:
         try:
-            content, _lp = chat_structured_logprobs(
-                model=model,
-                messages=messages,
-                options={"temperature": temperature, "top_p": 0.90,
-                         "num_predict": 600, "num_ctx": 3072},
-                json_schema=_TURN1_SCHEMA,
-                want_logprobs=want_logprobs,
-                # Harus SAMA dgn kanonik — sampel yang setelannya beda mengukur
-                # perilaku yang beda, dan perbandingan vote-vs-kanonik jadi tak berarti.
-                allow_thinking=True,
+            (content, _lp), _runtime = execute_canonical(
+                lambda: chat_structured_logprobs(
+                    model=model,
+                    messages=messages,
+                    options={"temperature": temperature, "top_p": 0.90,
+                             "num_predict": 600, "num_ctx": 3072},
+                    json_schema=_TURN1_SCHEMA,
+                    want_logprobs=want_logprobs,
+                    # Probe non-thinking supaya temperature adalah treatment yang benar.
+                    # Ia dicatat sebagai consensus_probe, bukan confidence kanonik.
+                    allow_thinking=False,
+                ),
+                critical=False,
+                budget=budget, purpose="consensus_probe", priority="P3",
+                logical_id=f"consensus_probe:{_i}",
             )
             pick = (json.loads(content) or {}).get("pick_1x2")
             return pick if pick in ("Home", "Draw", "Away") else None
@@ -473,6 +1158,46 @@ def _vote_share_for(counts: dict, canonical_pick: str | None, n_ok: int) -> floa
     if not canonical_pick or n_ok <= 0:
         return None
     return round(counts.get(canonical_pick, 0) / n_ok, 4)
+
+
+def _run_consensus_probe(
+    model: str, messages: list[dict], *, canonical_pick: str,
+    canonical_conviction: str, canonical_conv_src: str, want_logprobs: bool,
+    budget: PredictionLLMBudget | None = None,
+) -> dict:
+    """Low-priority experiment; failures become data and never touch production."""
+    try:
+        vote = _sample_turn1_votes(
+            model=model, messages=messages, n=_VOTE_N,
+            temperature=_VOTE_TEMP, want_logprobs=want_logprobs, budget=budget,
+        )
+        vote.update({
+            "model": model,
+            "canonical_pick": canonical_pick,
+            "canonical_conviction": canonical_conviction,
+            "canonical_conv_src": canonical_conv_src,
+            "probe_kind": "nonthinking_temperature_consensus",
+            "thinking": False,
+        })
+        vote["vote_share"] = _vote_share_for(vote["counts"], canonical_pick, vote["n_ok"])
+        vote["mapped_conviction"] = (
+            _p_to_conviction(vote["vote_share"]) if vote["vote_share"] is not None else None
+        )
+        # The probe runs asynchronously, after the synchronous prediction audit
+        # has been written.  Carry a terminal budget snapshot with the probe so
+        # its P3 attempts/skips remain attributable to this prediction lifecycle.
+        vote["llm_budget"] = budget.snapshot() if budget is not None else None
+        return vote
+    except Exception as exc:
+        vote = {
+            "error": str(exc), "n_samples": _VOTE_N, "temperature": _VOTE_TEMP,
+            "model": model,
+            "canonical_pick": canonical_pick, "canonical_conviction": canonical_conviction,
+            "canonical_conv_src": canonical_conv_src,
+            "probe_kind": "nonthinking_temperature_consensus", "thinking": False,
+        }
+        vote["llm_budget"] = budget.snapshot() if budget is not None else None
+        return vote
 
 
 def _p_to_conviction(p: float) -> str:
@@ -594,6 +1319,14 @@ def _react_predict(
     away_btts_rate: float | None = None,
     ws_features: dict | None = None,
     vote_shadow: bool = False,
+    match_id: int | None = None,
+    prediction_as_of: str | None = None,
+    historical_evidence_strict: bool = False,
+    llm_budget: PredictionLLMBudget | None = None,
+    shadow_collection_assignment: dict | None = None,
+    paper_trading_assignment: dict | None = None,
+    production_canary_assignment: dict | None = None,
+    v32_shadow_mirror: bool = False,
 ) -> tuple[dict, dict]:
     """
     ReAct pipeline: Turn 1 (qualitative + direction picks) → Python market selection.
@@ -605,7 +1338,21 @@ def _react_predict(
     menyentuh pick/conviction/gate. Pemanggil (prediction_service) yang memutuskan
     nyala/tidak DAN yang menulis snapshot ke DB — fungsi ini sengaja tetap bebas-DB.
     """
+    # Production canary uses only the evidence-grounded contextual signal.
+    # Legacy Turn-1 remains available to non-production diagnostic callers but
+    # is never a prerequisite, capacity owner, or latency dependency here.
+    _legacy_requested = bool(use_llm_turn1)
+    _production_runtime = production_canary_assignment is not None
+    _legacy_probe = "skipped" if _production_runtime else ("completed" if use_llm_turn1 else "skipped")
+    _legacy_probe_reason = "LEGACY_PROBE_DISABLED_PRODUCTION" if _production_runtime else (
+        None if use_llm_turn1 else "LEGACY_PROBE_NOT_REQUESTED"
+    )
+    if _production_runtime:
+        use_llm_turn1 = False
     _t1_vote: dict | None = None
+    _t1_vote_future: Future | None = None
+    _t1_vote_request: dict | None = None
+    _t1_runtime: dict | None = None
     messages = [{"role": "system", "content": SYSTEM_PROMPT_REACT}]
 
     # ── Pre-compute momentum for Turn 1 alert ──
@@ -733,20 +1480,34 @@ def _react_predict(
         _t1_req_messages = [dict(m) for m in messages]
         if _structured_on:
             try:
-                _content, _lp = chat_structured_logprobs(
-                    model=model,
-                    messages=messages,
-                    options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
-                    json_schema=_TURN1_SCHEMA,
-                    want_logprobs=_logprobs_on,
-                    # Turn 1 = jalur yang MENGAMBIL keputusan arah → layak bayar reasoning.
-                    allow_thinking=True,
+                (_content, _lp), _t1_runtime = execute_canonical(
+                    lambda: chat_structured_logprobs(
+                        model=model,
+                        messages=messages,
+                        options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+                        json_schema=_TURN1_SCHEMA,
+                        want_logprobs=_logprobs_on,
+                        # Turn 1 = jalur yang MENGAMBIL keputusan arah → layak bayar reasoning.
+                        allow_thinking=True,
+                    ),
+                    budget=llm_budget, purpose="canonical_turn1", priority="P0",
+                    logical_id="canonical_turn1",
                 )
-                _t1_obj = json.loads(_content)
-                if not (_t1_obj.get("analysis") or "").strip():
-                    raise ValueError("structured analysis kosong")
+                _t1_runtime.update(get_last_response_metadata())
+                try:
+                    _t1_obj = validate_turn1_payload(json.loads(_content))
+                except (json.JSONDecodeError, LLMContractError) as _contract_err:
+                    raise LLMContractError(str(_contract_err)) from _contract_err
                 if _logprobs_on:
                     _t1_dist = _logprob_pick_dist(_content, _lp)
+            except LLMDeferredError:
+                # User memilih consistency over availability: jangan diam-diam
+                # turun ke regex/single-shot/Python-only bila DeepSeek unavailable.
+                raise
+            except LLMContractError:
+                # JSON yang melanggar kontrak bukan alasan untuk regex fallback;
+                # deferred membuat operator melihat kegagalan provider dengan jelas.
+                raise LLMDeferredError("SCHEMA_INVALID", "Turn 1 output violates production schema")
             except Exception as _se:
                 logger.warning(f"[Turn1-Structured] gagal ({_se}) → fallback legacy streaming")
                 _t1_obj = None
@@ -773,17 +1534,30 @@ def _react_predict(
             # di-rebuild ke versi legacy agar footer 4-baris konsisten dgn extractor).
             messages[0] = {"role": "system", "content": SYSTEM_PROMPT_REACT}
             messages[-1] = {"role": "user", "content": _mk_t1_content(False)}
-            t1_raw = ""
-            for _tok in chat_stream(
-                model=model,
-                messages=messages,
-                options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
-                think=False,
-                allow_thinking=True,   # fallback Turn 1 — tetap jalur keputusan arah
-            ):
-                t1_raw += _tok
-                if log_queue:
-                    log_queue.put(_tok.replace("\n", "\\n"))
+            def _legacy_turn1_call() -> str:
+                streamed = ""
+                for _tok in chat_stream(
+                    model=model,
+                    messages=messages,
+                    options={"temperature": 0.1, "top_p": 0.90, "num_predict": 600, "num_ctx": 3072},
+                    think=False,
+                    allow_thinking=True,   # fallback Turn 1 — tetap jalur keputusan arah
+                ):
+                    streamed += _tok
+                    if log_queue:
+                        log_queue.put(_tok.replace("\n", "\\n"))
+                return streamed
+
+            # This legacy transport fallback is still a decision-grade call.  It
+            # receives its own deterministic logical identity rather than bypassing
+            # the per-prediction cap after structured Turn 1 has failed.
+            t1_raw, _legacy_runtime = execute_canonical(
+                _legacy_turn1_call,
+                budget=llm_budget,
+                purpose="canonical_turn1_legacy_fallback",
+                priority="P0",
+                logical_id="canonical_turn1_legacy_fallback",
+            )
             t1 = re.sub(r"<think>.*?</think>", "", t1_raw, flags=re.DOTALL).strip()
             if not t1:
                 raise OllamaReActError("Turn 1 empty after stripping think block")
@@ -851,37 +1625,15 @@ def _react_predict(
             # pick harus di-regex, yang mengukur hal berbeda. Dilewati, bukan dipaksa.
             # TIDAK menyetir apa pun: t1_1x2 & t1_1x2_conv di atas tetap apa adanya.
             if vote_shadow:
-                _vt0 = time.time()
-                try:
-                    _vote = _sample_turn1_votes(
-                        model=model, messages=_t1_req_messages,
-                        n=_VOTE_N, temperature=_VOTE_TEMP, want_logprobs=_logprobs_on,
-                    )
-                    _vote["canonical_pick"] = t1_1x2
-                    _vote["canonical_conviction"] = t1_1x2_conv
-                    _vote["canonical_conv_src"] = _conv_src
-                    _vote["vote_share"] = _vote_share_for(
-                        _vote["counts"], t1_1x2, _vote["n_ok"])
-                    _vote["mapped_conviction"] = (
-                        _p_to_conviction(_vote["vote_share"])
-                        if _vote["vote_share"] is not None else None
-                    )
-                    _t1_vote = _vote
-                    _c = _vote["counts"]
-                    logger.info(
-                        f"[Turn1-Vote/shadow] N={_vote['n_samples']} temp={_VOTE_TEMP} "
-                        f"H/D/A={_c['Home']}/{_c['Draw']}/{_c['Away']} gagal={_vote['n_failed']} "
-                        f"share(canonical={t1_1x2})={_vote['vote_share']} "
-                        f"→ conv_shadow={_vote['mapped_conviction']} (self={t1_1x2_conv}, TAK dipakai) "
-                        f"{time.time() - _vt0:.1f}s"
-                    )
-                except Exception as _ve:
-                    # Shadow TIDAK BOLEH menjatuhkan prediksi produksi.
-                    _t1_vote = {"error": str(_ve), "n_samples": _VOTE_N,
-                                "temperature": _VOTE_TEMP, "canonical_pick": t1_1x2,
-                                "canonical_conviction": t1_1x2_conv,
-                                "canonical_conv_src": _conv_src}
-                    logger.warning(f"[Turn1-Vote/shadow] gagal ({_ve}) — prediksi lanjut normal")
+                _t1_vote_request = {
+                    "model": model, "messages": _t1_req_messages,
+                    "canonical_pick": t1_1x2, "canonical_conviction": t1_1x2_conv,
+                    "canonical_conv_src": _conv_src, "want_logprobs": _logprobs_on,
+                }
+                logger.info(
+                    "[Consensus-Probe/shadow] pending after canonical/candidate work N=%s temp=%s",
+                    _VOTE_N, _VOTE_TEMP,
+                )
         else:
             # Extract Turn 1 direction picks (legacy regex)
             t1_verdict  = _extract_turn1_verdict(t1)
@@ -1044,7 +1796,7 @@ def _react_predict(
             _n_away = _mp_a
 
     t_react_start = time.time()
-    result = _python_select_markets(
+    _selection_kwargs = dict(
         poisson_data=poisson_data,
         market_odds=market_odds,
         h2h=h2h,
@@ -1101,6 +1853,562 @@ def _react_predict(
         home_position=home_stats.get("standing_position"),
         away_position=away_stats.get("standing_position"),
     )
+    # Freeze all 1X2 arms from precisely the same input snapshot.  Legacy stays
+    # available for rollback, while the bounded arm is the only candidate that
+    # may later be assigned to a canary/full production cohort.
+    _bounded_base_kwargs = dict(_selection_kwargs)
+    _bounded_base_kwargs["poisson_data"] = copy.deepcopy(poisson_data)
+    _bounded_base_kwargs["market_odds"] = copy.deepcopy(market_odds)
+    _bounded_base_kwargs["h2h"] = copy.deepcopy(h2h)
+    _bounded_base_kwargs.update({
+        "turn1_1x2": "",
+        "turn1_1x2_conv": "",
+        "turn1_verdict": "",
+        "one_x_two_policy_mode": "bounded",
+    })
+    _python_base = _python_select_markets(**_bounded_base_kwargs)
+    _bounded_settings = load_bounded_1x2_settings()
+    _legacy_signal_available = any((t1_1x2, t1_ou, t1_ah_side, t1_verdict))
+    if not _legacy_signal_available:
+        # With no legacy signal all three selector contracts reduce to the same
+        # Python input graph.  Preserve counterfactual identities by reference/
+        # copy instead of executing and logging the deterministic graph 3x.
+        _legacy = copy.deepcopy(_python_base)
+        _bounded = copy.deepcopy(_python_base)
+    else:
+        _legacy_kwargs = dict(_selection_kwargs)
+        _legacy_kwargs["one_x_two_policy_mode"] = "legacy"
+        _legacy_kwargs["legacy_diagnostic_authorized"] = True
+        _legacy = _python_select_markets(**_legacy_kwargs)
+
+        _bounded_kwargs = dict(_selection_kwargs)
+        _bounded_kwargs["poisson_data"] = copy.deepcopy(poisson_data)
+        _bounded_kwargs["market_odds"] = copy.deepcopy(market_odds)
+        _bounded_kwargs["h2h"] = copy.deepcopy(h2h)
+        _bounded_kwargs["one_x_two_policy_mode"] = "bounded"
+        _bounded_kwargs["one_x_two_experimental_policy_weight"] = _bounded_settings.experimental_policy_weight
+        _bounded = _python_select_markets(**_bounded_kwargs)
+
+    # This rollout owns 1X2 only.  The bounded selector is deliberately run as a
+    # complete deterministic calculation for a clean 1X2 counterfactual, but no
+    # incidental NT/Best-Bet side effect may leak into other market families.
+    def _replace_1x2(base: dict, candidate: dict) -> dict:
+        merged = dict(base)
+        merged["1x2"] = dict(candidate.get("1x2") or {})
+        return merged
+
+    _provider_meta = _t1_runtime or {}
+    _treatment = bounded_1x2_treatment_identity(
+        provider=provider_identity(),
+        requested_model=str(_provider_meta.get("requested_model") or model),
+        response_model=_provider_meta.get("response_model"),
+        system_fingerprint=_provider_meta.get("system_fingerprint"),
+        prompt_version=PROMPT_VERSION,
+        schema_version=SCHEMA_VERSION,
+        feature_snapshot_version="prediction_features_v1",
+        settings=_bounded_settings,
+    )
+    _active_1x2_arm, _canary_assigned, _rollout_blocker = bounded_1x2_active_arm(
+        _bounded_settings, match_id, treatment_id=_treatment["treatment_id"],
+    )
+    # Case 5 adds a second, manual authorization boundary.  This is checked
+    # only when the bounded arm would otherwise have policy effect; SHADOW
+    # collection stays observational.  Missing registry, drift, or a kill
+    # switch therefore falls back to the frozen Python base.
+    _case5_effect = {"policy_effect": "PYTHON_ONLY", "reason": "SHADOW_COLLECTION"}
+    if _active_1x2_arm == "bounded":
+        _case5_effect = _case5_policy_effect(_treatment)
+        if _case5_effect.get("policy_effect") != "TREATMENT_ALLOWED":
+            _active_1x2_arm = "python_base"
+            _canary_assigned = False
+            _rollout_blocker = _case5_effect.get("reason") or "CASE5_POLICY_BLOCKED"
+    _integrity = _bounded_1x2_integrity(_python_base, _bounded)
+    if _integrity["status"] != "VALID":
+        logger.error("[1X2-Bounded] %s; fail-closed to python_base", _integrity["status"])
+        _bounded = copy.deepcopy(_python_base)
+        _raw_signal = llm_signal(llm_pick=t1_1x2, python_pick=_python_base["1x2"].get("prediction"), available=bool(t1_1x2))
+        _bounded["1x2"].update({
+            "llm_signal": _raw_signal,
+            "experimental_policy_weight_requested": experimental_policy_weight(
+                _raw_signal, _bounded_settings.experimental_policy_weight,
+            ),
+            "experimental_policy_weight_applied": 0.0,
+            "bounded_integrity_status": "BOUNDED_MUTATION_VIOLATION",
+        })
+        _active_1x2_arm = "python_base"
+        _rollout_blocker = "BOUNDED_MUTATION_VIOLATION"
+    if _bounded_settings.mode == "off":
+        result = copy.deepcopy(_python_base)
+        _active_1x2_arm = "python_base"
+    elif _active_1x2_arm == "python_base":
+        # Shadow, control, integrity failure, Case 5 drift, registry absence,
+        # or kill switch: publish the complete deterministic Python baseline.
+        # Do not splice its 1X2 values into a legacy result, since the legacy
+        # selector can itself apply LLM logic to other market families.
+        result = copy.deepcopy(_python_base)
+    elif _active_1x2_arm == "bounded":
+        # The integrity contract below guarantees that this differs from the
+        # baseline only in the bounded, non-economic 1X2 display fields.
+        result = copy.deepcopy(_bounded)
+    else:
+        # Defensive fail-closed fallback for an unknown rollout arm.
+        result = copy.deepcopy(_python_base)
+        _active_1x2_arm = "python_base"
+        _rollout_blocker = _rollout_blocker or "UNKNOWN_POLICY_ARM"
+
+    result["llm_1x2_policy"] = {
+        "policy_version": BOUNDED_1X2_POLICY_VERSION,
+        "mode": _bounded_settings.mode,
+        "production_arm": _active_1x2_arm,
+        "canary_assigned": _canary_assigned,
+        "canary_percent": _bounded_settings.canary_percent,
+        "experimental_policy_weight": _bounded_settings.experimental_policy_weight,
+        "experimental_policy_weight_version": "agreement_weight_shadow_v1",
+        "treatment_identity": _treatment,
+        "case5_policy_effect": _case5_effect,
+        "rollout_blocker": _rollout_blocker,
+        "match_id": match_id,
+    }
+    _p1x2_cf = poisson_data.get("p1x2") or {}
+
+    def _frozen_1x2(decision: dict) -> dict:
+        frozen = dict(decision.get("1x2") or {})
+        frozen.update({
+            "home_prob": round(float(_p1x2_cf.get("home", 0.0)) / 100.0, 8),
+            "draw_prob": round(float(_p1x2_cf.get("draw", 0.0)) / 100.0, 8),
+            "away_prob": round(float(_p1x2_cf.get("away", 0.0)) / 100.0, 8),
+        })
+        return frozen
+
+    _legacy_1x2 = _frozen_1x2(_legacy)
+    _python_base_1x2 = _frozen_1x2(_python_base)
+    _bounded_1x2 = _frozen_1x2(_bounded)
+    # Paired research must use the exact Python result emitted at prediction
+    # time, never a later re-computation with a changed engine/configuration.
+    # This is provenance only; it is deliberately not an input to selection.
+    _python_baseline_identity = {
+        "prediction_authority": "PYTHON",
+        "probability_engine": str(poisson_data.get("model_used") or "unknown"),
+        "feature_snapshot_version": str((_treatment or {}).get("feature_snapshot_version") or "unknown"),
+        "snapshot_hash": hashlib.sha256(json.dumps(_python_base_1x2, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest(),
+    }
+    result["llm_counterfactual"] = {
+        "legacy_1x2": _legacy_1x2,
+        "python_base_1x2": _python_base_1x2,
+        "bounded_1x2": _bounded_1x2,
+        # Backward-compatible aliases for the existing evaluator/rows.
+        "baseline_1x2": _python_base_1x2,
+        "deepseek_1x2": _bounded_1x2,
+        "production_arm": _active_1x2_arm,
+        "mode": _bounded_settings.mode,
+        "canary_assigned": _canary_assigned,
+        "python_baseline_identity": _python_baseline_identity,
+        "integrity": _integrity,
+        "changed": ((
+            _python_base_1x2.get("prediction") != _bounded_1x2.get("prediction")
+        )),
+    }
+
+    # Case 2 is strictly observational.  Freeze all Python market/economic
+    # decisions before the extra LLM calls and fail closed if any integration
+    # regression mutates them.
+    _case2_economic_before = copy.deepcopy({
+        key: result.get(key) for key in (
+            "1x2", "asian_handicap", "over_under", "btts", "eu_handicap", "double_chance", "best_bet"
+        )
+    })
+    _case2_before_fingerprint = market_economic_fingerprint(result)
+    _candidate_shadow = []
+    # Legacy TeamStats is mutable.  In a strict historical replay it may only
+    # be used for treatment evidence when the source itself supplied an
+    # observation time.  Never manufacture provenance from updated_at,
+    # ingestion time, the current clock, or kickoff.  Python's separate
+    # match-history PIT aggregate remains its own deterministic contract.
+    def _source_observed_at(source: dict | None) -> str | None:
+        source = source or {}
+        return source.get("source_observed_at") or source.get("observed_at")
+
+    _teamstats_pit_missing = historical_evidence_strict and not (
+        _source_observed_at(home_stats) and _source_observed_at(away_stats)
+    )
+    result["historical_pit_provenance"] = {
+        "historical_strict": bool(historical_evidence_strict),
+        "teamstats_status": "PIT_PROVENANCE_UNKNOWN" if _teamstats_pit_missing else "VALID_OR_NOT_REQUIRED",
+        "policy": "omit_mutable_teamstats_without_source_observed_at",
+    }
+    _production_canary_assigned = bool(
+        production_canary_assignment
+        and production_canary_assignment.get("assigned")
+        and production_canary_assignment.get("assigned_arm") == "CANARY"
+    )
+    _shadow_context_assigned = bool(shadow_collection_assignment and shadow_collection_assignment.get("assigned"))
+    _paper_context_assigned = bool(paper_trading_assignment and paper_trading_assignment.get("assigned"))
+    _evidence_context_required = _production_canary_assigned or _shadow_context_assigned or _paper_context_assigned
+    # V3.2 mirror needs the exact canonical Evidence V2 snapshot on CONTROL as
+    # well, but it must not make the V2 production call eligible.  Snapshot
+    # construction is local/deterministic; the V3.2 provider call runs later.
+    _evidence_snapshot_required = _evidence_context_required or bool(v32_shadow_mirror)
+    _research_candidate_assessments_required = _shadow_context_assigned or _paper_context_assigned
+    _one_x_two_evidence: dict | None = None
+    _evidence_snapshot: dict | None = None
+    _v32_mirror_candidate: dict | None = None
+    _v32_mirror_snapshot: dict | None = None
+    _v32_mirror_snapshot_error: str | None = None
+    if _evidence_snapshot_required and os.getenv("LLM_MARKET_CANDIDATE_SHADOW_ENABLED", "true").lower() in {"1", "true", "yes"} and match_id is not None:
+        def _observed_at(source: dict | None) -> str | None:
+            return _source_observed_at(source)
+
+        def _lineup_certainty(lineup: dict | None) -> str:
+            lineup = lineup or {}
+            if lineup.get("confirmed") is True or str(lineup.get("status") or "").lower() == "confirmed":
+                return "confirmed"
+            return "probable" if lineup else "unknown"
+
+        # Use the quote's observation time when it exists.  For historical
+        # replay, an unknown or post-as-of quote must not be relabelled as a
+        # contemporaneous executable candidate.
+        _candidate_snapshot_at = _observed_at(market_odds) or datetime.now(timezone.utc).isoformat()
+        # A paper arm has its own frozen identity and may deliberately run next
+        # to the immutable shadow collection.  It still uses the same validated
+        # evidence contract; it never inherits the shadow treatment id.
+        _collection_treatment = (
+            (production_canary_assignment or {}).get("treatment")
+            or
+            (paper_trading_assignment or {}).get("treatment")
+            or (shadow_collection_assignment or {}).get("treatment")
+            or {}
+        )
+        _evidence_mode = str(_collection_treatment.get("evidence_mode") or os.getenv("LLM_EVIDENCE_MODE", "full")).strip().lower()
+        _odds_mode = str(_collection_treatment.get("odds_mode") or os.getenv("LLM_EVIDENCE_ODDS_MODE", "include")).strip().lower()
+        try:
+            _evidence_snapshot = build_evidence_snapshot(
+                prediction_as_of=prediction_as_of or _candidate_snapshot_at,
+                feature_snapshot_version=str(
+                    _collection_treatment.get("feature_snapshot_version") or "prediction_features_v1"
+                ),
+                mode=_evidence_mode,
+                odds_mode=_odds_mode,
+                historical_strict=historical_evidence_strict,
+                evidence_specs=[
+                    {"path": "stats.home.xg", "value": home_stats.get("xg_per_match"), "semantic_type": "xg_metric", "source": "team_stats", "observed_at": _observed_at(home_stats), "already_used_by_python_model": True},
+                    {"path": "stats.away.xg", "value": away_stats.get("xg_per_match"), "semantic_type": "xg_metric", "source": "team_stats", "observed_at": _observed_at(away_stats), "already_used_by_python_model": True},
+                    {"path": "stats.home.xga", "value": home_stats.get("xga_per_match"), "semantic_type": "xga_metric", "source": "team_stats", "observed_at": _observed_at(home_stats), "already_used_by_python_model": True},
+                    {"path": "stats.away.xga", "value": away_stats.get("xga_per_match"), "semantic_type": "xga_metric", "source": "team_stats", "observed_at": _observed_at(away_stats), "already_used_by_python_model": True},
+                    # The raw date is an input to Python's derived rest-days
+                    # feature, so context_only must not re-introduce it.
+                    {"path": "schedule.home.last_match_at", "value": home_stats.get("last_match_date"), "semantic_type": "schedule_metric", "source": "match_history", "observed_at": _observed_at(home_stats), "already_used_by_python_model": True},
+                    {"path": "schedule.away.last_match_at", "value": away_stats.get("last_match_date"), "semantic_type": "schedule_metric", "source": "match_history", "observed_at": _observed_at(away_stats), "already_used_by_python_model": True},
+                    {"path": "schedule.home.rest_days", "value": home_stats.get("rest_days"), "semantic_type": "fatigue_metric", "category": "derived", "source": "schedule_calculator", "feature_version": "rest_days_v1", "derived_from_paths": ["schedule.home.last_match_at"], "already_used_by_python_model": True},
+                    {"path": "schedule.away.rest_days", "value": away_stats.get("rest_days"), "semantic_type": "fatigue_metric", "category": "derived", "source": "schedule_calculator", "feature_version": "rest_days_v1", "derived_from_paths": ["schedule.away.last_match_at"], "already_used_by_python_model": True},
+                    {"path": "lineup.home.formation", "value": (home_lineup or {}).get("formation"), "semantic_type": "lineup_status", "source": "fotmob", "observed_at": _observed_at(home_lineup), "lineup_certainty": _lineup_certainty(home_lineup), "already_used_by_python_model": False},
+                    {"path": "lineup.away.formation", "value": (away_lineup or {}).get("formation"), "semantic_type": "lineup_status", "source": "fotmob", "observed_at": _observed_at(away_lineup), "lineup_certainty": _lineup_certainty(away_lineup), "already_used_by_python_model": False},
+                    # `missing` is the canonical resolved-lineup key.  It is
+                    # also consumed by the missing-player/Python module path.
+                    {"path": "lineup.home.missing_players", "value": (home_lineup or {}).get("missing"), "semantic_type": "injury_status", "source": "fotmob", "observed_at": _observed_at(home_lineup), "lineup_certainty": _lineup_certainty(home_lineup), "already_used_by_python_model": True},
+                    {"path": "lineup.away.missing_players", "value": (away_lineup or {}).get("missing"), "semantic_type": "injury_status", "source": "fotmob", "observed_at": _observed_at(away_lineup), "lineup_certainty": _lineup_certainty(away_lineup), "already_used_by_python_model": True},
+                    {"path": "odds.asian_handicap.market", "value": (market_odds or {}).get("spreads"), "semantic_type": "odds_quote", "source": "1xBet", "observed_at": _observed_at(market_odds), "already_used_by_python_model": True},
+                    {"path": "odds.over_under.market", "value": (market_odds or {}).get("totals"), "semantic_type": "odds_quote", "source": "1xBet", "observed_at": _observed_at(market_odds), "already_used_by_python_model": True},
+                ],
+            )
+        except EvidenceValidationError as _evidence_exc:
+            _evidence_snapshot = None
+            _v32_mirror_snapshot_error = str(_evidence_exc)
+            logger.warning("[LLM-Evidence] invalid snapshot: %s", _evidence_exc)
+        if _evidence_snapshot is not None:
+            # The evidence/odds prompt contract is material treatment identity,
+            # not annotation. Do not overwrite fields on a raw Turn-1 id: that
+            # would silently pool full/context_only/blinded cohorts.
+            if production_canary_assignment is not None:
+                # Production influence is bound to the exact registered
+                # treatment. Reconstructing it from legacy Turn-1 metadata can
+                # silently swap prompt/schema/evidence identities.
+                _context_treatment = copy.deepcopy(_collection_treatment)
+            else:
+                from backend.core.eval.deepseek_case5 import canonical_treatment
+                _context_policy_version = _treatment["policy_version"]
+                if (
+                    (shadow_collection_assignment and shadow_collection_assignment.get("assigned"))
+                    or (paper_trading_assignment and paper_trading_assignment.get("assigned"))
+                ):
+                    _context_policy_version = "|".join((
+                        _context_policy_version,
+                        f"claim_registry={CLAIM_REGISTRY_VERSION}",
+                        "evidence_contract=strict_evidence_v1",
+                    ))
+                _context_treatment = canonical_treatment(
+                    provider=_treatment["provider"], model=_treatment["model"],
+                    model_fingerprint=_treatment["model_fingerprint"], prompt_version=_treatment["prompt_version"],
+                    schema_version=_treatment["schema_version"], policy_version=_context_policy_version,
+                    evidence_mode=_evidence_snapshot["mode"], odds_mode=_evidence_snapshot["odds_mode"],
+                    thinking_mode=_treatment["thinking_mode"],
+                    feature_snapshot_version=_evidence_snapshot["feature_snapshot_version"],
+                    market_policy_version=_treatment["market_policy_version"],
+                    created_at=_treatment.get("created_at"),
+                )
+            _treatment = {**_treatment, **_context_treatment}
+            result["llm_1x2_policy"]["treatment_identity"] = _treatment
+        # The legacy Turn-1 direction remains an ungrounded observation only.
+        # A separate evidence-bound contextual assessment is the sole Case-3
+        # signal that could ever become policy-eligible after shadow research.
+        if _evidence_snapshot is None:
+            _one_x_two_evidence = {"validation_status": "EVIDENCE_INVALID", "raw": {
+                "subject_id": None, "evidence_snapshot_id": None,
+                "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+            }}
+        else:
+            _p = poisson_data.get("p1x2") or {}
+            _context_subject = {
+                "subject_id": hashlib.sha256(json.dumps({
+                    "match_id": match_id, "selection": (result.get("1x2") or {}).get("prediction"),
+                    "p1x2": _p, "evidence_snapshot_id": _evidence_snapshot["evidence_snapshot_id"],
+                }, sort_keys=True, default=str).encode()).hexdigest(),
+                "market": "1x2_context",
+                "selection": (result.get("1x2") or {}).get("prediction"),
+                "python_probabilities": _p,
+                "evidence_snapshot_id": _evidence_snapshot["evidence_snapshot_id"],
+            }
+            _v32_mirror_candidate = copy.deepcopy(_context_subject)
+            _v32_mirror_snapshot = copy.deepcopy(_evidence_snapshot)
+            if _evidence_context_required:
+                _one_x_two_evidence = _candidate_shadow_assessment(
+                    candidate=_context_subject, evidence_snapshot=_evidence_snapshot,
+                    use_case="1x2_context", model=model, budget=llm_budget,
+                    priority="P0" if _production_canary_assigned else "P1" if _paper_context_assigned else "P2",
+                    min_evidence_items=int((production_canary_assignment or {}).get("evidence_min_items") or 2),
+                    min_semantic_categories=int((production_canary_assignment or {}).get("evidence_min_semantic_categories") or 2),
+                )
+            else:
+                # CONTROL mirror-only path: never spend a V2 thinking call.
+                _one_x_two_evidence = {
+                    "validation_status": "NOT_ASSIGNED",
+                    "raw": {
+                        "subject_id": _context_subject["subject_id"],
+                        "evidence_snapshot_id": _evidence_snapshot["evidence_snapshot_id"],
+                        "assessment": "unavailable", "claims": [], "analysis": "",
+                        "policy_eligible": False,
+                    },
+                    "provider_status": "NOT_CALLED",
+                }
+        if production_canary_assignment is not None:
+            # Build the observed identity from the frozen application contract
+            # plus the actual provider response facts.  Never inherit a model or
+            # fingerprint from config when the response says otherwise.
+            _expected_context_identity = copy.deepcopy(production_canary_assignment.get("treatment") or {})
+            _runtime_identity = dict(_one_x_two_evidence.get("runtime_identity") or {})
+            _observed_context_identity = copy.deepcopy(_expected_context_identity)
+            _observed_context_identity.update({key: value for key, value in {
+                "provider": _runtime_identity.get("provider"),
+                "model": _runtime_identity.get("actual_model") or _runtime_identity.get("model"),
+                "model_fingerprint": _runtime_identity.get("model_fingerprint"),
+                "evidence_mode": (_evidence_snapshot or {}).get("mode"),
+                "odds_mode": (_evidence_snapshot or {}).get("odds_mode"),
+                "feature_snapshot_version": (_evidence_snapshot or {}).get("feature_snapshot_version"),
+            }.items() if value not in (None, "")})
+            result["llm_1x2_policy"]["treatment_identity"] = _observed_context_identity
+        result["llm_1x2_context_assessment"] = {
+            **_one_x_two_evidence,
+            "evidence_snapshot": _evidence_snapshot,
+        }
+        result["llm_1x2_policy"].update({
+            "raw_turn1_signal_status": "EVIDENCE_UNGROUNDED_SHADOW",
+            "evidence_context_status": _one_x_two_evidence["validation_status"],
+            "evidence_context_policy_effect": "shadow_none",
+            "evidence_snapshot_id": (_evidence_snapshot or {}).get("evidence_snapshot_id"),
+            "evidence_mode": (_evidence_snapshot or {}).get("mode"),
+            "evidence_odds_mode": (_evidence_snapshot or {}).get("odds_mode"),
+        })
+        _candidate_inputs = {
+            "asian_handicap": {
+                "distribution": poisson_data.get("margin_distribution") or {},
+                # Preserve the complete quote ladder that produced this exact
+                # selection; h2h is unrelated market state and must not define
+                # an AH candidate identity.
+                "odds_snapshot": {
+                    "spreads": (market_odds or {}).get("spreads"),
+                    "spreads_lines": (market_odds or {}).get("spreads_lines"),
+                },
+            },
+            "over_under": {
+                "distribution": poisson_data.get("total_distribution") or {},
+                "odds_snapshot": {
+                    "totals": (market_odds or {}).get("totals"),
+                    "totals_lines": (market_odds or {}).get("totals_lines"),
+                },
+            },
+        } if _research_candidate_assessments_required else {}
+        for _market, _input in _candidate_inputs.items():
+            _odds_path = "odds.asian_handicap.market" if _market == "asian_handicap" else "odds.over_under.market"
+            _quote_item = next((item for item in (_evidence_snapshot or {}).get("items", []) if item.get("path") == _odds_path), None)
+            if historical_evidence_strict and (
+                not _quote_item
+                or _quote_item.get("availability_status") != "available"
+                or _quote_item.get("quality_status") != "valid"
+                or not _quote_item.get("observed_at")
+                or _quote_item.get("observed_at") > (_evidence_snapshot or {}).get("prediction_as_of", "")
+            ):
+                # No point-in-time quote means no historical exact-candidate
+                # evaluation.  This does not affect the deterministic result.
+                logger.info("[LLM-MarketCandidate] skip %s: historical quote not PIT-valid", _market)
+                continue
+            try:
+                _candidate = build_candidate(
+                    match_id=match_id,
+                    market=_market,
+                    result=result.get(_market) or {},
+                    settlement_distribution=_input["distribution"],
+                    odds_snapshot=_input["odds_snapshot"],
+                    odds_snapshot_at=(_quote_item or {}).get("observed_at") or _candidate_snapshot_at,
+                    model_evaluation_version="ensemble_settlement_v1",
+                )
+            except ValueError as _candidate_exc:
+                # A malformed probability unit or settlement contract must
+                # never be sent to the LLM.  This is a shadow-observability
+                # failure only and cannot mutate Python market economics.
+                logger.warning("[LLM-MarketCandidate] unavailable %s: %s", _market, _candidate_exc)
+                _candidate = None
+            if _candidate is not None:
+                if _evidence_snapshot is None:
+                    _assessment = {"validation_status": "EVIDENCE_INVALID", "raw": {
+                        "subject_id": _candidate["candidate_evaluation_id"], "evidence_snapshot_id": None,
+                        "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+                    }}
+                else:
+                    _candidate["evidence_snapshot_id"] = _evidence_snapshot["evidence_snapshot_id"]
+                    _candidate["prediction_as_of"] = _evidence_snapshot["prediction_as_of"]
+                    _candidate["feature_snapshot_version"] = _evidence_snapshot["feature_snapshot_version"]
+                    _assessment = _candidate_shadow_assessment(
+                        candidate=_candidate, evidence_snapshot=_evidence_snapshot,
+                        use_case="ah_candidate" if _market == "asian_handicap" else "ou_candidate", model=model,
+                        budget=llm_budget,
+                    )
+                _candidate_shadow.append({
+                    "candidate": _candidate, **_assessment, "policy_effect": "shadow_none",
+                    "freshness": "VALID_AT_CREATION", "evidence_snapshot": _evidence_snapshot,
+                })
+    # A probe is P3: only scheduled after canonical and shadow candidate work;
+    # its own atomic admissions can return PROBE_SKIPPED_BUDGET without touching
+    # the prediction result.
+    if _t1_vote_request is not None:
+        _t1_vote_future = _CONSENSUS_EXECUTOR.submit(
+            _run_consensus_probe,
+            _t1_vote_request["model"], _t1_vote_request["messages"],
+            canonical_pick=_t1_vote_request["canonical_pick"],
+            canonical_conviction=_t1_vote_request["canonical_conviction"],
+            canonical_conv_src=_t1_vote_request["canonical_conv_src"],
+            want_logprobs=_t1_vote_request["want_logprobs"], budget=llm_budget,
+        )
+    _case2_after_fingerprint = market_economic_fingerprint(result)
+    if _case2_after_fingerprint != _case2_before_fingerprint:
+        # This should be unreachable: no candidate assessment has authority
+        # over the Python result.  Restore its frozen state rather than letting
+        # a shadow feature alter a real market/Best Bet decision.
+        for _key, _value in _case2_economic_before.items():
+            result[_key] = _value
+        for _row in _candidate_shadow:
+            _row["validation_status"] = "LLM_MARKET_MUTATION_VIOLATION"
+            _row["raw"] = {
+                "subject_id": (_row.get("candidate") or {}).get("candidate_evaluation_id"),
+                "evidence_snapshot_id": ((_row.get("evidence_snapshot") or {}).get("evidence_snapshot_id")),
+                "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+            }
+        logger.error("[LLM-MarketCandidate] LLM_MARKET_MUTATION_VIOLATION; restored Python-only economics")
+        _case2_status = "LLM_MARKET_MUTATION_VIOLATION"
+    else:
+        _case2_status = "VALID"
+    result["llm_market_candidate_integrity"] = {
+        "status": _case2_status,
+        "before_fingerprint": _case2_before_fingerprint,
+        "after_fingerprint": _case2_after_fingerprint,
+        "policy": "shadow_only_no_economic_authority_v1",
+    }
+    result["llm_market_candidates"] = _candidate_shadow
+
+    # PAPER_TRADING is a distinct, explicitly admitted experiment.  The
+    # contextual LLM response remains a categorical input only; the helper
+    # builds a second Python-owned state/economics/selector result without
+    # mutating the published control result above.
+    if paper_trading_assignment is not None:
+        try:
+            from backend.core.paper_trading_experiment import run_paper_experiment
+            result["paper_trading_experiment"] = run_paper_experiment(
+                assignment=paper_trading_assignment,
+                observed_identity=result["llm_1x2_policy"].get("treatment_identity") or {},
+                context_assessment=result.get("llm_1x2_context_assessment") or {},
+                poisson_data=poisson_data,
+                selection_kwargs=_selection_kwargs,
+                control_result=result,
+                market_odds=market_odds,
+            )
+        except Exception as _paper_exc:
+            # The experimental arm is strictly optional.  A programming or
+            # persistence-adjacent issue must retain the original Python
+            # prediction as the published contract.
+            logger.exception("[PaperTrading] experimental arm unavailable")
+            result["paper_trading_experiment"] = {
+                "status": "PAPER_TREATMENT_UNAVAILABLE",
+                "reason": "PAPER_EXPERIMENT_RUNTIME_ERROR",
+                "detail": str(_paper_exc)[:180],
+                "policy_effect": "NONE",
+            }
+
+    # The production canary is admitted outside this pure calculation module.
+    # Only the evidence-grounded categorical context signal enters the bounded
+    # transform; raw Turn-1 remains diagnostic and all economics are recomputed
+    # by the ordinary Python selector/helpers.
+    if production_canary_assignment is not None:
+        try:
+            from backend.core.production_early_canary import run_production_canary
+            _control_before_canary = copy.deepcopy(result)
+            _control_p1x2 = poisson_data.get("p1x2") or {}
+            if _control_before_canary.get("1x2") is not None:
+                _control_before_canary["1x2"].update({
+                    "home_prob": round(float(_control_p1x2.get("home", 0.0)) / 100.0, 3),
+                    "draw_prob": round(float(_control_p1x2.get("draw", 0.0)) / 100.0, 3),
+                    "away_prob": round(float(_control_p1x2.get("away", 0.0)) / 100.0, 3),
+                })
+            _control_before_canary["poisson_probs"] = copy.deepcopy(poisson_data)
+            _production_canary = run_production_canary(
+                assignment=production_canary_assignment,
+                observed_identity=result["llm_1x2_policy"].get("treatment_identity") or {},
+                context_assessment=result.get("llm_1x2_context_assessment") or {},
+                poisson_data=poisson_data,
+                selection_kwargs=_selection_kwargs,
+                control_result=_control_before_canary,
+                market_odds=market_odds,
+            )
+            if _production_canary.get("status") == "CANARY_APPLIED":
+                _published = copy.deepcopy(_production_canary["published_result"])
+                result.update(_published)
+                poisson_data = copy.deepcopy(_production_canary["adjusted_poisson"])
+                result["poisson_probs"] = poisson_data
+                result["prediction_authority"] = _production_canary["prediction_authority"]
+                result["llm_effect"] = _production_canary["llm_effect"]
+            result["production_canary"] = _production_canary
+            result.setdefault("prediction_authority", _production_canary.get("prediction_authority") or "PYTHON")
+            result.setdefault("llm_effect", _production_canary.get("llm_effect") or "NONE")
+        except Exception as _canary_exc:
+            logger.exception("[ProductionCanary] bounded arm unavailable; publishing Python control")
+            from backend.core.production_early_canary import unavailable_production_canary
+            result["production_canary"] = unavailable_production_canary(
+                assignment=production_canary_assignment, control_result=result,
+                reason="CANARY_RUNTIME_ERROR", detail=str(_canary_exc)[:180],
+            )
+
+    if v32_shadow_mirror:
+        _natural_v2 = None
+        if _production_canary_assigned and (_one_x_two_evidence or {}).get("validation_status") == "VALID":
+            _natural_v2 = {
+                "validation_status": "VALID",
+                "assessment": ((_one_x_two_evidence or {}).get("raw") or {}).get("assessment"),
+                "target_outcome": ((_one_x_two_evidence or {}).get("raw") or {}).get("target_outcome"),
+                "treatment_id": (production_canary_assignment or {}).get("treatment_id"),
+            }
+        result["_v32_shadow_mirror_input"] = {
+            "candidate": copy.deepcopy(_v32_mirror_candidate),
+            "evidence_snapshot": copy.deepcopy(_v32_mirror_snapshot),
+            "snapshot_error": _v32_mirror_snapshot_error,
+            "v2_assessment": _natural_v2,
+        }
 
     # Inject p1x2 raw probs into 1x2 dict
     _p1x2_r = poisson_data.get("p1x2", {})
@@ -1144,7 +2452,21 @@ def _react_predict(
     logger.info(f"  Best Bet   : {_bb_log.get('market') or '—'} | {_bb_log.get('selection') or '—'} conf={_bb_log.get('confidence') or '—'}")
     logger.info("=" * 60)
     mode_str = "python_only" if not use_llm_turn1 else "python_select"
-    return result, {"turn1": t1, "turn2": mode_str, "turn1_vote": _t1_vote}
+    return result, {
+        "turn1": t1,
+        "turn2": mode_str,
+        "turn1_vote": _t1_vote,
+        "turn1_vote_future": _t1_vote_future,
+        "turn1_runtime": {
+            **(_t1_runtime or {"status": "SKIPPED"}),
+            "prompt_version": PROMPT_VERSION,
+            "schema_version": SCHEMA_VERSION,
+            "input_fingerprint": input_fingerprint(_t1_req_messages) if use_llm_turn1 else None,
+        },
+        "legacy_probe": _legacy_probe,
+        "legacy_probe_reason": _legacy_probe_reason,
+        "legacy_requested": _legacy_requested,
+    }
 
 
 # ─── Prompt Builder (single-shot fallback) ────────────────────────────────────
@@ -1456,7 +2778,19 @@ def predict_match(
     away_btts_rate: float | None = None,
     ws_features: dict | None = None,
     vote_shadow: bool = False,
+    match_id: int | None = None,
+    prediction_as_of: str | None = None,
+    historical_evidence_strict: bool = False,
+    kickoff_at=None,
+    prediction_id: str | None = None,
+    shadow_collection_assignment: dict | None = None,
+    paper_trading_assignment: dict | None = None,
+    production_canary_assignment: dict | None = None,
+    v32_shadow_mirror: bool = False,
 ) -> dict:
+    _llm_budget = get_or_create_budget(
+        prediction_id=prediction_id, match_id=match_id, kickoff_at=kickoff_at,
+    )
     def _recent_xg_ready(stats: dict) -> bool:
         recent = (stats.get("seasonal_blend") or {}).get("recent_xg")
         return True if recent is None else bool(recent.get("available"))
@@ -1465,20 +2799,19 @@ def predict_match(
     _away_l5_ready = _recent_xg_ready(away_stats)
 
     # 1. Pre-compute ensemble probabilities (Python math, tidak bergantung LLM)
-    # Prioritas lambda: opponent-adjusted → venue L5 → venue season → overall L5 → overall season
+    # Prioritas lambda: opponent-adjusted → venue season → overall season.
+    # L5 is applied exactly once below by `_apply_l5_momentum`; selecting L5 as
+    # the base here and then applying the momentum ratio double-counts the same
+    # observations (e.g. season=1.00, L5=1.20 became 1.272 instead of 1.060).
     lam_home_raw = float(_first_not_none(
         home_stats.get("adj_lambda"),
-        home_stats.get("xg_home_last5") if _home_l5_ready else None,
         home_stats.get("xg_home_pm"),
-        home_stats.get("xg_last5") if _home_l5_ready else None,
         home_stats.get("xg_per_match"),
         1.3,
     ))
     lam_away_raw = float(_first_not_none(
         away_stats.get("adj_lambda"),
-        away_stats.get("xg_away_last5") if _away_l5_ready else None,
         away_stats.get("xg_away_pm"),
-        away_stats.get("xg_last5") if _away_l5_ready else None,
         away_stats.get("xg_per_match"),
         1.3,
     ))
@@ -1987,9 +3320,9 @@ def predict_match(
     # 2. ReAct pipeline: Turn 1 (LLM direction) + Python market selection (no Turn 2 LLM call)
     use_react = True
 
-    if use_react:
-      try:
-        result, debug = _react_predict(
+    def _run_react(turn1_enabled: bool) -> tuple[dict, dict]:
+        """Run the one deterministic selector with or without optional LLM input."""
+        return _react_predict(
             home_team=home_team,
             away_team=away_team,
             home_stats=home_stats,
@@ -2012,14 +3345,54 @@ def predict_match(
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
             log_queue=log_queue,
-            use_llm_turn1=use_llm_turn1,
+            use_llm_turn1=turn1_enabled,
             match_league=match_league,
             league_ha_ratio=league_ha_ratio,
             home_btts_rate=home_btts_rate,
             away_btts_rate=away_btts_rate,
             ws_features=ws_features,
             vote_shadow=vote_shadow,
+            match_id=match_id,
+            prediction_as_of=prediction_as_of,
+            historical_evidence_strict=historical_evidence_strict,
+            llm_budget=_llm_budget,
+            shadow_collection_assignment=shadow_collection_assignment,
+            paper_trading_assignment=paper_trading_assignment,
+            production_canary_assignment=production_canary_assignment,
+            v32_shadow_mirror=v32_shadow_mirror,
         )
+
+    def _publish_python_shadow_fallback(status: str, detail: str) -> dict:
+        """Publish the same Python selector after an optional enrichment failure."""
+        failure = resolve_llm_failure_policy(status, detail)
+        if not failure["publish_python_baseline"]:
+            return {
+                "deferred_provider": {"status": status, "detail": detail, "policy_version": POLICY_VERSION},
+                "llm_budget": _llm_budget.snapshot(),
+            }
+        result, _debug = _run_react(False)
+        result.update({
+            "ollama_model": model, "home_team": home_team, "away_team": away_team,
+            "poisson_probs": poisson_data,
+            "react_reasoning": {"turn1": "", "turn2": "python_shadow_fallback"},
+            "prediction_mode": "python_shadow_fallback", "prediction_status": failure["prediction_status"],
+            "prediction_authority": failure["prediction_authority"], "llm_status": failure["llm_status"],
+            "llm_effect": failure["llm_effect"],
+            "llm_failure": {"status": status, "detail": detail, "reason_code": failure["reason_code"],
+                            "retry_eligible": failure["retry_eligible"], "policy_version": POLICY_VERSION},
+            "llm_budget": _llm_budget.snapshot(),
+            "llm_runtime": {"status": status, "detail": detail, "policy_version": POLICY_VERSION,
+                            "prompt_version": PROMPT_VERSION, "schema_version": SCHEMA_VERSION},
+            "turn1_vote": None, "_turn1_vote_future": None,
+        })
+        _bind_shadow_collection(result, shadow_collection_assignment)
+        _bind_paper_trading_experiment(result, paper_trading_assignment)
+        _bind_production_canary_fallback(result, production_canary_assignment)
+        return result
+
+    if use_react:
+      try:
+        result, debug = _run_react(use_llm_turn1)
         # Inject poisson probs into 1x2 if new format didn't include them
         if "1x2" in result and result["1x2"].get("home_prob") is None:
             p1x2 = poisson_data.get("p1x2", {})
@@ -2030,21 +3403,81 @@ def predict_match(
             "ollama_model":    model,
             "home_team":       home_team,
             "away_team":       away_team,
-            "poisson_probs":   poisson_data,
+            "poisson_probs":   result.get("poisson_probs") or poisson_data,
             "react_reasoning": {"turn1": debug["turn1"], "turn2": debug.get("turn2", "")},
             "prediction_mode": "python_only" if not use_llm_turn1 else "python_select",
+            "llm_budget": _llm_budget.snapshot(),
             # Observabilitas shadow — pemanggil (prediction_service) yang menulis
             # snapshot; None bila vote_shadow off / jalur legacy / sampling gagal total.
             "turn1_vote": debug.get("turn1_vote"),
+            "_turn1_vote_future": debug.get("turn1_vote_future"),
+            "llm_runtime": debug.get("turn1_runtime"),
         })
+        if production_canary_assignment is not None:
+            from backend.core.production_early_canary import production_canary_runtime_summary
+            _production_diag = result.get("production_canary") or {}
+            _context_assessment = result.get("llm_1x2_context_assessment") or {}
+            _canary_status = str(_production_diag.get("status") or "CONTROL_PYTHON_ONLY")
+            result["prediction_mode"] = (
+                "production_canary" if _canary_status == "CANARY_APPLIED"
+                else "production_control" if _canary_status == "CONTROL_PYTHON_ONLY"
+                else "python_canary_fallback"
+            )
+            result["llm_status"] = (
+                "AVAILABLE" if _canary_status == "CANARY_APPLIED"
+                else "NOT_ASSIGNED" if _canary_status == "CONTROL_PYTHON_ONLY"
+                else "UNAVAILABLE"
+            )
+            result["llm_runtime"] = (
+                _context_assessment.get("provider_runtime")
+                or debug.get("turn1_runtime")
+            )
+            _canary_summary = production_canary_runtime_summary(
+                assignment=production_canary_assignment,
+                diagnostic=_production_diag,
+                context_assessment=_context_assessment,
+                budget_snapshot=result["llm_budget"],
+                legacy_probe=debug.get("legacy_probe") or "skipped",
+                legacy_probe_reason=debug.get("legacy_probe_reason"),
+            )
+            result["llm_canary_summary"] = _canary_summary
+            logger.info(
+                "[LLM-Canary] assignment=%s treatment_id=%s signal_status=%s "
+                "provider_status=%s mutation_applied=%s delta=%s fallback_reason=%s "
+                "legacy_probe=%s llm_critical_latency_ms=%s llm_research_latency_ms=%s "
+                "window_ms=%s preprocessing_ms=%s provider_time_available_ms=%s",
+                _canary_summary["assignment"], _canary_summary["treatment_id"],
+                _canary_summary["signal_status"], _canary_summary["provider_status"],
+                str(_canary_summary["mutation_applied"]).lower(), _canary_summary["delta"],
+                _canary_summary["fallback_reason"], _canary_summary["legacy_probe"],
+                _canary_summary["llm_critical_latency_ms"], _canary_summary["llm_research_latency_ms"],
+                _canary_summary["total_prediction_window_ms"], _canary_summary["preprocessing_duration_ms"],
+                _canary_summary["provider_time_available_ms"],
+            )
+        # Keep lifecycle status separate from enrichment status.  A successful
+        # shadow call still has no authority over Python economics.
+        result.setdefault("prediction_status", "PUBLISHED")
+        result.setdefault("prediction_authority", "PYTHON")
+        result.setdefault("llm_status", "AVAILABLE" if use_llm_turn1 else "DISABLED")
+        result.setdefault("llm_effect", "NONE")
+        _bind_shadow_collection(result, shadow_collection_assignment)
+        _bind_paper_trading_experiment(result, paper_trading_assignment)
+        _bind_production_canary_fallback(result, production_canary_assignment)
         best = result.get("best_bet") or {}
         logger.info(
             f"[ReAct] ✓ Pipeline complete | best_bet={best.get('market') or '—'} {best.get('selection') or ''} "
             f"conf={best.get('confidence') or '—'}"
         )
         return result
+      except LLMDeferredError as e:
+        logger.warning("[ReAct] canonical DeepSeek deferred: %s (%s)", e.status, e.detail)
+        return _publish_python_shadow_fallback(e.status, e.detail)
       except (OllamaReActError, ollama.ResponseError, Exception) as e:
-        logger.warning(f"[ReAct] Failed: {e} — falling back to single-shot")
+        # Do not let a legacy/single-shot escape hatch turn a shadow provider
+        # fault into a baseline outage.  It remains source-compatible below for
+        # explicitly future LLM-required mode only.
+        logger.warning("[ReAct] failed: %s — publishing Python shadow fallback", e)
+        return _publish_python_shadow_fallback("PROVIDER_FAILED", str(e))
 
     # 3. Single-shot
     prompt = _build_prompt(
@@ -2078,23 +3511,33 @@ def predict_match(
             logger.info(f"[Single-shot] attempt {attempt}/{len(attempt_configs)} — temp={opts['temperature']} num_predict={opts['num_predict']}")
             if log_queue:
                 log_queue.put(f"\\n[Single-shot attempt {attempt}] Menganalisis...\\n")
-            raw_content = ""
-            for _tok in chat_stream(
-                model=model,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user",   "content": prompt},
-                ],
-                options=opts,
-                think=False,
-                json_schema=_SINGLE_SHOT_SCHEMA,
-                # Single-shot fallback menghasilkan SELURUH prediksi saat ReAct gagal
-                # → jalur keputusan, bukan naratif. Ikut dapat reasoning.
-                allow_thinking=True,
-            ):
-                raw_content += _tok
-                if log_queue:
-                    log_queue.put(_tok.replace("\n", "\\n"))
+            def _single_shot_call() -> str:
+                streamed = ""
+                for _tok in chat_stream(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user",   "content": prompt},
+                    ],
+                    options=opts,
+                    think=False,
+                    json_schema=_SINGLE_SHOT_SCHEMA,
+                    # Single-shot fallback menghasilkan SELURUH prediksi saat ReAct gagal
+                    # → jalur keputusan, bukan naratif. Ikut dapat reasoning.
+                    allow_thinking=True,
+                ):
+                    streamed += _tok
+                    if log_queue:
+                        log_queue.put(_tok.replace("\n", "\\n"))
+                return streamed
+
+            raw_content, _single_runtime = execute_canonical(
+                _single_shot_call,
+                budget=llm_budget,
+                purpose="single_shot_fallback",
+                priority="P0",
+                logical_id=f"single_shot_fallback:{attempt}",
+            )
 
             # Cek apakah kosong sebelum parse (think block habiskan semua token)
             stripped_check = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
@@ -2169,8 +3612,11 @@ def predict_match(
                         _ss_n_home = _mp_h_ss
                     if _mp_a_ss > (_ss_n_away or 0):
                         _ss_n_away = _mp_a_ss
-                # Turn 1 direction tidak tersedia di single-shot → pakai "" (Python pakai stat_fav)
-                _ss_1x2 = result.get("1x2", {}).get("prediction", "")
+                # A single-shot response is an observational fallback only.
+                # Never feed its direction into the published selector: unlike
+                # the bounded Case-1 path it has no separately authorized
+                # treatment/policy gate.
+                _ss_1x2 = ""
                 _ss_py = _python_select_markets(
                     poisson_data=poisson_data,
                     market_odds=market_odds,
@@ -2226,14 +3672,11 @@ def predict_match(
                     home_position=home_stats.get("standing_position"),
                     away_position=away_stats.get("standing_position"),
                 )
-                # Override hanya market yang dikontrol Python (O/U, AH, EU, BTTS)
-                for _mkt in ("over_under", "asian_handicap", "eu_handicap", "btts"):
-                    if _mkt in _ss_py:
-                        result[_mkt] = _ss_py[_mkt]
-                # Override best_bet dari Python (sudah exclude 1x2 dan eu_handicap)
-                if "best_bet" in _ss_py:
-                    result["best_bet"] = _ss_py["best_bet"]
-                logger.info("[Single-shot] Python market selection applied (O/U, AH, EU, BTTS, best_bet overridden)")
+                # Publish one complete deterministic contract rather than
+                # splicing Python markets into an LLM 1X2 result.  The raw
+                # single-shot response remains provider telemetry only.
+                result = _ss_py
+                logger.info("[Single-shot] Python market selection applied to all markets (LLM response shadow-only)")
             except Exception as _ss_py_err:
                 logger.warning(f"[Single-shot] Python selection failed (non-critical): {_ss_py_err}")
 
@@ -2244,6 +3687,11 @@ def predict_match(
             result["prediction_mode"] = "single_shot"
             return result
 
+        except LLMDeferredError as e:
+            # A global deadline/cap must never be bypassed by the legacy fallback.
+            return {"deferred_provider": {
+                "status": e.status, "detail": e.detail, "policy_version": POLICY_VERSION,
+            }}
         except ollama.ResponseError as e:
             logger.error(f"[Fallback] Ollama API error (attempt {attempt}): {e}")
             return {"error": f"Ollama error: {e}"}

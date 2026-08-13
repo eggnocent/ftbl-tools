@@ -1,0 +1,17 @@
+{
+  "config_version": "deepseek_v32_shadow_mirror_v1",
+  "enabled": true,
+  "collection_version": "v32_shadow_mirror_512_v1",
+  "collection_start_at": "2026-08-13T00:00:00Z",
+  "collection_end_at": null,
+  "treatment_id": "4211183af9572ad44224584b209c4e1629143a89d822d8247b85f30b98d63f2f",
+  "physical_max_tokens": 512,
+  "priority": "P3",
+  "minimum_evidence_items": 2,
+  "minimum_semantic_categories": 2,
+  "minimum_safe_remaining_seconds": 20.0,
+  "technical_review_unique_matches": 5,
+  "extended_review_unique_matches": 10,
+  "production_effect": "NONE",
+  "shadow_only": true
+}

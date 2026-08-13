@@ -1,0 +1,29 @@
+{
+  "config_version": "shadow_evidence_collection_v1",
+  "enabled": false,
+  "assignment_version": "shadow_collection_assignment_v1",
+  "assignment_salt": "deepseek-shadow-evidence-2026-08-11",
+  "primary_treatment": {
+    "signal": "EVIDENCE_GROUNDED_1X2_CONTEXT",
+    "treatment_id": "a869cd4b9435d20497264396effbab876279eab3d4fa94bd3a071f021250cf7b",
+    "provider": "deepseek",
+    "model": "deepseek-chat",
+    "model_fingerprint": "unknown",
+    "prompt_version": "turn1_v2",
+    "schema_version": "turn1_contract_v1",
+    "policy_version": "llm_1x2_bounded_v1",
+    "claim_registry_version": "evidence_claim_registry_v1",
+    "evidence_contract_version": "strict_evidence_v1",
+    "feature_snapshot_version": "prediction_features_v1",
+    "market_policy_version": "agreement_weight_shadow_v1:0.015000",
+    "evidence_mode": "context_only",
+    "odds_mode": "blinded",
+    "thinking_mode": true,
+    "collection_start_at": "2026-08-11T00:00:00Z",
+    "collection_end_at": null
+  },
+  "optional_comparison_treatment": {
+    "enabled": false,
+    "rule": "Register a separate canonical treatment and deterministic assignment before enabling; never pool with primary."
+  }
+}

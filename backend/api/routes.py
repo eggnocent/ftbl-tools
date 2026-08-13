@@ -202,7 +202,7 @@ def _cleanup_old_tasks():
     with _predict_tasks_lock:
         expired = [
             tid for tid, t in _predict_tasks.items()
-            if t["status"] in ("done", "error") and (now - t["started_at"]) > _TASK_TTL
+            if t["status"] in ("done", "error", "expired") and (now - t["started_at"]) > _TASK_TTL
         ]
         for tid in expired:
             del _predict_tasks[tid]
@@ -293,7 +293,8 @@ _seq_worker_thread.start()
 
 def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = False,
                       use_llm_turn1: bool = False, season: str | None = None,
-                      persist: bool | None = None, dc_w: float | None = None):
+                      persist: bool | None = None, dc_w: float | None = None,
+                      deferred_attempt: int = 0):
     """Runs in background thread. Creates own DB session."""
     from backend.models.database import SessionLocal
     from concurrent.futures import ThreadPoolExecutor as _Inner, TimeoutError as _Timeout
@@ -305,7 +306,10 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
     def _do():
         svc = PredictionService(db=db, model=model, log_queue=log_queue, read_season=season)
-        return svc.predict_by_match_id(match_id, backtest=backtest, use_llm_turn1=use_llm_turn1, persist=persist, dc_w=dc_w)
+        return svc.predict_by_match_id(
+            match_id, backtest=backtest, use_llm_turn1=use_llm_turn1,
+            persist=persist, dc_w=dc_w, llm_budget_id=task_id,
+        )
 
     inner = _Inner(max_workers=1)
     try:
@@ -316,7 +320,43 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
             result = {"error": f"Ollama timeout setelah {_PREDICT_TIMEOUT // 60} menit. Coba restart Ollama lalu generate ulang."}
 
         with _predict_tasks_lock:
-            if "error" in result:
+            if result.get("deferred_provider"):
+                _retry_delay = int(os.getenv("PREDICT_DEFERRED_RETRY_S", "30"))
+                _max_deferred = int(os.getenv("PREDICT_DEFERRED_MAX_RETRIES", "3"))
+                _match = db.get(Match, match_id)
+                _kickoff_expired = bool(_match and _match.match_date and _match.match_date <= _now_wib())
+                if _kickoff_expired:
+                    # Prevent a queued/deferred retry from admitting any more
+                    # DeepSeek calls once this prediction is no longer usable.
+                    from backend.core.prediction_llm_budget import cancel_prediction_budget
+                    cancel_prediction_budget(task_id, status="LLM_REQUEST_CANCELLED")
+                _budget = result.get("llm_budget") or {}
+                _deadline = _budget.get("absolute_deadline")
+                try:
+                    _deadline_ok = bool(_deadline and datetime.fromisoformat(_deadline) > datetime.now().astimezone())
+                except (TypeError, ValueError):
+                    _deadline_ok = not bool(_deadline)
+                _budget_ok = _budget.get("status", "ACTIVE") == "ACTIVE" and int(_budget.get("remaining_calls", 1)) > 0
+                _will_retry = deferred_attempt < _max_deferred and not _kickoff_expired and _deadline_ok and _budget_ok
+                _predict_tasks[task_id].update({
+                    "status": "expired" if _kickoff_expired else "deferred",
+                    "result": result,
+                    "deferred_attempt": deferred_attempt + 1,
+                    "retry_at": (datetime.utcnow() + timedelta(seconds=_retry_delay)).isoformat() if _will_retry else None,
+                    "error": "DeepSeek unavailable until kickoff" if _kickoff_expired else None,
+                })
+                if _will_retry:
+                    threading.Timer(
+                        _retry_delay,
+                        _run_predict_task,
+                        kwargs={
+                            "task_id": task_id, "match_id": match_id, "model": model,
+                            "backtest": backtest, "use_llm_turn1": use_llm_turn1,
+                            "season": season, "persist": persist, "dc_w": dc_w,
+                            "deferred_attempt": deferred_attempt + 1,
+                        },
+                    ).start()
+            elif "error" in result:
                 _predict_tasks[task_id].update({"status": "error", "error": result["error"]})
             else:
                 _predict_tasks[task_id].update({"status": "done", "result": result})
@@ -336,22 +376,19 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
 @router.get("/health/llm")
 def health_llm():
-    """Status provider LLM aktif. Produksi = jalur OpenAI-compatible; Ollama legacy (opt-in).
-
-    "provider" = wire format (LLM_PROVIDER), BUKAN vendor — vendor asli dibaca dari
-    OPENAI_BASE_URL dan dilaporkan terpisah supaya health check tak melaporkan "openai"
-    saat request sebenarnya mendarat di DeepSeek/proxy lain (lihat core/llm_provider.py)."""
+    """Provider-neutral public health projection; diagnostics stay internal."""
     import os as _os
     from backend.core.config import DEFAULT_MODEL as _DM
     provider = _os.getenv("LLM_PROVIDER", "openai").lower()
-    out = {"provider": provider, "model": _DM}
+    from backend.core.llm_runtime_policy import runtime_health
+    out = {"provider": provider, "model": _DM, "runtime": runtime_health()}
     if provider == "openai":
         _base = (_os.getenv("OPENAI_BASE_URL") or "").strip()
         out["vendor"] = "deepseek" if "deepseek.com" in _base else ("openai" if not _base else "custom")
         out["base_url"] = _base or "https://api.openai.com/v1 (default)"
         out["api_key_present"] = bool((_os.getenv("OPENAI_API_KEY") or "").strip())
         out["ready"] = out["api_key_present"]
-        return out
+        return {"ready": out["ready"], "llm_status": "available" if out["ready"] else "unavailable"}
     # legacy: Ollama lokal — sudah tidak dipakai produksi sejak 2026-07-20
     import requests as _req
     host = _os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
@@ -362,7 +399,7 @@ def health_llm():
         out.update(connected=True, models=models, ready=any(_DM in m for m in models))
     except Exception:
         out.update(connected=False, models=[], ready=False)
-    return out
+    return {"ready": out["ready"], "llm_status": "available" if out["ready"] else "unavailable"}
 
 
 @router.get("/team-identity/match-dependencies/{match_id}")
@@ -1618,6 +1655,16 @@ def get_predict_task_status(task_id: str):
         }
     if task["status"] == "done":
         return {"status": "done", "result": task["result"], "match_id": task["match_id"]}
+    if task["status"] == "deferred":
+        return {
+            "status": "deferred",
+            "result": task.get("result"),
+            "retry_at": task.get("retry_at"),
+            "deferred_attempt": task.get("deferred_attempt", 0),
+            "match_id": task["match_id"],
+        }
+    if task["status"] == "expired":
+        return {"status": "expired", "error": task.get("error"), "match_id": task["match_id"]}
 
     return {"status": "error", "error": task["error"], "match_id": task["match_id"]}
 
@@ -1626,8 +1673,9 @@ def get_predict_task_status(task_id: str):
 def get_ai_analysis(match_id: int, db: Session = Depends(get_db)):
     """Ambil analisis AI yang sudah ter-cache (tanpa generate). null bila belum ada."""
     from backend.services.ai_analysis_service import get_cached_analysis
+    from backend.core.deepseek_compliance import public_analysis_view
     cached = get_cached_analysis(db, match_id)
-    return {"available": cached is not None, "analysis": cached}
+    return public_analysis_view({"available": cached is not None, "analysis": cached})
 
 
 @router.post("/predict/{match_id}/analysis")
@@ -1635,10 +1683,11 @@ def make_ai_analysis(match_id: int, force: bool = False, db: Session = Depends(g
     """Generate (atau ambil cache) analisis AI naratif atas hasil prediksi match.
     force=true → regenerate walau cache valid. Butuh prediksi sudah ada."""
     from backend.services.ai_analysis_service import generate_match_analysis
+    from backend.core.deepseek_compliance import public_analysis_view
     result = generate_match_analysis(db, match_id, force=force)
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
-    return result
+    return public_analysis_view(result)
 
 
 @router.get("/predict/task/{task_id}/logs")
@@ -1668,7 +1717,7 @@ def stream_predict_logs(task_id: str):
             except _queue_module.Empty:
                 with _predict_tasks_lock:
                     t = _predict_tasks.get(task_id)
-                if not t or t["status"] in ("done", "error"):
+                if not t or t["status"] in ("done", "error", "deferred", "expired"):
                     yield "data: __DONE__\n\n"
                     return
 
@@ -1703,7 +1752,7 @@ def predict(match_id: int, model: str = _DEFAULT_MODEL, backtest: bool = False,
         # return task_id existing, jangan antri dobel (double-click UI / retry
         # client = 2x biaya OpenAI + race delete/insert di match yang sama).
         for _tid, _t in _predict_tasks.items():
-            if _t.get("status") == "processing" and _t.get("params") == _params:
+            if _t.get("status") in ("processing", "deferred") and _t.get("params") == _params:
                 return {"task_id": _tid, "status": "processing", "backtest": backtest,
                         "use_llm_turn1": use_llm_turn1, "deduped": True}
         # Audit #3b — cap antrian: ThreadPoolExecutor.submit() unbounded → tanpa

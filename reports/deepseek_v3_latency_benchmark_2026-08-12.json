@@ -1,0 +1,101 @@
+{
+  "benchmark_version": "deepseek_v3_latency_benchmark_v1",
+  "generated_at": "2026-08-12T15:35:10.709483+00:00",
+  "research_only": true,
+  "production_effect": false,
+  "active_v2": {
+    "treatment_id": "477744fd11ccb7fcc15f72a9f3f9b8dce81922a52318142b5bd0ca5ebae14494",
+    "state": "CANARY",
+    "rollout_percent": 5,
+    "unchanged": true
+  },
+  "v3_candidate": {
+    "treatment_id": "7895ec8de54981b717d0af4a3a98c93ec36642f7b4497259222ecff6c15dd66a",
+    "state": "SHADOW",
+    "production_assignment_allowed": false,
+    "configured_physical_max_tokens": 512,
+    "technically_chosen_cap": null
+  },
+  "snapshot_inventory": {
+    "usable_unique_snapshots": 1,
+    "snapshot_ids": [
+      "880890d19005e03c6c8fce513ab79d4b657a22fa4ecb6a51ddbe4f121ea922bc"
+    ],
+    "cross_match_generalization_limited": true
+  },
+  "physical_request": {
+    "provider": "deepseek",
+    "transport_protocol": "openai_compatible",
+    "model": "deepseek-v4-flash",
+    "thinking_type": "disabled",
+    "reasoning_effort_policy": "disabled",
+    "temperature": 0.1,
+    "top_p": 0.9,
+    "response_format": "json_object",
+    "stream": false,
+    "tools_enabled": false,
+    "token_parameter": "max_tokens",
+    "global_thinking_headroom_applied": false
+  },
+  "caps": {
+    "350": {
+      "n": 3,
+      "schema_valid_rate": 0.0,
+      "semantic_valid_rate": 0.0,
+      "evidence_refs_valid_rate": 0.0,
+      "truncations": 3,
+      "completion_tokens_median": 350,
+      "latency_ms": {"median": 2780, "p90": 3004, "p95": 3032, "min": 2772, "max": 3060},
+      "technically_acceptable": false
+    },
+    "512": {
+      "n": 3,
+      "schema_valid_rate": 1.0,
+      "semantic_valid_rate": 0.0,
+      "evidence_refs_allowlisted_rate": 1.0,
+      "validation_status": {"EVIDENCE_CLAIM_MISMATCH": 3},
+      "truncations": 0,
+      "completion_tokens_median": 398,
+      "latency_ms": {"median": 3472, "p90": 3619.2, "p95": 3637.6, "min": 3155, "max": 3656},
+      "technically_acceptable": false
+    },
+    "768": {
+      "n": 3,
+      "schema_valid_rate": 0.6666666667,
+      "semantic_valid_rate": 0.0,
+      "evidence_refs_allowlisted_rate": 0.6666666667,
+      "validation_status": {"EVIDENCE_CLAIM_MISMATCH": 2, "JSON_TRUNCATED": 1},
+      "truncations": 1,
+      "completion_tokens_median": 430,
+      "latency_ms": {"median": 3822, "p90": 5827.6, "p95": 6078.3, "min": 3105, "max": 6329},
+      "technically_acceptable": false
+    }
+  },
+  "v2_equivalent": {
+    "n": 3,
+    "valid_contract_n": 1,
+    "schema_valid_rate": 1.0,
+    "semantic_valid_rate": 0.3333333333,
+    "latency_ms": {"median": 15017, "p90": 40643.4, "p95": 43846.7, "min": 13487, "max": 47050},
+    "completion_tokens_median": 1699,
+    "reasoning_tokens_median": 1550,
+    "historical_valid_attempt": {"completion_tokens": 5785, "reasoning_tokens": 5282, "latency_ms": 47050}
+  },
+  "v3_reasoning_tokens": {
+    "provider_field": null,
+    "interpretation": "not_present_for_nonthinking_requests"
+  },
+  "signal_agreement": {
+    "paired_valid_n": 0,
+    "assessment_rate": null,
+    "target_outcome_rate": null,
+    "reason": "NO_V3_RESPONSE_PASSED_FULL_SEMANTIC_EVIDENCE_CONTRACT"
+  },
+  "odds_economics_leakage_detected": false,
+  "pricing": {"status": "COST_PRICING_UNKNOWN", "estimated_cost": null},
+  "recommendation": "KEEP_V2",
+  "recommendation_reasons": [
+    "NO_TECHNICALLY_ACCEPTABLE_CAP",
+    "ARCHIVED_SNAPSHOT_DIVERSITY_BELOW_3"
+  ]
+}

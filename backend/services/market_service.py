@@ -11,6 +11,7 @@ from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
     select_target_matched_exact_ah,
 )
+from backend.core.prediction.llm_1x2_bounded_policy import experimental_policy_weight, llm_signal
 from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
@@ -647,10 +648,20 @@ def _python_select_markets(
     away_gf_away_pm: float | None = None,
     home_position: int | None = None,
     away_position: int | None = None,
+    # `legacy` preserves the established LLM-primary 1X2 selector.  `bounded`
+    # makes Python the sole decision authority; Turn 1 can then alter only the
+    # final recommendation confidence through a signed, bounded signal.
+    # Callers must opt in explicitly to the historical hybrid counterfactual.
+    # The default remains Python-authoritative even if a caller accidentally
+    # supplies an LLM assessment.
+    one_x_two_policy_mode: str = "bounded",
+    one_x_two_experimental_policy_weight: float = 0.015,
+    legacy_diagnostic_authorized: bool = False,
 ) -> dict:
     """
-    Python-driven market selection. LLM Turn 1 provides direction picks;
-    all line selection, edge, confidence → 100% Python.
+    Python-driven market selection.  In the bounded 1X2 arm Python owns the
+    1X2 direction/probability; all line selection and every other market stay
+    on their existing policy.
     Output format compatible with _save_predictions() flat dict.
     """
     # UEFA club competitions: gate-gate yang di-tune dari liga domestik tidak valid di sini.
@@ -738,7 +749,13 @@ def _python_select_markets(
             }
             logger.info(f"[Knockout] Leg 2 1x2 shift: Home+5, Draw-3, Away-2 ({match_league})")
 
-    # Ambil arah dari LLM Turn 1; fallback ke outcome Poisson 1X2 jika LLM tidak valid.
+    _bounded_1x2 = one_x_two_policy_mode == "bounded"
+    if one_x_two_policy_mode not in {"legacy", "bounded"}:
+        raise ValueError(f"UNKNOWN_1X2_POLICY_MODE: {one_x_two_policy_mode!r}")
+    if one_x_two_policy_mode == "legacy" and not legacy_diagnostic_authorized:
+        raise ValueError("LEGACY_1X2_DIAGNOSTIC_AUTHORIZATION_REQUIRED")
+    # Ambil arah dari LLM Turn 1; bounded arm deliberately does not grant this
+    # value decision authority.
     _llm_valid = turn1_1x2 in ("Home", "Away", "Draw")
     # Cleanup dead-code (moderate audit, 2026-07-04): dulu ada rencana two-tier
     # ambiguity (<3pp coinflip / 3-7pp moderate / >=8pp normal) via
@@ -802,7 +819,13 @@ def _python_select_markets(
     # Backtest 1228 match (qwen3.5:4b): LLM=60.9% vs Poi=56.4%
     # Agreement (69.7%): 69.2% acc. Disagree: LLM wins 156:100.
     # Scenario D (LLM=Draw+Poi=Away): override ke Poisson (46% vs 27%).
-    if _llm_valid:
+    if _bounded_1x2:
+        pick_1x2 = poisson_1x2_pick
+        logger.info(
+            "[1X2-Bounded] Python authority: pick=%s (H=%.1f D=%.1f A=%.1f)",
+            pick_1x2, ph, pd_, pa,
+        )
+    elif _llm_valid:
         # Sprint 2: Scenario D override dihilangkan. Analysis 300-match (3 OOS runs)
         # tunjukkan LLM Draw picks hit 10/11 = 91% dengan GPT-4o-mini (vs qwen baseline 27%).
         # Trust LLM Draw direction bahkan di Scenario D. Guard: conviction=lean skip
@@ -852,7 +875,7 @@ def _python_select_markets(
     # DC-NT gate menolak (minnow), Poisson masih raw → LLM tetap primary).
     _nt_xconf_override = False
     _nt_label_deferred = False   # cacat #3: [0.6a] defer (no-ladder) → guard akhir suppress
-    if (_llm_valid and not _llm_poi_agree and not _scenario_d
+    if (not _bounded_1x2 and _llm_valid and not _llm_poi_agree and not _scenario_d
             and pick_1x2 != poisson_1x2_pick
             and poisson_data.get("dc_source") == "nt"):
         try:
@@ -914,7 +937,7 @@ def _python_select_markets(
     # [0.5] Draw override — Python inject Draw ketika _draw_zone aktif + LLM conviction tidak kuat
     # Guard: LLM conviction "strong" → trust LLM direction, skip override.
     # Kondisi override identik dengan jalur LLM-off di atas (pd >= 26%, draw tertinggi, tak ada dominasi).
-    if _llm_valid and _draw_zone and pick_1x2 != "Draw":
+    if not _bounded_1x2 and _llm_valid and _draw_zone and pick_1x2 != "Draw":
         if _llm_conviction in ("weak", "unknown"):
             _old_pick = pick_1x2
             pick_1x2 = "Draw"
@@ -937,13 +960,14 @@ def _python_select_markets(
     # GUARD: hanya flip ke Away jika pa >= ph (Away memang lebih probable).
     if pick_1x2 == "Home" and lam_gap < 0.5 and ph < 50.0 and pa >= ph - 5.0:
         _skeptic_new = "Draw" if (pd_ >= 25.0 and _draw_is_highest) else "Away"
-        if _llm_poi_agree:
+        if not _bounded_1x2 and _llm_poi_agree:
             # LLM+Poisson agree Home (69.2% acc) → skip skeptic
             logger.info(
                 f"[PySelect] Home skeptic (skip): LLM+Poi agree Home "
                 f"(69.2% backtest acc) → trust agreement"
             )
-        elif _llm_valid and turn1_1x2 == "Home" and turn1_1x2_conv != "lean":
+        elif (not _bounded_1x2 and _llm_valid and turn1_1x2 == "Home"
+              and turn1_1x2_conv != "lean"):
             # Sprint 2: LLM-primary preservation. Jika LLM picks Home dengan non-lean conviction,
             # trust LLM direction — Home skeptic dikalibrasi pre-LLM, sekarang LLM provide signal.
             # Analysis 300-match: DISAGREE → LLM 53% vs Poi override 11% (besar sekali gap).
@@ -1019,7 +1043,8 @@ def _python_select_markets(
             # overridden from LLM=Draw → final=Home/Away actually ended as Draw (0/4 hit).
             # Trust LLM-primary principle regardless of direction (Home/Draw/Away).
             _flip_against_llm = (
-                _llm_valid
+                not _bounded_1x2
+                and _llm_valid
                 and not _llm_poi_agree
                 and turn1_1x2 in ("Home", "Draw", "Away")
                 and _best_ha != turn1_1x2
@@ -1092,7 +1117,7 @@ def _python_select_markets(
     # [4] Confidence calibration dengan agreement-based modifiers:
     conf_1x2 = _calibrate_confidence(model_pct_1x2, edge=edge_1x2, market="1x2")
 
-    # ── Agreement-based modifiers (Framework B) → PRODUCTION TERBATAS (review eksternal) ──
+    # ── Agreement-based modifiers (legacy arm) ────────────────────────────────
     # AGREE boost +0.03 = PRODUCTION tapi ketat: hanya saat LLM arah == model arah; tak flip
     # pick; tak menembus cap (caps min() jalan SETELAH → auto-clamp); guard/suppressed nanti
     # batalkan (di-track blocked_reason). DISAGREE penalty TETAP shadow (tak diterapkan).
@@ -1103,7 +1128,7 @@ def _python_select_markets(
     _fwb_delta = 0.0
     _fwb_applied_intent = False
     _conf_pre_fwb = conf_1x2
-    if _llm_valid:
+    if not _bounded_1x2 and _llm_valid:
         if _llm_poi_agree:
             if model_pct_1x2 >= 80.0:
                 # Extreme-favourite variance cap (Coventry 0-0 Sheff Wed: ph=87% → 0-0,
@@ -1126,23 +1151,34 @@ def _python_select_markets(
     _conf_after_fwb_pre_cap = conf_1x2
 
     # ── Generic caps (tetap berlaku setelah agreement modifiers) ──
+    _risk_cap_1x2 = 1.0
     if lam_gap < 0.3:
         conf_1x2 = min(conf_1x2, 0.60)
+        _risk_cap_1x2 = min(_risk_cap_1x2, 0.60)
     if abs(ph - pa) < 5.0:
         conf_1x2 = min(conf_1x2, 0.57)
+        _risk_cap_1x2 = min(_risk_cap_1x2, 0.57)
     if abs(edge_1x2) < 3.0:
         conf_1x2 = min(conf_1x2, 0.57)
+        _risk_cap_1x2 = min(_risk_cap_1x2, 0.57)
     if _bad_form_flag:
         conf_1x2 = min(conf_1x2, 0.57)
+        _risk_cap_1x2 = min(_risk_cap_1x2, 0.57)
     # Draw override inherently uncertain → cap confidence
-    _draw_overrode = pick_1x2 == "Draw" and turn1_1x2 != "Draw" and _llm_valid
+    _draw_overrode = (
+        not _bounded_1x2
+        and pick_1x2 == "Draw"
+        and turn1_1x2 != "Draw"
+        and _llm_valid
+    )
     if _draw_overrode:
         conf_1x2 = min(conf_1x2, 0.62)
+        _risk_cap_1x2 = min(_risk_cap_1x2, 0.62)
 
-    _agree_tag = ("AGREE" if _llm_poi_agree else "SCENARIO_D" if _scenario_d
-                  else "DRAW_OVERRIDE" if _draw_overrode
-                  else "NT_XCONF_POI" if _nt_xconf_override
-                  else "DISAGREE" if _llm_valid else "LLM_OFF")
+    _llm_signal = "legacy"
+    _bounded_delta_requested = 0.0
+    _bounded_delta_applied = 0.0
+    _confidence_before_llm = conf_1x2
 
     # ── Form-vs-λ DISAGREEMENT flag → conf haircut kecil (PRODUCTION; bukan λ/flip) ──
     # Adjusted L5 form (recency+competition) berlawanan arah dgn pick model → turunkan
@@ -1165,6 +1201,37 @@ def _python_select_markets(
                 f"{pick_1x2} → conf {_old_cf:.3f}→{conf_1x2:.3f} (haircut {_form_hc}, no flip/λ)")
     poisson_data["l5_form_disagreement"] = {"flag": _form_disagree, "haircut": _form_hc,
                                             "home_adj_pts": _ha, "away_adj_pts": _aa}
+
+    # Bounded arm deliberately runs after every deterministic confidence haircut
+    # and then reapplies the same risk cap.  It cannot change model probability,
+    # edge, direction, a hard gate, or cross the global confidence floor.
+    if _bounded_1x2:
+        _confidence_before_llm = conf_1x2
+        _llm_signal = llm_signal(
+            llm_pick=turn1_1x2,
+            python_pick=pick_1x2,
+            available=_llm_valid,
+        )
+        _bounded_delta_requested = experimental_policy_weight(
+            _llm_signal, one_x_two_experimental_policy_weight,
+        )
+        _candidate_conf = _confidence_before_llm + _bounded_delta_requested
+        conf_1x2 = round(max(0.52, min(_candidate_conf, _risk_cap_1x2)), 4)
+        _bounded_delta_applied = round(conf_1x2 - _confidence_before_llm, 4)
+        _conf_after_fwb_pre_cap = conf_1x2
+        logger.info(
+            "[1X2-Bounded] signal=%s LLM=%s Python=%s conf %.3f→%.3f requested=%+.3f applied=%+.3f",
+            _llm_signal, turn1_1x2 or "-", pick_1x2, _confidence_before_llm,
+            conf_1x2, _bounded_delta_requested, _bounded_delta_applied,
+        )
+
+    _agree_tag = (
+        f"BOUNDED_{_llm_signal.upper()}" if _bounded_1x2 else
+        ("AGREE" if _llm_poi_agree else "SCENARIO_D" if _scenario_d
+         else "DRAW_OVERRIDE" if _draw_overrode
+         else "NT_XCONF_POI" if _nt_xconf_override
+         else "DISAGREE" if _llm_valid else "LLM_OFF")
+    )
 
     # Gate tracking — pisahkan sentinel "di-gate ke 0.52" dari "memang lemah".
     # Di-set di tiap titik collapse; flag final `gated` ditentukan sebelum Platt
@@ -1206,7 +1273,16 @@ def _python_select_markets(
         "fwb_shadow_delta": round(_fwb_delta, 4),
         "form_disagreement_flag": _form_disagree,
         "form_disagreement_haircut": _form_hc,
+        "selection_authority": "python_deterministic" if _bounded_1x2 else "legacy_hybrid",
+        "llm_signal": _llm_signal,
+        # This is policy-owned heuristic display adjustment, NOT a probability
+        # forecast emitted by DeepSeek and not an economic eligibility input.
+        "experimental_policy_weight_requested": round(_bounded_delta_requested, 4),
+        "experimental_policy_weight_applied": round(_bounded_delta_applied, 4),
+        "confidence_before_llm": round(_confidence_before_llm, 4),
+        "confidence_after_llm": round(conf_1x2, 4),
         "reasoning": (
+            f"{'Python' if _bounded_1x2 else 'LLM'}={pick_1x2 if _bounded_1x2 else (turn1_1x2 or 'n/a')} "
             f"LLM={turn1_1x2 or 'n/a'} Poi={poisson_1x2_pick} [{_agree_tag}] conv={_llm_conviction} → final={pick_1x2}; "
             f"Poisson: H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%; "
             f"λ_gap={lam_gap:.2f}; "
@@ -2253,23 +2329,22 @@ def _python_select_markets(
     _llm_ou_agree    = _llm_ou_valid and turn1_ou == ou_dir
     _llm_ou_disagree = _llm_ou_valid and turn1_ou != ou_dir
     _llm_ou_tag      = ""   # ditambahkan ke reasoning string agar bisa di-audit dari DB
+    # Case 2: generic Turn-1 leans are never allowed to alter an exact O/U
+    # candidate. They remain audit-only until a candidate-bound assessment is
+    # empirically validated and explicitly promoted.
     if _llm_ou_agree:
         _ou_boost = {"strong": 0.03, "moderate": 0.02, "lean": 0.01}.get(turn1_ou_conv, 0.02)
-        _old_co = conf_ou
-        conf_ou = min(conf_ou + _ou_boost, 0.79)
-        _llm_ou_tag = f" [LLM-OU:AGREE {turn1_ou_conv or 'mod'} +{_ou_boost:.2f}]"
+        _llm_ou_tag = f" [LLM-OU:GENERIC_SHADOW agree {turn1_ou_conv or 'mod'}]"
         logger.info(
             f"[LLM-OU] AGREE: LLM={turn1_ou}({turn1_ou_conv or 'default'}) model={ou_dir} "
-            f"→ conf {_old_co:.3f}→{conf_ou:.3f} (+{_ou_boost:.2f})"
+            "→ shadow only; exact candidate required"
         )
     elif _llm_ou_disagree:
         _ou_penalty = {"strong": 0.02, "moderate": 0.015, "lean": 0.005}.get(turn1_ou_conv, 0.01)
-        _old_co = conf_ou
-        conf_ou = max(conf_ou - _ou_penalty, 0.52)
-        _llm_ou_tag = f" [LLM-OU:DIS {turn1_ou_conv or 'mod'} LLM={turn1_ou} -{_ou_penalty:.3f}]"
+        _llm_ou_tag = f" [LLM-OU:GENERIC_SHADOW disagree {turn1_ou_conv or 'mod'}]"
         logger.info(
             f"[LLM-OU] DISAGREE: LLM={turn1_ou}({turn1_ou_conv or 'default'}) model={ou_dir} "
-            f"→ conf {_old_co:.3f}→{conf_ou:.3f} (-{_ou_penalty:.3f}) | model direction retained"
+            "→ shadow only; exact candidate required"
         )
     elif _llm_ou_valid:
         _llm_ou_tag = f" [LLM-OU:{turn1_ou}({turn1_ou_conv or '?'})]"
@@ -3134,15 +3209,12 @@ def _python_select_markets(
             "fwb_base_selection": _fwb_base_selection,
         }
 
+    # Case 2: a generic Home/Away Turn-1 statement cannot price or modify an
+    # AH line. Exact candidate-bound assessment is shadow-only elsewhere.
     if _llm_ah_agree:
         _old_conf_ah = conf_ah
         _agree_boost = {"strong": 0.04, "moderate": 0.02, "lean": 0.01}.get(turn1_ah_conv, 0.02)
-        conf_ah = min(conf_ah + _agree_boost, 0.70)
-        if conf_ah != _old_conf_ah:
-            logger.info(
-                f"[AH-FwB] AGREE boost ({turn1_ah_conv or 'default'}): "
-                f"{_old_conf_ah:.3f}→{conf_ah:.3f} (+{_agree_boost:.2f})"
-            )
+        logger.info("[AH-FwB] generic agree is SHADOW only; exact candidate required")
     elif _llm_ah_disagree and turn1_ah_conv == "lean":
         # Lean DISAGREE = LLM low conviction → jangan flip, jangan skip, trust margin as-is
         logger.info(
@@ -5102,29 +5174,47 @@ def _python_select_markets(
     _r1x2 = _final_markets.get("1x2")
     if isinstance(_r1x2, dict):
         _conf_final = _r1x2.get("confidence")
-        _boost_applied = bool(
-            _fwb_applied_intent
-            and _boost_blocked is None
-            and _conf_final is not None
-            and float(_conf_final) > float(_conf_pre_fwb) + 1e-9
-        )
-        if _fwb_applied_intent and not _boost_applied and _boost_blocked is None:
-            _boost_blocked = "confidence_cap"
-        _r1x2["llm_boost"] = {
-            "llm_direction": (turn1_1x2 or None),
-            "llm_agrees_with_model": bool(_llm_poi_agree),
-            "llm_boost_shadow": round(_fwb_delta, 4),
-            "llm_boost_intended": bool(_fwb_applied_intent),
-            "llm_boost_applied": _boost_applied,
-            "confidence_before_llm": round(_conf_pre_fwb, 4),
-            "confidence_after_llm_pre_cap": round(_conf_after_fwb_pre_cap, 4),
-            # Retained for clients of the old key; it now truthfully means final.
-            "confidence_after_llm": _conf_final,
-            "confidence_final": _conf_final,
-            "llm_boost_blocked_reason": _boost_blocked,
-        }
-        if _fwb_applied_intent and _boost_blocked:
-            _r1x2["reasoning"] = (_r1x2.get("reasoning") or "") + f" [llm-boost BLOCKED: {_boost_blocked}]"
+        if _bounded_1x2:
+            _bounded_final_delta = round(float(_conf_final) - _confidence_before_llm, 4)
+            _bounded_blocked = None
+            if abs(_bounded_final_delta - _bounded_delta_requested) > 1e-9:
+                _bounded_blocked = "downstream_risk_cap_or_guard"
+            _r1x2.update({
+                "experimental_policy_weight_applied": _bounded_final_delta,
+                "confidence_after_llm": _conf_final,
+                "llm_bounded": {
+                    "signal": _llm_signal,
+                    "experimental_policy_weight_requested": round(_bounded_delta_requested, 4),
+                    "experimental_policy_weight_applied": _bounded_final_delta,
+                    "confidence_before_llm": round(_confidence_before_llm, 4),
+                    "confidence_final": _conf_final,
+                    "blocked_reason": _bounded_blocked,
+                },
+            })
+        else:
+            _boost_applied = bool(
+                _fwb_applied_intent
+                and _boost_blocked is None
+                and _conf_final is not None
+                and float(_conf_final) > float(_conf_pre_fwb) + 1e-9
+            )
+            if _fwb_applied_intent and not _boost_applied and _boost_blocked is None:
+                _boost_blocked = "confidence_cap"
+            _r1x2["llm_boost"] = {
+                "llm_direction": (turn1_1x2 or None),
+                "llm_agrees_with_model": bool(_llm_poi_agree),
+                "llm_boost_shadow": round(_fwb_delta, 4),
+                "llm_boost_intended": bool(_fwb_applied_intent),
+                "llm_boost_applied": _boost_applied,
+                "confidence_before_llm": round(_conf_pre_fwb, 4),
+                "confidence_after_llm_pre_cap": round(_conf_after_fwb_pre_cap, 4),
+                # Retained for clients of the old key; it now truthfully means final.
+                "confidence_after_llm": _conf_final,
+                "confidence_final": _conf_final,
+                "llm_boost_blocked_reason": _boost_blocked,
+            }
+            if _fwb_applied_intent and _boost_blocked:
+                _r1x2["reasoning"] = (_r1x2.get("reasoning") or "") + f" [llm-boost BLOCKED: {_boost_blocked}]"
 
     # ── NT λ divergence note + O/U BB suppression ────────────────────────────────
     # Saat market-joint λ signifikan beda dari DC-NT, edge O/U bisa phantom.

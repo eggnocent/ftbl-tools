@@ -1,0 +1,21 @@
+{
+  "config_version": "paper_full_experimental_v1",
+  "max_probability_delta": 0.01,
+  "treatment": {
+    "treatment_id": "7b6f8e57b72ff61fca26004a65b1ccec9ef1829e57f821e11a2cff7a05f49fca",
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "model_fingerprint": "unknown",
+    "prompt_version": "turn1_v2",
+    "schema_version": "turn1_contract_v1",
+    "policy_version": "paper_full_experimental_v1",
+    "claim_registry_version": "evidence_claim_registry_v1",
+    "evidence_contract_version": "strict_evidence_v1",
+    "feature_snapshot_version": "prediction_features_v1",
+    "market_policy_version": "paper_probability_adjustment_v1:max_delta=0.010000",
+    "evidence_mode": "context_only",
+    "odds_mode": "blinded",
+    "thinking_mode": true,
+    "created_at": "2026-08-11T00:00:00Z"
+  }
+}

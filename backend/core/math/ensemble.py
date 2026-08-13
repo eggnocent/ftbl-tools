@@ -1,8 +1,72 @@
 import logging as _logging
+import math
 
-from .poisson import _poisson_prob, _nb_prob, _nb_params, _dixon_coles_tau
+from .poisson import (
+    _bound_dc_rho,
+    _dixon_coles_tau,
+    _nb_params,
+    _nb_prob,
+    _poisson_prob,
+    _validate_lambda,
+)
 
 _logger = _logging.getLogger(__name__)
+
+_MARGINAL_TAIL_TOLERANCE = 5e-11
+_MAX_SCORE_SUPPORT = 256
+
+
+def _support_size(pmf, minimum: int) -> tuple[int, float]:
+    """Return a score support whose omitted marginal mass is negligible."""
+    size = max(1, int(minimum))
+    mass = sum(pmf(k) for k in range(size))
+    while 1.0 - mass > _MARGINAL_TAIL_TOLERANCE and size < _MAX_SCORE_SUPPORT:
+        probability = pmf(size)
+        if not math.isfinite(probability) or probability < 0.0:
+            raise ValueError("invalid score-distribution probability")
+        mass += probability
+        size += 1
+    if 1.0 - mass > _MARGINAL_TAIL_TOLERANCE:
+        raise ValueError(
+            f"score support exceeded {_MAX_SCORE_SUPPORT} goals with "
+            f"remaining mass {1.0 - mass:.6g}"
+        )
+    return size, mass
+
+
+def _round_probability_partition_pct(values: tuple[float, ...]) -> tuple[float, ...]:
+    """Round a probability partition to one decimal while preserving 100%."""
+    rounded = [round(value * 100.0, 1) for value in values]
+    residual = round(100.0 - sum(rounded), 1)
+    if residual:
+        # Absorb display-only rounding error in the largest cell.  This cannot
+        # change the outcome ordering and keeps the public probability contract
+        # normalized after decimal rounding.  For a symmetric Home/Away model,
+        # put the residual on Draw so decimal presentation stays symmetric.
+        largest = (
+            1
+            if len(values) == 3 and math.isclose(values[0], values[2], rel_tol=0.0, abs_tol=1e-12)
+            else max(range(len(values)), key=values.__getitem__)
+        )
+        rounded[largest] = round(rounded[largest] + residual, 1)
+    if not math.isclose(sum(rounded), 100.0, rel_tol=0.0, abs_tol=1e-9):
+        raise AssertionError("rounded probability partition is not normalized")
+    return tuple(rounded)
+
+
+def _optional_variance(value: float | None, *, name: str) -> float | None:
+    """Validate a goals-squared variance without inventing one when absent."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be goals-squared per match, not bool")
+    try:
+        result = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite goals-squared value") from exc
+    if not math.isfinite(result) or result < 0.0:
+        raise ValueError(f"{name} must be finite and non-negative")
+    return result
 
 
 def _compute_ensemble_markets(
@@ -29,16 +93,20 @@ def _compute_ensemble_markets(
                variance estimate dari < 10 match tidak stabil, SE(var) ≈ var × √(2/(n-1))).
     is_nt: True untuk national team matches — uses intermediate NB weight and DC rho.
     """
-    # 1. Build Poisson matrix
-    poisson_matrix = {}
-    for h in range(max_goals):
-        for a in range(max_goals):
-            poisson_matrix[(h, a)] = _poisson_prob(h, lam_home) * _poisson_prob(a, lam_away)
+    lam_home = _validate_lambda(lam_home, name="lambda_home")
+    lam_away = _validate_lambda(lam_away, name="lambda_away")
+    var_home = _optional_variance(var_home, name="var_home")
+    var_away = _optional_variance(var_away, name="var_away")
+    if n_matches is not None and (isinstance(n_matches, bool) or int(n_matches) < 0):
+        raise ValueError("n_matches must be a non-negative count")
+    if isinstance(max_goals, bool) or int(max_goals) != max_goals or int(max_goals) < 1:
+        raise ValueError("max_goals must be a positive integer support minimum")
+    max_goals = int(max_goals)
 
-    # 2. Build NB matrix (atau fallback ke Poisson jika variance tidak cukup)
-    nb_params_home = _nb_params(lam_home, var_home) if var_home else None
-    nb_params_away = _nb_params(lam_away, var_away) if var_away else None
-
+    # Determine NB availability before choosing an adaptive support.  The
+    # historic 0..6 grid is retained as a minimum, not a hard truncation.
+    nb_params_home = _nb_params(lam_home, var_home) if var_home is not None else None
+    nb_params_away = _nb_params(lam_away, var_away) if var_away is not None else None
     use_nb = nb_params_home is not None and nb_params_away is not None
     if use_nb and n_matches is not None and n_matches < 10:
         use_nb = False
@@ -46,12 +114,30 @@ def _compute_ensemble_markets(
             f"[Ensemble] NB disabled: n_matches={n_matches} < 10 "
             f"(variance estimate tidak stabil, Marttinen 2001)"
         )
+
+    home_pmfs = [lambda k: _poisson_prob(k, lam_home)]
+    away_pmfs = [lambda k: _poisson_prob(k, lam_away)]
+    if use_nb:
+        r_h, p_h = nb_params_home
+        r_a, p_a = nb_params_away
+        home_pmfs.append(lambda k: _nb_prob(k, r_h, p_h))
+        away_pmfs.append(lambda k: _nb_prob(k, r_a, p_a))
+    home_support = max(_support_size(pmf, max_goals)[0] for pmf in home_pmfs)
+    away_support = max(_support_size(pmf, max_goals)[0] for pmf in away_pmfs)
+
+    # 1. Build Poisson matrix
+    poisson_matrix = {}
+    for h in range(home_support):
+        for a in range(away_support):
+            poisson_matrix[(h, a)] = _poisson_prob(h, lam_home) * _poisson_prob(a, lam_away)
+
+    # 2. Build NB matrix (atau fallback ke Poisson jika variance tidak cukup)
     if use_nb:
         r_h, p_h = nb_params_home
         r_a, p_a = nb_params_away
         nb_matrix = {}
-        for h in range(max_goals):
-            for a in range(max_goals):
+        for h in range(home_support):
+            for a in range(away_support):
                 nb_matrix[(h, a)] = _nb_prob(h, r_h, p_h) * _nb_prob(a, r_a, p_a)
         model_used = "NegBinomial+DixonColes"
     else:
@@ -87,6 +173,8 @@ def _compute_ensemble_markets(
     else:
         _nb_weight = _NB_LEAGUE
     w_nb = _nb_weight
+    if not math.isfinite(w_nb) or not 0.0 <= w_nb <= 1.0:
+        raise ValueError(f"NB ensemble weight must be in [0,1], got {w_nb!r}")
     w_po = 1.0 - w_nb
     ensemble = {}
     for key in poisson_matrix:
@@ -117,6 +205,11 @@ def _compute_ensemble_markets(
         _dc_rho = _rho_cup
     else:
         _dc_rho = _rho_league
+    _dc_rho_requested = float(_dc_rho)
+    _dc_rho, _dc_rho_clipped = _bound_dc_rho(lam_home, lam_away, _dc_rho_requested)
+    _mass_poisson = sum(poisson_matrix.values())
+    _mass_nb = sum(nb_matrix.values())
+    _mass_ensemble_pre_dc = sum(ensemble.values())
     for (h, a) in list(ensemble.keys()):
         ensemble[(h, a)] *= _dixon_coles_tau(h, a, lam_home, lam_away, rho=_dc_rho)
 
@@ -131,10 +224,15 @@ def _compute_ensemble_markets(
 
     # 5. Normalize agar sum = 1.0
     total = sum(ensemble.values())
-    if total > 0:
-        matrix = {k: v / total for k, v in ensemble.items()}
-    else:
-        matrix = ensemble
+    _minimum_cell = min(ensemble.values()) if ensemble else math.nan
+    if not math.isfinite(total) or total <= 0.0:
+        raise ValueError(f"invalid score-matrix mass: {total!r}")
+    if not math.isfinite(_minimum_cell) or _minimum_cell < 0.0:
+        raise ValueError(f"negative/non-finite score probability: {_minimum_cell!r}")
+    matrix = {k: v / total for k, v in ensemble.items()}
+    _normalized_mass = sum(matrix.values())
+    if not math.isclose(_normalized_mass, 1.0, rel_tol=0.0, abs_tol=1e-12):
+        raise AssertionError(f"score matrix failed normalization: {_normalized_mass!r}")
 
     # ── Compute markets dari corrected matrix ──
 
@@ -240,6 +338,10 @@ def _compute_ensemble_markets(
         key: round(value, 8) for key, value in sorted(_total_distribution.items(), key=lambda item: int(item[0]))
     }
 
+    _p_home_pct, _p_draw_pct, _p_away_pct = _round_probability_partition_pct(
+        (p_home, p_draw, p_away)
+    )
+
     return {
         "lambda_home": round(lam_home, 2),
         "lambda_away": round(lam_away, 2),
@@ -250,9 +352,27 @@ def _compute_ensemble_markets(
         "var_home":    var_home,
         "var_away":    var_away,
         "p1x2": {
-            "home": round(p_home * 100, 1),
-            "draw": round(p_draw * 100, 1),
-            "away": round(p_away * 100, 1),
+            "home": _p_home_pct,
+            "draw": _p_draw_pct,
+            "away": _p_away_pct,
+        },
+        "p1x2_exact": {
+            "home": p_home,
+            "draw": p_draw,
+            "away": p_away,
+        },
+        "score_matrix_audit": {
+            "home_support_max_goal": home_support - 1,
+            "away_support_max_goal": away_support - 1,
+            "poisson_mass_before_dc": _mass_poisson,
+            "nb_mass_before_dc": _mass_nb,
+            "ensemble_mass_before_dc": _mass_ensemble_pre_dc,
+            "dc_mass_before_normalization": total,
+            "normalized_mass": _normalized_mass,
+            "minimum_cell_before_normalization": _minimum_cell,
+            "dc_rho_requested": _dc_rho_requested,
+            "dc_rho_effective": _dc_rho,
+            "dc_rho_clipped": _dc_rho_clipped,
         },
         "p_btts": {
             "yes": round(p_btts * 100, 1),

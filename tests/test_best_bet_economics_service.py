@@ -37,6 +37,39 @@ def test_shadow_rejects_no_quote():
     assert shadow["selection_status"] == "NO_BET"
 
 
+def test_shadow_reports_specific_market_exclusion_reasons():
+    gated = {
+        "over_under": {
+            "prediction": "Over", "line": "2.5", "entry_odds": 1.9,
+            "gated": True, "gate_reason": "OU-EdgeFloor",
+        },
+        "asian_handicap": {
+            "side": "Away", "line": "+0.5", "entry_odds": 1.9,
+            "gated": True, "gate_reason": "AH-ExactQuote",
+        },
+        "poisson_probs": {
+            "total_distribution": {"2": 0.5, "3": 0.5},
+            "margin_distribution": {"0": 0.5, "1": 0.5},
+        },
+    }
+    gated_shadow = build_economic_shadow(gated, {})
+    assert gated_shadow["unsupported_markets"]["over_under"] == [
+        "MARKET_GATED", "GATE_REASON:OU-EdgeFloor",
+    ]
+    assert gated_shadow["unsupported_markets"]["asian_handicap"] == [
+        "MARKET_GATED", "GATE_REASON:AH-ExactQuote",
+    ]
+
+    missing = {
+        "over_under": {"prediction": "Over", "line": "2.5"},
+        "asian_handicap": {"side": "Away", "line": "+0.5"},
+        "poisson_probs": {"margin_distribution": {"0": 0.5, "1": 0.5}},
+    }
+    missing_shadow = build_economic_shadow(missing, {})
+    assert missing_shadow["unsupported_markets"]["over_under"] == ["TOTAL_DISTRIBUTION_MISSING"]
+    assert missing_shadow["unsupported_markets"]["asian_handicap"] == ["EXACT_QUOTE_MISSING"]
+
+
 def test_eu_exact_equivalent_deduplicates_double_chance_contract():
     result = {
         "eu_handicap": {"side": "Home", "line": "+1", "entry_odds": 1.90, "quote_source": "exact_double_chance"},

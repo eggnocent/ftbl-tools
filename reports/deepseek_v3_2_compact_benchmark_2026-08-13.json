@@ -1,0 +1,147 @@
+{
+  "benchmark_version": "deepseek_v3_2_compact_benchmark_v1",
+  "generated_at": "2026-08-13T02:58:59.498271+00:00",
+  "research_only": true,
+  "production_effect": false,
+  "historical_treatments": {
+    "active_v2": {
+      "treatment_id": "477744fd11ccb7fcc15f72a9f3f9b8dce81922a52318142b5bd0ca5ebae14494",
+      "state": "CANARY",
+      "rollout_percent": 5,
+      "kill_switch_active": false,
+      "unchanged": true
+    },
+    "v3": {
+      "treatment_id": "7895ec8de54981b717d0af4a3a98c93ec36642f7b4497259222ecff6c15dd66a",
+      "state": "SHADOW",
+      "approval": null,
+      "unchanged": true
+    },
+    "v3_1": {
+      "treatment_id": "75b8e5478c4273d8f5d5ac2c3a4f315a8c1ab933193d0649d1977855d54dafc9",
+      "state": "SHADOW",
+      "approval": null,
+      "unchanged": true
+    }
+  },
+  "inventory": {
+    "counterfactual_rows": 30,
+    "embedded_evidence_snapshot_rows": 5,
+    "pit_valid_rows": 7,
+    "evaluation_eligible_rows": 25,
+    "evidence_v2_eligible_rows": 1,
+    "unique_evidence_v2_snapshots": 1,
+    "unique_matches": 1,
+    "repository_snapshot_references": 1,
+    "repository_benchmarkable_snapshot_payloads": 0,
+    "snapshot_ids": [
+      "880890d19005e03c6c8fce513ab79d4b657a22fa4ecb6a51ddbe4f121ea922bc"
+    ]
+  },
+  "physical_request": {
+    "provider": "deepseek",
+    "model": "deepseek-v4-flash",
+    "model_fingerprint": "fp_a18b46594c_prod0820_fp8_kvcache_20260402",
+    "thinking_type": "disabled",
+    "reasoning_effort_policy": "disabled",
+    "candidate_max_tokens": [512, 640, 768, 1024],
+    "temperature": 0.1,
+    "top_p": 0.9,
+    "response_format": "json_object",
+    "stream": false,
+    "tools_enabled": false,
+    "thinking_headroom_applied": false
+  },
+  "candidates": {
+    "512": {
+      "treatment_id": "4211183af9572ad44224584b209c4e1629143a89d822d8247b85f30b98d63f2f",
+      "state": "SHADOW",
+      "promotion_decision": "NO_CHANGE",
+      "production_assignment_allowed": false
+    },
+    "640": {
+      "treatment_id": "d23bc1d6e3b70ce532061c2a63f0de0732a2d9b62871a6078bd33c8979e24e38",
+      "state": "SHADOW",
+      "promotion_decision": "NO_CHANGE",
+      "production_assignment_allowed": false
+    },
+    "768": {
+      "treatment_id": "a6919335e95685a23793d3fa7969f7a2fcc40eb8ae224a1d3576ca1cc6366e8b",
+      "state": "SHADOW",
+      "promotion_decision": "NO_CHANGE",
+      "production_assignment_allowed": false
+    },
+    "1024": {
+      "treatment_id": "a453817677e63a0d590e92a186c8ca0aba7f728ad64ae3e1a8a43581a88f2123",
+      "state": "SHADOW",
+      "promotion_decision": "NO_CHANGE",
+      "production_assignment_allowed": false
+    }
+  },
+  "trials_per_cap": 3,
+  "cap_results": {
+    "512": {
+      "valid": 3,
+      "schema_valid": 3,
+      "semantic_valid": 3,
+      "evidence_valid": 3,
+      "evidence_mismatch": 0,
+      "truncation": 0,
+      "odds_leakage": 0,
+      "visible_tokens": {"median": 218, "p95": 218, "max": 218},
+      "latency_ms": {"median": 1731, "p90": 2280.6, "p95": 2349.3, "min": 1630, "max": 2418}
+    },
+    "640": {
+      "valid": 3,
+      "schema_valid": 3,
+      "semantic_valid": 3,
+      "evidence_valid": 3,
+      "evidence_mismatch": 0,
+      "truncation": 0,
+      "odds_leakage": 0,
+      "visible_tokens": {"median": 218, "p95": 218, "max": 218},
+      "latency_ms": {"median": 1687, "p90": 1896.6, "p95": 1922.8, "min": 1479, "max": 1949}
+    },
+    "768": {
+      "valid": 3,
+      "schema_valid": 3,
+      "semantic_valid": 3,
+      "evidence_valid": 3,
+      "evidence_mismatch": 0,
+      "truncation": 0,
+      "odds_leakage": 0,
+      "visible_tokens": {"median": 218, "p95": 218, "max": 218},
+      "latency_ms": {"median": 1814, "p90": 1921.2, "p95": 1934.6, "min": 1744, "max": 1948}
+    },
+    "1024": {
+      "valid": 3,
+      "schema_valid": 3,
+      "semantic_valid": 3,
+      "evidence_valid": 3,
+      "evidence_mismatch": 0,
+      "truncation": 0,
+      "odds_leakage": 0,
+      "visible_tokens": {"median": 218, "p95": 218, "max": 218},
+      "latency_ms": {"median": 1662, "p90": 1705.2, "p95": 1710.6, "min": 1499, "max": 1716}
+    }
+  },
+  "v2_comparison": {
+    "v2_prior_median_latency_ms": 15017,
+    "v2_prior_p95_latency_ms": 43846.7,
+    "v2_archived_completion_tokens": 5785,
+    "v3_2_valid_pair_n": 3,
+    "unique_paired_snapshot_n": 1,
+    "assessment_agreement_rate": 1.0,
+    "target_outcome_agreement_rate": 1.0
+  },
+  "chosen_cap": 512,
+  "recommended_candidate_treatment_id": "4211183af9572ad44224584b209c4e1629143a89d822d8247b85f30b98d63f2f",
+  "pricing": {
+    "status": "COST_PRICING_UNKNOWN",
+    "estimated_cost": null
+  },
+  "recommendation": "KEEP_V2",
+  "recommendation_reasons": [
+    "UNIQUE_MATCHES_BELOW_5"
+  ]
+}

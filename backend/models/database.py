@@ -5,6 +5,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
+import logging
+import re
+
+logger = logging.getLogger(__name__)
 
 DATABASE_URL = "sqlite:///./football.db"
 
@@ -24,6 +28,63 @@ def _set_wal_mode(dbapi_conn, connection_record):
     dbapi_conn.execute("PRAGMA busy_timeout=30000")
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+class AdditiveMigrationError(RuntimeError):
+    """An additive schema migration failed for a reason other than existence."""
+
+
+_SQL_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def ensure_additive_column(conn, table: str, column: str, typedef: str) -> str:
+    """Add one SQLite column with explicit ALREADY_EXISTS vs failure semantics.
+
+    The callers supply static migration definitions, but identifiers are still
+    validated to keep this narrow helper from becoming a generic SQL surface.
+    Unexpected failures are rolled back, logged, and propagated; silently
+    treating them as successful made partial existing-DB upgrades invisible.
+    """
+    if not _SQL_IDENTIFIER.fullmatch(table) or not _SQL_IDENTIFIER.fullmatch(column):
+        raise AdditiveMigrationError(f"MIGRATION_FAILED: invalid identifier {table}.{column}")
+    try:
+        existing = {str(row[1]) for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+    except Exception as exc:
+        raise AdditiveMigrationError(f"MIGRATION_FAILED: cannot inspect {table}.{column}") from exc
+    if column in existing:
+        return "ALREADY_EXISTS"
+    try:
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {typedef}"))
+        conn.commit()
+        return "ADDED"
+    except Exception as exc:
+        conn.rollback()
+        logger.exception("MIGRATION_FAILED adding %s.%s", table, column)
+        raise AdditiveMigrationError(f"MIGRATION_FAILED: {table}.{column}") from exc
+
+
+def ensure_production_canary_observation_schema(conn) -> str:
+    """Upgrade the canary ledger from assignment snapshots to run observations."""
+    changes = [
+        ensure_additive_column(conn, "llm_production_canary_snapshots", "observation_id", "TEXT"),
+        ensure_additive_column(conn, "llm_production_canary_snapshots", "assignment_id", "TEXT"),
+    ]
+    try:
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_llm_production_canary_observation_id
+            ON llm_production_canary_snapshots (observation_id)
+            WHERE observation_id IS NOT NULL
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_llm_production_canary_assignment_id
+            ON llm_production_canary_snapshots (assignment_id)
+        """))
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        logger.exception("MIGRATION_FAILED creating production-canary observation indexes")
+        raise AdditiveMigrationError("MIGRATION_FAILED: production canary observation indexes") from exc
+    return "MIGRATED" if "ADDED" in changes else "ALREADY_CURRENT"
 
 
 def get_db():
@@ -2005,6 +2066,40 @@ class PlayerModuleSnapshot(Base):
     computed_at = Column(DateTime, default=datetime.utcnow)
 
 
+class AbsenceOwnershipSnapshot(Base):
+    """Per-event audit of the single lambda owner selected for an absence.
+
+    Rows are append-only prediction-run observations.  The same absence may
+    legitimately appear in a later prediction run, while provider duplicates
+    inside one run are collapsed before this table is written.
+    """
+    __tablename__ = "absence_ownership_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prediction_run_id = Column(String, nullable=False, index=True)
+    match_id = Column(Integer, nullable=False, index=True)
+    team_name = Column(String, nullable=False)
+    side = Column(String, nullable=False)
+    absence_id = Column(String, nullable=False, index=True)
+    player_id = Column(String, nullable=True)
+    source = Column(String, nullable=False)
+    recognized_by_legacy = Column(Boolean, nullable=False, default=False)
+    recognized_by_player_module = Column(Boolean, nullable=False, default=False)
+    lambda_owner = Column(String, nullable=False)
+    applied_effect = Column(JSON, nullable=True)
+    skipped_duplicate = Column(Boolean, nullable=False, default=False)
+    audit_json = Column(JSON, nullable=False)
+    computed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "prediction_run_id", "absence_id",
+            name="uq_absence_ownership_run_event",
+        ),
+        Index("ix_absence_ownership_match_owner", "match_id", "lambda_owner"),
+    )
+
+
 class AiPanelSuggestionSnapshot(Base):
     """Snapshot APPEND-ONLY saran Panel Analisis AI — bukti forward yang tak menimpa diri.
 
@@ -2189,6 +2284,397 @@ class Turn1VoteSnapshot(Base):
     __table_args__ = (
         Index("ix_turn1_vote_match_gen", "match_id", "generated_at"),
     )
+
+
+class LLMRuntimeAuditSnapshot(Base):
+    """Append-only operational provenance for a canonical DeepSeek Turn 1 call."""
+    __tablename__ = "llm_runtime_audit_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    generated_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    league = Column(String(128), nullable=True)
+    model = Column(String(128), nullable=True)
+    policy_version = Column(String(64), nullable=False)
+    prompt_version = Column(String(64), nullable=False)
+    schema_version = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False)
+    detail = Column(Text, nullable=True)
+    input_fingerprint = Column(String(64), nullable=True)
+    attempt = Column(Integer, nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    runtime_json = Column(JSON, nullable=True)
+    # Case 5 binds reliability metrics to the same exact treatment identity as
+    # predictive/economic evidence; legacy rows remain explicitly unbound.
+    treatment_identity_json = Column(JSON, nullable=True)
+
+
+class LLMPolicyCounterfactualSnapshot(Base):
+    """Frozen paired 1X2 policy evidence; never used as a production fallback."""
+    __tablename__ = "llm_policy_counterfactual_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    generated_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    league = Column(String(128), nullable=True)
+    policy_version = Column(String(64), nullable=False)
+    model = Column(String(128), nullable=True)
+    eligible = Column(Boolean, nullable=False, default=False)
+    exclusion_reason = Column(String(128), nullable=True)
+    baseline_json = Column(JSON, nullable=False)
+    deepseek_json = Column(JSON, nullable=False)
+    # v2 bounded-policy provenance.  Existing baseline/deepseek columns remain
+    # populated for backward-compatible reports; these make the legacy output,
+    # Python base, and bounded candidate independently reconstructable.
+    legacy_json = Column(JSON, nullable=True)
+    bounded_json = Column(JSON, nullable=True)
+    mode = Column(String(16), nullable=True)
+    production_arm = Column(String(32), nullable=True)
+    canary_assigned = Column(Boolean, nullable=True)
+    treatment_identity_json = Column(JSON, nullable=True)
+    integrity_json = Column(JSON, nullable=True)
+    evidence_context_json = Column(JSON, nullable=True)
+    entry_odds = Column(Float, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_llm_counterfactual_match_policy", "match_id", "policy_version"),
+    )
+
+
+class LLMMarketCandidateSnapshot(Base):
+    """Append-only exact AH/O-U candidate assessment; shadow-only by default."""
+    __tablename__ = "llm_market_candidate_snapshots"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    candidate_id = Column(String(64), nullable=False, index=True)
+    market = Column(String(32), nullable=False)
+    candidate_json = Column(JSON, nullable=False)
+    evidence_snapshot_json = Column(JSON, nullable=True)
+    assessment_json = Column(JSON, nullable=False)
+    validation_status = Column(String(64), nullable=False)
+    treatment_identity_json = Column(JSON, nullable=True)
+
+
+class PaperTradingExperimentSnapshot(Base):
+    """Immutable control/treatment record for the PAPER_TRADING-only arm.
+
+    This table is deliberately separate from ``predictions`` and ``best_bet``:
+    the published row remains the Python control, while this record holds a
+    hypothetical treatment result that can be settled and evaluated later.
+    """
+    __tablename__ = "paper_trading_experiment_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id = Column(String(64), nullable=False, unique=True, index=True)
+    prediction_id = Column(String(128), nullable=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    treatment_id = Column(String(64), nullable=False, index=True)
+    source_evidence_treatment_id = Column(String(64), nullable=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    status = Column(String(64), nullable=False)
+    real_money_execution = Column(Boolean, nullable=False, default=False)
+    control_json = Column(JSON, nullable=False)
+    treatment_json = Column(JSON, nullable=False)
+    integrity_json = Column(JSON, nullable=False)
+    settlement_json = Column(JSON, nullable=True)
+
+    __table_args__ = (
+        Index("ix_paper_trading_treatment_created", "treatment_id", "created_at"),
+        CheckConstraint("real_money_execution = 0", name="ck_paper_trading_no_real_money_execution"),
+    )
+
+
+class LLMProductionCanarySnapshot(Base):
+    """Immutable control/treatment ledger for production early canary.
+
+    It records prediction influence only.  The execution flag is constrained
+    false and there is no relationship to a bookmaker/account/payment object.
+    """
+    __tablename__ = "llm_production_canary_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id = Column(String(64), nullable=False, unique=True, index=True)
+    observation_id = Column(String(64), nullable=True)
+    assignment_id = Column(String(64), nullable=True)
+    prediction_id = Column(String(128), nullable=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    treatment_id = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    assigned_arm = Column(String(16), nullable=False)
+    assignment_version = Column(String(64), nullable=False)
+    assignment_salt = Column(String(128), nullable=False)
+    assignment_hash = Column(String(64), nullable=False)
+    assignment_bucket = Column(Integer, nullable=True)
+    status = Column(String(64), nullable=False)
+    llm_effect = Column(String(64), nullable=False, default="NONE")
+    fallback_reason = Column(String(128), nullable=True)
+    real_money_execution = Column(Boolean, nullable=False, default=False)
+    control_json = Column(JSON, nullable=False)
+    treatment_json = Column(JSON, nullable=True)
+    integrity_json = Column(JSON, nullable=False)
+    settlement_json = Column(JSON, nullable=True)
+
+    __table_args__ = (
+        Index("ix_llm_production_canary_treatment_created", "treatment_id", "created_at"),
+        Index("ix_llm_production_canary_assignment", "assignment_version", "assigned_arm"),
+        Index("ux_llm_production_canary_observation_id", "observation_id", unique=True,
+              sqlite_where=text("observation_id IS NOT NULL")),
+        Index("ix_llm_production_canary_assignment_id", "assignment_id"),
+        CheckConstraint("real_money_execution = 0", name="ck_llm_production_canary_no_execution"),
+    )
+
+
+class LLMV32ShadowObservation(Base):
+    """One idempotent V3.2-512 research observation for one prediction run.
+
+    Assignment and production output deliberately do not participate in the
+    identity.  A retry of the same prediction run is idempotent, while a later
+    prediction of the same match remains a new technical observation.
+    """
+    __tablename__ = "llm_v32_shadow_observations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    observation_id = Column(String(64), nullable=False, unique=True, index=True)
+    prediction_id = Column(String(128), nullable=False, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    treatment_id = Column(String(64), nullable=False, index=True)
+    collection_version = Column(String(64), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    evidence_snapshot_id = Column(String(64), nullable=True, index=True)
+    evidence_snapshot_hash = Column(String(64), nullable=True)
+    eligible = Column(Boolean, nullable=False, default=False)
+    skip_reason = Column(String(128), nullable=True)
+    status = Column(String(64), nullable=False, default="STARTED")
+    finish_reason = Column(String(64), nullable=True)
+
+    production_assignment = Column(String(16), nullable=False, default="CONTROL")
+    production_effect = Column(String(16), nullable=False, default="NONE")
+    shadow_only = Column(Boolean, nullable=False, default=True)
+
+    assessment = Column(String(32), nullable=True)
+    target_outcome = Column(String(16), nullable=True)
+    claim_count = Column(Integer, nullable=True)
+    schema_valid = Column(Boolean, nullable=True)
+    semantic_valid = Column(Boolean, nullable=True)
+    evidence_valid = Column(Boolean, nullable=True)
+    pit_valid = Column(Boolean, nullable=True)
+    odds_leakage = Column(Boolean, nullable=True)
+    response_hash = Column(String(64), nullable=True, index=True)
+
+    completion_tokens = Column(Integer, nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    provider = Column(String(64), nullable=True)
+    model = Column(String(128), nullable=True)
+    model_fingerprint = Column(String(128), nullable=True)
+    physical_max_tokens = Column(Integer, nullable=False, default=512)
+
+    evidence_json = Column(JSON, nullable=True)
+    claims_json = Column(JSON, nullable=True)
+    provider_runtime_json = Column(JSON, nullable=True)
+    v2_pair_json = Column(JSON, nullable=True)
+    error_detail = Column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_llm_v32_shadow_treatment_created", "treatment_id", "created_at"),
+        Index("ix_llm_v32_shadow_treatment_match", "treatment_id", "match_id"),
+        CheckConstraint("production_effect = 'NONE'", name="ck_llm_v32_shadow_no_production_effect"),
+        CheckConstraint("shadow_only = 1", name="ck_llm_v32_shadow_only"),
+    )
+
+
+class EvaluationTreatment(Base):
+    """Canonical Case 5 treatment registry.
+
+    A row is an immutable identity plus a separately controlled rollout state.
+    It never scores a prediction; the runtime adapter only uses it as a
+    fail-closed authorization check after explicit human action.
+    """
+    __tablename__ = "evaluation_treatments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    treatment_id = Column(String(64), nullable=False, unique=True, index=True)
+    identity_json = Column(JSON, nullable=False)
+    state = Column(String(32), nullable=False, default="SHADOW")
+    approved_treatment_id = Column(String(64), nullable=True)
+    kill_switch_active = Column(Boolean, nullable=False, default=False)
+    kill_switch_reason = Column(Text, nullable=True)
+    state_reason = Column(Text, nullable=True)
+    scientific_evaluation_status = Column(String(32), nullable=True)
+    promotion_decision = Column(String(48), nullable=False, default="NO_CHANGE")
+    early_promotion_risk_label = Column(String(64), nullable=True)
+    governance_policy_version = Column(String(64), nullable=True)
+    canary_assignment_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('SHADOW','ELIGIBLE_FOR_REVIEW','CANARY_APPROVED','CANARY','FULL_APPROVED','FULL','REVALIDATION_REQUIRED')",
+            name="ck_evaluation_treatments_state",
+        ),
+        Index("ix_evaluation_treatments_state", "state", "updated_at"),
+    )
+
+
+class TreatmentPromotionDecision(Base):
+    """Append-only Case 5 evaluation, review, rejection, and kill-switch log."""
+    __tablename__ = "treatment_promotion_decisions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    treatment_id = Column(String(64), nullable=False, index=True)
+    event_type = Column(String(32), nullable=False)  # EVALUATION | TRANSITION | KILL_SWITCH | REVERSION
+    evaluation_window_json = Column(JSON, nullable=True)
+    sample_count = Column(Integer, nullable=True)
+    metrics_snapshot_json = Column(JSON, nullable=True)
+    threshold_config_version = Column(String(64), nullable=True)
+    governance_policy_version = Column(String(64), nullable=True)
+    decision = Column(String(48), nullable=False)
+    scientific_evaluation_status = Column(String(32), nullable=True)
+    promotion_decision = Column(String(48), nullable=True)
+    previous_state = Column(String(32), nullable=True)
+    new_state = Column(String(32), nullable=True)
+    operator_override = Column(Boolean, nullable=False, default=False)
+    hard_blocker_check_json = Column(JSON, nullable=True)
+    acknowledgement_json = Column(JSON, nullable=True)
+    metrics_snapshot_hash = Column(String(64), nullable=True)
+    risk_label = Column(String(64), nullable=True)
+    actor = Column(String(128), nullable=True)
+    manual_approval = Column(Boolean, nullable=False, default=False)
+    reason = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    __table_args__ = (
+        Index("ix_treatment_promotion_decisions_treatment_time", "treatment_id", "created_at"),
+    )
+
+
+# Promotion/rejection/override evidence is governance history, not mutable
+# application state. Protect fresh databases at both ORM and SQLite levels;
+# ``init_db`` installs equivalent triggers for existing databases below.
+_sa_event.listen(TreatmentPromotionDecision, "before_update", _reject_snapshot_mutation)
+_sa_event.listen(TreatmentPromotionDecision, "before_delete", _reject_snapshot_mutation)
+_sa_event.listen(
+    TreatmentPromotionDecision.__table__,
+    "after_create",
+    _install_append_only_triggers,
+)
+
+
+class LLMProviderAttemptAudit(Base):
+    """Case 6 append-only audit for one physical provider/HTTP attempt."""
+    __tablename__ = "llm_provider_attempt_audits"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    attempt_id = Column(String(64), nullable=False, unique=True, index=True)
+    logical_call_id = Column(String(160), nullable=False, index=True)
+    prediction_id = Column(String(128), nullable=True, index=True)
+    match_id = Column(Integer, nullable=True, index=True)
+    treatment_id = Column(String(64), nullable=True, index=True)
+    purpose = Column(String(64), nullable=False, index=True)
+    provider = Column(String(64), nullable=True)
+    requested_model = Column(String(128), nullable=True)
+    actual_model = Column(String(128), nullable=True)
+    model_fingerprint = Column(String(128), nullable=True)
+    started_at = Column(DateTime, nullable=False, index=True)
+    completed_at = Column(DateTime, nullable=True)
+    latency_ms = Column(Integer, nullable=True)
+    status = Column(String(64), nullable=False)
+    http_status = Column(Integer, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    reasoning_tokens = Column(Integer, nullable=True)
+    cached_input_tokens = Column(Integer, nullable=True)
+    cache_hit = Column(Boolean, nullable=True)
+    estimated_cost = Column(Float, nullable=True)
+    currency = Column(String(8), nullable=False, default="USD")
+    pricing_version = Column(String(64), nullable=True)
+    pricing_status = Column(String(64), nullable=True)
+    retry_index = Column(Integer, nullable=False, default=0)
+    error_class = Column(String(64), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+
+    __table_args__ = (
+        Index("ix_llm_attempt_treatment_purpose", "treatment_id", "purpose", "started_at"),
+    )
+
+
+class LLMLogicalCallAudit(Base):
+    """Case 6 aggregate for a logical intent and its physical attempts."""
+    __tablename__ = "llm_logical_call_audits"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    logical_call_id = Column(String(160), nullable=False, unique=True, index=True)
+    prediction_id = Column(String(128), nullable=True, index=True)
+    match_id = Column(Integer, nullable=True, index=True)
+    treatment_id = Column(String(64), nullable=True, index=True)
+    purpose = Column(String(64), nullable=False, index=True)
+    started_at = Column(DateTime, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+    total_attempts = Column(Integer, nullable=False, default=0)
+    retry_count = Column(Integer, nullable=False, default=0)
+    total_latency_ms = Column(Integer, nullable=True)
+    end_to_end_latency_ms = Column(Integer, nullable=True)
+    total_input_tokens = Column(Integer, nullable=True)
+    total_output_tokens = Column(Integer, nullable=True)
+    total_reasoning_tokens = Column(Integer, nullable=True)
+    total_estimated_cost = Column(Float, nullable=True)
+    final_status = Column(String(64), nullable=False)
+    budget_outcome = Column(String(64), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+
+
+class LLMPredictionObservabilityAudit(Base):
+    """Case 6 append-only prediction lifecycle aggregate; not a decision input."""
+    __tablename__ = "llm_prediction_observability_audits"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prediction_id = Column(String(128), nullable=False, unique=True, index=True)
+    match_id = Column(Integer, nullable=True, index=True)
+    treatment_id = Column(String(64), nullable=True, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    total_logical_calls = Column(Integer, nullable=False, default=0)
+    total_provider_attempts = Column(Integer, nullable=False, default=0)
+    total_input_tokens = Column(Integer, nullable=True)
+    total_output_tokens = Column(Integer, nullable=True)
+    total_reasoning_tokens = Column(Integer, nullable=True)
+    total_estimated_cost = Column(Float, nullable=True)
+    llm_wall_clock_ms = Column(Integer, nullable=True)
+    provider_failures = Column(Integer, nullable=False, default=0)
+    schema_failures = Column(Integer, nullable=False, default=0)
+    evidence_failures = Column(Integer, nullable=False, default=0)
+    budget_skips = Column(Integer, nullable=False, default=0)
+    probe_skips = Column(Integer, nullable=False, default=0)
+    deferred_operations = Column(Integer, nullable=False, default=0)
+    cost_soft_limit_exceeded = Column(Boolean, nullable=False, default=False)
+    aggregate_json = Column(JSON, nullable=True)
+
+
+class DeploymentComplianceAudit(Base):
+    """Append-only Case 7 scope/terms/approval decision snapshot."""
+    __tablename__ = "deployment_compliance_audits"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    deployment_scope = Column(String(64), nullable=False, index=True)
+    jurisdiction = Column(String(64), nullable=True)
+    provider = Column(String(64), nullable=False)
+    provider_terms_version = Column(String(128), nullable=True)
+    internal_policy_version = Column(String(128), nullable=True)
+    approval_id = Column(String(128), nullable=True)
+    disclosure_version = Column(String(128), nullable=True)
+    public_branding_mode = Column(String(64), nullable=True)
+    execution_capability_status = Column(String(64), nullable=True)
+    deepseek_policy_effect_allowed = Column(Boolean, nullable=False, default=False)
+    statuses_json = Column(JSON, nullable=False)
+    treatment_id = Column(String(64), nullable=True, index=True)
 
 
 class ForwardEvalSnapshot(Base):
@@ -2884,17 +3370,55 @@ def init_db():
             # 2026-08-07 — skor yang dipakai saat verdict dihitung (deteksi log basi)
             ("accuracy_log", "home_score_at_check", "INTEGER"),
             ("accuracy_log", "away_score_at_check", "INTEGER"),
+            ("llm_policy_counterfactual_snapshots", "legacy_json", "JSON"),
+            ("llm_policy_counterfactual_snapshots", "bounded_json", "JSON"),
+            ("llm_policy_counterfactual_snapshots", "mode", "TEXT"),
+            ("llm_policy_counterfactual_snapshots", "production_arm", "TEXT"),
+            ("llm_policy_counterfactual_snapshots", "canary_assigned", "BOOLEAN"),
+            ("llm_policy_counterfactual_snapshots", "treatment_identity_json", "JSON"),
+            ("llm_policy_counterfactual_snapshots", "integrity_json", "JSON"),
+            ("llm_policy_counterfactual_snapshots", "evidence_context_json", "JSON"),
+            ("llm_market_candidate_snapshots", "evidence_snapshot_json", "JSON"),
+            ("llm_runtime_audit_snapshots", "treatment_identity_json", "JSON"),
+            # Production-canary assignment is stable, while each prediction run
+            # is an independently evaluable observation.
+            ("llm_production_canary_snapshots", "observation_id", "TEXT"),
+            ("llm_production_canary_snapshots", "assignment_id", "TEXT"),
+            # Case 5 governance v2 — scientific conclusion, operator decision,
+            # and runtime state are deliberately persisted as separate facts.
+            ("evaluation_treatments", "scientific_evaluation_status", "TEXT"),
+            ("evaluation_treatments", "promotion_decision", "TEXT NOT NULL DEFAULT 'NO_CHANGE'"),
+            ("evaluation_treatments", "early_promotion_risk_label", "TEXT"),
+            ("evaluation_treatments", "governance_policy_version", "TEXT"),
+            ("evaluation_treatments", "canary_assignment_json", "JSON"),
+            ("treatment_promotion_decisions", "governance_policy_version", "TEXT"),
+            ("treatment_promotion_decisions", "scientific_evaluation_status", "TEXT"),
+            ("treatment_promotion_decisions", "promotion_decision", "TEXT"),
+            ("treatment_promotion_decisions", "previous_state", "TEXT"),
+            ("treatment_promotion_decisions", "new_state", "TEXT"),
+            ("treatment_promotion_decisions", "operator_override", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("treatment_promotion_decisions", "hard_blocker_check_json", "JSON"),
+            ("treatment_promotion_decisions", "acknowledgement_json", "JSON"),
+            ("treatment_promotion_decisions", "metrics_snapshot_hash", "TEXT"),
+            ("treatment_promotion_decisions", "risk_label", "TEXT"),
         ]:
-            try:
-                conn.execute(
-                    __import__("sqlalchemy").text(
-                        f"ALTER TABLE {table} ADD COLUMN {col} {typedef}"
-                    )
-                )
-                conn.commit()
-            except Exception:
-                pass  # kolom sudah ada
+            ensure_additive_column(conn, table, col, typedef)
+        ensure_production_canary_observation_schema(conn)
         for stmt in [
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_treatment_promotion_decisions_no_update
+            BEFORE UPDATE ON treatment_promotion_decisions
+            BEGIN
+                SELECT RAISE(ABORT, 'treatment_promotion_decisions is append-only');
+            END
+            """,
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_treatment_promotion_decisions_no_delete
+            BEFORE DELETE ON treatment_promotion_decisions
+            BEGIN
+                SELECT RAISE(ABORT, 'treatment_promotion_decisions is append-only');
+            END
+            """,
             """
             CREATE UNIQUE INDEX IF NOT EXISTS ux_teams_canonical_name_country_type
             ON teams_canonical (

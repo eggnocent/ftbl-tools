@@ -40,6 +40,11 @@ def _markets(p1x2: dict[str, float], **kwargs) -> dict:
         "match_league": "Premier League",
         "n_home_matches": 30,
         "n_away_matches": 30,
+        # These are regression contracts for the explicitly requested legacy
+        # hybrid counterfactual.  Production callers default to bounded
+        # Python-authoritative selection.
+        "one_x_two_policy_mode": "legacy",
+        "legacy_diagnostic_authorized": True,
     }
     call.update(kwargs)
     return _python_select_markets(**call)

@@ -1,0 +1,9 @@
+{
+  "fixture_version": "legacy_lambda_parity_v1",
+  "cases": [
+    {"fixture": "frozen_nt_dc_case_1", "league": "FIFA World Cup", "home_stats": {"adj_lambda": 2.45, "dc_lambda": 2.7, "dc_blend_w": 0.35, "matches_played": 12, "form": "WWDWW"}, "away_stats": {"adj_lambda": 0.68, "dc_lambda": 0.62, "dc_blend_w": 0.35, "matches_played": 12, "form": "LDLLD"}, "lam_h": 2.409, "lam_a": 0.738},
+    {"fixture": "frozen_nt_shrink_case_2", "league": "FIFA World Cup", "home_stats": {"xg_per_match": 0.95, "avg_goals_for": 0.9, "matches_played": 9, "form": "DWLDD"}, "away_stats": {"xg_per_match": 1.72, "avg_goals_for": 1.8, "matches_played": 9, "form": "WWDLW"}, "lam_h": 0.968, "lam_a": 1.653},
+    {"fixture": "frozen_nt_strength_case_3", "league": "FIFA World Cup", "home_stats": {"xg_per_match": 1.55, "avg_goals_for": 1.62, "matches_played": 11, "form": "WWDWL"}, "away_stats": {"xg_per_match": 0.82, "avg_goals_for": 0.76, "matches_played": 11, "form": "LLDLD"}, "lam_h": 1.514, "lam_a": 0.848},
+    {"fixture": "frozen_nt_dc_case_4", "league": "FIFA World Cup", "home_stats": {"adj_lambda": 1.66, "dc_lambda": 1.7, "dc_blend_w": 0.25, "matches_played": 10, "form": "WDWWW"}, "away_stats": {"adj_lambda": 1.08, "dc_lambda": 1.05, "dc_blend_w": 0.25, "matches_played": 10, "form": "DWWDL"}, "lam_h": 1.628, "lam_a": 1.109}
+  ]
+}

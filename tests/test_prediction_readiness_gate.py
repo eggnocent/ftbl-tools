@@ -54,6 +54,18 @@ def test_odds_missing_keeps_probability_but_blocks_market_and_value():
     assert "ODDS_1XBET_MISSING" in readiness["reason_codes"]
 
 
+def test_persisted_prediction_with_missing_odds_uses_value_bet_label_not_canary_disabled():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(warnings=["ODDS_1XBET_MISSING"], odds_status="NOT_AVAILABLE"),
+        market_odds=None,
+        model_result=_model_result(),
+        persist_requested=True,
+    )
+    assert "VALUE_BET_DISABLED_MISSING_EXACT_ODDS" in readiness["advisory_reason_codes"]
+    assert "PRODUCTION_DISABLED" not in readiness["reason_codes"]
+    assert "PRODUCTION_CANARY_DISABLED" not in readiness["reason_codes"]
+
+
 def test_odds_stale_keeps_probability_but_blocks_market():
     readiness = build_prediction_readiness(
         audit_snapshot=_audit(warnings=["ODDS_1XBET_STALE"], odds_status="STALE"),

@@ -21,15 +21,15 @@ from backend.services.source_arbitration_service import (
 
 
 EVALUATION_ENGINE_VERSION = (
-    "source_only_pure_core_v2_no_legacy_league_reference"
+    "source_only_pure_core_v3_single_count_l5"
 )
 
 
 def _raw_lambda(stats: Mapping[str, Any], side: str) -> float:
     keys = (
-        ("xg_home_last5", "xg_home_pm", "xg_last5", "xg_per_match")
+        ("xg_home_pm", "xg_per_match")
         if side == "home"
-        else ("xg_away_last5", "xg_away_pm", "xg_last5", "xg_per_match")
+        else ("xg_away_pm", "xg_per_match")
     )
     for key in keys:
         value = stats.get(key)

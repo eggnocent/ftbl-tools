@@ -1,5 +1,8 @@
 import logging
 import os
+import uuid
+import hashlib
+import copy
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -30,6 +33,7 @@ from backend.scraper.espn import (
     season_date_bounds,
 )
 from backend.services.llm_service import predict_match
+from backend.core.prediction_llm_budget import get_or_create_budget
 from backend.services.team_identity_service import resolve_team_stats_row
 from backend.services.form_calculator import (
     calculate_form, calculate_record, calculate_goal_streaks,
@@ -46,6 +50,19 @@ from backend.core.prediction.seasonal_stats_blend import (
 from backend.core.prediction.prior_xg_resolver import native_xg_rates, resolve_prior_xg
 
 logger = logging.getLogger(__name__)
+
+
+def _player_module_lambda_skip_reasons(*, apply_enabled: bool, status: str | None,
+                                       has_adj_lambda: bool) -> list[str]:
+    """Return the real per-team reason a player multiplier was not injected."""
+    reasons = []
+    if not apply_enabled:
+        reasons.append("mode_or_killswitch")
+    if status != "ACTIVE":
+        reasons.append(f"status={status or 'UNKNOWN'}")
+    if not has_adj_lambda:
+        reasons.append("adj_lambda_missing")
+    return reasons
 
 # Kompetisi tanpa stats musim penuh yang reliable — dipakai untuk fallback logic.
 #
@@ -355,7 +372,8 @@ class PredictionService:
         )
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True,
-                            persist: bool | None = None, dc_w: float | None = None) -> dict:
+                            persist: bool | None = None, dc_w: float | None = None,
+                            llm_budget_id: str | None = None) -> dict:
         """
         Full pipeline: ambil data → hitung form → call Ollama → simpan prediksi.
         backtest=True: izinkan predict finished match, langsung evaluate vs hasil aktual.
@@ -378,6 +396,13 @@ class PredictionService:
 
         if match.status == "finished" and not backtest:
             return {"error": "Match already finished, no prediction needed"}
+
+        # One ID follows a deferred job retry through every DeepSeek branch,
+        # including optional context/research calls that happen before Turn 1.
+        llm_budget_id = llm_budget_id or uuid.uuid4().hex
+        _prediction_llm_budget = get_or_create_budget(
+            prediction_id=llm_budget_id, match_id=match.id, kickoff_at=match.match_date,
+        )
 
         tag = f"[{match.home_team} vs {match.away_team}]"
         logger.info(f"{'─'*60}")
@@ -634,8 +659,12 @@ class PredictionService:
 
         # 4. Standings position
         logger.info(f"  [3/8] Loading standings...")
-        home_standing = self._get_standing(match.home_team, match.league)
-        away_standing = self._get_standing(match.away_team, match.league)
+        # `standings` is a mutable current-state table without an observation
+        # timestamp.  It is safe as live context, but cannot be honestly
+        # reconstructed for a historical replay, so fail closed there instead
+        # of presenting today's table as pre-match information.
+        home_standing = self._get_standing(match.home_team, match.league, historical_strict=backtest)
+        away_standing = self._get_standing(match.away_team, match.league, historical_strict=backtest)
         if home_standing:
             home_stats["standing_position"] = home_standing.get("position")
             home_stats["standing_points"] = home_standing.get("points")
@@ -780,16 +809,12 @@ class PredictionService:
                 and os.getenv("ADJ_LAMBDA_SKIP_WITH_DC", "true").lower() in ("1", "true", "yes")):
             _skip_sides = os.getenv("ADJ_LAMBDA_SKIP_SIDES", "both").lower()
             _raw_h = float(_first_not_none(
-                home_stats.get("xg_home_last5"),
                 home_stats.get("xg_home_pm"),
-                home_stats.get("xg_last5"),
                 home_stats.get("xg_per_match"),
                 1.3,
             ))
             _raw_a = float(_first_not_none(
-                away_stats.get("xg_away_last5"),
                 away_stats.get("xg_away_pm"),
-                away_stats.get("xg_last5"),
                 away_stats.get("xg_per_match"),
                 1.3,
             ))
@@ -808,7 +833,7 @@ class PredictionService:
 
         # 5. Ambil H2H
         logger.info(f"  [4/8] Loading H2H...")
-        h2h = self._get_h2h(match.home_team, match.away_team)
+        h2h = self._get_h2h(match.home_team, match.away_team, cutoff_at=_history_cutoff)
         logger.info(f"       H2H → {len(h2h)} matches found")
 
         # [Cup-D] Detect first leg / aggregate untuk two-legged cup ties
@@ -872,7 +897,15 @@ class PredictionService:
 
         # 6. Pakai odds yang sudah ada di DB; fetch hanya jika belum ada (skip saat backtest)
         existing_odds = self.db.query(MatchOdds).filter(MatchOdds.match_id == match_id).first()
-        if existing_odds:
+        if existing_odds and backtest:
+            # `get_odds_summary` intentionally selects the newest quote per
+            # line for live use.  It has no as-of selector, so using it here
+            # could pull a closing/post-event quote into a historical replay.
+            # Until a PIT quote reader is supplied, historical replay is
+            # conservative and treats the market as unavailable.
+            logger.info("  [5/8] Backtest mode — existing live odds excluded (no PIT quote reader)")
+            market_odds = None
+        elif existing_odds:
             logger.info(f"  [5/8] Odds sudah ada di DB, skip fetch")
             market_odds = odds_service.get_odds_summary(match_id, self.db)
         elif backtest:
@@ -942,6 +975,38 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Lineup load failed (non-critical): {e}")
 
+        # Canonical absence identity is established once, before either lambda
+        # path sees the events.  Match + canonical team + player ID is preferred;
+        # normalized name is used only when no ID exists.  Both paths consume
+        # this same deduplicated list.
+        _home_missing: list[dict] = []
+        _away_missing: list[dict] = []
+        try:
+            from backend.core.prediction.absence_ownership import canonicalize_absence_events
+            _home_missing = canonicalize_absence_events(
+                (home_lineup or {}).get("missing") or [],
+                match_id=match.id,
+                team_id=match.home_canonical_team_id or match.home_team,
+                default_source=_lineup_src or "unknown",
+            )
+            _away_missing = canonicalize_absence_events(
+                (away_lineup or {}).get("missing") or [],
+                match_id=match.id,
+                team_id=match.away_canonical_team_id or match.away_team,
+                default_source=_lineup_src or "unknown",
+            )
+            if home_lineup is not None:
+                home_lineup["missing"] = _home_missing
+            if away_lineup is not None:
+                away_lineup["missing"] = _away_missing
+        except Exception as e:
+            # Identity failure must fail closed for absence lambda influence.
+            # Lineup remains available for display, but neither adjustment gets
+            # unowned raw events.
+            _home_missing = []
+            _away_missing = []
+            logger.error("       [AbsenceOwnership] canonicalization failed; lambda effects disabled: %s", e)
+
         # 8b. Load player stats — ID-first (fotmob_player_id), name-fallback only when ID unavailable.
         #     FotmobMatchLineupPlayer punya fotmob_player_id → join ke PlayerStats by ID.
         #     Legacy MatchLineup (Sofascore) hanya simpan nama → fallback name-join.
@@ -965,8 +1030,8 @@ class PredictionService:
             if (home_lineup or away_lineup) and not _fast_predict:
                 home_starting = (home_lineup or {}).get("starting") or []
                 away_starting = (away_lineup or {}).get("starting") or []
-                home_missing  = (home_lineup or {}).get("missing")  or []
-                away_missing  = (away_lineup or {}).get("missing")  or []
+                home_missing  = _home_missing
+                away_missing  = _away_missing
                 home_bench    = (home_lineup or {}).get("bench")    or []
                 away_bench    = (away_lineup or {}).get("bench")    or []
 
@@ -976,9 +1041,11 @@ class PredictionService:
                 away_players, a_pj = self._join_lineup_player_stats_id_first(
                     away_starting, away_missing, match.away_team, match_id, "away")
                 home_bench_players, _ = self._join_lineup_player_stats_id_first(
-                    [], home_bench, match.home_team, match_id, "home") if home_bench else (None, {})
+                    [], home_bench, match.home_team, match_id, "home",
+                    nonstarting_role="substitute") if home_bench else (None, {})
                 away_bench_players, _ = self._join_lineup_player_stats_id_first(
-                    [], away_bench, match.away_team, match_id, "away") if away_bench else (None, {})
+                    [], away_bench, match.away_team, match_id, "away",
+                    nonstarting_role="substitute") if away_bench else (None, {})
 
                 # Aggregate join report for snapshot
                 _player_join_report = {
@@ -1071,24 +1138,10 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Lineup xG blend failed (non-critical): {e}")
 
-        # 8d. Missing player → λ adjustment
-        try:
-            # Sumber TUNGGAL: lineup hasil resolve langkah [6/8]. Dulu blok ini membaca
-            # `lineup_row` (MatchLineup) langsung — dan `MatchLineup.home_missing` cuma
-            # terisi 344/6.163 baris (5,6%), yang selama ini dicatat sebagai penyebab
-            # kanal absensi "mati karena data". Sebagiannya ternyata bukan data yang
-            # tak ada, melainkan data FotMob (270 baris missing di 54 match, lengkap
-            # dengan alasan cedera/suspensi) yang dibaca dari tabel yang salah.
-            _home_missing = (home_lineup or {}).get("missing") or []
-            _away_missing = (away_lineup or {}).get("missing") or []
-            if _home_missing or _away_missing:
-                self._apply_missing_player_adjustment(
-                    home_stats, away_stats,
-                    _home_missing, _away_missing,
-                    match.home_team, match.away_team,
-                )
-        except Exception as e:
-            logger.warning(f"       Missing player adjustment failed (non-critical): {e}")
+        # 8d is intentionally deferred until after player-module status and
+        # selected variant are known.  Applying legacy here used to make it
+        # impossible to suppress the same event when player-module full later
+        # injected it too.
 
         # 8e. Player module (TAHAP 1, report-only — λ TIDAK disentuh). Delta-vs-baseline
         # (XI hari ini vs normal-XI tim), missing-loss, coverage. Output auditable utk
@@ -1129,7 +1182,63 @@ class PredictionService:
         except Exception as e:
             logger.warning(f"       Player module failed (non-critical): {e}")
 
-        # 8f. Terapkan multiplier player-module ke adj_lambda — CONDITIONAL per-tim + MODE.
+        # 8f. Resolve absence ownership, then apply exactly one owner per event.
+        # Player-module mode/status must be known before legacy is allowed to
+        # touch lambda; that sequencing is the core P1-A invariant.
+        _pm_mode = os.getenv("PLAYER_MODULE_MODE", "full").lower()
+        _pm_killed = float(os.getenv("PLAYER_MODULE_LAMBDA", "1")) <= 0 or _pm_mode == "off"
+        _pm_cap_requested = abs(float(os.getenv("PLAYER_MODULE_CAP", "0.05")))
+        from backend.core.prediction.absence_ownership import (
+            PLAYER_MODULE_HARD_CAP,
+            PLAYER_MODULE_OWNER,
+            assign_absence_ownership,
+            assert_owner_policy_cap,
+        )
+        _pm_cap = min(_pm_cap_requested, PLAYER_MODULE_HARD_CAP)
+        if _pm_cap_requested > PLAYER_MODULE_HARD_CAP:
+            logger.error(
+                "       [AbsenceOwnership] PLAYER_MODULE_CAP %.3f exceeds hard owner cap; clamped to %.3f",
+                _pm_cap_requested, PLAYER_MODULE_HARD_CAP,
+            )
+        _variant_key = {"missing_only": "missing_only", "lineup_only": "lineup_delta",
+                        "full": "full_player_module"}.get(_pm_mode)
+        _apply = (
+            player_module is not None
+            and not _pm_killed
+            and _pm_mode not in ("prompt_only", "shadow")
+            and _variant_key is not None
+        )
+        _pm_missing_effect_enabled = bool(_apply and _variant_key in ("missing_only", "full_player_module"))
+        _absence_ownership = {
+            "policy_version": "absence_lambda_owner_v1",
+            "match_id": match.id,
+            "home": assign_absence_ownership(
+                _home_missing,
+                player_module_report=(player_module or {}).get("home"),
+                player_module_missing_effect_enabled=_pm_missing_effect_enabled,
+            ),
+            "away": assign_absence_ownership(
+                _away_missing,
+                player_module_report=(player_module or {}).get("away"),
+                player_module_missing_effect_enabled=_pm_missing_effect_enabled,
+            ),
+        }
+        if home_lineup is not None:
+            home_lineup["missing"] = _absence_ownership["home"]
+        if away_lineup is not None:
+            away_lineup["missing"] = _absence_ownership["away"]
+
+        try:
+            if _absence_ownership["home"] or _absence_ownership["away"]:
+                self._apply_missing_player_adjustment(
+                    home_stats, away_stats,
+                    _absence_ownership["home"], _absence_ownership["away"],
+                    match.home_team, match.away_team,
+                )
+        except Exception as e:
+            logger.warning(f"       Missing player legacy fallback failed (non-critical): {e}")
+
+        # Apply player-module multiplier — CONDITIONAL per-team + MODE.
         # Hanya tim ACTIVE (coverage≥75% + reliability≥0.5 + ≥4 data serang) yang λ-nya
         # dimodifikasi. Cap env PLAYER_MODULE_CAP (default 0.05). Kill-switch env
         # PLAYER_MODULE_LAMBDA (legacy: 0=off). PLAYER_MODULE_MODE pilih varian yg diterapkan:
@@ -1137,32 +1246,63 @@ class PredictionService:
         # Variant disimpan utk snapshot (production_with_player vs shadow_without_player).
         if player_module:
             try:
-                _pm_mode = os.getenv("PLAYER_MODULE_MODE", "full").lower()
-                _pm_killed = float(os.getenv("PLAYER_MODULE_LAMBDA", "1")) <= 0 or _pm_mode == "off"
-                _pm_cap = float(os.getenv("PLAYER_MODULE_CAP", "0.05"))
-                _variant_key = {"missing_only": "missing_only", "lineup_only": "lineup_delta",
-                                "full": "full_player_module"}.get(_pm_mode)
-                _apply = (not _pm_killed) and _pm_mode not in ("prompt_only", "shadow") and _variant_key is not None
                 player_module["player_module_mode"] = _pm_mode
                 player_module["player_module_cap"] = _pm_cap
+                player_module["absence_ownership"] = _absence_ownership
                 applied = []
+                skipped = []
                 for side, stats in (("home", home_stats), ("away", away_stats)):
                     sv = (player_module[side].get("shadow_variants") or {})
                     _full_mult = player_module[f"{side}_player_lambda_multiplier"]
                     _chosen = sv.get(_variant_key, _full_mult) if _variant_key else 1.0
                     _chosen = round(max(1 - _pm_cap, min(1 + _pm_cap, _chosen)), 4)   # env cap
+                    assert_owner_policy_cap(
+                        PLAYER_MODULE_OWNER, _chosen, configured_cap=_pm_cap,
+                    )
                     player_module[side]["production_with_player"] = _chosen
                     player_module[side]["shadow_without_player"] = 1.0
-                    if _apply and player_module[side]["status"] == "ACTIVE" and "adj_lambda" in stats:
+                    skip_reasons = _player_module_lambda_skip_reasons(
+                        apply_enabled=_apply,
+                        status=player_module[side].get("status"),
+                        has_adj_lambda="adj_lambda" in stats,
+                    )
+                    if not skip_reasons:
                         stats["adj_lambda"] = round(max(0.3, min(4.5, stats["adj_lambda"] * _chosen)), 3)
                         player_module["lambda_applied"][side] = True
                         applied.append(f"{side}×{_chosen}({_variant_key})")
+                    else:
+                        skipped.append(f"{side}:{','.join(skip_reasons)}")
+
+                # Do not invent a per-player share of the nonlinear aggregate
+                # multiplier.  Persist each recognized component plus the exact
+                # selected side multipliers/cap that were actually applied.
+                for absence_side in ("home", "away"):
+                    for event in _absence_ownership[absence_side]:
+                        if event.get("lambda_owner") != PLAYER_MODULE_OWNER:
+                            continue
+                        component = event.get("player_module_component") or {}
+                        event["applied_effect"] = {
+                            "effect_type": "PLAYER_MODULE_AGGREGATE_COMPONENT",
+                            "missing_att_component": component.get("missing_att_component"),
+                            "missing_def_component": component.get("missing_def_component"),
+                            "gk_absence_component": component.get("gk_absence_component"),
+                            "home_multiplier": (
+                                player_module["home"].get("production_with_player")
+                                if player_module["lambda_applied"].get("home") else 1.0
+                            ),
+                            "away_multiplier": (
+                                player_module["away"].get("production_with_player")
+                                if player_module["lambda_applied"].get("away") else 1.0
+                            ),
+                            "owner_policy_cap": _pm_cap,
+                            "variant": _variant_key,
+                        }
                 logger.info(
                     f"       [PlayerModule→λ] mode={_pm_mode} cap=±{_pm_cap} status "
                     f"H={player_module['home']['status']}/A={player_module['away']['status']} | "
                     + (f"APPLIED {', '.join(applied)} → adj_λ H={home_stats.get('adj_lambda')} "
                        f"A={away_stats.get('adj_lambda')}" if applied
-                       else f"tak inject (mode={_pm_mode} / tak ada tim ACTIVE) → report-only"))
+                       else f"tak inject ({'; '.join(skipped) or 'no eligible side'}) → report-only"))
             except Exception as e:
                 logger.warning(f"       Player module λ-apply failed (non-critical): {e}")
 
@@ -1178,6 +1318,21 @@ class PredictionService:
                     self.db.commit()
                 except Exception as e:
                     logger.warning(f"       PlayerModuleSnapshot persist failed (non-critical): {e}")
+
+        if persist and (_absence_ownership["home"] or _absence_ownership["away"]):
+            try:
+                self._persist_absence_ownership_audit(
+                    match_id=match.id,
+                    prediction_run_id=(
+                        f"absence:{match.id}:"
+                        f"{datetime.utcnow().isoformat(timespec='microseconds')}"
+                    ),
+                    home_team=match.home_team,
+                    away_team=match.away_team,
+                    audit=_absence_ownership,
+                )
+            except Exception as e:
+                logger.warning("       [AbsenceOwnership] persistence failed (non-critical): %s", e)
 
         # Rest days quantitative adjustment (Lago-Peñas 2011)
         from backend.core.ablation import disabled as _abl_rest
@@ -1356,7 +1511,8 @@ class PredictionService:
                     generate_context_brief,
                 )
                 _ctx_brief = generate_context_brief(
-                    self.db, match, mode=_cb_mode, persist=persist)
+                    self.db, match, mode=_cb_mode, persist=persist,
+                    llm_budget=_prediction_llm_budget)
                 if _ctx_brief:
                     logger.info(
                         f"       [CtxBrief] mode={_cb_mode} coverage="
@@ -1391,11 +1547,21 @@ class PredictionService:
         # tak diminta siapa pun. Karena itu `shadow` = produksi saja; membangun dataset
         # korelasi dari match finished = `TURN1_VOTE_SHADOW=shadow+backtest` eksplisit.
         _vote_mode = os.getenv("TURN1_VOTE_SHADOW", "shadow").lower()
-        _vote_shadow = bool(
+        _vote_eligible = bool(
             _vote_mode in ("shadow", "shadow+backtest")
             and (not backtest or _vote_mode == "shadow+backtest")
             and use_llm_turn1 and persist and not _fast_predict
         )
+        # Deterministic 20% sampling is stable across retries and does not skew
+        # toward whichever jobs happen to be retried. League/tier remain in the
+        # hash so every stratum is represented over time without storing a random
+        # assignment before the canonical prediction exists.
+        _probe_rate = min(1.0, max(0.0, float(os.getenv("TURN1_CONSENSUS_PROBE_RATE", "0.20"))))
+        _probe_key = f"{match.id}|{match.league}|{match.season or ''}|deepseek_runtime_v1"
+        _probe_bucket = int(hashlib.sha256(_probe_key.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
+        _vote_shadow = _vote_eligible and _probe_bucket < _probe_rate
+        if _vote_eligible and not _vote_shadow:
+            logger.info("       [Consensus-Probe] skipped by deterministic sampling (rate=%.0f%%)", _probe_rate * 100)
 
         # 9. Call Ollama (dengan market odds + lineup + player stats jika tersedia)
         logger.info(f"  [8/8] Calling LLM ({self.model})...")
@@ -1412,6 +1578,73 @@ class PredictionService:
             if _source_arbitration and _source_arbitration.production_selected
             else (_ws_features or None)
         )
+        # Collection admission is observational and configuration-gated.  A
+        # disabled/misconfigured collection never changes this Python baseline.
+        _shadow_collection = None
+        try:
+            from backend.core.shadow_collection import collection_assignment
+            _shadow_collection = collection_assignment(
+                match_id=match.id, prediction_as_of=(_history_cutoff or datetime.utcnow()).isoformat(),
+            )
+            if _shadow_collection.get("assigned"):
+                from backend.services.deepseek_evaluation_service import register_treatment
+                register_treatment(self.db, _shadow_collection["treatment"])
+                self.db.commit()
+        except Exception as _collection_exc:
+            self.db.rollback()
+            logger.warning("[ShadowCollection] unavailable (non-critical): %s", _collection_exc)
+        # This is a separate, opt-in PAPER_TRADING arm.  Registration only
+        # provides the immutable identity and kill-switch record; it is not a
+        # Case-5 promotion and never changes the published Python control.
+        _paper_trading = None
+        if os.getenv("LLM_INFLUENCE_MODE", "off").strip().lower() == "paper_full_experimental":
+            try:
+                from backend.core.paper_trading_experiment import paper_assignment
+                from backend.services.deepseek_evaluation_service import register_treatment
+                _paper_trading = paper_assignment()
+                if _paper_trading.get("assigned"):
+                    _paper_row = register_treatment(self.db, _paper_trading["treatment"])
+                    self.db.commit()
+                    # Read the persisted kill switch before allowing a single
+                    # hypothetical treatment computation.
+                    _paper_trading = paper_assignment(kill_switch_active=bool(_paper_row.kill_switch_active))
+            except Exception as _paper_exc:
+                self.db.rollback()
+                logger.warning("[PaperTrading] admission unavailable (non-critical): %s", _paper_exc)
+                _paper_trading = {
+                    "assigned": False,
+                    "reason": "PAPER_TREATMENT_ADMISSION_FAILED",
+                    "policy_effect": "NONE",
+                }
+        # Production early canary is a separate, Case-5-authorized treatment.
+        # Runtime never auto-registers or auto-promotes it; missing/drifted/
+        # killed identity deterministically assigns the Python-only arm.
+        _production_canary = None
+        if os.getenv("LLM_INFLUENCE_MODE", "off").strip().lower() == "production_early_canary":
+            try:
+                from backend.core.production_early_canary import production_canary_assignment
+                _production_canary = production_canary_assignment(self.db, cohort_key=match.id)
+            except Exception as _canary_admission_exc:
+                logger.exception("[ProductionCanary] admission failed closed")
+                _production_canary = {
+                    "assigned": False, "assigned_arm": "CONTROL",
+                    "reason": "PRODUCTION_CANARY_ADMISSION_FAILED", "policy_effect": "NONE",
+                    "detail": str(_canary_admission_exc)[:180],
+                }
+        # V3.2 is an independent research mirror. It is enabled only for a
+        # persisted, non-backtest prediction and never participates in the
+        # CONTROL/CANARY assignment or treatment publication.
+        _v32_mirror_enabled = False
+        _v32_mirror_config = None
+        if persist and not backtest:
+            try:
+                from backend.core.deepseek_v32_shadow_mirror import (
+                    collection_active, load_v32_shadow_mirror_config,
+                )
+                _v32_mirror_config = load_v32_shadow_mirror_config()
+                _v32_mirror_enabled = collection_active(_v32_mirror_config)
+            except Exception as _v32_config_exc:
+                logger.warning("[V3.2-Shadow] config unavailable; mirror disabled: %s", _v32_config_exc)
         result = predict_match(
             home_team=match.home_team,
             away_team=match.away_team,
@@ -1440,13 +1673,52 @@ class PredictionService:
             away_btts_rate=_away_btts_rate,
             ws_features=_model_ws_features,
             vote_shadow=_vote_shadow,
+            match_id=match.id,
+            # Evidence claims are point-in-time bound.  Historical replays do
+            # not get to relabel today's cache as information known pre-match.
+            prediction_as_of=(_history_cutoff or datetime.utcnow()).isoformat(),
+            historical_evidence_strict=bool(backtest and match.match_date),
+            kickoff_at=match.match_date,
+            prediction_id=llm_budget_id,
+            shadow_collection_assignment=_shadow_collection,
+            paper_trading_assignment=_paper_trading,
+            production_canary_assignment=_production_canary,
+            v32_shadow_mirror=_v32_mirror_enabled,
         )
+
+        # Private handoff only. It is removed before every audit/public view and
+        # scheduled after the deterministic production result is persisted.
+        _v32_mirror_input = result.pop("_v32_shadow_mirror_input", None)
+
+        # Canonical DeepSeek is a required decision dependency for active Tier A/B
+        # policy.  Do not persist a mixed-quality market set when the provider is
+        # unavailable; the route will expose this as a deferred job for retry.
+        if result.get("deferred_provider"):
+            self._write_llm_runtime_audit(match, result.get("deferred_provider") or {}, result=result)
+            logger.warning("⏸ PREDICT DEFERRED %s: %s", tag, result["deferred_provider"])
+            return result
 
         if "error" in result:
             logger.error(f"✗ PREDICT FAILED {tag}: {result['error']}")
             return result
 
+        self._write_llm_runtime_audit(match, result.get("llm_runtime") or {}, result=result)
+        self._write_llm_counterfactual_snapshot(match, result)
+        self._write_llm_market_candidate_snapshots(match, result)
+        self._write_paper_trading_snapshot(match, result, prediction_id=llm_budget_id)
+
+        # The consensus probe is intentionally low-priority and asynchronous.  A
+        # separate session avoids sharing this request's SQLAlchemy session across
+        # worker threads; remove the Future before result serialization.
+        _vote_future = result.pop("_turn1_vote_future", None)
+        if _vote_future is not None:
+            self._schedule_consensus_snapshot(
+                match, _vote_future, mode=_vote_mode,
+                treatment_identity=(result.get("llm_1x2_policy") or {}).get("treatment_identity"),
+            )
+
         result["player_module"] = player_module   # Tahap 1: report-only (λ tak disentuh)
+        result["absence_ownership"] = _absence_ownership
         result["context_brief"] = _ctx_brief      # Opsi A: shadow/on (observabilitas)
 
         # Tulis snapshot vote (APPEND-ONLY). Ditulis DI SINI, bukan di llm_service,
@@ -1547,6 +1819,27 @@ class PredictionService:
                     "blocking_reason_codes": ["ROBUST_EV_SELECTOR_FAILED"],
                 }
                 result["best_bet"] = None
+
+        # Persist only after the normal Python readiness/economic selector has
+        # produced the actual published treatment Best Bet.
+        _canary_diag = result.get("production_canary") or {}
+        if _canary_diag.get("status") == "CANARY_APPLIED":
+            _control_arm = _canary_diag.get("control") or {}
+            _treatment_arm = _canary_diag.get("treatment") or {}
+            _control_published_best = (
+                copy.deepcopy(_control_arm.get("best_bet"))
+                if _prediction_readiness.get("ready_for_market_selection") else None
+            )
+            _treatment_published_best = copy.deepcopy(result.get("best_bet"))
+            for _arm, _published_best in (
+                (_control_arm, _control_published_best),
+                (_treatment_arm, _treatment_published_best),
+            ):
+                _arm["economic_candidate_best_bet"] = copy.deepcopy(_arm.get("best_bet"))
+                _arm["best_bet"] = _published_best
+                _arm["published_best_bet"] = copy.deepcopy(_published_best)
+                _arm["stake"] = 1.0 if _published_best else 0.0
+        self._write_production_canary_snapshot(match, result, prediction_id=llm_budget_id)
 
         # 10. Hapus prediksi lama + simpan baru — HANYA bila persist=True.
         # Mode no-persist (default backtest): state produksi tak disentuh sama sekali.
@@ -1990,9 +2283,11 @@ class PredictionService:
             "value_bets": value_bets,
             "react_reasoning": result.get("react_reasoning"),
             "prediction_mode": result.get("prediction_mode", "single_shot"),
+            "llm_budget": result.get("llm_budget"),
             "poisson_probs": result.get("poisson_probs"),
             "data_quality": _dq_obj,
             "player_module": player_module,   # Tahap 1: report-only (λ tak disentuh)
+            "absence_ownership": _absence_ownership,
             "l5_debug": self._assess_l5(home_stats, away_stats, match.league,
                                         runtime=result.get("poisson_probs")),
             # Graph snapshot outputs (observability only, tidak ubah pick)
@@ -2027,6 +2322,36 @@ class PredictionService:
             f"odds={'✓' if _dq['has_odds'] else '✗'} xg={'✓' if _dq['has_xg'] else '✗'}"
             + (f" | issues: {'; '.join(_dq['issues'])}" if _dq["issues"] else "")
         )
+
+        if _v32_mirror_enabled and _v32_mirror_input is not None:
+            try:
+                from backend.services.deepseek_v32_shadow_service import schedule_v32_shadow_observation
+                _production_diag = result.get("production_canary") or {}
+                schedule_v32_shadow_observation(
+                    request={
+                        **_v32_mirror_input,
+                        "prediction_id": llm_budget_id,
+                        "match_id": match.id,
+                        "production_assignment": str(
+                            _production_diag.get("assigned_arm")
+                            or ((_production_diag.get("assignment") or {}).get("assigned_arm"))
+                            or "CONTROL"
+                        ),
+                        # Deliberately omitted from provider/persistence.  The
+                        # mirror has no interface for production economics.
+                    },
+                    budget=_prediction_llm_budget,
+                    config=_v32_mirror_config,
+                )
+                logger.info(
+                    "[V3.2-Shadow] scheduled prediction_id=%s match_id=%s production_effect=NONE",
+                    llm_budget_id, match.id,
+                )
+            except Exception as _v32_schedule_exc:
+                logger.warning(
+                    "[V3.2-Shadow] schedule failed after production publish (non-critical): %s",
+                    _v32_schedule_exc,
+                )
 
         # 12. Backtest: langsung evaluasi vs hasil aktual
         if backtest and match.home_score is not None and match.away_score is not None:
@@ -2118,6 +2443,349 @@ class PredictionService:
         )
         self.db.add(row)
         self.db.commit()
+
+    @staticmethod
+    def _schedule_consensus_snapshot(match: Match, future, *, mode: str,
+                                     treatment_identity: dict | None = None) -> None:
+        """Persist an asynchronous probe with its own DB session."""
+        from backend.models.database import SessionLocal
+        match_data = {
+            "id": match.id,
+            "match_date": match.match_date,
+            "league": match.league,
+        }
+
+        def _persist(done_future) -> None:
+            db = SessionLocal()
+            try:
+                try:
+                    vote = done_future.result()
+                except Exception as exc:  # defensive: probe should already capture failures
+                    vote = {"error": str(exc), "n_samples": 0, "n_failed": 0}
+                from backend.models.database import Turn1VoteSnapshot
+                counts = vote.get("counts") or {}
+                db.add(Turn1VoteSnapshot(
+                    match_id=match_data["id"], generated_at=datetime.now(),
+                    kickoff_at=match_data["match_date"], league=match_data["league"],
+                    mode=mode, model=vote.get("model"), n_samples=vote.get("n_samples") or 0,
+                    temperature=vote.get("temperature"), n_failed=vote.get("n_failed") or 0,
+                    canonical_pick=vote.get("canonical_pick"),
+                    canonical_conviction=vote.get("canonical_conviction"),
+                    canonical_conv_src=vote.get("canonical_conv_src"),
+                    vote_home=counts.get("Home", 0), vote_draw=counts.get("Draw", 0),
+                    vote_away=counts.get("Away", 0), vote_share=vote.get("vote_share"),
+                    mapped_conviction=vote.get("mapped_conviction"), error=vote.get("error"),
+                ))
+                # The consensus probe is asynchronous, so the synchronous
+                # canonical audit was necessarily written before its P3 attempts
+                # completed.  Append a terminal budget audit rather than mutating
+                # that historical row; this keeps a complete per-prediction
+                # attempt ledger while preserving append-only provenance.
+                _budget = vote.get("llm_budget")
+                if isinstance(_budget, dict):
+                    from backend.models.database import LLMRuntimeAuditSnapshot
+                    from backend.services.llm_observability_service import persist_budget_observability
+                    # This replays the shared append-only ledger after the P3
+                    # work completes. Existing canonical rows are deduplicated
+                    # by attempt/logical IDs; the probe remains a separately
+                    # queryable consensus_probe cost, never hidden in Turn 1.
+                    persist_budget_observability(db, budget_snapshot=_budget, treatment_identity=treatment_identity)
+                    db.add(LLMRuntimeAuditSnapshot(
+                        match_id=match_data["id"], generated_at=datetime.now(),
+                        kickoff_at=match_data["match_date"], league=match_data["league"],
+                        model=vote.get("model"), policy_version="prediction_llm_budget_v1",
+                        prompt_version="turn1_v2", schema_version="turn1_contract_v1",
+                        status=_budget.get("status") or "UNKNOWN",
+                        detail="asynchronous consensus-probe terminal budget audit",
+                        runtime_json={
+                            "prediction_llm_budget": _budget,
+                            "purpose": "consensus_probe",
+                            "probe_error": vote.get("error"),
+                        },
+                    ))
+                db.commit()
+                logger.info("[Consensus-Probe] snapshot persisted match=%s", match_data["id"])
+            except Exception as exc:
+                db.rollback()
+                logger.warning("[Consensus-Probe] snapshot gagal (non-critical): %s", exc)
+            finally:
+                db.close()
+
+        future.add_done_callback(_persist)
+
+    def _write_llm_runtime_audit(self, match: Match, runtime: dict, *, result: dict) -> None:
+        """Persist provider provenance even when prediction is deferred."""
+        from backend.models.database import LLMRuntimeAuditSnapshot
+        try:
+            # Case 6: persist physical attempts, logical calls, and the frozen
+            # prediction aggregate from the budget ledger.  Observational only.
+            from backend.services.llm_observability_service import persist_budget_observability
+            _treatment_identity = (result.get("llm_1x2_policy") or {}).get("treatment_identity")
+            persist_budget_observability(
+                self.db, budget_snapshot=result.get("llm_budget"), treatment_identity=_treatment_identity,
+            )
+            row = LLMRuntimeAuditSnapshot(
+                match_id=match.id,
+                generated_at=datetime.now(),
+                kickoff_at=match.match_date,
+                league=match.league,
+                model=self.model,
+                policy_version=runtime.get("policy_version") or "deepseek_runtime_v1",
+                prompt_version=runtime.get("prompt_version") or "turn1_v2",
+                schema_version=runtime.get("schema_version") or "turn1_contract_v1",
+                status=runtime.get("status") or "UNKNOWN",
+                detail=runtime.get("detail"),
+                input_fingerprint=runtime.get("input_fingerprint"),
+                attempt=runtime.get("attempt"),
+                latency_ms=runtime.get("latency_ms"),
+                runtime_json={**runtime, "prediction_llm_budget": result.get("llm_budget")},
+                treatment_identity_json=_treatment_identity,
+            )
+            self.db.add(row)
+            self.db.commit()
+        except Exception as exc:
+            self.db.rollback()
+            logger.warning("[LLM-Runtime] audit snapshot gagal (non-critical): %s", exc)
+
+    def _write_llm_counterfactual_snapshot(self, match: Match, result: dict) -> None:
+        """Freeze legacy, Python-base, and bounded 1X2 arms point-in-time."""
+        from backend.models.database import LLMPolicyCounterfactualSnapshot
+        cf = result.get("llm_counterfactual") or {}
+        baseline = cf.get("python_base_1x2") or cf.get("baseline_1x2")
+        bounded = cf.get("bounded_1x2") or cf.get("deepseek_1x2")
+        legacy = cf.get("legacy_1x2")
+        if not isinstance(baseline, dict) or not isinstance(bounded, dict):
+            return
+        try:
+            entry_odds = bounded.get("entry_odds")
+            # A frozen 1X2 paired-prediction row is scientifically evaluable
+            # without an executable quote.  Exact-quote requirements belong to
+            # the separate Case 2 market-candidate cohort.  Requiring
+            # ``entry_odds`` here silently discarded odds-blinded/context-only
+            # 1X2 observations from the primary research denominator.
+            eligible = bool(match.match_date)
+            policy = result.get("llm_1x2_policy") or {}
+            _treatment = dict(policy.get("treatment_identity") or {})
+            _collection = dict(result.get("shadow_collection") or {})
+            if _collection.get("assigned"):
+                _treatment = dict(_collection.get("treatment") or _treatment)
+            _treatment.update({
+                "evidence_contract_version": "strict_evidence_v1",
+                "evidence_snapshot_id": policy.get("evidence_snapshot_id"),
+                "evidence_mode": policy.get("evidence_mode"),
+                "odds_mode": policy.get("evidence_odds_mode"),
+            })
+            _integrity = dict(cf.get("integrity") or {})
+            _generated_at = datetime.now()
+            _pit_provenance = dict(result.get("historical_pit_provenance") or {})
+            _pit_unknown = _pit_provenance.get("teamstats_status") == "PIT_PROVENANCE_UNKNOWN"
+            _collection_exclusion = None
+            if _collection.get("assigned"):
+                if _collection.get("runtime_identity_status") != "VALID":
+                    _collection_exclusion = str(_collection.get("runtime_identity_status"))
+                elif result.get("llm_status") != "AVAILABLE":
+                    _collection_exclusion = "LLM_" + str(result.get("llm_status") or "UNAVAILABLE")
+                elif (result.get("llm_1x2_context_assessment") or {}).get("validation_status") != "VALID":
+                    _collection_exclusion = "EVIDENCE_" + str((result.get("llm_1x2_context_assessment") or {}).get("validation_status") or "UNAVAILABLE")
+            _integrity.update({
+                "snapshot_point_in_time_valid": bool(match.match_date and _generated_at < match.match_date and not _pit_unknown),
+                "lookahead_violation": bool(match.match_date and _generated_at >= match.match_date),
+                "evaluation_eligible": bool(eligible and not _pit_unknown and not _collection_exclusion),
+                "pit_provenance_status": _pit_provenance.get("teamstats_status", "NOT_RECORDED"),
+                "python_baseline_identity": dict(cf.get("python_baseline_identity") or {}),
+                "shadow_collection": _collection or None,
+                "shadow_collection_exclusion": _collection_exclusion,
+            })
+            row = LLMPolicyCounterfactualSnapshot(
+                match_id=match.id,
+                generated_at=_generated_at,
+                kickoff_at=match.match_date,
+                league=match.league,
+                policy_version=policy.get("policy_version", "llm_1x2_bounded_v1"),
+                model=self.model,
+                eligible=bool(eligible and not _pit_unknown and not _collection_exclusion),
+                exclusion_reason=(_collection_exclusion or ("PIT_PROVENANCE_UNKNOWN" if _pit_unknown else None if eligible else "MISSING_KICKOFF")),
+                baseline_json=baseline,
+                deepseek_json=bounded,
+                legacy_json=legacy if isinstance(legacy, dict) else None,
+                bounded_json=bounded,
+                mode=policy.get("mode"),
+                production_arm=policy.get("production_arm"),
+                canary_assigned=policy.get("canary_assigned"),
+                treatment_identity_json=_treatment,
+                integrity_json=_integrity,
+                evidence_context_json={
+                    "policy": {
+                        "raw_turn1_signal_status": policy.get("raw_turn1_signal_status"),
+                        "evidence_context_status": policy.get("evidence_context_status"),
+                        "evidence_context_policy_effect": policy.get("evidence_context_policy_effect"),
+                        "evidence_snapshot_id": policy.get("evidence_snapshot_id"),
+                        "shadow_collection": _collection or None,
+                    },
+                    "assessment": result.get("llm_1x2_context_assessment"),
+                },
+                entry_odds=entry_odds,
+            )
+            self.db.add(row)
+            self.db.commit()
+        except Exception as exc:
+            self.db.rollback()
+            logger.warning("[LLM-Counterfactual] snapshot gagal (non-critical): %s", exc)
+
+    def _write_paper_trading_snapshot(self, match: Match, result: dict, *, prediction_id: str | None) -> None:
+        """Persist a hypothetical arm without touching published predictions.
+
+        The unique immutable id makes prediction retries idempotent.  Settlement
+        is intentionally deferred until final scores exist; no money/execution
+        object is ever created by this path.
+        """
+        experiment = result.get("paper_trading_experiment") or {}
+        if experiment.get("status") != "PAPER_EXPERIMENTAL_AVAILABLE":
+            return
+        if experiment.get("real_money_execution") is not False:
+            logger.error("[PaperTrading] EXECUTION_BOUNDARY_VIOLATION; refusing snapshot")
+            return
+        try:
+            from backend.core.paper_trading_experiment import paper_snapshot_id
+            from backend.models.database import PaperTradingExperimentSnapshot
+            treatment_id = str(experiment["treatment_id"])
+            snapshot_id = paper_snapshot_id(
+                match_id=match.id, treatment_id=treatment_id,
+                evidence_snapshot_id=experiment.get("evidence_snapshot_id"),
+            )
+            if self.db.query(PaperTradingExperimentSnapshot).filter_by(snapshot_id=snapshot_id).one_or_none():
+                return
+            self.db.add(PaperTradingExperimentSnapshot(
+                snapshot_id=snapshot_id,
+                prediction_id=prediction_id,
+                match_id=match.id,
+                treatment_id=treatment_id,
+                source_evidence_treatment_id=experiment.get("source_evidence_treatment_id"),
+                kickoff_at=match.match_date,
+                status=str(experiment["status"]),
+                real_money_execution=False,
+                control_json=dict(experiment.get("python_base") or {}),
+                treatment_json=dict(experiment.get("llm_adjusted") or {}),
+                integrity_json={
+                    "policy_effect": experiment.get("policy_effect"),
+                    "adjustment_reason": experiment.get("adjustment_reason"),
+                    "llm_signal": experiment.get("llm_signal"),
+                    "applied_delta": experiment.get("applied_delta"),
+                    "max_probability_delta": experiment.get("max_probability_delta"),
+                    "state_adjustment_scope": experiment.get("state_adjustment_scope"),
+                    "evidence_snapshot_id": experiment.get("evidence_snapshot_id"),
+                    "real_money_execution": False,
+                },
+            ))
+            self.db.commit()
+        except Exception as exc:
+            self.db.rollback()
+            logger.warning("[PaperTrading] snapshot gagal (non-critical): %s", exc)
+
+    def _write_production_canary_snapshot(self, match: Match, result: dict, *, prediction_id: str | None) -> None:
+        """Persist both assigned arms without creating an execution capability."""
+        diagnostic = result.get("production_canary") or {}
+        assignment = diagnostic.get("assignment") or {}
+        treatment_id = str(diagnostic.get("treatment_id") or assignment.get("treatment_id") or "")
+        assignment_version = str(assignment.get("assignment_version") or "")
+        if not treatment_id or not assignment_version:
+            return
+        if diagnostic.get("real_money_execution") is not False:
+            logger.error("[ProductionCanary] EXECUTION_BOUNDARY_VIOLATION; refusing snapshot")
+            return
+        try:
+            from backend.core.production_early_canary import canary_assignment_id, canary_observation_id
+            from backend.models.database import LLMProductionCanarySnapshot
+
+            if not prediction_id:
+                logger.error("[ProductionCanary] PREDICTION_ID_REQUIRED_FOR_CANARY_OBSERVATION")
+                return
+            observation_id = canary_observation_id(
+                prediction_id=prediction_id, treatment_id=treatment_id,
+                assignment_version=assignment_version,
+            )
+            assignment_id = canary_assignment_id(
+                cohort_key=match.id, treatment_id=treatment_id,
+                assignment_version=assignment_version,
+                assignment_salt=str(assignment.get("assignment_salt") or ""),
+            )
+            if self.db.query(LLMProductionCanarySnapshot).filter_by(observation_id=observation_id).one_or_none():
+                return
+            control = copy.deepcopy(diagnostic.get("control") or {})
+            treatment = copy.deepcopy(diagnostic.get("treatment") or {}) or None
+            self.db.add(LLMProductionCanarySnapshot(
+                snapshot_id=observation_id, observation_id=observation_id,
+                assignment_id=assignment_id, prediction_id=prediction_id, match_id=match.id,
+                treatment_id=treatment_id, kickoff_at=match.match_date,
+                assigned_arm=str(diagnostic.get("assigned_arm") or "CONTROL"),
+                assignment_version=assignment_version,
+                assignment_salt=str(assignment.get("assignment_salt") or ""),
+                assignment_hash=str(assignment.get("assignment_hash") or ""),
+                assignment_bucket=assignment.get("bucket"),
+                status=str(diagnostic.get("status") or "UNAVAILABLE"),
+                llm_effect=str(diagnostic.get("llm_effect") or "NONE"),
+                fallback_reason=diagnostic.get("reason"), real_money_execution=False,
+                control_json=control,
+                treatment_json=treatment,
+                integrity_json={
+                    "prediction_authority": diagnostic.get("prediction_authority"),
+                    "llm_treatment_status": diagnostic.get("llm_treatment_status"),
+                    "probability_delta": diagnostic.get("probability_delta"),
+                    "applied_delta": diagnostic.get("applied_delta"),
+                    "max_probability_delta": diagnostic.get("max_probability_delta"),
+                    "global_max_probability_delta": diagnostic.get("global_max_probability_delta"),
+                    "mutation_cap_basis": diagnostic.get("mutation_cap_basis"),
+                    "novel_evidence_count": diagnostic.get("novel_evidence_count"),
+                    "corroborative_evidence_count": diagnostic.get("corroborative_evidence_count"),
+                    "evidence_categories": diagnostic.get("evidence_categories") or [],
+                    "evidence_regime": diagnostic.get("evidence_regime"),
+                    "llm_signal": diagnostic.get("llm_signal"),
+                    "signal_status": diagnostic.get("signal_status"),
+                    "provider_status": diagnostic.get("provider_status"),
+                    "evidence_snapshot_id": diagnostic.get("evidence_snapshot_id"),
+                    "claims": diagnostic.get("claims") or [],
+                    "treatment_identity": diagnostic.get("treatment_identity") or {},
+                    "real_money_execution": False,
+                },
+            ))
+            self.db.commit()
+        except Exception as exc:
+            self.db.rollback()
+            logger.warning("[ProductionCanary] snapshot gagal (non-critical): %s", exc)
+
+    def _write_llm_market_candidate_snapshots(self, match: Match, result: dict) -> None:
+        from backend.models.database import LLMMarketCandidateSnapshot
+        rows = result.get("llm_market_candidates") or []
+        if not isinstance(rows, list):
+            return
+        try:
+            for row in rows:
+                candidate = row.get("candidate") or {}
+                assessment = row.get("raw") or {}
+                if not candidate.get("candidate_id"):
+                    continue
+                _treatment = dict((result.get("llm_1x2_policy") or {}).get("treatment_identity") or {})
+                _evidence_snapshot = row.get("evidence_snapshot") or {}
+                _treatment.update({
+                    "evidence_contract_version": "strict_evidence_v1",
+                    "evidence_snapshot_id": _evidence_snapshot.get("evidence_snapshot_id"),
+                    "evidence_mode": _evidence_snapshot.get("mode"),
+                    "odds_mode": _evidence_snapshot.get("odds_mode"),
+                })
+                self.db.add(LLMMarketCandidateSnapshot(
+                    match_id=match.id,
+                    candidate_id=candidate["candidate_id"],
+                    market=candidate.get("market", ""),
+                    candidate_json=candidate,
+                    evidence_snapshot_json=_evidence_snapshot or None,
+                    assessment_json={**assessment, "policy_effect": row.get("policy_effect"), "freshness": row.get("freshness")},
+                    validation_status=row.get("validation_status", "UNKNOWN"),
+                    treatment_identity_json=_treatment,
+                ))
+            self.db.commit()
+        except Exception as exc:
+            self.db.rollback()
+            logger.warning("[LLM-MarketCandidate] snapshot gagal (non-critical): %s", exc)
 
     def check_accuracy(self) -> dict:
         """
@@ -2233,6 +2901,46 @@ class PredictionService:
 
     # ─── Private helpers ──────────────────────────────────────────────────────
 
+    def _persist_absence_ownership_audit(
+        self,
+        *,
+        match_id: int,
+        prediction_run_id: str,
+        home_team: str,
+        away_team: str,
+        audit: dict,
+    ) -> None:
+        """Append the per-event owner decision for this prediction run."""
+        from backend.models.database import AbsenceOwnershipSnapshot
+
+        for side, team_name in (("home", home_team), ("away", away_team)):
+            for event in audit.get(side) or []:
+                absence_id = str(event.get("absence_id") or "")
+                if not absence_id:
+                    raise ValueError("ABSENCE_ID_REQUIRED_FOR_AUDIT")
+                exists = self.db.query(AbsenceOwnershipSnapshot.id).filter(
+                    AbsenceOwnershipSnapshot.prediction_run_id == str(prediction_run_id),
+                    AbsenceOwnershipSnapshot.absence_id == absence_id,
+                ).first()
+                if exists:
+                    continue
+                self.db.add(AbsenceOwnershipSnapshot(
+                    prediction_run_id=str(prediction_run_id),
+                    match_id=match_id,
+                    team_name=team_name,
+                    side=side,
+                    absence_id=absence_id,
+                    player_id=(str(event.get("player_id")) if event.get("player_id") else None),
+                    source=str(event.get("source") or "unknown"),
+                    recognized_by_legacy=bool(event.get("recognized_by_legacy")),
+                    recognized_by_player_module=bool(event.get("recognized_by_player_module")),
+                    lambda_owner=str(event.get("lambda_owner") or "NONE"),
+                    applied_effect=event.get("applied_effect"),
+                    skipped_duplicate=bool(event.get("skipped_duplicate")),
+                    audit_json=event,
+                ))
+        self.db.commit()
+
     def _apply_missing_player_adjustment(
         self,
         home_stats: dict,
@@ -2263,21 +2971,12 @@ class PredictionService:
         - Total per tim max: 18% λ
         - Hanya aktif jika adj_lambda sudah ada di stats
         """
-        def _importance_from_dict(p: dict) -> float:
-            """Importance score 0.0–1.0 dari embedded stats di missing player dict."""
-            app       = float(p.get("appearances") or 0)
-            goals     = float(p.get("goals") or 0)
-            rating    = float(p.get("rating") or 6.5)
-            app_sc    = min(1.0, app / 25)          # 25 appearances = full starter
-            goal_sc   = min(1.0, goals / 12)        # 12 goals = prolific scorer
-            rating_sc = max(0.0, (rating - 6.0) / 2.5)  # 6.0 baseline, 8.5 = max
-            return round(0.45 * app_sc + 0.35 * goal_sc + 0.20 * rating_sc, 3)
-
-        def _is_attacker_proxy(p: dict) -> bool:
-            """Proxy: jika goals/app ratio tinggi → likely offensive player."""
-            app   = float(p.get("appearances") or 1)
-            goals = float(p.get("goals") or 0)
-            return (goals / app) >= 0.3   # ≥0.3 goals/game = striker/attacking mid
+        from backend.core.prediction.absence_ownership import (
+            LEGACY_OWNER,
+            LEGACY_TEAM_HARD_CAP,
+            assert_owner_policy_cap,
+            legacy_absence_effect,
+        )
 
         def _calc_team_impact(missing_list: list[dict]) -> tuple[float, float, list[str]]:
             """
@@ -2288,27 +2987,38 @@ class PredictionService:
             own_total = 0.0
             opp_total = 0.0
             logs = []
+            contributions: list[tuple[dict, object]] = []
             for p in missing_list:
-                # Skip jika tidak ada embedded stats (data tidak cukup)
-                if not p.get("appearances") and not p.get("rating"):
+                # Backward-compatible direct callers without ownership metadata
+                # remain legacy-owned. Explicit ownership is authoritative.
+                if p.get("lambda_owner") not in (None, "", LEGACY_OWNER):
                     continue
-                imp = _importance_from_dict(p)
-                if imp < 0.05:
-                    continue   # too insignificant
-                base = min(0.08, imp * 0.12)  # max single player 8%
-                if _is_attacker_proxy(p):
-                    own_total -= base * 0.80
-                    opp_total += base * 0.20
-                else:
-                    own_total -= base * 0.35
-                    opp_total += base * 0.65
+                effect = legacy_absence_effect(p)
+                if effect is None:
+                    continue
+                own_total += effect.own_factor_delta
+                opp_total += effect.opponent_factor_delta
+                contributions.append((p, effect))
                 logs.append(
-                    f"{p.get('name','?')} imp={imp:.2f} base={base:.3f} "
-                    f"att={'Y' if _is_attacker_proxy(p) else 'N'}"
+                    f"{p.get('name','?')} imp={effect.importance:.2f} "
+                    f"own={effect.own_factor_delta:+.3f} opp={effect.opponent_factor_delta:+.3f} "
+                    f"att={'Y' if effect.attacker_proxy else 'N'}"
                 )
             # Cap total ±18%
-            own_total = max(-0.18, min(0.18, own_total))
-            opp_total = max(-0.18, min(0.18, opp_total))
+            raw_own, raw_opp = own_total, opp_total
+            own_total = max(-LEGACY_TEAM_HARD_CAP, min(LEGACY_TEAM_HARD_CAP, own_total))
+            opp_total = max(-LEGACY_TEAM_HARD_CAP, min(LEGACY_TEAM_HARD_CAP, opp_total))
+            own_scale = own_total / raw_own if raw_own else 0.0
+            opp_scale = opp_total / raw_opp if raw_opp else 0.0
+            for event, effect in contributions:
+                event["applied_effect"] = {
+                    "effect_type": "LEGACY_EVENT_COMPONENT",
+                    "own_factor_delta": round(effect.own_factor_delta * own_scale, 6),
+                    "opponent_factor_delta": round(effect.opponent_factor_delta * opp_scale, 6),
+                    "importance": effect.importance,
+                    "attacker_proxy": effect.attacker_proxy,
+                    "owner_policy_cap": LEGACY_TEAM_HARD_CAP,
+                }
             return own_total, opp_total, logs
 
         h_own, h_opp, h_logs = _calc_team_impact(home_missing)
@@ -2316,13 +3026,31 @@ class PredictionService:
 
         # home λ: pengaruhi dari home_own (pemain home absen) + away_opp (defense away melemah)
         # away λ: pengaruhi dari away_own (pemain away absen) + home_opp (defense home melemah)
-        for stats, own_pen, opp_pen, label in [
-            (home_stats, h_own, a_opp, home_team),
-            (away_stats, a_own, h_opp, away_team),
+        for stats, own_pen, opp_pen, label, own_events, opp_events, destination in [
+            (home_stats, h_own, a_opp, home_team, home_missing, away_missing, "home"),
+            (away_stats, a_own, h_opp, away_team, away_missing, home_missing, "away"),
         ]:
             if "adj_lambda" not in stats:
                 continue
-            total_factor = 1.0 + own_pen + opp_pen
+            raw_delta = own_pen + opp_pen
+            final_delta = max(-LEGACY_TEAM_HARD_CAP, min(LEGACY_TEAM_HARD_CAP, raw_delta))
+            destination_scale = final_delta / raw_delta if raw_delta else 0.0
+            total_factor = 1.0 + final_delta
+            assert_owner_policy_cap(
+                LEGACY_OWNER, total_factor, configured_cap=LEGACY_TEAM_HARD_CAP,
+            )
+            for event, component_key in (
+                *((event, "own_factor_delta") for event in own_events),
+                *((event, "opponent_factor_delta") for event in opp_events),
+            ):
+                effect = event.get("applied_effect") or {}
+                if event.get("lambda_owner") != LEGACY_OWNER or component_key not in effect:
+                    continue
+                effect.setdefault("lambda_destination_deltas", {})[destination] = round(
+                    float(effect[component_key]) * destination_scale, 6,
+                )
+                effect["final_destination_cap"] = LEGACY_TEAM_HARD_CAP
+                event["applied_effect"] = effect
             if abs(total_factor - 1.0) < 0.005:
                 continue
             old_lam = stats["adj_lambda"]
@@ -2330,7 +3058,9 @@ class PredictionService:
             stats["adj_lambda"] = new_lam
             logger.info(
                 f"       MissingAdj → {label}: λ {old_lam}→{new_lam} "
-                f"(factor={total_factor:.3f}, own={own_pen:+.3f} opp={opp_pen:+.3f})"
+                f"(factor={total_factor:.3f}, own={own_pen:+.3f} opp={opp_pen:+.3f}"
+                + (f", combined_cap=±{LEGACY_TEAM_HARD_CAP:.2f}" if final_delta != raw_delta else "")
+                + ")"
             )
         if h_logs or a_logs:
             logger.info(f"       MissingAdj players → home: {h_logs} | away: {a_logs}")
@@ -2469,18 +3199,15 @@ class PredictionService:
         if lg_avg_xga_home <= 0 or lg_avg_xga_away <= 0:
             return None, None
 
-        # Raw λ (venue-specific L5 priority)
+        # Raw season λ.  L5 is a separate, once-only momentum transform in
+        # llm_service; using it here would feed the same recent sample twice.
         raw_home = float(_first_not_none(
-            home_stats.get("xg_home_last5"),
             home_stats.get("xg_home_pm"),
-            home_stats.get("xg_last5"),
             home_stats.get("xg_per_match"),
             1.3,
         ))
         raw_away = float(_first_not_none(
-            away_stats.get("xg_away_last5"),
             away_stats.get("xg_away_pm"),
-            away_stats.get("xg_last5"),
             away_stats.get("xg_per_match"),
             1.3,
         ))
@@ -2702,6 +3429,7 @@ class PredictionService:
         team_name: str,
         match_id: int,
         side: str,
+        nonstarting_role: str = "missing",
     ) -> "tuple[list[dict] | None, dict]":
         """ID-first join: fotmob_player_id → PlayerStats.
 
@@ -2721,6 +3449,29 @@ class PredictionService:
         ).all()
 
         if fotmob_lp_rows:
+            from backend.core.prediction.absence_ownership import normalize_person_name
+
+            def _entry_id(item: dict) -> str | None:
+                value = item.get("player_id") or item.get("fotmob_player_id")
+                return str(value).strip() if value not in (None, "") else None
+
+            def _target_maps(items: list) -> tuple[dict[str, dict], dict[str, dict]]:
+                by_id: dict[str, dict] = {}
+                by_name: dict[str, dict] = {}
+                for item in items or []:
+                    if not isinstance(item, dict):
+                        continue
+                    pid = _entry_id(item)
+                    if pid:
+                        by_id[pid] = item
+                    name_key = normalize_person_name(item.get("name") or item.get("player_name"))
+                    if name_key:
+                        by_name[name_key] = item
+                return by_id, by_name
+
+            start_by_id, start_by_name = _target_maps(starting)
+            other_by_id, other_by_name = _target_maps(missing)
+
             # Build lookup from fotmob_player_id → PlayerStats (source=fotmob)
             player_ids = [r.fotmob_player_id for r in fotmob_lp_rows if r.fotmob_player_id]
             ps_by_id: dict[str, "PlayerStats"] = {}
@@ -2731,22 +3482,33 @@ class PredictionService:
                 ).all()
                 ps_by_id = {r.fotmob_player_id: r for r in ps_rows}
 
-            # Map lineup roles to is_starting
-            role_to_starting = {"starter": True, "substitute": False, "missing": False}
             out = []
             for lp in fotmob_lp_rows:
-                # Filter to relevant players from starting/missing lists
-                is_start = role_to_starting.get(lp.lineup_role, False)
-                # Only include if player is in the passed starting/missing lists
-                if is_start and not starting:
+                role = str(lp.lineup_role or "").lower()
+                is_start = role == "starter"
+                if role not in ("starter", nonstarting_role):
                     continue
-                if not is_start and not missing and not starting:
+                lp_id = str(lp.fotmob_player_id).strip() if lp.fotmob_player_id else None
+                lp_name = normalize_person_name(lp.player_name)
+                target = (
+                    (start_by_id.get(lp_id) if lp_id else None) or start_by_name.get(lp_name)
+                    if is_start else
+                    (other_by_id.get(lp_id) if lp_id else None) or other_by_name.get(lp_name)
+                )
+                # Crucial ownership boundary: do not turn every substitute or
+                # unrelated graph row into a missing player merely because a
+                # starter list is present.
+                if target is None:
                     continue
 
                 ps = ps_by_id.get(lp.fotmob_player_id)
                 if ps:
                     d = {c.name: getattr(ps, c.name) for c in PlayerStats.__table__.columns}
                     d["is_starting"] = is_start
+                    d["lineup_role"] = role
+                    if role == "missing":
+                        d["absence_id"] = target.get("absence_id")
+                        d["absence_source"] = target.get("source")
                     out.append(d)
                     report["joined_by_id"] += 1
                 else:
@@ -2754,6 +3516,10 @@ class PredictionService:
                     nm_result = self._join_single_player_by_name(lp.player_name, team_name)
                     if nm_result:
                         nm_result["is_starting"] = is_start
+                        nm_result["lineup_role"] = role
+                        if role == "missing":
+                            nm_result["absence_id"] = target.get("absence_id")
+                            nm_result["absence_source"] = target.get("source")
                         out.append(nm_result)
                         report["joined_by_name_fallback"] += 1
                     else:
@@ -2774,6 +3540,12 @@ class PredictionService:
 
         # Fallback: name-based join (original logic, but tagged)
         result = self._join_lineup_player_stats(starting, missing, team_name)
+        if result and nonstarting_role != "missing":
+            for player in result:
+                if not player.get("is_starting"):
+                    player["lineup_role"] = nonstarting_role
+                    player.pop("absence_id", None)
+                    player.pop("absence_source", None)
         if result:
             n = len(result)
             report["joined_by_name_fallback"] = n
@@ -2870,8 +3642,8 @@ class PredictionService:
         Return list dict kolom PlayerStats + is_starting, atau None.
         """
         from difflib import SequenceMatcher
-        names = [(p.get("name"), True) for p in (starting or []) if p.get("name")] + \
-                [(p.get("name"), False) for p in (missing or []) if p.get("name")]
+        names = [(p.get("name"), True, p) for p in (starting or []) if p.get("name")] + \
+                [(p.get("name"), False, p) for p in (missing or []) if p.get("name")]
         if not names:
             return None
 
@@ -2917,7 +3689,7 @@ class PredictionService:
             return bn, br
 
         out = []
-        for nm, is_start in names:
+        for nm, is_start, lineup_entry in names:
             nn = _norm(nm)
             # Pool tim dulu (murah ~25 baris); global hanya bila tim gagal capai ambang.
             bn, br = _best(nn, aligned, team_bonus=True)
@@ -2926,6 +3698,10 @@ class PredictionService:
             if bn and br >= 0.86:   # nama match (diakritik/typo lolos; agak ketat krn global)
                 d = {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
                 d["is_starting"] = is_start
+                d["lineup_role"] = "starter" if is_start else "missing"
+                if not is_start:
+                    d["absence_id"] = lineup_entry.get("absence_id")
+                    d["absence_source"] = lineup_entry.get("source")
                 out.append(d)
         if out:
             logger.info(f"       [PlayerJoin] {team_name}: {len(out)}/{len(names)} pemain (fotmob, name-global)")
@@ -3636,7 +4412,9 @@ class PredictionService:
             )
         return result
 
-    def _get_standing(self, team_name: str, league: str) -> dict | None:
+    def _get_standing(self, team_name: str, league: str, *, historical_strict: bool = False) -> dict | None:
+        if historical_strict:
+            return None
         standing = (
             self.db.query(Standing)
             .filter(Standing.team_name == team_name, Standing.league == league)
@@ -3721,7 +4499,7 @@ class PredictionService:
             "ms_matches":        len(poss_list),
         }
 
-    def _get_h2h(self, home_team: str, away_team: str) -> list[dict]:
+    def _get_h2h(self, home_team: str, away_team: str, *, cutoff_at: datetime | None = None) -> list[dict]:
         """Return the canonical H2H sample shared with prompt WS features."""
         from backend.services.ws_team_features_service import get_h2h_records
 
@@ -3730,6 +4508,7 @@ class PredictionService:
             away_team,
             db=self.db,
             n_last=5,
+            cutoff_at=cutoff_at,
         )
 
     @staticmethod
@@ -3831,7 +4610,10 @@ class PredictionService:
 
         def _lam_source(st: dict, side: str) -> str:
             """Sumber λ SEBENARNYA, mengikuti rantai produksi (`llm_service`:1329):
-              adj_lambda → xg_{side}_last5 → xg_{side}_pm → xg_last5 → xg_per_match → 1.3
+              adj_lambda → xg_{side}_pm → xg_per_match → 1.3
+
+            Recent xG is a once-only multiplier after this source selection;
+            it is deliberately not eligible as the base lambda itself.
 
             Dua koreksi terhadap versi lama, keduanya kelas "label melaundry
             default jadi sesuatu yang terdengar canggih":
@@ -3855,7 +4637,7 @@ class PredictionService:
             sebelumnya di repo ini cacatnya justru daftar/enum yang harus
             dirawat manusia (`_XGA_LEAGUES`, tag ws-vs-proxy).
             """
-            chain = (f"xg_{side}_last5", f"xg_{side}_pm", "xg_last5", "xg_per_match")
+            chain = (f"xg_{side}_pm", "xg_per_match")
             first_xg = next((k for k in chain if st.get(k)), None)
             if st.get("adj_lambda") is not None:
                 return "opponent_adj" if first_xg else "DEFAULT_1.3"
@@ -4123,6 +4905,16 @@ class PredictionService:
         """
         hs  = match.home_score
         as_ = match.away_score
+        # Paper arm settlement is a separate, deterministic side effect only
+        # once a match is final.  It neither rewrites normal predictions nor
+        # creates any real-money action.
+        if result is None and match.status == "finished" and hs is not None and as_ is not None:
+            try:
+                from backend.services.paper_trading_settlement_service import settle_match_snapshots
+                settle_match_snapshots(self.db, match)
+            except Exception as _paper_settlement_exc:
+                self.db.rollback()
+                logger.warning("[PaperTrading] settlement unavailable (non-critical): %s", _paper_settlement_exc)
         actual_1x2    = "Home" if hs > as_ else "Draw" if hs == as_ else "Away"
         actual_total  = hs + as_
         actual_btts   = hs > 0 and as_ > 0

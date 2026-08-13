@@ -16,6 +16,7 @@ arah di salah satu dari dua hal itu ketahuan tanpa API key.
 import json
 import sys
 import os
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -273,6 +274,128 @@ def test_structured_logprobs_openai_dialect_unaffected(monkeypatch):
     kwargs = capture[0]
     assert "max_completion_tokens" in kwargs and "max_tokens" not in kwargs
     assert kwargs["response_format"]["type"] == "json_schema"
+
+
+def test_deepseek_metadata_uses_vendor_identity_not_transport_name(monkeypatch):
+    monkeypatch.setattr(lp, "LLM_PROVIDER", "openai")
+    monkeypatch.setattr(lp, "_DEEPSEEK_DIALECT", True)
+    response = SimpleNamespace(
+        model="deepseek-v4-flash", system_fingerprint="fp-live",
+        usage=SimpleNamespace(
+            prompt_tokens=10, completion_tokens=5, reasoning_tokens=3,
+            prompt_cache_hit_tokens=2, prompt_cache_miss_tokens=8,
+            completion_tokens_details=None, prompt_tokens_details=None,
+        ),
+        http_status=200,
+    )
+    lp._capture_response_metadata(response, "deepseek-v4-flash")
+    metadata = lp.get_last_response_metadata()
+    assert metadata["provider"] == "deepseek"
+    assert metadata["transport_protocol"] == "openai_compatible"
+    assert metadata["response_model"] == "deepseek-v4-flash"
+    assert metadata["system_fingerprint"] == "fp-live"
+    assert metadata["http_status"] == 200
+
+
+def test_deepseek_nested_reasoning_usage_maps_without_double_counting(monkeypatch):
+    """DeepSeek exposes reasoning as a breakdown of completion tokens.
+
+    The normalized fields retain both the inclusive completion total and its
+    reasoning subset.  Consumers must not add them together.
+    """
+    monkeypatch.setattr(lp, "LLM_PROVIDER", "openai")
+    monkeypatch.setattr(lp, "_DEEPSEEK_DIALECT", True)
+    response = SimpleNamespace(
+        model="deepseek-v4-flash", system_fingerprint="fp-live",
+        usage=SimpleNamespace(
+            prompt_tokens=2902, completion_tokens=5785, reasoning_tokens=None,
+            prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=2902,
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=5282),
+            prompt_tokens_details=None,
+        ),
+        http_status=200,
+    )
+    lp._capture_response_metadata(response, "deepseek-v4-flash")
+    metadata = lp.get_last_response_metadata()
+    assert metadata["completion_tokens"] == 5785
+    assert metadata["reasoning_tokens"] == 5282
+    assert metadata["completion_tokens"] - metadata["reasoning_tokens"] == 503
+
+
+def test_production_context_cap_reaches_physical_deepseek_http_body_with_thinking_headroom(monkeypatch):
+    """Capture the JSON body after openai-python serializes ``extra_body``.
+
+    The production-context caller labels 350 as ``num_predict``, but it is not
+    an enforceable visible-answer cap once thinking is enabled.  The frozen V2
+    adapter deliberately sends an inclusive physical cap of 350 + 20,000
+    reasoning headroom.  This test prevents future reports from incorrectly
+    calling 350 the HTTP cap.
+    """
+    import httpx
+    from openai import OpenAI
+
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, request=request, json={
+            "id": "audit-response",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "deepseek-v4-flash",
+            "system_fingerprint": "fp-audit",
+            "choices": [{
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": '{"ok":true}', "reasoning_content": "hidden"},
+                "logprobs": None,
+            }],
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 6,
+                "total_tokens": 16,
+                "prompt_cache_hit_tokens": 0,
+                "prompt_cache_miss_tokens": 10,
+                "completion_tokens_details": {"reasoning_tokens": 2},
+            },
+        })
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = OpenAI(
+        api_key="test-not-a-credential",
+        base_url="https://api.deepseek.com",
+        http_client=http_client,
+    )
+    monkeypatch.setattr(lp, "LLM_PROVIDER", "openai")
+    monkeypatch.setattr(lp, "_DEEPSEEK_DIALECT", True)
+    monkeypatch.setattr(lp, "DEEPSEEK_THINKING_ENABLED", True)
+    monkeypatch.setattr(lp, "DEEPSEEK_THINKING_TOKEN_HEADROOM", 20_000)
+    monkeypatch.setattr(lp, "_get_openai_client", lambda: client)
+
+    lp.chat_structured_logprobs(
+        model="deepseek-v4-flash",
+        messages=_MESSAGES,
+        options={"temperature": 0.1, "top_p": 0.9, "num_predict": 350, "num_ctx": 2048},
+        json_schema={
+            "type": "object",
+            "properties": {"ok": {"type": "boolean"}},
+            "required": ["ok"],
+            "additionalProperties": False,
+        },
+        want_logprobs=False,
+        allow_thinking=True,
+    )
+
+    assert len(bodies) == 1
+    body = bodies[0]
+    assert body["model"] == "deepseek-v4-flash"
+    assert body["thinking"] == {"type": "enabled"}
+    assert body["max_tokens"] == 20_350
+    assert body["response_format"] == {"type": "json_object"}
+    assert body["stream"] is False
+    assert "reasoning_effort" not in body
+    assert "tools" not in body and "tool_choice" not in body
+    assert "num_ctx" not in body
 
 
 # ─── Strict tool-calling (endpoint /beta) — jaminan schema, bukan cuma hint ────
@@ -655,12 +778,18 @@ def test_narrative_call_sites_do_not_request_thinking():
 
 
 def test_decision_call_sites_do_request_thinking():
-    """Kontrol diskriminatif: jalur KEPUTUSAN (Turn 1 kanonik, sampel vote, fallback
-    legacy, single-shot) harus meminta thinking — tanpa ini, test di atas juga akan
-    lolos kalau fiturnya mati total di mana-mana."""
+    """Only canonical decision calls request thinking.
+
+    The sampled consensus probe is intentionally non-thinking so its temperature
+    treatment is supported by DeepSeek; it is not a production decision path.
+    """
     import inspect
     from backend.services import llm_service
-    assert inspect.getsource(llm_service).count("allow_thinking=True") == 4
+    source = inspect.getsource(llm_service)
+    # Canonical Turn 1 plus the Case-3 1X2/AH/O-U shadow assessments.  Consensus
+    # stays non-thinking so its temperature experiment remains meaningful.
+    assert source.count("allow_thinking=True") == 4
+    assert "allow_thinking=False," in source
 
 
 def test_production_defaults_are_locked():

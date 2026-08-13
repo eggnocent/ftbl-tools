@@ -574,6 +574,7 @@ def load_prediction_lineup(db: Session, match_id: int | str) -> tuple[dict | Non
                 "type": "missing",
                 "reason": _MISSING_REASON_LABEL.get(reason, reason),
                 "player_id": _int(p.fotmob_player_id),
+                "source": "fotmob",
             })
 
         out[side] = {

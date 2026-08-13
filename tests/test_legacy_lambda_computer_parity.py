@@ -1,5 +1,5 @@
 """
-Phase 4.5 — Parity tests: lambda_computer.py vs materialized production pipeline output.
+Phase 4.5 — Frozen parity tests for lambda_computer.py.
 
 The materialized snapshot is the ground truth (real enriched stats + real DC-NT ratings).
 lambda_computer must reproduce the same final λ within tolerance 1e-3 (rounding in both paths).
@@ -31,42 +31,25 @@ data NT, plus fix zero-sentinel xG 2026-07-29 yang memang menyentuh baris NT (em
 fixture ini semuanya NT). Keempat nilai baru sudah di-sanity-check searah hasil riil.
 
 If production snapshot is regenerated and values change, update the REFERENCE dict EXPLICITLY here
-(not silently — diff must be visible in PR).
+The live-data discussion above is retained as historical context only.  The
+actual CI vectors below are repository fixtures and never query football.db or
+/tmp snapshots.
 """
 from __future__ import annotations
 
 import json
-import os
 import pytest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 # Tolerance for float comparison (rounding in both pipeline paths)
 _LAMBDA_TOL = 1e-3
 
-# Ground-truth reference from materialized pipeline (regenerasi 2026-07-29)
-# Update EXPLICITLY when regenerating — changes here must be intentional
-REFERENCE = {
-    15796: {"lam_h": 2.667, "lam_a": 0.740, "fixture": "Brazil vs Haiti"},
-    15789: {"lam_h": 0.722, "lam_a": 1.556, "fixture": "Uzbekistan vs Colombia"},
-    15786: {"lam_h": 1.572, "lam_a": 0.766, "fixture": "Portugal vs Congo DR"},
-    15787: {"lam_h": 1.766, "lam_a": 1.202, "fixture": "England vs Croatia"},
-}
+_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "legacy_lambda_parity.json"
 
 
-# ── Integration helpers ────────────────────────────────────────────────────────
-
-def _load_snapshot(match_id: int) -> dict | None:
-    """Try to load per-match materialized snapshot from file, return None if absent."""
-    path = Path("/tmp/shadow_prediction_snapshots.json")
-    if not path.exists():
-        return None
-    with open(path) as f:
-        data = json.load(f)
-    for r in data.get("results", []):
-        if r.get("match_id") == match_id:
-            return r
-    return None
+def _frozen_cases() -> list[dict]:
+    """Repository-owned vectors; never read mutable football.db or /tmp."""
+    return json.loads(_FIXTURE_PATH.read_text())["cases"]
 
 
 # ── 1. Trace structure test ────────────────────────────────────────────────────
@@ -142,125 +125,27 @@ def test_lambda_trace_nt_shrinkage_applied():
     assert trace["final_lambda"]["home"] != pytest.approx(2.0, abs=_LAMBDA_TOL)
 
 
-# ── 2. Parity: lambda_computer vs REFERENCE (integration) ─────────────────────
+# ── 2. Frozen regression parity — no mutable DB dependency ────────────────────
 
-@pytest.mark.integration
-@pytest.mark.parametrize("match_id", [15796, 15789, 15786, 15787])
-def test_parity_vs_reference_via_materialize(match_id: int):
-    """
-    Lambda from materialize tool must match REFERENCE values within tolerance.
-    Materialized snapshot = exact production math (no LLM).
-    Fails if reference constants drift from actual pipeline output.
-    """
-    from backend.models.database import SessionLocal
-    from backend.tools.materialize_shadow_prediction_snapshot import materialize_match
-
-    db = SessionLocal()
-    try:
-        result = materialize_match(db, match_id)
-    finally:
-        db.close()
-
-    ref = REFERENCE[match_id]
-    actual_h = result["legacy_lambda"]["home"]
-    actual_a = result["legacy_lambda"]["away"]
-
-    assert actual_h == pytest.approx(ref["lam_h"], abs=_LAMBDA_TOL), (
-        f"[{ref['fixture']}] λ_home mismatch: expected {ref['lam_h']} got {actual_h}. "
-        f"Test ini data-dependent: cek dulu apakah DATA (stats/rating DC-NT) yang "
-        f"bergeser atau KODE yang regresi, baru regenerasi REFERENCE secara sadar."
-    )
-    assert actual_a == pytest.approx(ref["lam_a"], abs=_LAMBDA_TOL), (
-        f"[{ref['fixture']}] λ_away mismatch: expected {ref['lam_a']} got {actual_a}. "
-        f"Test ini data-dependent: cek dulu apakah DATA (stats/rating DC-NT) yang "
-        f"bergeser atau KODE yang regresi, baru regenerasi REFERENCE secara sadar."
-    )
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("match_id", [15796, 15789, 15786, 15787])
-def test_parity_lambda_computer_vs_materialize_per_step(match_id: int):
-    """
-    lambda_computer should reproduce materialize output within tolerance.
-    Reports which step caused the mismatch if tolerance exceeded.
-    """
-    from backend.models.database import SessionLocal
-    from backend.tools.materialize_shadow_prediction_snapshot import (
-        _enrich_stats_for_match, materialize_match,
-    )
+@pytest.mark.parametrize("case", _frozen_cases(), ids=lambda case: case["fixture"])
+def test_parity_vs_frozen_reference(case: dict):
     from backend.core.prediction.lambda_computer import compute_legacy_lambda
-
-    from backend.models.database import Match as _Match
-
-    db = SessionLocal()
-    try:
-        match = db.query(_Match).filter(_Match.id == match_id).first()
-        if match is None:
-            pytest.skip(f"Match {match_id}: not found in DB")
-        enriched = _enrich_stats_for_match(db, match)
-        reference = materialize_match(db, match_id)
-    finally:
-        db.close()
-
-    if enriched is None:
-        pytest.skip(f"Match {match_id}: enrichment returned None")
-
-    # _enrich_stats_for_match returns (home_stats, away_stats) tuple
-    home_stats, away_stats = enriched
-    league = match.league
-
-    lam_h, lam_a, meta = compute_legacy_lambda(
-        home_stats, away_stats, league, include_trace=True,
+    actual_h, actual_a, _ = compute_legacy_lambda(
+        case["home_stats"], case["away_stats"], case["league"], include_trace=True,
     )
-    ref_h = reference["legacy_lambda"]["home"]
-    ref_a = reference["legacy_lambda"]["away"]
+    assert actual_h == pytest.approx(case["lam_h"], abs=_LAMBDA_TOL)
+    assert actual_a == pytest.approx(case["lam_a"], abs=_LAMBDA_TOL)
 
-    trace = meta.get("trace", {})
-    steps_summary = "\n".join(
-        f"  {s['name']}: h={s.get('home_after', s.get('home', '?'))} a={s.get('away_after', s.get('away', '?'))}"
-        for s in meta.get("steps", [])
+
+@pytest.mark.parametrize("case", _frozen_cases(), ids=lambda case: case["fixture"])
+def test_frozen_reference_has_explainable_trace(case: dict):
+    from backend.core.prediction.lambda_computer import compute_legacy_lambda
+    actual_h, actual_a, meta = compute_legacy_lambda(
+        case["home_stats"], case["away_stats"], case["league"], include_trace=True,
     )
-
-    assert lam_h == pytest.approx(ref_h, abs=_LAMBDA_TOL), (
-        f"[{match_id}] λ_home mismatch: lambda_computer={lam_h} materialize={ref_h}\n"
-        f"Steps:\n{steps_summary}"
-    )
-    assert lam_a == pytest.approx(ref_a, abs=_LAMBDA_TOL), (
-        f"[{match_id}] λ_away mismatch: lambda_computer={lam_a} materialize={ref_a}\n"
-        f"Steps:\n{steps_summary}"
-    )
-
-
-# ── 3. No drift test (production λ consistency) ────────────────────────────────
-
-@pytest.mark.integration
-def test_no_silent_drift_from_snapshot():
-    """
-    If snapshot JSON exists at /tmp, all matches must match REFERENCE within tolerance.
-    Prevents silent drift where snapshot regeneration changes values without updating tests.
-    """
-    snap_path = "/tmp/shadow_prediction_snapshots.json"
-    if not os.path.exists(snap_path):
-        pytest.skip("No snapshot file at /tmp/shadow_prediction_snapshots.json")
-
-    with open(snap_path) as f:
-        data = json.load(f)
-
-    for r in data.get("results", []):
-        mid = r.get("match_id")
-        if mid not in REFERENCE:
-            continue
-        ref = REFERENCE[mid]
-        actual_h = r["legacy_lambda"]["home"]
-        actual_a = r["legacy_lambda"]["away"]
-        assert actual_h == pytest.approx(ref["lam_h"], abs=_LAMBDA_TOL), (
-            f"[{mid} {ref['fixture']}] Snapshot λ_home drifted: was {ref['lam_h']} now {actual_h}. "
-            "Update REFERENCE if this is intentional."
-        )
-        assert actual_a == pytest.approx(ref["lam_a"], abs=_LAMBDA_TOL), (
-            f"[{mid} {ref['fixture']}] Snapshot λ_away drifted: was {ref['lam_a']} now {actual_a}. "
-            "Update REFERENCE if this is intentional."
-        )
+    assert meta.get("trace")
+    assert meta["trace"]["final_lambda"]["home"] == pytest.approx(actual_h, abs=_LAMBDA_TOL)
+    assert meta["trace"]["final_lambda"]["away"] == pytest.approx(actual_a, abs=_LAMBDA_TOL)
 
 
 # ── 4. Unit tests: lambda_computer internal math ──────────────────────────────

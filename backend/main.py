@@ -63,6 +63,23 @@ def _cleanup_orphaned_jobs() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    # Case 7 validates explicitly configured scope at startup. Sensitive
+    # combinations fail closed for DeepSeek/public exposure while baseline
+    # analytics remains available; this is a control, not a legal conclusion.
+    from backend.core.deepseek_compliance import compliance_audit_snapshot
+    from backend.services.deepseek_compliance_service import persist_compliance_audit
+    _compliance = compliance_audit_snapshot()
+    _compliance_db = SessionLocal()
+    try:
+        persist_compliance_audit(_compliance_db, _compliance)
+        _compliance_db.commit()
+    except Exception as exc:
+        _compliance_db.rollback()
+        logging.getLogger(__name__).warning("[Compliance] audit persistence failed: %s", exc)
+    finally:
+        _compliance_db.close()
+    if _compliance["statuses"]:
+        logging.getLogger(__name__).warning("[Compliance] scope statuses=%s", _compliance["statuses"])
     _cleanup_orphaned_jobs()
     yield
 

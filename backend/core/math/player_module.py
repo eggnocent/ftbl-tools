@@ -40,7 +40,7 @@ _BETA_ATT, _BETA_MISS_ATT, _BETA_OPP_DEF, _BETA_GK = 0.05, 0.04, 0.04, 0.03
 _CLAMP = (0.95, 1.05)
 # status threshold
 _ACT_COVERAGE, _ACT_RELIABILITY, _ACT_ATT_DATA = 0.75, 0.50, 4
-_LOW_COVERAGE, _OPP_MIN_COV = 0.50, 0.50
+_LOW_COVERAGE = 0.50
 # kompetisi NT (utk pisahkan club vs NT form dari match-log)
 _NT_LEAGUE_HINTS = ("world cup", "friendl", "nations league", "qualific", "euro",
                     "copa", "cup of nations", "asian cup", "confederations", "gold cup")
@@ -319,6 +319,12 @@ def player_features(p: dict, cutoff: datetime | None = None,
 
     return {
         "name": p.get("player_name"), "pos": grp,
+        # Absence lineage is carried through the math report so ownership can
+        # be decided on the same event that entered this module.  It does not
+        # change any player-impact formula.
+        "player_id": p.get("fotmob_player_id") or p.get("player_id"),
+        "absence_id": p.get("absence_id"),
+        "absence_source": p.get("absence_source") or p.get("source"),
         "league": league, "competition_tier": _competition_tier(league),
         "league_strength_factor": lsf,
         "source_confidence": _source_confidence(p, has_deep, apps),
@@ -457,18 +463,32 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
     miss_att = miss_def = 0.0
     gk_absence = 0
     miss_names = []
+    missing_contributors = []
     for p in missing:
         mf = _feat(p)
         grp = mf["pos"]; rel = mf["reliability"]
         base = pos_baseline.get(grp, _POS_BASELINE[grp])
         # pengganti = bench di posisi sama bila ada (lebih akurat); else baseline×0.5 (kasar)
         replacement = bench_by_pos.get(grp, base * 0.5)
-        miss_att += max(0.0, mf["adjusted_player_impact"] - replacement) * rel   # att di atas pengganti
-        miss_def += _DEF_WEIGHT.get(grp, 0.0) * rel
+        att_component = max(0.0, mf["adjusted_player_impact"] - replacement) * rel
+        def_component = _DEF_WEIGHT.get(grp, 0.0) * rel
+        miss_att += att_component   # att di atas pengganti
+        miss_def += def_component
         if grp == "GK" and rel >= 0.4:
             gk_absence = 1
         if rel >= 0.4:
             miss_names.append(f"{mf['name']}({grp})")
+        missing_contributors.append({
+            "absence_id": mf.get("absence_id"),
+            "player_id": mf.get("player_id"),
+            "name": mf.get("name"),
+            "source": mf.get("absence_source"),
+            "position_group": grp,
+            "reliability": rel,
+            "missing_att_component": round(att_component, 4),
+            "missing_def_component": round(def_component, 4),
+            "gk_absence_component": bool(grp == "GK" and rel >= 0.4),
+        })
     miss_att, miss_def = round(miss_att, 3), round(miss_def, 3)
 
     cov = round(sum(min(float(p.get("minutes") or 0), 990) for p in starters) / (11 * 990), 3) if starters else 0.0
@@ -499,6 +519,7 @@ def _team_report(team_name: str, lineup_players: list[dict], squad_rows: list,
         "missing_att_z": round(miss_att / _SCALE_MISS_ATT, 3),
         "missing_def_z": round(miss_def / _SCALE_MISS_DEF, 3),
         "gk_absence_flag": gk_absence, "missing_key": miss_names,
+        "missing_contributors": missing_contributors,
         "replacement_baseline": pos_baseline,
         "n_bench": len(bench_feats), "bench_strength": bench_strength,
         "bench_by_pos": {k: round(v, 4) for k, v in bench_by_pos.items()},
@@ -530,7 +551,11 @@ def _variant_mults(own, opp):
     """#3 shadow variants — semua dihitung, produksi pakai 'full'."""
     z_att = max(-1.0, min(1.0, own.get("att_delta_z") or 0.0))
     z_ma = own.get("missing_att_z") or 0.0
-    opp_ok = (opp.get("coverage_score") or 0.0) >= _OPP_MIN_COV
+    # A LOW_CONFIDENCE/PROMPT_ONLY/SKIPPED team must not inject its defensive
+    # absences indirectly through the opponent multiplier.  Otherwise the
+    # event is simultaneously eligible for legacy fallback and still present
+    # in player-module lambda, recreating the double count cross-side.
+    opp_ok = opp.get("status") == "ACTIVE"
     z_od = (opp.get("missing_def_z") or 0.0) if opp_ok else 0.0
     gk = (opp.get("gk_absence_flag") or 0) if opp_ok else 0
     # varian tanpa form (match-log OFF) — pembanding A/B di snapshot, tidak dipakai produksi

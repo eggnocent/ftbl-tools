@@ -1,6 +1,35 @@
 import math
 
 
+_MAX_EXPECTED_GOALS = 10.0
+
+
+def _validate_lambda(value: float, *, name: str = "lambda") -> float:
+    """Validate the expected-goals unit contract used by score models.
+
+    Lambdas are finite expected goals per team per match.  A zero intensity is
+    mathematically valid; negative, non-finite, boolean, and implausibly scaled
+    values are data-contract failures and must not be silently interpreted as
+    a zero-goal team.
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be expected goals per match, not bool")
+    try:
+        result = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite expected-goals value") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite")
+    if result < 0.0:
+        raise ValueError(f"{name} must be non-negative")
+    if result > _MAX_EXPECTED_GOALS:
+        raise ValueError(
+            f"{name}={result} exceeds {_MAX_EXPECTED_GOALS} expected goals per match; "
+            "check percent/rate units"
+        )
+    return result
+
+
 def _first_not_none(*values):
     """Return the first explicitly observed value, including numeric zero."""
     for value in values:
@@ -13,7 +42,8 @@ def _first_not_none(*values):
 
 def _poisson_prob(k: int, lam: float) -> float:
     """P(X=k) untuk distribusi Poisson dengan mean lam."""
-    if lam <= 0:
+    lam = _validate_lambda(lam)
+    if lam == 0:
         return 1.0 if k == 0 else 0.0
     return (math.exp(-lam) * (lam ** k)) / math.factorial(k)
 
@@ -71,6 +101,9 @@ def _dixon_coles_tau(h: int, a: int, lam_h: float, lam_a: float, rho: float | No
             rho, _ = _load()
         except Exception:
             rho = 0.08
+    lam_h = _validate_lambda(lam_h, name="lambda_home")
+    lam_a = _validate_lambda(lam_a, name="lambda_away")
+    rho, _ = _bound_dc_rho(lam_h, lam_a, rho)
     if h == 0 and a == 0:
         return 1 - lam_h * lam_a * rho
     elif h == 1 and a == 0:
@@ -80,6 +113,52 @@ def _dixon_coles_tau(h: int, a: int, lam_h: float, lam_a: float, rho: float | No
     elif h == 1 and a == 1:
         return 1 - rho
     return 1.0
+
+
+def _bound_dc_rho(
+    lam_h: float,
+    lam_a: float,
+    rho: float,
+    *,
+    epsilon: float = 1e-12,
+) -> tuple[float, bool]:
+    """Project ``rho`` into the fixture-specific valid Dixon-Coles interval.
+
+    The four corrected cells require all of these factors to be non-negative::
+
+        1 - lambda_home * lambda_away * rho
+        1 + lambda_away * rho
+        1 + lambda_home * rho
+        1 - rho
+
+    A globally fitted rho can violate those constraints for an extreme
+    fixture.  Projecting it at the score-model boundary preserves a valid
+    probability measure and is recorded by the ensemble audit metadata.
+    """
+    lam_h = _validate_lambda(lam_h, name="lambda_home")
+    lam_a = _validate_lambda(lam_a, name="lambda_away")
+    try:
+        requested = float(rho)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Dixon-Coles rho must be finite") from exc
+    if not math.isfinite(requested):
+        raise ValueError("Dixon-Coles rho must be finite")
+
+    lower = -math.inf
+    if lam_h > 0:
+        lower = max(lower, -1.0 / lam_h)
+    if lam_a > 0:
+        lower = max(lower, -1.0 / lam_a)
+
+    upper = 1.0
+    if lam_h > 0 and lam_a > 0:
+        upper = min(upper, 1.0 / (lam_h * lam_a))
+
+    effective = requested
+    if lower != -math.inf:
+        effective = max(effective, lower + epsilon)
+    effective = min(effective, upper - epsilon)
+    return effective, not math.isclose(effective, requested, rel_tol=0.0, abs_tol=epsilon)
 
 
 def _compute_poisson_markets(lam_home: float, lam_away: float, max_goals: int = 7) -> dict:

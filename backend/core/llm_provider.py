@@ -10,7 +10,10 @@ Call site pakai chat_stream(model, messages, options) → Iterator[str] (yield t
 import json
 import os
 import logging
+from contextvars import ContextVar
 from typing import Iterator
+from backend.core.prediction_llm_budget import reserve_nested_provider_attempt
+from backend.core.deepseek_compliance import sanitize_provider_payload
 
 from .config import _ollama_client
 
@@ -34,6 +37,16 @@ OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL") or None
 #       "json" & contoh format di prompt, per dokumentasi resmi DeepSeek). Lihat
 #       _inject_json_mode_hint di bawah.
 _DEEPSEEK_DIALECT = bool(OPENAI_BASE_URL and "deepseek.com" in OPENAI_BASE_URL)
+
+
+def provider_identity() -> str:
+    """Return the vendor identity, not merely the OpenAI-compatible wire type.
+
+    Treatment isolation and compliance bind to the provider that receives the
+    request.  ``LLM_PROVIDER=openai`` only describes the transport dialect, so
+    it must not make a DeepSeek deployment look like an OpenAI treatment.
+    """
+    return "deepseek" if _DEEPSEEK_DIALECT else LLM_PROVIDER
 
 # V4 (flash/pro) reasoning — DINYALAKAN by default (keputusan user 2026-08-05,
 # diambil setelah seluruh bukti di bawah disampaikan; default di KODE, bukan .env,
@@ -139,6 +152,91 @@ DEEPSEEK_STRICT_TOOL_ENABLED: bool = os.getenv("DEEPSEEK_STRICT_TOOL_ENABLED", "
 
 _openai_client = None
 _openai_beta_client = None
+_last_response_metadata: ContextVar[dict | None] = ContextVar("llm_last_response_metadata", default=None)
+_last_request_metadata: ContextVar[dict | None] = ContextVar("llm_last_request_metadata", default=None)
+
+
+def _capture_request_metadata(kwargs: dict, *, transport: str) -> None:
+    """Capture generation controls without retaining messages, tools, or secrets.
+
+    This is deliberately the physical adapter seam: tests can prove the value
+    handed to the SDK rather than merely checking a logical treatment config.
+    """
+    extra_body = kwargs.get("extra_body") or {}
+    thinking = (extra_body.get("thinking") or {}).get("type")
+    response_format = kwargs.get("response_format") or {}
+    _last_request_metadata.set({
+        "provider": provider_identity(),
+        "transport_protocol": "openai_compatible" if LLM_PROVIDER == "openai" else "ollama",
+        "transport_endpoint": transport,
+        "model": kwargs.get("model"),
+        "thinking_type": thinking,
+        "reasoning_effort": kwargs.get("reasoning_effort"),
+        "max_tokens": kwargs.get("max_tokens", kwargs.get("max_completion_tokens")),
+        "token_parameter": (
+            "max_tokens" if "max_tokens" in kwargs else
+            "max_completion_tokens" if "max_completion_tokens" in kwargs else None
+        ),
+        "temperature": kwargs.get("temperature"),
+        "top_p": kwargs.get("top_p"),
+        "response_format": response_format.get("type") if isinstance(response_format, dict) else response_format,
+        "stream": bool(kwargs.get("stream")),
+        "tools_enabled": bool(kwargs.get("tools")),
+        "tool_choice_enabled": bool(kwargs.get("tool_choice")),
+    })
+
+
+def _capture_response_metadata(resp, requested_model: str) -> None:
+    """Thread-safe provider provenance consumed by the runtime policy seam."""
+    usage = getattr(resp, "usage", None)
+    details = getattr(usage, "completion_tokens_details", None)
+    reasoning = getattr(usage, "reasoning_tokens", None)
+    if reasoning is None and details is not None:
+        reasoning = getattr(details, "reasoning_tokens", None)
+    cache_hit = getattr(usage, "prompt_cache_hit_tokens", None)
+    if cache_hit is None:
+        prompt_details = getattr(usage, "prompt_tokens_details", None)
+        cache_hit = getattr(prompt_details, "cached_tokens", None) if prompt_details else None
+    choices = getattr(resp, "choices", None) or []
+    choice = choices[0] if choices else None
+    message = getattr(choice, "message", None) if choice is not None else None
+    visible_content = getattr(message, "content", None) or ""
+    if not visible_content and message is not None:
+        tool_calls = getattr(message, "tool_calls", None) or []
+        if tool_calls:
+            visible_content = getattr(getattr(tool_calls[0], "function", None), "arguments", None) or ""
+    _last_response_metadata.set({
+        # ``LLM_PROVIDER=openai`` describes the wire protocol.  DeepSeek is the
+        # vendor receiving the request and must remain the audit/treatment
+        # identity even though its SDK surface is OpenAI-compatible.
+        "provider": provider_identity(),
+        "transport_protocol": "openai_compatible" if LLM_PROVIDER == "openai" else "ollama",
+        "requested_model": requested_model,
+        "response_model": getattr(resp, "model", None),
+        "system_fingerprint": getattr(resp, "system_fingerprint", None),
+        # Chat-completion objects are returned by the SDK only for a successful
+        # HTTP completion; DeepSeek's compatible endpoint uses 200 for this
+        # response.  Raw-response callers may attach the exact status directly.
+        "http_status": getattr(resp, "http_status", None) or (200 if LLM_PROVIDER == "openai" else None),
+        "prompt_tokens": getattr(usage, "prompt_tokens", None),
+        "completion_tokens": getattr(usage, "completion_tokens", None),
+        "reasoning_tokens": reasoning,
+        "cache_hit_tokens": cache_hit,
+        "cache_miss_tokens": getattr(usage, "prompt_cache_miss_tokens", None),
+        "finish_reason": getattr(choice, "finish_reason", None) if choice is not None else None,
+        "visible_content_chars": len(visible_content),
+        "visible_content_bytes": len(visible_content.encode("utf-8")),
+    })
+
+
+def get_last_response_metadata() -> dict:
+    """Return a copy so callers cannot mutate another call's telemetry."""
+    return dict(_last_response_metadata.get() or {})
+
+
+def get_last_request_metadata() -> dict:
+    """Return sanitized parameters supplied to the most recent SDK request."""
+    return dict(_last_request_metadata.get() or {})
 
 
 def _get_openai_client():
@@ -344,6 +442,10 @@ def _call_with_truncation_retry(create_fn, oai_kwargs: dict, tok_param: str, bud
             f"[DeepSeek-thinking] truncated (finish_reason=length) → retry #{attempt}/"
             f"{_DEEPSEEK_TRUNCATION_MAX_RETRIES}, budget={budget}"
         )
+        # The outer logical attempt was already admitted by runtime policy;
+        # each hidden truncation retry is a new physical provider request and
+        # must consume the same prediction-global budget.
+        reserve_nested_provider_attempt()
         resp = create_fn(**oai_kwargs)
     return resp
 
@@ -383,6 +485,7 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
                   di sisi caller tak perlu (output valid + struktur terjamin).
     """
     options = options or {}
+    messages = sanitize_provider_payload(messages)
     model = resolve_model(model)
 
     if LLM_PROVIDER == "openai":
@@ -458,6 +561,7 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
             oai_kwargs.pop("stream_options", None)
             resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, _tok_param, _retry_budget)
             _log_usage(model, getattr(resp, "usage", None))
+            _capture_response_metadata(resp, model)
             content = resp.choices[0].message.content or ""
             if content:
                 yield content
@@ -470,6 +574,7 @@ def chat_stream(model: str, messages: list[dict], options: dict | None = None,
                 # Chunk usage-only (choices=[]) — HARUS dibaca di sini sebelum
                 # early-continue di bawah, kalau tidak akan terlewat selamanya.
                 _log_usage(model, _usage)
+                _capture_response_metadata(chunk, model)
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
@@ -530,8 +635,10 @@ def _structured_logprobs_deepseek_strict_tool(
     if want_logprobs:
         oai_kwargs["logprobs"] = True
         oai_kwargs["top_logprobs"] = min(top_logprobs, 5)
+    _capture_request_metadata(oai_kwargs, transport="deepseek_beta_tool")
     resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, "max_tokens", _budget)
     _log_usage(model, getattr(resp, "usage", None))
+    _capture_response_metadata(resp, model)
     choice = resp.choices[0]
     tool_calls = getattr(choice.message, "tool_calls", None) or []
     if not tool_calls:
@@ -550,6 +657,7 @@ def chat_structured_logprobs(
     want_logprobs: bool = True,
     top_logprobs: int = 5,
     allow_thinking: bool = False,
+    allow_strict_tool: bool = True,
 ) -> "tuple[str, list | None]":
     """Non-streaming structured call. Return (content_str, logprobs_content|None).
 
@@ -563,6 +671,7 @@ def chat_structured_logprobs(
     `allow_thinking` default False — lihat `_deepseek_thinking_on`.
     """
     options = options or {}
+    messages = sanitize_provider_payload(messages)
     model = resolve_model(model)
 
     if LLM_PROVIDER == "openai":
@@ -585,7 +694,7 @@ def chat_structured_logprobs(
         # di sini alih-alih ditabrakkan dulu. Dievaluasi per-call (`allow_thinking`),
         # bukan dari master switch saja: call site yang TIDAK meminta thinking tetap
         # berhak memakai strict-tool walau master switch nyala.
-        if (json_schema is not None and _DEEPSEEK_DIALECT
+        if (allow_strict_tool and json_schema is not None and _DEEPSEEK_DIALECT
                 and not _deepseek_thinking_on(allow_thinking)
                 and (not want_logprobs or DEEPSEEK_STRICT_TOOL_ENABLED)):
             try:
@@ -601,6 +710,7 @@ def chat_structured_logprobs(
                     f"[chat_structured_logprobs] strict tool-calling (beta) gagal ({e}) "
                     f"→ fallback json_object+hint"
                 )
+                reserve_nested_provider_attempt()
 
         client = _get_openai_client()
         _messages = messages
@@ -650,6 +760,7 @@ def chat_structured_logprobs(
             # _logprob_pick_dist hanya meng-agregasi 3 kelas (Home/Draw/Away) via
             # prefix-match.
             oai_kwargs["top_logprobs"] = min(top_logprobs, 5)
+        _capture_request_metadata(oai_kwargs, transport="openai_compatible_chat_completions")
         try:
             resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, _tok_param, _budget)
         except Exception as e:
@@ -660,10 +771,12 @@ def chat_structured_logprobs(
                 logger.warning(f"[chat_structured_logprobs] logprobs ditolak API ({e}) → retry tanpa logprobs")
                 oai_kwargs.pop("logprobs", None)
                 oai_kwargs.pop("top_logprobs", None)
+                reserve_nested_provider_attempt()
                 resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, _tok_param, _budget)
             else:
                 raise
         _log_usage(model, getattr(resp, "usage", None))
+        _capture_response_metadata(resp, model)
         choice = resp.choices[0]
         content = choice.message.content or ""
         lp = choice.logprobs.content if (getattr(choice, "logprobs", None) and choice.logprobs) else None

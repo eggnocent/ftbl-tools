@@ -29,7 +29,9 @@ def test_high_scoring_h2h_without_gap_does_not_crash_selector():
 def test_probability_engine_exposes_explicit_one_one_probability():
     probabilities = _compute_ensemble_markets(1.1, 1.1)
 
-    assert probabilities["p_1_1_pct"] == 13.76
+    # Adaptive score support retains the previously truncated Poisson tail,
+    # so the normalized 1-1 cell is 13.75% rather than the old 0..6-grid 13.76%.
+    assert probabilities["p_1_1_pct"] == 13.75
 
 
 def test_cross_market_keeps_btts_yes_when_one_one_probability_is_material():

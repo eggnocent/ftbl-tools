@@ -175,7 +175,13 @@ def build_prediction_readiness(
     else:
         ready_for_persist = ready_for_value_bet
         if not ready_for_persist:
-            advisory_reason_codes.append("PRODUCTION_DISABLED")
+            if any(
+                code.startswith("ODDS_1XBET_") or code.startswith("MARKET_")
+                for code in blocking_reason_codes
+            ):
+                advisory_reason_codes.append("VALUE_BET_DISABLED_MISSING_EXACT_ODDS")
+            else:
+                advisory_reason_codes.append("VALUE_BET_DISABLED_READINESS")
 
     blocking_reason_codes = _dedupe(blocking_reason_codes)
     advisory_reason_codes = _dedupe(advisory_reason_codes)

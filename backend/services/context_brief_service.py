@@ -41,6 +41,8 @@ from typing import Any
 
 from backend.core.config import DEFAULT_MODEL
 from backend.core.llm_provider import chat_stream
+from backend.core.llm_runtime_policy import execute_canonical
+from backend.core.prediction_llm_budget import PredictionLLMBudget
 
 logger = logging.getLogger(__name__)
 
@@ -317,7 +319,8 @@ def _sanitize(brief: dict, n_articles: int = 0, enforce_citation: bool = True,
 
 
 def generate_context_brief(db, match, *, mode: str | None = None,
-                           fetch=None, llm=None, persist: bool = True) -> dict | None:
+                           fetch=None, llm=None, persist: bool = True,
+                           llm_budget: PredictionLLMBudget | None = None) -> dict | None:
     """Generate + (opsional) persist context brief untuk satu match.
 
     `fetch(home, away, league, kickoff)` dan `llm(prompt)` injectable — test tanpa
@@ -333,7 +336,11 @@ def generate_context_brief(db, match, *, mode: str | None = None,
     if fetch is None:
         from backend.scraper.news import fetch_match_news as fetch  # lazy: requests
     if llm is None:
-        llm = _default_llm
+        def llm(prompt: str):
+            return execute_canonical(
+                lambda: _default_llm(prompt), critical=False, budget=llm_budget,
+                purpose="context_brief", priority="P3", logical_id=f"context_brief:{match.id}",
+            )[0]
 
     news = fetch(match.home_team, match.away_team, match.league, match.match_date)
     home_arts = news.get("home") or []

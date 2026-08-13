@@ -26,11 +26,16 @@ import hashlib
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timezone
 
 from backend.models.database import Match, Prediction
 from backend.core.config import DEFAULT_MODEL
 from backend.core.llm_provider import chat_stream
+from backend.core.llm_runtime_policy import LLMDeferredError, execute_canonical
+from backend.core.prediction_llm_budget import get_or_create_budget
+from backend.core.llm_observability import prompt_metadata
+from backend.core.deepseek_compliance import compliance_policy_effect
 from backend.core.totals_quote import resolve_totals_quote
 from backend.scraper.espn import NT_COMPETITIONS as _NT_COMPS
 
@@ -659,18 +664,52 @@ def generate_match_analysis(db, match_id: int, force: bool = False) -> dict:
         match, rows, best_bet, consensus=consensus, is_nt=is_nt,
         data_quality=data_quality, readiness=readiness,
     )
+    # Narrative analysis is an optional, provider-bound operation.  It must use
+    # exactly the same admission/compliance/attempt-audit seam as prediction
+    # work; an API route is not an exception to the DeepSeek boundary.
+    compliance = compliance_policy_effect()
+    if compliance.get("policy_effect") != "TREATMENT_ALLOWED":
+        return {
+            "error": "analisis AI tidak tersedia pada deployment scope ini",
+            "llm_status": compliance.get("reason") or "COMPLIANCE_SCOPE_NOT_APPROVED",
+            "llm_effect": "NONE",
+        }
+    messages = [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": prompt}]
+    budget = get_or_create_budget(
+        prediction_id=f"ai_analysis:{match.id}:{sig}:{uuid.uuid4().hex}",
+        match_id=match.id,
+        # This is a post-prediction narrative endpoint; a match kickoff is not
+        # an appropriate deadline for its audit lifecycle.
+        kickoff_at=None,
+    )
     try:
-        buf = "".join(chat_stream(
-            model=DEFAULT_MODEL,
-            messages=[{"role": "system", "content": _SYSTEM},
-                      {"role": "user", "content": prompt}],
-            options={"temperature": 0.4, "num_predict": 600},
-            json_schema=_SCHEMA,
-        ))
+        def _analysis_call() -> str:
+            return "".join(chat_stream(
+                model=DEFAULT_MODEL, messages=messages,
+                options={"temperature": 0.4, "num_predict": 600}, json_schema=_SCHEMA,
+            ))
+
+        buf, runtime = execute_canonical(
+            _analysis_call, budget=budget, purpose="ai_analysis", priority="P2",
+            logical_id="ai_analysis", observability_metadata=prompt_metadata(messages),
+        )
         data = json.loads(buf)
-    except Exception as e:
+    except (LLMDeferredError, Exception) as e:
         logger.warning(f"[AI-Analysis] gagal: {e}")
+        try:
+            from backend.services.llm_observability_service import persist_budget_observability
+            persist_budget_observability(db, budget_snapshot=budget.snapshot(), treatment_identity=None)
+            db.commit()
+        except Exception:
+            db.rollback()
         return {"error": f"analisis gagal: {e}"}
+    try:
+        from backend.services.llm_observability_service import persist_budget_observability
+        persist_budget_observability(db, budget_snapshot=budget.snapshot(), treatment_identity=None)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning("[AI-Analysis] audit observability gagal (non-fatal): %s", exc)
 
     # Bersihkan saran: tolak bila gated / tak ada di rows. Pada hard readiness
     # block AI boleh menjelaskan hasil, tetapi tidak boleh mengubahnya menjadi bet.

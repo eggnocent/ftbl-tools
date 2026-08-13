@@ -662,7 +662,8 @@ def get_fotmob_team_quality(team_name: str, db=None) -> Optional[dict]:
 
 # ── H2H extractor ─────────────────────────────────────────────────────────────
 
-def get_h2h_records(home_team: str, away_team: str, db=None, n_last: int = 10) -> list[dict]:
+def get_h2h_records(home_team: str, away_team: str, db=None, n_last: int = 10,
+                    cutoff_at=None) -> list[dict]:
     """Return one canonical, ordered H2H record set for a team pair.
 
     Exact pair matching is the authoritative fast path.  The fuzzy fallback is
@@ -682,12 +683,16 @@ def get_h2h_records(home_team: str, away_team: str, db=None, n_last: int = 10) -
         from backend.models.database import HeadToHead
         from sqlalchemy import or_, and_
 
-        exact_rows = _db.query(HeadToHead).filter(
+        exact_query = _db.query(HeadToHead).filter(
             or_(
                 and_(HeadToHead.home_team == home_team, HeadToHead.away_team == away_team),
                 and_(HeadToHead.home_team == away_team, HeadToHead.away_team == home_team),
             )
-        ).order_by(HeadToHead.match_date.desc()).limit(n_last).all()
+        )
+        if cutoff_at is not None:
+            # A historical replay cannot infer a date for an undated H2H row.
+            exact_query = exact_query.filter(HeadToHead.match_date.is_not(None), HeadToHead.match_date < cutoff_at)
+        exact_rows = exact_query.order_by(HeadToHead.match_date.desc()).limit(n_last).all()
         rows = exact_rows
 
         if not rows:
@@ -700,11 +705,10 @@ def get_h2h_records(home_team: str, away_team: str, db=None, n_last: int = 10) -
                     None, (stored or "").lower(), requested.lower()
                 ).ratio() >= 0.70
 
-            candidates = (
-                _db.query(HeadToHead)
-                .order_by(HeadToHead.match_date.desc())
-                .all()
-            )
+            candidate_query = _db.query(HeadToHead)
+            if cutoff_at is not None:
+                candidate_query = candidate_query.filter(HeadToHead.match_date.is_not(None), HeadToHead.match_date < cutoff_at)
+            candidates = candidate_query.order_by(HeadToHead.match_date.desc()).all()
             rows = []
             for row in candidates:
                 normal = (_matches(row.home_team, home_team)

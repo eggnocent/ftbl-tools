@@ -10,6 +10,7 @@ from backend.core.betting_economics import (
     BettingContract,
     evaluate_candidates,
 )
+from backend.core.bet_candidate import ou_settlement_probabilities
 from backend.core.ah_settlement import HALF_LOSS, HALF_WIN, LOSS, PUSH, WIN
 from backend.core.prediction.ah_margin_surface import settlement_probabilities
 from backend.models.database import BestBetDecisionSnapshot
@@ -39,6 +40,18 @@ def _normalise_margins(raw: dict | None) -> dict[int, float]:
     return {margin: probability / total for margin, probability in values.items()} if total > 0 else {}
 
 
+def _contract_exclusion_reasons(result: dict, distribution: dict, distribution_reason: str) -> list[str]:
+    """Explain why a market cannot become an executable economic contract."""
+    if result.get("gated"):
+        reasons = ["MARKET_GATED"]
+        if result.get("gate_reason"):
+            reasons.append(f"GATE_REASON:{result['gate_reason']}")
+        return reasons
+    if not distribution:
+        return [distribution_reason]
+    return ["EXACT_QUOTE_MISSING"]
+
+
 def _asian_total_contract(result: dict, totals: dict[int, float]):
     if result.get("gated") or not totals:
         return None
@@ -51,18 +64,11 @@ def _asian_total_contract(result: dict, totals: dict[int, float]):
     if direction not in {"Over", "Under"}:
         return None
 
-    def settlement(total: int) -> str:
-        def leg(value: float) -> float:
-            delta = total - value if direction == "Over" else value - total
-            return 1.0 if delta > 0 else -1.0 if delta < 0 else 0.0
-        quarter = abs(round(line * 4) % 2) == 1
-        outcome = (leg(line - 0.25) + leg(line + 0.25)) / 2 if quarter else leg(line)
-        return {1.0: WIN, 0.5: HALF_WIN, 0.0: PUSH, -0.5: HALF_LOSS, -1.0: LOSS}[outcome]
-
     outcome_order = (WIN, HALF_WIN, PUSH, HALF_LOSS, LOSS)
-    probabilities = {outcome: 0.0 for outcome in outcome_order}
-    for total, probability in totals.items():
-        probabilities[settlement(total)] += probability
+    # Reuse the exact five-state O/U contract used by LLM candidate economics.
+    # This removes a second quarter-line settlement implementation from the
+    # Best Bet selector.
+    probabilities = ou_settlement_probabilities(totals, direction, line)
     return BettingContract(
         market="over_under",
         selection=f"{direction} {line:g}",
@@ -219,7 +225,9 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
     if ou:
         contracts.append(ou)
     elif markets.get("over_under"):
-        unsupported["over_under"] = ["TOTAL_DISTRIBUTION_OR_EXACT_QUOTE_MISSING"]
+        unsupported["over_under"] = _contract_exclusion_reasons(
+            markets["over_under"], totals, "TOTAL_DISTRIBUTION_MISSING"
+        )
 
     for market, odds_key in (("btts", "btts"), ("double_chance", "double_chance"), ("1x2", "h2h")):
         if _policy_blocked(market):
@@ -262,7 +270,9 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
         if contract:
             contracts.append(contract)
         else:
-            unsupported[market] = ["MARGIN_DISTRIBUTION_OR_EXACT_QUOTE_MISSING"]
+            unsupported[market] = _contract_exclusion_reasons(
+                item, margins, "MARGIN_DISTRIBUTION_MISSING"
+            )
 
     try:
         radius = float(os.getenv("BEST_BET_ROBUST_UNCERTAINTY_RADIUS", _DEFAULT_UNCERTAINTY_RADIUS))

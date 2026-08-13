@@ -1,0 +1,391 @@
+"""One atomic DeepSeek budget for an entire prediction lifecycle.
+
+The module is the only seam that admits logical calls and provider attempts.
+It intentionally has no market dependency: exhausted/deadline/cancelled states
+are observable failures, never instructions to change Python economics.
+"""
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+from backend.core.llm_observability import PricingRegistry, normalize_error, normalize_purpose
+
+
+PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+
+
+class LLMBudgetError(RuntimeError):
+    def __init__(self, status: str, detail: str = ""):
+        super().__init__(detail or status)
+        self.status = status
+        self.detail = detail or status
+
+
+@dataclass(frozen=True)
+class PredictionLLMBudgetConfig:
+    max_total_calls: int = max(1, int(os.getenv("LLM_PREDICTION_MAX_PROVIDER_ATTEMPTS", "6")))
+    max_logical_calls: int = max(1, int(os.getenv("LLM_PREDICTION_MAX_LOGICAL_CALLS", "4")))
+    max_provider_attempts_per_logical: int = max(1, int(os.getenv("LLM_PREDICTION_MAX_ATTEMPTS_PER_LOGICAL", "2")))
+    max_window_s: float = max(1.0, float(os.getenv("LLM_PREDICTION_MAX_WINDOW_S", "90")))
+    kickoff_safety_margin_s: float = max(0.0, float(os.getenv("LLM_KICKOFF_SAFETY_MARGIN_S", "180")))
+    estimated_request_s: float = max(0.0, float(os.getenv("LLM_ESTIMATED_REQUEST_S", "15")))
+    canonical_reserved_slots: int = max(0, int(os.getenv("LLM_CANONICAL_RESERVED_SLOTS", "1")))
+    # Observability-only: never denies, cancels, or otherwise changes a call.
+    soft_cost_limit_usd: float | None = (float(os.getenv("LLM_COST_SOFT_LIMIT_USD")) if os.getenv("LLM_COST_SOFT_LIMIT_USD") else None)
+
+
+@dataclass
+class PredictionLLMBudget:
+    prediction_id: str
+    match_id: int | None
+    created_at: datetime
+    absolute_deadline: datetime
+    config: PredictionLLMBudgetConfig
+    budget_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    status: str = "ACTIVE"
+    calls_started: int = 0
+    calls_completed: int = 0
+    calls_failed: int = 0
+    logical_calls_started: int = 0
+    logical_calls_completed: int = 0
+    logical_calls_failed: int = 0
+    retry_count: int = 0
+    budget_exhausted_count: int = 0
+    deadline_aborted_count: int = 0
+    skipped_experiment_count: int = 0
+    cumulative_latency_ms: int = 0
+    attempts_by_purpose: dict[str, int] = field(default_factory=dict)
+    logical_by_purpose: dict[str, int] = field(default_factory=dict)
+    error_breakdown: dict[str, int] = field(default_factory=dict)
+    attempt_events: list[dict[str, Any]] = field(default_factory=list)
+    logical_events: list[dict[str, Any]] = field(default_factory=list)
+    cost_soft_limit_exceeded: bool = False
+    _logical: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def _now(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+    def _deny(self, status: str, *, experimental: bool = False) -> None:
+        self.error_breakdown[status] = self.error_breakdown.get(status, 0) + 1
+        if status in {"LLM_GLOBAL_BUDGET_EXHAUSTED", "PROBE_SKIPPED_BUDGET"}:
+            self.budget_exhausted_count += 1
+        if status in {"LLM_DEADLINE_EXCEEDED", "LLM_RETRY_ABORTED_DEADLINE"}:
+            self.deadline_aborted_count += 1
+        if experimental:
+            self.skipped_experiment_count += 1
+
+    def cancel(self, status: str = "LLM_REQUEST_CANCELLED") -> None:
+        with self._lock:
+            self.status = status
+
+    def admit_logical(self, *, purpose: str, priority: str, logical_id: str, metadata: dict[str, Any] | None = None) -> bool:
+        """Atomically reserve one logical operation; True means prior success."""
+        with self._lock:
+            now = self._now()
+            experimental = priority in {"P2", "P3"}
+            if self.status != "ACTIVE":
+                status = self.status if self.status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+                self._deny(status, experimental=experimental)
+                raise LLMBudgetError(status)
+            if now >= self.absolute_deadline:
+                self.status = "LLM_DEADLINE_EXCEEDED"
+                self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
+                raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+            existing = self._logical.get(logical_id)
+            if existing and existing.get("completed"):
+                return True
+            if existing:
+                return False
+            # P0 must remain admissible even when early shadow/research work was
+            # scheduled first (for example the optional context brief).  A lower
+            # priority caller is denied locally; it must never flip the whole
+            # prediction budget into a terminal state and starve canonical work.
+            logical_remaining = self.config.max_logical_calls - self.logical_calls_started
+            if self.logical_calls_started >= self.config.max_logical_calls or (
+                priority != "P0" and logical_remaining <= 1
+            ):
+                status = "PROBE_SKIPPED_BUDGET" if priority == "P3" else "LLM_GLOBAL_BUDGET_EXHAUSTED"
+                if status == "LLM_GLOBAL_BUDGET_EXHAUSTED" and priority == "P0":
+                    self.status = status
+                self._deny(status, experimental=experimental)
+                raise LLMBudgetError(status)
+            remaining = self.config.max_total_calls - self.calls_started
+            if priority != "P0" and remaining <= self.config.canonical_reserved_slots:
+                status = "PROBE_SKIPPED_BUDGET" if priority == "P3" else "LLM_GLOBAL_BUDGET_EXHAUSTED"
+                self._deny(status, experimental=True)
+                raise LLMBudgetError(status)
+            self._logical[logical_id] = {"purpose": normalize_purpose(purpose), "priority": priority, "attempts": 0, "completed": False,
+                                         "started_at": now.isoformat(), "metadata": dict(metadata or {})}
+            self.logical_calls_started += 1
+            normalized_purpose = self._logical[logical_id]["purpose"]
+            self.logical_by_purpose[normalized_purpose] = self.logical_by_purpose.get(normalized_purpose, 0) + 1
+            return False
+
+    def reserve_provider_attempt(self, *, logical_id: str, backoff_s: float = 0.0) -> None:
+        """Atomically reserve one physical request immediately before sending it."""
+        with self._lock:
+            now = self._now()
+            logical = self._logical.get(logical_id)
+            if logical is None:
+                raise LLMBudgetError("LLM_REQUEST_CANCELLED", "logical call was not admitted")
+            experimental = logical["priority"] in {"P2", "P3"}
+            if self.status != "ACTIVE":
+                status = self.status if self.status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+                self._deny(status, experimental=experimental)
+                raise LLMBudgetError(status)
+            if now >= self.absolute_deadline:
+                self.status = "LLM_DEADLINE_EXCEEDED"
+                self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
+                raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+            if backoff_s and now + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.absolute_deadline:
+                self._deny("LLM_RETRY_ABORTED_DEADLINE", experimental=experimental)
+                raise LLMBudgetError("LLM_RETRY_ABORTED_DEADLINE")
+            if self.calls_started >= self.config.max_total_calls:
+                status = "PROBE_SKIPPED_BUDGET" if logical["priority"] == "P3" else "LLM_GLOBAL_BUDGET_EXHAUSTED"
+                if status == "LLM_GLOBAL_BUDGET_EXHAUSTED" and logical["priority"] == "P0":
+                    self.status = status
+                self._deny(status, experimental=experimental)
+                raise LLMBudgetError(status)
+            if logical["attempts"] >= self.config.max_provider_attempts_per_logical:
+                self._deny("PROVIDER_RETRY_EXHAUSTED", experimental=experimental)
+                raise LLMBudgetError("PROVIDER_RETRY_EXHAUSTED")
+            # A new attempt means the previously reserved one returned an error
+            # that an inner provider/application retry decided to recover from.
+            # Close that audit event before opening the next one: no dangling
+            # STARTED attempts are left in a completed prediction audit.
+            for event in reversed(self.attempt_events):
+                if event["logical_id"] == logical_id and event["status"] == "STARTED":
+                    event["status"] = "RETRIED"
+                    event["latency_ms"] = None
+                    self.calls_completed += 1
+                    self.calls_failed += 1
+                    break
+            logical["attempts"] += 1
+            self.calls_started += 1
+            if logical["attempts"] > 1:
+                self.retry_count += 1
+            purpose = logical["purpose"]
+            self.attempts_by_purpose[purpose] = self.attempts_by_purpose.get(purpose, 0) + 1
+            self.attempt_events.append({
+                "attempt_id": uuid.uuid4().hex, "logical_id": logical_id, "purpose": purpose, "priority": logical["priority"],
+                "provider_attempt": logical["attempts"], "started_at": now.isoformat(),
+                "status": "STARTED", "input_tokens": None, "output_tokens": None,
+                "cached_input_tokens": None, "cache_miss_tokens": None,
+                "reasoning_tokens": None, "estimated_cost": None, "currency": "USD",
+                **logical.get("metadata", {}),
+            })
+
+    def check_backoff(self, *, logical_id: str, backoff_s: float) -> None:
+        """Reject a retry before sleeping when no useful request can follow it."""
+        with self._lock:
+            logical = self._logical.get(logical_id)
+            experimental = bool(logical and logical["priority"] in {"P2", "P3"})
+            if logical is None or self.status != "ACTIVE":
+                raise LLMBudgetError("LLM_REQUEST_CANCELLED")
+            if self._now() + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.absolute_deadline:
+                self._deny("LLM_RETRY_ABORTED_DEADLINE", experimental=experimental)
+                raise LLMBudgetError("LLM_RETRY_ABORTED_DEADLINE")
+
+    def assert_response_usable(self, *, logical_id: str) -> None:
+        """Reject a late in-flight response after cancel, supersession, or expiry."""
+        with self._lock:
+            logical = self._logical.get(logical_id)
+            experimental = bool(logical and logical["priority"] in {"P2", "P3"})
+            if logical is None:
+                raise LLMBudgetError("LLM_REQUEST_CANCELLED")
+            if self.status != "ACTIVE":
+                status = self.status if self.status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+                self._deny(status, experimental=experimental)
+                raise LLMBudgetError(status)
+            if self._now() >= self.absolute_deadline:
+                self.status = "LLM_DEADLINE_EXCEEDED"
+                self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
+                raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+
+    def response_lateness_ms(self) -> int:
+        """How far past the immutable prediction deadline the response arrived."""
+        with self._lock:
+            return max(0, round((self._now() - self.absolute_deadline).total_seconds() * 1000))
+
+    def complete(
+        self, *, logical_id: str, success: bool, latency_ms: int = 0,
+        error_status: str | None = None, provider_metadata: dict[str, Any] | None = None,
+    ) -> None:
+        with self._lock:
+            logical = self._logical.get(logical_id)
+            if logical is not None and success:
+                logical["completed"] = True
+                self.logical_calls_completed += 1
+            elif logical is not None:
+                self.logical_calls_failed += 1
+            if success:
+                self.calls_completed += 1
+            else:
+                self.calls_failed += 1
+            self.cumulative_latency_ms += max(0, int(latency_ms))
+            for event in reversed(self.attempt_events):
+                if event["logical_id"] == logical_id and event["status"] == "STARTED":
+                    is_late_response = bool(provider_metadata and provider_metadata.get("late_response"))
+                    event["status"] = (
+                        "SUCCESS" if success else "LATE_RESPONSE" if is_late_response
+                        else (error_status or "FAILED")
+                    )
+                    event["latency_ms"] = max(0, int(latency_ms))
+                    if provider_metadata:
+                        provider = provider_metadata.get("provider")
+                        model = provider_metadata.get("response_model") or provider_metadata.get("requested_model")
+                        pricing = PricingRegistry.load().estimate(
+                            provider=provider, model=model,
+                            input_tokens=provider_metadata.get("prompt_tokens"),
+                            output_tokens=provider_metadata.get("completion_tokens"),
+                            reasoning_tokens=provider_metadata.get("reasoning_tokens"),
+                            cached_input_tokens=provider_metadata.get("cache_hit_tokens"),
+                            at=event.get("started_at"),
+                        )
+                        event.update({
+                            "input_tokens": provider_metadata.get("prompt_tokens"),
+                            "output_tokens": provider_metadata.get("completion_tokens"),
+                            "reasoning_tokens": provider_metadata.get("reasoning_tokens"),
+                            "cached_input_tokens": provider_metadata.get("cache_hit_tokens"),
+                            "cache_hit_tokens": provider_metadata.get("cache_hit_tokens"),  # legacy snapshot alias
+                            "cache_miss_tokens": provider_metadata.get("cache_miss_tokens"),
+                            "cache_hit": provider_metadata.get("cache_hit_tokens", 0) > 0 if provider_metadata.get("cache_hit_tokens") is not None else None,
+                            "provider": provider,
+                            "requested_model": provider_metadata.get("requested_model"),
+                            "provider_model": provider_metadata.get("response_model"),
+                            "provider_fingerprint": provider_metadata.get("system_fingerprint"),
+                            "transport_protocol": provider_metadata.get("transport_protocol"),
+                            "http_status": provider_metadata.get("http_status"),
+                            "late_response": is_late_response,
+                            "late_by_ms": provider_metadata.get("late_by_ms"),
+                            **pricing,
+                        })
+                    if error_status:
+                        event["error_class"] = normalize_error(error_status)
+                    event["completed_at"] = self._now().isoformat()
+                    break
+            if logical is not None and (success or error_status):
+                terminal = success or (error_status and not str(error_status).endswith("RETRIED"))
+                if terminal:
+                    related = [event for event in self.attempt_events if event["logical_id"] == logical_id]
+                    costs = [event["estimated_cost"] for event in related if isinstance(event.get("estimated_cost"), (int, float))]
+                    self.logical_events = [event for event in self.logical_events if event["logical_call_id"] != logical_id]
+                    logical_started = datetime.fromisoformat(logical["started_at"])
+                    logical_latency = max(0, round((self._now() - logical_started).total_seconds() * 1000))
+                    self.logical_events.append({
+                        "logical_call_id": logical_id, "purpose": logical["purpose"], "priority": logical["priority"],
+                        "started_at": logical["started_at"], "completed_at": self._now().isoformat(),
+                        "total_attempts": len(related), "retry_count": max(0, len(related) - 1),
+                        "total_latency_ms": sum(int(event.get("latency_ms") or 0) for event in related),
+                        "end_to_end_latency_ms": logical_latency,
+                        "total_input_tokens": sum(event["input_tokens"] for event in related if isinstance(event.get("input_tokens"), int)) or None,
+                        "total_output_tokens": sum(event["output_tokens"] for event in related if isinstance(event.get("output_tokens"), int)) or None,
+                        "total_reasoning_tokens": sum(event["reasoning_tokens"] for event in related if isinstance(event.get("reasoning_tokens"), int)) or None,
+                        "total_estimated_cost": round(sum(costs), 10) if costs and len(costs) == len(related) else None,
+                        "final_status": "SUCCESS" if success else error_status, "budget_outcome": self.status,
+                        "metadata": dict(logical.get("metadata") or {}),
+                    })
+            known_cost = sum(event.get("estimated_cost") or 0.0 for event in self.attempt_events)
+            if self.config.soft_cost_limit_usd is not None and known_cost > self.config.soft_cost_limit_usd:
+                self.cost_soft_limit_exceeded = True
+            if error_status:
+                self.error_breakdown[error_status] = self.error_breakdown.get(error_status, 0) + 1
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "prediction_id": self.prediction_id, "match_id": self.match_id, "budget_id": self.budget_id,
+                "created_at": self.created_at.isoformat(), "absolute_deadline": self.absolute_deadline.isoformat(),
+                "max_total_calls": self.config.max_total_calls, "max_logical_calls": self.config.max_logical_calls,
+                "max_provider_attempts": self.config.max_provider_attempts_per_logical,
+                "max_provider_attempts_per_logical": self.config.max_provider_attempts_per_logical,
+                "calls_started": self.calls_started, "calls_completed": self.calls_completed,
+                "calls_failed": self.calls_failed, "logical_calls_started": self.logical_calls_started,
+                "logical_calls_completed": self.logical_calls_completed,
+                "logical_calls_failed": self.logical_calls_failed,
+                "retry_count": self.retry_count, "remaining_calls": max(0, self.config.max_total_calls - self.calls_started),
+                "budget_exhausted_count": self.budget_exhausted_count, "deadline_aborted_count": self.deadline_aborted_count,
+                "skipped_experiment_count": self.skipped_experiment_count, "cumulative_latency_ms": self.cumulative_latency_ms,
+                "attempts_by_purpose": dict(self.attempts_by_purpose), "logical_by_purpose": dict(self.logical_by_purpose),
+                "provider_error_breakdown": dict(self.error_breakdown), "status": self.status,
+                "cost_soft_limit_exceeded": self.cost_soft_limit_exceeded,
+                "soft_cost_limit_usd": self.config.soft_cost_limit_usd,
+                "attempts": list(self.attempt_events),
+                "logical_calls": list(self.logical_events),
+            }
+
+
+_registry_lock = threading.Lock()
+_registry: dict[str, PredictionLLMBudget] = {}
+_current_budget: ContextVar[PredictionLLMBudget | None] = ContextVar("prediction_llm_budget", default=None)
+_current_logical_id: ContextVar[str | None] = ContextVar("prediction_llm_logical_id", default=None)
+
+
+@contextmanager
+def provider_attempt_context(budget: PredictionLLMBudget | None, logical_id: str):
+    """Expose the admitted outer attempt to provider-internal retry code."""
+    token_budget = _current_budget.set(budget)
+    token_logical = _current_logical_id.set(logical_id)
+    try:
+        yield
+    finally:
+        _current_logical_id.reset(token_logical)
+        _current_budget.reset(token_budget)
+
+
+def reserve_nested_provider_attempt() -> None:
+    """Account an internal provider fallback/truncation retry under the same cap."""
+    budget, logical_id = _current_budget.get(), _current_logical_id.get()
+    if budget is not None and logical_id is not None:
+        budget.reserve_provider_attempt(logical_id=logical_id)
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=ZoneInfo("Asia/Jakarta")).astimezone(timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def get_or_create_budget(*, prediction_id: str | None, match_id: int | None, kickoff_at: datetime | None, config: PredictionLLMBudgetConfig | None = None) -> PredictionLLMBudget:
+    config = config or PredictionLLMBudgetConfig()
+    key = prediction_id or uuid.uuid4().hex
+    with _registry_lock:
+        existing = _registry.get(key)
+        if existing is not None:
+            return existing
+        now = datetime.now(timezone.utc)
+        candidates = [now + timedelta(seconds=config.max_window_s)]
+        kickoff = _as_utc(kickoff_at)
+        if kickoff is not None:
+            candidates.append(kickoff - timedelta(seconds=config.kickoff_safety_margin_s))
+        budget = PredictionLLMBudget(
+            prediction_id=key, match_id=match_id, created_at=now,
+            absolute_deadline=min(candidates), config=config,
+        )
+        _registry[key] = budget
+        return budget
+
+
+def cancel_prediction_budget(prediction_id: str, *, status: str = "LLM_REQUEST_CANCELLED") -> bool:
+    """Cancel not-yet-started LLM work for an externally stale prediction.
+
+    Transport cancellation is provider-specific and may not be available, but
+    every admission after this point fails closed and any late response remains
+    detached from the superseded prediction result.
+    """
+    with _registry_lock:
+        budget = _registry.get(prediction_id)
+    if budget is None:
+        return False
+    budget.cancel(status)
+    return True
