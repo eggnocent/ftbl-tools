@@ -24,6 +24,7 @@ from backend.core.config import (
 from backend.core.math.ensemble import _compute_ensemble_markets
 from backend.core.math.knockout import knockout_lambda_factor
 from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
+from backend.core.prediction.offensive_efficiency import evaluate_offensive_efficiency
 from backend.core.formatters.team import _format_team_section
 from backend.core.formatters.lineup import _format_lineup_section, _format_player_stats_section
 from backend.core.formatters.odds import _format_odds_section
@@ -2871,39 +2872,95 @@ def predict_match(
     # Threshold: hanya diterapkan jika |OffEff - 1.0| > 0.05 (>5% gap, bukan noise).
     # Cap: [0.82, 1.22] agar tidak melebih-lebihkan adjustment (sesuai paper).
     # Skipped saat adj_lambda sudah ada (opponent-adjusted) — OffEff sudah tidak applicable.
+    # Freeze a compact, pre-OffEff provenance record for future PIT policy
+    # selection.  This record is observational only: the live policy still
+    # executes the exact same arithmetic below.
+    def _offeff_side_capture(stats: dict, side: str, pre_lambda: float) -> dict:
+        prior = stats.get("_offeff_pit_capture") or {}
+        venue = "home" if side == "home" else "away"
+        return {
+            "matches_played": stats.get("matches_played"),
+            "overall_goals_pm": stats.get("avg_goals_for"),
+            "overall_xg_pm_post_leagueeff": stats.get("xg_per_match"),
+            "overall_xg_pm_pre_leagueeff": prior.get("overall_xg_pm_pre_leagueeff"),
+            "venue_goals_pm": stats.get(f"gf_{venue}_pm"),
+            "venue_xg_pm_post_leagueeff": stats.get(f"xg_{venue}_pm"),
+            "venue_xg_pm_pre_leagueeff": prior.get("venue_xg_pm_pre_leagueeff"),
+            "league_eff_factor": prior.get("league_eff_factor"),
+            "seasonal_blend": stats.get("seasonal_blend"),
+            "adj_lambda_present": stats.get("adj_lambda") is not None,
+            "pre_offeff_lambda": pre_lambda,
+        }
+
+    _offeff_pit_v1 = {
+        "capture_version": "offeff_pit_capture_v1",
+        "prediction_as_of": prediction_as_of,
+        "kickoff": kickoff_at.isoformat() if hasattr(kickoff_at, "isoformat") else kickoff_at,
+        "match_id": match_id,
+        "league": match_league,
+        "pre_offeff_lambda_home": lam_home_raw,
+        "pre_offeff_lambda_away": lam_away_raw,
+        "home": _offeff_side_capture(home_stats, "home", lam_home_raw),
+        "away": _offeff_side_capture(away_stats, "away", lam_away_raw),
+        "is_cup": bool(cup_context),
+        "is_nt": bool(match_league and match_league in _NT_COMPETITIONS),
+        "match_league": match_league,
+        "n_matches_for_variance": None,
+        "offeff_policy_version": "current_v1",
+    }
+    _offeff_h_eval = _offeff_a_eval = None
+
     _gf_h = home_stats.get("avg_goals_for")
     _xg_h = home_stats.get("xg_per_match")
     if (
         _gf_h is not None
         and _xg_h is not None
-        and float(_xg_h) > 0
         and home_stats.get("adj_lambda") is None
         and not _abl("off_eff")
     ):
-        _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
-        if abs(_off_eff_h - 1.0) > 0.05:
-            lam_home_raw = round(lam_home_raw * _off_eff_h, 3)
+        _offeff_h_eval = evaluate_offensive_efficiency(_gf_h, _xg_h)
+        if _offeff_h_eval.applied:
+            lam_home_raw = round(lam_home_raw * _offeff_h_eval.factor, 3)
             logger.info(
-                f"[OffEff] λ_home ×{_off_eff_h:.3f} "
+                f"[OffEff] λ_home ×{_offeff_h_eval.factor:.3f} "
                 f"(goals={_gf_h:.2f}/xG={_xg_h:.2f}, Malikov&Kim 2024)"
             )
+        elif _offeff_h_eval.reason != "OFFEFF_WITHIN_NEUTRAL_BAND":
+            logger.info("[OffEff] λ_home neutral: %s", _offeff_h_eval.reason)
 
     _gf_a = away_stats.get("avg_goals_for")
     _xg_a = away_stats.get("xg_per_match")
     if (
         _gf_a is not None
         and _xg_a is not None
-        and float(_xg_a) > 0
         and away_stats.get("adj_lambda") is None
         and not _abl("off_eff")
     ):
-        _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
-        if abs(_off_eff_a - 1.0) > 0.05:
-            lam_away_raw = round(lam_away_raw * _off_eff_a, 3)
+        _offeff_a_eval = evaluate_offensive_efficiency(_gf_a, _xg_a)
+        if _offeff_a_eval.applied:
+            lam_away_raw = round(lam_away_raw * _offeff_a_eval.factor, 3)
             logger.info(
-                f"[OffEff] λ_away ×{_off_eff_a:.3f} "
+                f"[OffEff] λ_away ×{_offeff_a_eval.factor:.3f} "
                 f"(goals={_gf_a:.2f}/xG={_xg_a:.2f}, Malikov&Kim 2024)"
             )
+        elif _offeff_a_eval.reason != "OFFEFF_WITHIN_NEUTRAL_BAND":
+            logger.info("[OffEff] λ_away neutral: %s", _offeff_a_eval.reason)
+
+    for _side, _evaluation, _stats in (
+        ("home", _offeff_h_eval, home_stats),
+        ("away", _offeff_a_eval, away_stats),
+    ):
+        _offeff_pit_v1[_side].update({
+            "current_raw_factor": (_evaluation.raw_factor if _evaluation else None),
+            "current_clipped_factor": (_evaluation.factor if _evaluation else 1.0),
+            "current_factor_applied": bool(_evaluation and _evaluation.applied),
+            "current_reason": (_evaluation.reason if _evaluation else (
+                "OFFEFF_ADJ_LAMBDA_SKIP" if _stats.get("adj_lambda") is not None
+                else "OFFEFF_ABLATED" if _abl("off_eff") else "OFFEFF_INPUT_MISSING"
+            )),
+        })
+    _offeff_pit_v1["post_offeff_lambda_home"] = lam_home_raw
+    _offeff_pit_v1["post_offeff_lambda_away"] = lam_away_raw
 
     # Apply L5 momentum blend (league-aware)
     # Default: 70% season + 30% L5
@@ -3262,6 +3319,18 @@ def predict_match(
     poisson_data["l5_adjusted"] = {"home": home_stats.get("l5_adjusted"),
                                    "away": away_stats.get("l5_adjusted")}   # form adj → disagreement flag (conf only)
     poisson_data["market_lambda_joint"] = _market_lambda_meta   # #5 joint_lambda_1xbet fit + fallback meta
+    # Retain the final, already-published mathematical context beside the
+    # pre-OffEff stage capture.  The audit evaluator never uses this to infer a
+    # missing baseline; it is only a consistency check for newly captured rows.
+    _offeff_pit_v1.update({
+        "final_lambda_home": lam_home,
+        "final_lambda_away": lam_away,
+        "var_home": var_home,
+        "var_away": var_away,
+        "n_matches_for_variance": _n_min_matches,
+        "final_p1x2_exact": dict(poisson_data.get("p1x2_exact") or {}),
+    })
+    poisson_data["offeff_pit_v1"] = _offeff_pit_v1
     league = home_stats.get("league", "Unknown")
 
     # ── GAP Over/Under Signal (Wheatcroft 2020) ──

@@ -568,6 +568,23 @@ class PredictionService:
                         f"  [HA-Cal] {match.league}: ha_ratio={_ha_ratio:.3f} → venue blend={_LEAGUE_HA_BLEND:.0%}"
                     )
 
+        # Freeze the xG scale that exists immediately before LeagueEff.  This is
+        # research-only provenance for the OffEff PIT evaluator; it is never
+        # read by the production lambda calculation.
+        _offeff_pre_league_eff = {
+            "home": {
+                "overall_xg_pm": home_stats.get("xg_per_match"),
+                "home_xg_pm": home_stats.get("xg_home_pm"),
+                "away_xg_pm": home_stats.get("xg_away_pm"),
+            },
+            "away": {
+                "overall_xg_pm": away_stats.get("xg_per_match"),
+                "home_xg_pm": away_stats.get("xg_home_pm"),
+                "away_xg_pm": away_stats.get("xg_away_pm"),
+            },
+        }
+        _offeff_league_eff_factor = None
+
         # [LeagueEff] Scale xG by league-wide efficiency — ONLY when HA is also weak.
         # PL: eff=0.911 + ha=1.006 → apply. La Liga: eff=0.886 + ha=1.526 → skip.
         # xG overestimation is only problematic when combined with broken home advantage.
@@ -577,6 +594,7 @@ class PredictionService:
                 and not _abl("league_eff")):
             _lg_eff = self._compute_league_xg_efficiency(match.league)
             if _lg_eff is not None:
+                _offeff_league_eff_factor = float(_lg_eff)
                 for _s in (home_stats, away_stats):
                     for _k in ("xg_per_match", "xg_home_pm", "xg_away_pm",
                                 "xg_home_last5", "xg_away_last5", "xg_last5"):
@@ -586,6 +604,17 @@ class PredictionService:
                     f"  [LeagueEff] {match.league}: xG ×{_lg_eff:.3f} "
                     f"(ha_ratio={_league_ha_ratio:.3f}<1.10 → eff scaling enabled)"
                 )
+
+        # This private payload is consumed only to persist a future immutable
+        # OffEff evaluation row.  It deliberately does not change lambda input,
+        # prompt construction, model selection, or market economics.
+        for _side, _stats in (("home", home_stats), ("away", away_stats)):
+            _stats["_offeff_pit_capture"] = {
+                "capture_version": "offeff_pit_capture_v1",
+                "overall_xg_pm_pre_leagueeff": _offeff_pre_league_eff[_side]["overall_xg_pm"],
+                "venue_xg_pm_pre_leagueeff": _offeff_pre_league_eff[_side][f"{_side}_xg_pm"],
+                "league_eff_factor": _offeff_league_eff_factor,
+            }
 
         # 2. Hitung record & streaks dari match history di DB
         logger.info(f"  [2/8] Calculating form & records...")
@@ -2228,6 +2257,11 @@ class PredictionService:
         try:
             from backend.core.prediction.lambda_trace import build_lambda_trace
             _pp = result.get("poisson_probs") or {}
+            # Research-only OffEff capture.  Its absence on historical rows is
+            # intentionally treated as an exclusion by the PIT selector; this
+            # does not alter prediction probability or economics.
+            if _feature_snapshot and isinstance(_pp.get("offeff_pit_v1"), dict):
+                _feature_snapshot["offeff_pit_v1"] = _pp["offeff_pit_v1"]
             _lt_lam_h = _pp.get("lambda_home")
             _lt_lam_a = _pp.get("lambda_away")
             _gf_v1 = (_feature_snapshot or {}).get("graph_features_v1", {})

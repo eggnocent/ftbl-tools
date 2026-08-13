@@ -12,6 +12,7 @@ import os
 
 from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.config import _UEFA_COMPETITIONS, _DOMESTIC_CUPS, _NT_COMPETITIONS
+from backend.core.prediction.offensive_efficiency import evaluate_offensive_efficiency
 
 _NT_MEAN_ATK = 1.35
 _NT_MEAN_DEF = 1.35
@@ -135,29 +136,33 @@ def compute_legacy_lambda(
     if (
         _gf_h is not None
         and _xg_h is not None
-        and float(_xg_h) > 0
         and home_stats.get("adj_lambda") is None
     ):
-        _off_eff_h = max(0.82, min(1.22, float(_gf_h) / float(_xg_h)))
-        if abs(_off_eff_h - 1.0) > 0.05:
+        _off_eff_h = evaluate_offensive_efficiency(_gf_h, _xg_h)
+        if _off_eff_h.applied:
             _ph = lam_home
-            lam_home = round(lam_home * _off_eff_h, 3)
-            meta["steps"].append({"name": "off_eff_home", "factor": _off_eff_h,
+            lam_home = round(lam_home * _off_eff_h.factor, 3)
+            meta["steps"].append({"name": "off_eff_home", "factor": _off_eff_h.factor,
+                                   "raw_factor": _off_eff_h.raw_factor,
                                    "before": _ph, "after": lam_home})
+        elif _off_eff_h.reason != "OFFEFF_WITHIN_NEUTRAL_BAND":
+            meta["warnings"].append(_off_eff_h.reason)
     _gf_a = away_stats.get("avg_goals_for")
     _xg_a = away_stats.get("xg_per_match")
     if (
         _gf_a is not None
         and _xg_a is not None
-        and float(_xg_a) > 0
         and away_stats.get("adj_lambda") is None
     ):
-        _off_eff_a = max(0.82, min(1.22, float(_gf_a) / float(_xg_a)))
-        if abs(_off_eff_a - 1.0) > 0.05:
+        _off_eff_a = evaluate_offensive_efficiency(_gf_a, _xg_a)
+        if _off_eff_a.applied:
             _pa = lam_away
-            lam_away = round(lam_away * _off_eff_a, 3)
-            meta["steps"].append({"name": "off_eff_away", "factor": _off_eff_a,
+            lam_away = round(lam_away * _off_eff_a.factor, 3)
+            meta["steps"].append({"name": "off_eff_away", "factor": _off_eff_a.factor,
+                                   "raw_factor": _off_eff_a.raw_factor,
                                    "before": _pa, "after": lam_away})
+        elif _off_eff_a.reason != "OFFEFF_WITHIN_NEUTRAL_BAND":
+            meta["warnings"].append(_off_eff_a.reason)
 
     # Step 5: L5 momentum
     _l5_w = 0.50 if match_league in _HIGH_VARIANCE_LEAGUES else 0.30
