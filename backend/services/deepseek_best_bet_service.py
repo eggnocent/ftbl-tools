@@ -1,0 +1,201 @@
+"""DeepSeek Best Bet selection over already validated economic candidates."""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+from collections.abc import Callable
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+SELECTION_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "selected_candidate_id": {"type": ["string", "null"]},
+        "no_bet": {"type": "boolean"},
+        "reasoning": {"type": "string"},
+        "risk_summary": {"type": "string"},
+    },
+    "required": ["selected_candidate_id", "no_bet", "reasoning", "risk_summary"],
+}
+
+
+def executable_candidates(diagnostic: dict | None) -> list[dict]:
+    """Return only candidates that can be executed at the frozen quote."""
+    return [
+        copy.deepcopy(row)
+        for row in (diagnostic or {}).get("candidates") or []
+        if row.get("eligible") is True
+        and row.get("economics_status") == "AVAILABLE"
+        and row.get("market_candidate_id")
+        and row.get("entry_odds", row.get("odds")) is not None
+    ]
+
+
+def _publish(result: dict, candidate: dict, response: dict) -> dict:
+    market_result = result.get(candidate["market"]) or {}
+    result["best_bet"] = {
+        "market": candidate["market"],
+        "selection": candidate["selection"],
+        "confidence": market_result.get("confidence"),
+        "edge": market_result.get("edge"),
+        "model_probability": candidate.get("model_probability"),
+        "implied_probability": candidate.get("implied_probability"),
+        "expected_value": candidate.get("expected_value"),
+        "robust_expected_value": candidate.get("robust_expected_value"),
+        "fair_odds": candidate.get("fair_odds"),
+        "entry_odds": candidate.get("entry_odds", candidate.get("odds")),
+        "quote_source": candidate.get("quote_source"),
+        "quote_observed_at": candidate.get("quote_observed_at"),
+        "market_candidate_id": candidate["market_candidate_id"],
+        "economics_status": "AVAILABLE",
+        "best_bet_eligible": True,
+        "selector_arm": "deepseek",
+        "reasoning": response.get("reasoning") or "DeepSeek selected an executable economic candidate.",
+        "deepseek_risk_summary": response.get("risk_summary") or "",
+    }
+    result["deepseek_best_bet"] = {
+        "selector": "deepseek",
+        "selected_candidate_id": candidate["market_candidate_id"],
+        "validated": True,
+        "reasoning": response.get("reasoning") or "",
+        "risk_summary": response.get("risk_summary") or "",
+    }
+    return candidate
+
+
+def select_validated_candidate(
+    result: dict,
+    diagnostic: dict,
+    *,
+    chooser: Callable[[list[dict]], dict],
+) -> dict:
+    """Apply a DeepSeek choice and fail closed unless it names an eligible row."""
+    candidates = executable_candidates(diagnostic)
+    if not candidates:
+        result["best_bet"] = None
+        result["deepseek_best_bet"] = {
+            "selector": "deepseek", "validated": False,
+            "reason": "NO_EXECUTABLE_CANDIDATE",
+        }
+        raise ValueError("no executable candidate selected")
+
+    response = chooser(candidates) or {}
+    if response.get("no_bet"):
+        result["best_bet"] = None
+        result["deepseek_best_bet"] = {
+            "selector": "deepseek", "validated": False,
+            "reason": "DEEPSEEK_NO_BET", "response": response,
+        }
+        raise ValueError("no executable candidate selected")
+
+    selected_id = response.get("selected_candidate_id")
+    candidate = next((row for row in candidates if row["market_candidate_id"] == selected_id), None)
+    if candidate is None:
+        result["best_bet"] = None
+        result["deepseek_best_bet"] = {
+            "selector": "deepseek", "validated": False,
+            "reason": "INVALID_SELECTED_CANDIDATE", "response": response,
+        }
+        raise ValueError("selected candidate is not an eligible executable candidate")
+
+    return _publish(result, candidate, response)
+
+
+def build_selection_messages(home_team: str, away_team: str, candidates: list[dict]) -> list[dict]:
+    compact = [
+        {
+            "candidate_id": row["market_candidate_id"],
+            "market": row["market"],
+            "selection": row["selection"],
+            "odds": row.get("entry_odds", row.get("odds")),
+            "model_probability": row.get("model_probability"),
+            "fair_odds": row.get("fair_odds"),
+            "expected_value": row.get("expected_value"),
+            "robust_expected_value": row.get("robust_expected_value"),
+            "confidence": row.get("confidence"),
+        }
+        for row in candidates
+    ]
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You are the final Best Bet selector. Choose exactly one candidate_id "
+                "from the supplied executable candidates, or choose no_bet. Do not "
+                "invent markets, odds, probabilities, or candidate IDs. Return JSON only."
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps({
+                "match": f"{home_team} vs {away_team}",
+                "candidates": compact,
+                "output": {
+                    "selected_candidate_id": "candidate_id or null",
+                    "no_bet": "boolean",
+                    "reasoning": "short reason",
+                    "risk_summary": "short risk summary",
+                },
+            }, ensure_ascii=False),
+        },
+    ]
+
+
+def choose_with_deepseek(
+    result: dict,
+    diagnostic: dict,
+    *,
+    home_team: str,
+    away_team: str,
+    model: str,
+    budget=None,
+) -> dict:
+    """Call DeepSeek and publish only a validated executable selection."""
+    from backend.core.llm_provider import chat_structured_logprobs
+    from backend.core.llm_runtime_policy import execute_canonical
+
+    candidates = executable_candidates(diagnostic)
+    if not candidates:
+        fail_closed(result, "NO_EXECUTABLE_CANDIDATE")
+        raise ValueError("no executable candidate selected")
+    messages = build_selection_messages(home_team, away_team, candidates)
+
+    def _call():
+        content, _ = chat_structured_logprobs(
+            model=model,
+            messages=messages,
+            options={"temperature": 0.0, "top_p": 0.9, "num_predict": 500},
+            json_schema=SELECTION_SCHEMA,
+            schema_name="deepseek_best_bet_selection",
+            want_logprobs=False,
+            allow_thinking=False,
+            allow_strict_tool=True,
+        )
+        return json.loads(content)
+
+    response, _runtime = execute_canonical(
+        _call,
+        budget=budget,
+        purpose="deepseek_best_bet_selection",
+        priority="P0",
+        logical_id="deepseek_best_bet_selection",
+    )
+    selected = select_validated_candidate(result, diagnostic, chooser=lambda _: response)
+    result["deepseek_best_bet"]["runtime"] = _runtime
+    logger.info(
+        "[DeepSeek-BestBet] selected market=%s selection=%s candidate_id=%s",
+        selected["market"], selected["selection"], selected["market_candidate_id"],
+    )
+    return {"status": "VALID", "response": response, "candidate": selected}
+
+
+def fail_closed(result: dict, reason: str, detail: str | None = None) -> None:
+    result["best_bet"] = None
+    result["deepseek_best_bet"] = {
+        "selector": "deepseek", "validated": False, "reason": reason,
+        "detail": (detail or "")[:240],
+    }

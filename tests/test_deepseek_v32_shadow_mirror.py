@@ -124,6 +124,31 @@ def _valid_runner(request, **_kwargs):
     }
 
 
+def test_research_policy_skip_is_not_classified_as_provider_failure(db):
+    def policy_skip_runner(_request, **_kwargs):
+        return {
+            "validation_status": "V32_RESEARCH_SHADOW_ONLY_REQUIRED",
+            "raw": {"assessment": "unavailable", "claims": []},
+            "provider_runtime": {
+                "status": "V32_RESEARCH_SHADOW_ONLY_REQUIRED",
+                "detail": "production assignment is forbidden",
+            },
+            "research_only": True,
+            "production_effect": False,
+        }
+
+    row = collect_v32_shadow_observation(
+        db,
+        request=_request(prediction_id="policy-skip", match_id=1),
+        assessment_runner=policy_skip_runner,
+    )
+
+    assert row.status == "SKIPPED_GOVERNANCE"
+    assert row.skip_reason == "V32_RESEARCH_SHADOW_ONLY_REQUIRED"
+    assert row.error_detail == "production assignment is forbidden"
+    assert row.production_effect == "NONE"
+
+
 def test_control_can_run_shadow_without_mutating_production(db):
     request = _request()
     before = copy.deepcopy(request["production_result"])

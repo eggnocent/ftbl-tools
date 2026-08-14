@@ -68,7 +68,7 @@ def uncertainty_by_contract(db, contracts: Iterable) -> dict[str, UncertaintyEst
     """Resolve specific → market → global evidence, then static fallback."""
     contracts = list(contracts)
     rows = db.query(BestBetDecisionSnapshot).filter(
-        BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production")),
+        BestBetDecisionSnapshot.selector_arm.in_(("deepseek", "robust_ev_shadow", "robust_ev_production")),
         BestBetDecisionSnapshot.selection_status.in_(("SHADOW_PICK", "PRODUCTION_PICK")),
         BestBetDecisionSnapshot.settlement_status == "SETTLED",
     ).all()

@@ -542,7 +542,16 @@ def _legacy_candidate(diagnostic: dict, result: dict, legacy_best_bet: dict | No
 def capture_economic_shadow(db, *, match, result: dict, market_odds: dict | None,
                             legacy_best_bet: dict | None = None) -> BestBetDecisionSnapshot:
     diagnostic = build_economic_shadow(result, market_odds, db=db)
-    best = diagnostic.get("best") or {}
+    deepseek_meta = result.get("deepseek_best_bet") or {}
+    deepseek_id = deepseek_meta.get("selected_candidate_id") if deepseek_meta.get("validated") else None
+    best = next(
+        (row for row in diagnostic.get("candidates") or []
+         if row.get("market_candidate_id") == deepseek_id),
+        None,
+    )
+    if best is None and "deepseek_best_bet" not in result:
+        best = diagnostic.get("best") or {}
+    best = best or {}
     legacy_best_bet = legacy_best_bet or (
         result.get("best_bet") if isinstance(result.get("best_bet"), dict) else None
     )
@@ -554,8 +563,14 @@ def capture_economic_shadow(db, *, match, result: dict, market_odds: dict | None
         "legacy_best_bet": legacy_best_bet,
     }
     active_arm = configured_selector_arm()
-    robust_arm = "robust_ev_production" if active_arm == "robust_ev_production" else "robust_ev_shadow"
-    robust_status = "PRODUCTION_PICK" if robust_arm == "robust_ev_production" and best else diagnostic["selection_status"]
+    robust_arm = "deepseek" if deepseek_id else (
+        "robust_ev_production" if active_arm == "robust_ev_production" else "robust_ev_shadow"
+    )
+    robust_status = (
+        "PRODUCTION_PICK" if best and robust_arm in {"deepseek", "robust_ev_production"}
+        else "NO_BET" if "deepseek_best_bet" in result
+        else diagnostic["selection_status"]
+    )
     snapshot = _snapshot_from_candidate(
         match=match, candidate=best, selector_arm=robust_arm,
         policy_version=POLICY_VERSION, selection_status=robust_status, legacy_payload=payload,

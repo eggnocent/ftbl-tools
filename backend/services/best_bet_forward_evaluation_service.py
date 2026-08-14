@@ -81,7 +81,7 @@ def settle_finished_best_bet_snapshots(db: Session, *, limit: int | None = None)
         db.query(BestBetDecisionSnapshot, Match)
         .join(Match, Match.id == BestBetDecisionSnapshot.match_id)
         .filter(
-            BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production", "legacy")),
+            BestBetDecisionSnapshot.selector_arm.in_(("deepseek", "robust_ev_shadow", "robust_ev_production", "legacy")),
             BestBetDecisionSnapshot.selection_status.in_(("SHADOW_PICK", "PRODUCTION_PICK", "LEGACY_PICK")),
             BestBetDecisionSnapshot.active_odds > 1.0,
             BestBetDecisionSnapshot.settlement_status == "PENDING",
@@ -150,7 +150,7 @@ def capture_closing_snapshots(db: Session, *, match: Match, closing_odds: dict |
     """
     rows = db.query(BestBetDecisionSnapshot).filter(
         BestBetDecisionSnapshot.match_id == match.id,
-        BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production", "legacy")),
+        BestBetDecisionSnapshot.selector_arm.in_(("deepseek", "robust_ev_shadow", "robust_ev_production", "legacy")),
         BestBetDecisionSnapshot.selection_status.in_(("SHADOW_PICK", "PRODUCTION_PICK", "LEGACY_PICK")),
         BestBetDecisionSnapshot.active_odds > 1.0,
         BestBetDecisionSnapshot.closing_odds.is_(None),
@@ -174,7 +174,7 @@ def evaluate_promotion_evidence(db) -> dict:
     from backend.core.best_bet_forward_metrics import promotion_gate, summarize
 
     rows = db.query(BestBetDecisionSnapshot).filter(
-        BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production", "legacy")),
+        BestBetDecisionSnapshot.selector_arm.in_(("deepseek", "robust_ev_shadow", "robust_ev_production", "legacy")),
     ).all()
     groups = {"robust_ev": [], "legacy": []}
     legacy_unexecutable_count = 0

@@ -71,6 +71,19 @@ def production_canary_runtime_summary(
     applied_delta = diagnostic.get("applied_delta")
     mutation = diagnostic.get("status") == "CANARY_APPLIED" and isinstance(applied_delta, (int, float)) and abs(applied_delta) > 1e-12
     provider_status = critical[-1].get("status") if critical else "NOT_CALLED"
+    treatment_exposure = diagnostic.get("treatment_exposure")
+    exposure_reason = diagnostic.get("exposure_reason")
+    # Evidence can invalidate the treatment after the critical provider call
+    # has already completed.  Older fallback branches left the diagnostic at
+    # NOT_ATTEMPTED; derive the exposure from the physical provider audit so
+    # telemetry cannot claim that a successful call never happened.
+    if (
+        provider_status not in {"NOT_CALLED", "NOT_ATTEMPTED"}
+        and treatment_exposure == "NOT_ATTEMPTED"
+        and temporal_status != "KICKOFF_DEADLINE_EXPIRED"
+    ):
+        treatment_exposure = "ATTEMPTED_NO_MUTATION"
+        exposure_reason = exposure_reason or "EVIDENCE_INSUFFICIENT"
     return {
         "assignment": assignment.get("assigned_arm") or diagnostic.get("assigned_arm") or "CONTROL",
         "treatment_id": assignment.get("treatment_id") or diagnostic.get("treatment_id"),
@@ -90,8 +103,8 @@ def production_canary_runtime_summary(
         "temporal_status": temporal_status,
         "deadline_lateness_ms": max(0, int(budget_snapshot.get("deadline_lateness_ms") or 0)),
         "treatment_eligible": diagnostic.get("treatment_eligible", temporal_status == "ELIGIBLE"),
-        "treatment_exposure": diagnostic.get("treatment_exposure"),
-        "exposure_reason": diagnostic.get("exposure_reason"),
+        "treatment_exposure": treatment_exposure,
+        "exposure_reason": exposure_reason,
     }
 
 
@@ -300,7 +313,8 @@ def production_canary_assignment(db, *, cohort_key: str | int,
 
 
 def unavailable_production_canary(*, assignment: Mapping[str, Any], control_result: Mapping[str, Any],
-                                  reason: str, detail: str | None = None) -> dict[str, Any]:
+                                  reason: str, detail: str | None = None,
+                                  context_assessment: Mapping[str, Any] | None = None) -> dict[str, Any]:
     raw_p1x2 = ((control_result.get("poisson_probs") or {}).get("p1x2") or {})
     control_probabilities = None
     if raw_p1x2:
@@ -309,6 +323,20 @@ def unavailable_production_canary(*, assignment: Mapping[str, Any], control_resu
             control_probabilities = as_hda(raw_p1x2)
         except (TypeError, ValueError):
             control_probabilities = None
+    context = dict(context_assessment or {})
+    runtime = dict(context.get("provider_runtime") or {})
+    provider_status = context.get("provider_status") or runtime.get("status")
+    telemetry = {}
+    if context_assessment is not None:
+        provider_status = str(provider_status or "NOT_CALLED")
+        attempted = provider_status not in {"NOT_CALLED", "NOT_ATTEMPTED"}
+        telemetry = {
+            "provider_status": provider_status,
+            "treatment_eligible": True,
+            "treatment_exposure": "ATTEMPTED_NO_MUTATION" if attempted else "NOT_ATTEMPTED",
+            "exposure_reason": "EVIDENCE_INSUFFICIENT"
+            if str(reason).startswith("EVIDENCE_INSUFFICIENT") else reason,
+        }
     return {
         "status": "CANARY_UNAVAILABLE" if assignment.get("assigned_arm") == "CANARY" else "CONTROL_PYTHON_ONLY",
         "reason": reason, "detail": detail,
@@ -327,6 +355,7 @@ def unavailable_production_canary(*, assignment: Mapping[str, Any], control_resu
         "published_result": copy.deepcopy(dict(control_result)),
         "prediction_authority": "PYTHON", "llm_treatment_status": "UNAVAILABLE",
         "llm_effect": "NONE", "real_money_execution": False,
+        **telemetry,
     }
 
 
@@ -375,12 +404,13 @@ def run_production_canary(*, assignment: Mapping[str, Any], observed_identity: M
         if not composition:
             return unavailable_production_canary(
                 assignment=assignment, control_result=control_result,
-                reason="EVIDENCE_COMPOSITION_MISSING",
+                reason="EVIDENCE_COMPOSITION_MISSING", context_assessment=context_assessment,
             )
         if composition.get("provider_eligible") is not True:
             return unavailable_production_canary(
                 assignment=assignment, control_result=control_result,
                 reason=str(composition.get("reason") or "EVIDENCE_INSUFFICIENT"),
+                context_assessment=context_assessment,
             )
         if int(composition.get("novel_evidence_count") or 0) <= 0:
             effective_cap = min(
@@ -390,7 +420,7 @@ def run_production_canary(*, assignment: Mapping[str, Any], observed_identity: M
             if effective_cap <= 0.0:
                 return unavailable_production_canary(
                     assignment=assignment, control_result=control_result,
-                    reason="CORROBORATIVE_ONLY_CAP_UNAVAILABLE",
+                    reason="CORROBORATIVE_ONLY_CAP_UNAVAILABLE", context_assessment=context_assessment,
                 )
     try:
         result = run_bounded_influence(
@@ -408,7 +438,7 @@ def run_production_canary(*, assignment: Mapping[str, Any], observed_identity: M
         fallback_control.setdefault("poisson_probs", copy.deepcopy(dict(poisson_data)))
         output = unavailable_production_canary(
             assignment=assignment, control_result=fallback_control,
-            reason=str(exc) or "CANARY_RECOMPUTE_FAILED",
+            reason=str(exc) or "CANARY_RECOMPUTE_FAILED", context_assessment=context_assessment,
         )
         output["published_result"] = copy.deepcopy(dict(control_result))
         output.update({

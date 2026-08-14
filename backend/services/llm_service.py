@@ -3550,6 +3550,10 @@ def predict_match(
                 else "production_control" if _canary_status == "CONTROL_PYTHON_ONLY"
                 else "python_canary_fallback"
             )
+            # Keep probability authority/mode separate from the later Best Bet
+            # selector.  A Canary evidence fallback can still be followed by
+            # a valid DeepSeek Best Bet selection call.
+            result["probability_mode"] = result["prediction_mode"]
             result["llm_status"] = (
                 "AVAILABLE" if _canary_status == "CANARY_APPLIED"
                 else "NOT_ASSIGNED" if _canary_status == "CONTROL_PYTHON_ONLY"

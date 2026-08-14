@@ -392,6 +392,35 @@ def test_runtime_summary_reports_window_preprocessing_and_critical_latency():
     assert summary["mutation_applied"] is True
 
 
+def test_runtime_summary_marks_provider_success_as_attempted_no_mutation():
+    from backend.core.production_early_canary import production_canary_runtime_summary
+
+    summary = production_canary_runtime_summary(
+        assignment={"assigned_arm": "CANARY", "treatment_id": "t1"},
+        diagnostic={
+            "status": "CANARY_UNAVAILABLE",
+            "reason": "EVIDENCE_INSUFFICIENT",
+            "treatment_exposure": "NOT_ATTEMPTED",
+        },
+        context_assessment={"validation_status": "EVIDENCE_INSUFFICIENT"},
+        budget_snapshot={
+            "created_at": "2026-08-12T12:44:18.250+00:00",
+            "absolute_deadline": "2026-08-12T12:45:48.250+00:00",
+            "temporal_status": "ELIGIBLE",
+            "attempts": [{
+                "purpose": "1x2_context_assessment", "priority": "P0",
+                "started_at": "2026-08-12T12:44:28.450+00:00",
+                "latency_ms": 1200, "status": "SUCCESS",
+            }],
+        },
+        legacy_probe="skipped", legacy_probe_reason="LEGACY_PROBE_DISABLED_PRODUCTION",
+    )
+
+    assert summary["provider_status"] == "SUCCESS"
+    assert summary["treatment_exposure"] == "ATTEMPTED_NO_MUTATION"
+    assert summary["exposure_reason"] == "EVIDENCE_INSUFFICIENT"
+
+
 def test_temporally_expired_canary_is_not_a_provider_or_evidence_fallback():
     from backend.core.production_early_canary import run_production_canary
 
@@ -654,6 +683,33 @@ def test_evidence_failure_reason_is_normalized_and_keeps_control_probabilities()
     assert output["control"]["probabilities"] == {"Home": .55, "Draw": .27, "Away": .18}
 
 
+def test_provider_success_with_insufficient_evidence_is_attempted_without_mutation():
+    from backend.core.production_early_canary import run_production_canary
+
+    identity = _v2_identity()
+    output = run_production_canary(
+        assignment={"assigned": True, "assigned_arm": "CANARY", "treatment": identity,
+                    "treatment_id": identity["treatment_id"], "max_probability_delta": .01},
+        observed_identity=identity,
+        context_assessment={
+            "validation_status": "EVIDENCE_INSUFFICIENT",
+            "provider_status": "SUCCESS",
+            "evidence_composition": {
+                "provider_eligible": False,
+                "reason": "EVIDENCE_INSUFFICIENT_CATEGORIES",
+            },
+            "raw": {},
+        },
+        poisson_data={"p1x2": {"home": 55, "draw": 27, "away": 18}},
+        selection_kwargs={}, control_result={"1x2": {"prediction": "Home"}}, market_odds={},
+    )
+
+    assert output["provider_status"] == "SUCCESS"
+    assert output["treatment_eligible"] is True
+    assert output["treatment_exposure"] == "ATTEMPTED_NO_MUTATION"
+    assert output["exposure_reason"] == "EVIDENCE_INSUFFICIENT"
+
+
 def test_public_serializer_hides_canary_diagnostics():
     from backend.core.deepseek_compliance import public_analysis_view
 
@@ -885,6 +941,9 @@ def test_prediction_service_persists_canary_fallback_denominator():
             "assigned_arm": "CANARY", "treatment_id": _identity()["treatment_id"],
             "llm_effect": "NONE", "prediction_authority": "PYTHON",
             "llm_treatment_status": "UNAVAILABLE", "real_money_execution": False,
+            "provider_status": "SUCCESS", "treatment_eligible": True,
+            "treatment_exposure": "ATTEMPTED_NO_MUTATION",
+            "exposure_reason": "EVIDENCE_INSUFFICIENT",
             "control": {"probabilities": {"Home": .55, "Draw": .27, "Away": .18}},
             "assignment": {
                 "treatment_id": _identity()["treatment_id"], "assignment_version": "v1",
@@ -896,6 +955,8 @@ def test_prediction_service_persists_canary_fallback_denominator():
     assert row.assigned_arm == "CANARY"
     assert row.status == "CANARY_UNAVAILABLE"
     assert row.fallback_reason == "EVIDENCE_INSUFFICIENT"
+    assert row.integrity_json["provider_status"] == "SUCCESS"
+    assert row.integrity_json["treatment_exposure"] == "ATTEMPTED_NO_MUTATION"
     assert row.treatment_json is None
     assert row.real_money_execution is False
     db.close()
@@ -969,7 +1030,8 @@ def test_canary_health_counts_unique_assignment_matches_and_prediction_observati
             llm_effect="NONE", fallback_reason="KICKOFF_DEADLINE_EXPIRED" if temporal else "EVIDENCE_INSUFFICIENT",
             real_money_execution=False, control_json={}, treatment_json=None,
             integrity_json={"treatment_eligible": not temporal,
-                            "exposure_reason": "KICKOFF_DEADLINE_EXPIRED" if temporal else None},
+                            "treatment_exposure": "NOT_ATTEMPTED" if temporal else "ATTEMPTED_NO_MUTATION",
+                            "exposure_reason": "KICKOFF_DEADLINE_EXPIRED" if temporal else "EVIDENCE_INSUFFICIENT"},
         ))
     db.add_all([
         LLMProviderAttemptAudit(
@@ -996,6 +1058,8 @@ def test_canary_health_counts_unique_assignment_matches_and_prediction_observati
     assert health["assigned_canary_count"] == 2
     assert health["eligible_canary_count"] == 1
     assert health["provider_attempted_count"] == 1
+    assert health["attempted_no_mutation_count"] == 1
+    assert health["evidence_insufficient_after_provider_count"] == 1
     assert health["treatment_applied_count"] == 0
     assert health["temporal_expired_count"] == 1
     assert health["current_treatment_critical_latency"]["p95_ms"] == 120

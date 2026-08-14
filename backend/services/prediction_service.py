@@ -1979,14 +1979,70 @@ class PredictionService:
             try:
                 from backend.services.best_bet_economics_service import apply_configured_selector
                 _economic_diagnostic = apply_configured_selector(result, market_odds, db=self.db)
+                if _economic_diagnostic is None:
+                    # DeepSeek Best Bet is the explicit production contract;
+                    # do not let a legacy/shadow selector-arm environment
+                    # silently bypass the candidate set it must choose from.
+                    from backend.services.best_bet_economics_service import build_economic_shadow
+                    _economic_diagnostic = build_economic_shadow(result, market_odds, db=self.db)
                 if _economic_diagnostic is not None:
                     result["best_bet_economics"] = _economic_diagnostic
+                    result["best_bet_economics"]["selector_arm"] = "deepseek"
+                    result["best_bet_selector"] = "deepseek"
+                    result["best_bet_selection_status"] = "DEEPSEEK_PENDING"
+                    result["best_bet_economics"]["selection_status"] = "DEEPSEEK_PENDING"
                     logger.info(
                         "       [BestBet-Econ] arm=%s status=%s market=%s",
                         _economic_diagnostic.get("selector_arm"),
                         _economic_diagnostic.get("selection_status"),
                         (result.get("best_bet") or {}).get("market"),
                     )
+
+                    # DeepSeek is the production Best Bet decision-maker.  The
+                    # deterministic economics layer still owns quote identity,
+                    # settlement, EV and eligibility; DeepSeek may only rank
+                    # the resulting executable candidate IDs.  Any provider or
+                    # contract failure is deliberately fail-closed to NO_BET.
+                    from backend.services.deepseek_best_bet_service import (
+                        choose_with_deepseek,
+                        fail_closed as fail_closed_deepseek,
+                    )
+                    try:
+                        _deepseek_selection = choose_with_deepseek(
+                            result,
+                            _economic_diagnostic,
+                            home_team=match.home_team,
+                            away_team=match.away_team,
+                            model=self.model,
+                            budget=_prediction_llm_budget,
+                        )
+                        result["best_bet_economics"]["selection_status"] = "DEEPSEEK_PICK"
+                        result["best_bet_selection_status"] = "DEEPSEEK_PICK"
+                        result["best_bet_economics"]["deepseek_selection"] = _deepseek_selection
+                        logger.info(
+                            "       [BestBet-DeepSeek] validated market=%s selection=%s",
+                            (result.get("best_bet") or {}).get("market"),
+                            (result.get("best_bet") or {}).get("selection"),
+                        )
+                        logger.info(
+                            "       [BestBet-Final] selector=deepseek market=%s selection=%s",
+                            (result.get("best_bet") or {}).get("market") or "NO_BET",
+                            (result.get("best_bet") or {}).get("selection") or "—",
+                        )
+                    except Exception as _deepseek_bb_err:
+                        fail_closed_deepseek(
+                            result,
+                            "DEEPSEEK_SELECTION_UNAVAILABLE",
+                            str(_deepseek_bb_err),
+                        )
+                        result["best_bet_selector"] = "deepseek"
+                        result["best_bet_selection_status"] = "NO_BET"
+                        result["best_bet_economics"]["selection_status"] = "NO_BET"
+                        logger.error(
+                            "       [BestBet-DeepSeek] failed closed: %s",
+                            _deepseek_bb_err,
+                        )
+                        logger.info("       [BestBet-Final] selector=deepseek market=NO_BET selection=—")
             except Exception as _bb_econ_select_err:
                 # The approved production arm still fails closed if the
                 # deterministic economic contract cannot be constructed.
@@ -1999,6 +2055,12 @@ class PredictionService:
 
         # Persist only after the normal Python readiness/economic selector has
         # produced the actual published treatment Best Bet.
+        result.setdefault("probability_mode", result.get("prediction_mode", "python_only"))
+        result.setdefault("best_bet_selector", "deepseek" if result.get("best_bet_economics") else "none")
+        result.setdefault(
+            "best_bet_selection_status",
+            "DEEPSEEK_PICK" if (result.get("deepseek_best_bet") or {}).get("validated") else "NO_BET",
+        )
         _canary_diag = result.get("production_canary") or {}
         if _canary_diag.get("status") == "CANARY_APPLIED":
             _control_arm = _canary_diag.get("control") or {}

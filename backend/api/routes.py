@@ -8774,6 +8774,11 @@ def _match_to_dict(m: Match) -> dict:
     if getattr(m, "best_bet", None):
         try:
             best_bet = _json.loads(m.best_bet)
+            # Public API compatibility: economic Best Bet stores the frozen
+            # executable quote as `entry_odds`; the UI contract historically
+            # consumed `odds`.
+            if isinstance(best_bet, dict) and "odds" not in best_bet:
+                best_bet["odds"] = best_bet.get("entry_odds")
         except Exception:
             pass
     best_bet_suppressed = None
@@ -8839,6 +8844,7 @@ def _prediction_to_dict(p: Prediction) -> dict:
         "execution_status": p.execution_status,
         "quote_source": p.quote_source,
         "entry_odds": p.entry_odds,
+        "odds": p.entry_odds,
         "is_gated": bool(p.is_gated),
         "created_at": p.created_at.isoformat() if p.created_at else None,
     }

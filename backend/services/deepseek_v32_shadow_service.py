@@ -36,6 +36,9 @@ _PROVIDER_FAILURES = {
     "PROVIDER_CONNECTION", "CIRCUIT_OPEN", "LLM_DEADLINE_EXCEEDED",
     "LLM_GLOBAL_BUDGET_EXHAUSTED", "PROBE_SKIPPED_BUDGET", "PROVIDER_RETRY_EXHAUSTED",
 }
+_POLICY_SKIP_STATUSES = {
+    "V32_RESEARCH_SHADOW_ONLY_REQUIRED",
+}
 
 
 def shadow_observation_id_for_prediction(prediction_id: str) -> str:
@@ -134,7 +137,7 @@ def _response_contract(assessment: Mapping[str, Any], snapshot: Mapping[str, Any
 
 
 def _provider_failure(status: str) -> bool:
-    return status in _PROVIDER_FAILURES or status.startswith("PROVIDER_") or status.startswith("LLM_")
+    return status in _PROVIDER_FAILURES or status.startswith("PROVIDER_")
 
 
 def collect_v32_shadow_observation(
@@ -232,7 +235,9 @@ def collect_v32_shadow_observation(
         finish_reason=finish_reason, schema_valid=contract["schema_valid"],
         semantic_valid=contract["semantic_valid"], evidence_valid=contract["evidence_valid"],
     )
-    if status in {"PROBE_SKIPPED_BUDGET", "LLM_GLOBAL_BUDGET_EXHAUSTED"}:
+    if status in _POLICY_SKIP_STATUSES:
+        classification = "SKIPPED_GOVERNANCE"
+    elif status in {"PROBE_SKIPPED_BUDGET", "LLM_GLOBAL_BUDGET_EXHAUSTED"}:
         classification = "SKIPPED_BUDGET"
     elif _provider_failure(status):
         classification = "PROVIDER_FAILURE"
@@ -242,11 +247,13 @@ def collect_v32_shadow_observation(
     payload = assessment.get("provider_payload")
     raw = dict(assessment.get("raw") or {})
     row.status = classification
+    if classification == "SKIPPED_GOVERNANCE":
+        row.skip_reason = status
     row.finish_reason = finish_reason
     row.assessment = raw.get("assessment")
     row.target_outcome = raw.get("target_outcome")
     row.claim_count = len(contract["claims"])
-    _contract_observed = classification not in {"PROVIDER_FAILURE", "SKIPPED_BUDGET"}
+    _contract_observed = classification not in {"PROVIDER_FAILURE", "SKIPPED_BUDGET", "SKIPPED_GOVERNANCE"}
     row.schema_valid = contract["schema_valid"] if _contract_observed else None
     row.semantic_valid = contract["semantic_valid"] if _contract_observed else None
     row.evidence_valid = contract["evidence_valid"] if _contract_observed else None
