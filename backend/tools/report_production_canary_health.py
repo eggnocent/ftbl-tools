@@ -44,6 +44,15 @@ def build_health_report(db, treatment_id: str) -> dict[str, Any]:
     legacy_attempts = [row for row in correlated_attempts if row.purpose == "canonical_turn1"]
     canary = [row for row in rows if row.assigned_arm == "CANARY"]
     control = [row for row in rows if row.assigned_arm == "CONTROL"]
+    temporal_expired = [
+        row for row in rows
+        if (row.integrity_json or {}).get("exposure_reason") == "KICKOFF_DEADLINE_EXPIRED"
+        or row.fallback_reason == "KICKOFF_DEADLINE_EXPIRED"
+    ]
+    eligible_canary = [
+        row for row in canary
+        if (row.integrity_json or {}).get("treatment_eligible", True) is True
+    ]
     successful = [row for row in canary if row.status == "CANARY_APPLIED"]
     fallback = [row for row in canary if row.status != "CANARY_APPLIED"]
     deltas = [
@@ -76,6 +85,11 @@ def build_health_report(db, treatment_id: str) -> dict[str, Any]:
         "prediction_observations": len(rows),
         "canary_observations": len(canary), "control_observations": len(control),
         "canary_assigned": len(canary), "control_assigned": len(control),
+        "assigned_canary_count": len(canary),
+        "eligible_canary_count": len(eligible_canary),
+        "provider_attempted_count": len(critical_attempts),
+        "treatment_applied_count": len(successful),
+        "temporal_expired_count": len(temporal_expired),
         "deepseek_success": len(successful), "fallback_python": len(fallback),
         "provider_failure": sum(1 for row in attempts if row.error_class and str(row.error_class).startswith("PROVIDER_")),
         "evidence_failure": sum(value for key, value in reasons.items() if "EVIDENCE" in key),

@@ -107,6 +107,7 @@ def record_evaluation(db, treatment: EvaluationTreatment, *, gate: Mapping[str, 
 _HASH = re.compile(r"^[0-9a-fA-F]{64}$")
 _INSUFFICIENT_EVIDENCE_RISK_LABEL = "EARLY_PROMOTION_WITH_INSUFFICIENT_EVIDENCE"
 _ADVISORY_SCIENTIFIC_RISK_LABEL = "OPERATOR_CANARY_WITH_ADVISORY_SCIENTIFIC_RISK"
+_FULL_OVERRIDE_RISK_LABEL = "OPERATOR_FULL_OVERRIDE_WITH_UNSETTLED_FORWARD_EVIDENCE"
 
 
 def _compliance_allows(result: Mapping[str, Any] | None) -> bool:
@@ -215,6 +216,107 @@ def approve_early_canary(db, treatment: EvaluationTreatment, *, report: Mapping[
         hard_blocker_check={"status": "PASS", "blockers": []},
         acknowledgement=ack, metrics_snapshot_hash=expected["scientific_report_hash"],
         risk_label=risk_label,
+    )
+    return treatment
+
+
+def approve_manual_full_override(
+    db,
+    treatment: EvaluationTreatment,
+    *,
+    report: Mapping[str, Any],
+    gate: Mapping[str, Any],
+    acknowledgement: Mapping[str, Any],
+    compliance_result: Mapping[str, Any] | None = None,
+    reason: str,
+) -> EvaluationTreatment:
+    """Approve FULL despite insufficient forward evidence, never hard blockers.
+
+    This is intentionally narrower than deleting the scientific gate: the
+    scientific conclusion remains immutable, while the operator's acceptance
+    of that uncertainty is captured in the append-only promotion ledger.
+    Runtime identity, compliance, kill-switch, and PIT/integrity blockers are
+    still enforced independently when a prediction is made.
+    """
+    if treatment.state != "CANARY":
+        raise ValueError(f"INVALID_MANUAL_TRANSITION:{treatment.state}->FULL_APPROVED")
+    if not reason.strip():
+        raise ValueError("MANUAL_FULL_OVERRIDE_REASON_REQUIRED")
+    if bool(getattr(treatment, "kill_switch_active", False)):
+        raise ValueError("NON_OVERRIDABLE_GATE_BLOCKED:KILL_SWITCH_ACTIVE")
+
+    report_hash = scientific_report_hash(report)
+    if gate.get("scientific_report_hash") != report_hash:
+        raise ValueError("NON_OVERRIDABLE_GATE_BLOCKED:CORRUPTED_EVALUATION_DATA")
+    blockers = sorted(set(str(value) for value in gate.get("non_overridable_blockers") or []))
+    if blockers:
+        raise ValueError("NON_OVERRIDABLE_GATE_BLOCKED:" + ",".join(blockers))
+
+    compliance_result = compliance_result if compliance_result is not None else startup_validation()
+    if not _compliance_allows(compliance_result):
+        statuses = ",".join(str(value) for value in compliance_result.get("statuses", []))
+        raise ValueError("COMPLIANCE_GATE_BLOCKED:" + (statuses or "UNKNOWN"))
+
+    identity = report.get("treatment") or {}
+    if identity.get("treatment_id") != treatment.treatment_id or treatment_has_drift(treatment.identity_json, identity):
+        raise ValueError("TREATMENT_IDENTITY_MISMATCH")
+    scientific_status = str(gate.get("scientific_evaluation_status") or gate.get("decision") or "")
+    if scientific_status not in SCIENTIFIC_EVALUATION_STATUSES or scientific_status == "PASS":
+        raise ValueError("MANUAL_FULL_OVERRIDE_REQUIRES_NON_PASS_SCIENTIFIC_STATUS")
+
+    ack = dict(acknowledgement)
+    expected = {
+        "decision_type": "OPERATOR_MANUAL_FULL_OVERRIDE",
+        "treatment_id": treatment.treatment_id,
+        "scientific_status": scientific_status,
+        "scientific_report_hash": report_hash,
+        "threshold_config_version": str(gate.get("threshold_config_version") or ""),
+    }
+    mismatched = [key for key, value in expected.items() if ack.get(key) != value]
+    try:
+        datetime.fromisoformat(str(ack.get("approved_at") or "").replace("Z", "+00:00"))
+    except ValueError:
+        mismatched.append("approved_at")
+    acknowledged = {str(value) for value in ack.get("acknowledged_items") or []}
+    required_risks = {
+        "FORWARD_EVIDENCE_BYPASSED",
+        "HIGH_UNCERTAINTY",
+        "NO_PROVEN_INCREMENTAL_VALUE",
+    }
+    if (
+        ack.get("risk_acknowledged") is not True
+        or not str(ack.get("approved_by") or "").strip()
+        or not _HASH.fullmatch(str(ack.get("notes_hash") or ""))
+        or not required_risks.issubset(acknowledged)
+    ):
+        mismatched.append("risk_acknowledgement")
+    if mismatched:
+        raise ValueError("OPERATOR_RISK_ACKNOWLEDGEMENT_INCOMPLETE:" + ",".join(sorted(set(mismatched))))
+
+    previous_state = treatment.state
+    treatment.state = "FULL_APPROVED"
+    treatment.approved_treatment_id = treatment.treatment_id
+    treatment.state_reason = reason
+    treatment.scientific_evaluation_status = scientific_status
+    treatment.promotion_decision = "OPERATOR_MANUAL_FULL_OVERRIDE"
+    treatment.early_promotion_risk_label = _FULL_OVERRIDE_RISK_LABEL
+    treatment.governance_policy_version = str(gate.get("governance_policy_version") or "")
+    _append_event(
+        db, treatment, event_type="OPERATOR_OVERRIDE",
+        decision="OPERATOR_MANUAL_FULL_OVERRIDE", actor=str(ack["approved_by"]),
+        manual_approval=True, reason=reason,
+        sample_count=int(report.get("predictive", {}).get("n") or 0),
+        metrics_snapshot={"predictive": report.get("predictive"), "economic": report.get("economic"),
+                          "operational": report.get("operational"), "gate": dict(gate)},
+        threshold_config_version=str(gate.get("threshold_config_version") or ""),
+        governance_policy_version=str(gate.get("governance_policy_version") or ""),
+        scientific_evaluation_status=scientific_status,
+        promotion_decision="OPERATOR_MANUAL_FULL_OVERRIDE",
+        previous_state=previous_state, new_state="FULL_APPROVED",
+        operator_override=True,
+        hard_blocker_check={"status": "PASS", "blockers": []},
+        acknowledgement=ack, metrics_snapshot_hash=report_hash,
+        risk_label=_FULL_OVERRIDE_RISK_LABEL,
     )
     return treatment
 

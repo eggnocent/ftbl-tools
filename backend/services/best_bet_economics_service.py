@@ -4,6 +4,14 @@ from __future__ import annotations
 
 import os
 import uuid
+import hashlib
+import json
+
+from backend.core.best_bet_quote_contract import (
+    AVAILABLE,
+    economics_status,
+    valid_executable_odds,
+)
 
 from backend.core.betting_economics import (
     POLICY_EXCLUDED_MARKETS,
@@ -49,7 +57,51 @@ def _contract_exclusion_reasons(result: dict, distribution: dict, distribution_r
         return reasons
     if not distribution:
         return [distribution_reason]
-    return ["EXACT_QUOTE_MISSING"]
+    return [str(result.get("economics_status") or "UNAVAILABLE_MISSING_EXACT_QUOTE")]
+
+
+def _execution_status(item: dict, market_odds: dict, *, policy_excluded: bool = False) -> str:
+    """Validate the explicit quote identity before constructing a contract.
+
+    No fallback from a loose odds summary is allowed here.  The market result
+    must already identify the selected exact quote; otherwise an old result
+    dictionary could manufacture an executable candidate after selection.
+    """
+    status = economics_status(
+        execution_status=item.get("execution_status"),
+        entry_odds=item.get("entry_odds"),
+        quote_source=item.get("quote_source"),
+        quote_observed_at=item.get("quote_observed_at") or market_odds.get("fetched_at"),
+        quote_stale=bool(item.get("quote_stale") or market_odds.get("quote_stale")),
+        policy_excluded=policy_excluded,
+    )
+    item["economics_status"] = status
+    item["quote_observed_at"] = item.get("quote_observed_at") or market_odds.get("fetched_at")
+    item["best_bet_eligible"] = status == AVAILABLE and not bool(item.get("gated"))
+    return status
+
+
+def _fair_odds(contract: BettingContract) -> float | None:
+    """Fair decimal price for a complete settlement contract, if defined."""
+    if len(contract.probabilities) == 2:
+        return (1.0 / contract.probabilities[0]) if contract.probabilities[0] > 0 else None
+    # Five-state Asian payoff vector: win/half-win/push/half-loss/loss.
+    win_exposure = contract.probabilities[0] + 0.5 * contract.probabilities[1]
+    loss_exposure = contract.probabilities[4] + 0.5 * contract.probabilities[3]
+    return (1.0 + loss_exposure / win_exposure) if win_exposure > 0 else None
+
+
+def _market_candidate_id(contract: BettingContract, quote_observed_at: str | None) -> str:
+    """Stable identity for one concrete executable quote, never analysis-only."""
+    payload = {
+        "market": contract.market,
+        "selection": contract.selection,
+        "contract_key": contract.contract_key,
+        "odds": contract.odds,
+        "quote_source": contract.quote_source,
+        "quote_observed_at": quote_observed_at,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 def _asian_total_contract(result: dict, totals: dict[int, float]):
@@ -61,7 +113,7 @@ def _asian_total_contract(result: dict, totals: dict[int, float]):
         odds = float(result["entry_odds"])
     except (KeyError, TypeError, ValueError):
         return None
-    if direction not in {"Over", "Under"}:
+    if direction not in {"Over", "Under"} or not valid_executable_odds(odds):
         return None
 
     outcome_order = (WIN, HALF_WIN, PUSH, HALF_LOSS, LOSS)
@@ -90,6 +142,8 @@ def _ah_contract(result: dict, margins: dict[int, float]):
         odds = float(result["entry_odds"])
     except (KeyError, TypeError, ValueError):
         return None
+    if side not in {"Home", "Away"} or not valid_executable_odds(odds):
+        return None
     probabilities = settlement_probabilities(margins, side, line)
     outcome_order = (WIN, HALF_WIN, PUSH, HALF_LOSS, LOSS)
     payout = (odds - 1.0, 0.5 * (odds - 1.0), 0.0, -0.5, -1.0)
@@ -115,7 +169,7 @@ def _eu_contract(result: dict, margins: dict[int, float]):
         odds = float(result["entry_odds"])
     except (KeyError, TypeError, ValueError):
         return None
-    if side not in {"Home", "Away"}:
+    if side not in {"Home", "Away"} or not valid_executable_odds(odds):
         return None
     probability = sum(
         p for margin, p in margins.items()
@@ -148,7 +202,7 @@ def _binary_contract(market: str, result: dict, odds: float | None, source: str 
         odds = float(odds)
     except (KeyError, TypeError, ValueError):
         return None
-    if not 0.0 <= p <= 1.0:
+    if not 0.0 <= p <= 1.0 or not valid_executable_odds(odds):
         return None
     selection = str(result.get("prediction") or result.get("side") or result.get("direction") or "")
     line = result.get("line")
@@ -219,8 +273,11 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
     # `over_under` juga bisa di-exclude dinamis (4 titik di `market_service`),
     # dan ia dibangun DI LUAR loop kandidat — jadi guard-nya harus dipasang di
     # sini juga, kalau tidak jalur ini jadi satu-satunya yang bocor.
-    ou = None if _policy_blocked("over_under") else _asian_total_contract(
-        markets.get("over_under") or {}, totals
+    ou_item = markets.get("over_under") or {}
+    if ou_item:
+        _execution_status(ou_item, market_odds, policy_excluded="over_under" in _blocked_markets)
+    ou = None if _policy_blocked("over_under") or ou_item.get("economics_status") != AVAILABLE else _asian_total_contract(
+        ou_item, totals
     )
     if ou:
         contracts.append(ou)
@@ -229,21 +286,13 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
             markets["over_under"], totals, "TOTAL_DISTRIBUTION_MISSING"
         )
 
-    for market, odds_key in (("btts", "btts"), ("double_chance", "double_chance"), ("1x2", "h2h")):
+    for market in ("btts", "double_chance", "1x2"):
         if _policy_blocked(market):
             continue
         item = markets.get(market) or {}
-        odds_obj = market_odds.get(odds_key) or {}
+        if item:
+            _execution_status(item, market_odds, policy_excluded=market in _blocked_markets)
         odds = item.get("entry_odds")
-        if odds is None and market == "btts":
-            pick = str(item.get("prediction") or "Yes").lower()
-            odds = odds_obj.get("home_odds" if pick == "yes" else "away_odds")
-        if odds is None and market == "double_chance":
-            pick = str(item.get("prediction") or item.get("pick") or "")
-            odds = odds_obj.get(pick) if isinstance(odds_obj, dict) else None
-        if odds is None and market == "1x2":
-            pick = str(item.get("prediction") or "").lower()
-            odds = odds_obj.get({"home": "home", "draw": "draw", "away": "away"}.get(pick, "")) if isinstance(odds_obj, dict) else None
         if market == "double_chance" and "model_pct" not in item:
             item = dict(item)
             p1x2 = (result.get("poisson_probs") or {}).get("p1x2") or {}
@@ -254,10 +303,12 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
                 item["model_pct"] = float(p1x2.get("away", 0)) + float(p1x2.get("draw", 0))
             elif pick == "12":
                 item["model_pct"] = float(p1x2.get("home", 0)) + float(p1x2.get("away", 0))
-        source = item.get("quote_source") or ("market_odds_exact" if odds is not None else "")
-        contract = _binary_contract(market, item, odds, source)
+        source = item.get("quote_source")
+        contract = _binary_contract(market, item, odds, source) if item.get("economics_status") == AVAILABLE else None
         if contract:
             contracts.append(contract)
+        elif item and market not in unsupported:
+            unsupported[market] = _contract_exclusion_reasons(item, {0: 1.0}, "MODEL_PROBABILITY_MISSING")
     margins = _normalise_margins((result.get("poisson_probs") or {}).get("margin_distribution"))
     for market, builder in (("asian_handicap", _ah_contract), ("eu_handicap", _eu_contract)):
         if _policy_blocked(market):
@@ -266,7 +317,8 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
         if not item:
             unsupported[market] = ["MARKET_RESULT_MISSING"]
             continue
-        contract = builder(item, margins)
+        _execution_status(item, market_odds, policy_excluded=market in _blocked_markets)
+        contract = builder(item, margins) if item.get("economics_status") == AVAILABLE else None
         if contract:
             contracts.append(contract)
         else:
@@ -299,6 +351,9 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
     _, scored = evaluate_candidates(contracts, uncertainty_by_key=uncertainty)
     payload = []
     for contract, score in scored:
+        market_item = markets.get(contract.market) or {}
+        observed_at = market_item.get("quote_observed_at")
+        fair_odds = _fair_odds(contract)
         payload.append({
             "market": contract.market,
             "selection": contract.selection,
@@ -306,6 +361,9 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
             "odds": contract.odds,
             "line": contract.line,
             "quote_source": contract.quote_source,
+            "quote_observed_at": observed_at,
+            "market_candidate_id": _market_candidate_id(contract, observed_at),
+            "economics_status": AVAILABLE,
             "settlement_contract": {
                 "probabilities": list(contract.probabilities),
                 "profit_by_outcome": list(contract.profit_by_outcome),
@@ -317,6 +375,8 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
             "implied_probability": score.implied_probability,
             "expected_value": score.expected_value,
             "robust_expected_value": score.robust_expected_value,
+            "fair_odds": fair_odds,
+            "price_edge": ((contract.odds / fair_odds) - 1.0) if fair_odds else None,
             "eligible": score.eligible,
             "reasons": list(score.reasons),
         })
@@ -332,6 +392,30 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
         "best": best,
         "candidates": payload,
         "unsupported_markets": unsupported,
+        "observability": {
+            "candidate_count_total": sum(
+                1 for market in ("1x2", "over_under", "asian_handicap", "btts", "eu_handicap", "double_chance")
+                if isinstance(markets.get(market), dict)
+            ),
+            "economics_available_count": sum(
+                item.get("economics_status") == AVAILABLE
+                for item in markets.values() if isinstance(item, dict)
+            ),
+            "missing_exact_quote_count": sum(
+                item.get("economics_status") == "UNAVAILABLE_MISSING_EXACT_QUOTE"
+                for item in markets.values() if isinstance(item, dict)
+            ),
+            "stale_quote_count": sum(
+                item.get("economics_status") == "UNAVAILABLE_STALE_QUOTE"
+                for item in markets.values() if isinstance(item, dict)
+            ),
+            "invalid_quote_count": sum(
+                item.get("economics_status") == "UNAVAILABLE_INVALID_QUOTE"
+                for item in markets.values() if isinstance(item, dict)
+            ),
+            "ranking_candidate_count": len(payload),
+            "best_bet_candidate_id": best.get("contract_key") if best else None,
+        },
     }
 
 
@@ -345,6 +429,22 @@ def apply_configured_selector(result: dict, market_odds: dict | None, *, db=None
     if arm != "robust_ev_production":
         return None
     diagnostic = build_economic_shadow(result, market_odds, db=db)
+    for row in diagnostic.get("candidates") or []:
+        market_result = result.get(row["market"])
+        if not isinstance(market_result, dict):
+            continue
+        market_result.update({
+            "economics_status": AVAILABLE,
+            "analysis_candidate": False,
+            "best_bet_eligible": not bool(market_result.get("gated")),
+            "market_candidate_id": row["market_candidate_id"],
+            "python_fair_odds": row["fair_odds"],
+            "python_expected_return": row["expected_value"],
+            "python_price_edge": row["price_edge"],
+            "robust_ev": row["robust_expected_value"],
+        })
+    observability = result.setdefault("best_bet_observability", {})
+    observability.update(diagnostic.get("observability") or {})
     best = diagnostic.get("best")
     if best is None:
         result["best_bet"] = None
@@ -370,6 +470,8 @@ def apply_configured_selector(result: dict, market_odds: dict | None, *, db=None
         "uncertainty_source": best["uncertainty_source"],
         "entry_odds": best["odds"],
         "quote_source": best["quote_source"],
+        "quote_observed_at": best["quote_observed_at"],
+        "market_candidate_id": best["market_candidate_id"],
         "selector_arm": arm,
         "reasoning": (
             f"Robust EV: {best['selection']} @ {best['odds']:.3f}; "
@@ -378,6 +480,7 @@ def apply_configured_selector(result: dict, market_odds: dict | None, *, db=None
         ),
     }
     result["best_bet_suppressed"] = None
+    observability["best_bet_candidate_id"] = best["market_candidate_id"]
     summary = result.get("summary")
     if isinstance(summary, dict):
         summary["key_insight"] = result["best_bet"]["reasoning"]

@@ -15,6 +15,59 @@ _logger = _logging.getLogger(__name__)
 _MARGINAL_TAIL_TOLERANCE = 5e-11
 _MAX_SCORE_SUPPORT = 256
 
+# The old lambda-gap damp rewrote a score-matrix event probability after the
+# matrix had already incorporated both lambdas.  It was not calibrated and
+# could make BTTS fall when either attacking intensity increased.  Keep its
+# parameters solely for historical diagnosis; new production probabilities are
+# owned by the normalized score distribution.
+BTTS_PROBABILITY_POLICY_VERSION = "btts_score_matrix_no_lambda_gap_no_xga_reblend_v3"
+_LEGACY_BTTS_LAMBDA_GAP_THRESHOLD = 2.0
+_LEGACY_BTTS_LAMBDA_GAP_STEP = 0.5
+_LEGACY_BTTS_LAMBDA_GAP_PENALTY = 0.05
+_LEGACY_BTTS_LAMBDA_GAP_FLOOR = 0.75
+
+
+def _legacy_btts_lambda_gap_factor(lambda_gap: float) -> float:
+    """Return the retired probability multiplier for immutable audit metadata.
+
+    This helper is deliberately not applied to a probability.  It lets an
+    observation state how a pre-v2 runtime would have behaved without making
+    the retired heuristic part of current pricing or economics.
+    """
+    if lambda_gap <= _LEGACY_BTTS_LAMBDA_GAP_THRESHOLD:
+        return 1.0
+    excess = lambda_gap - _LEGACY_BTTS_LAMBDA_GAP_THRESHOLD
+    return max(
+        _LEGACY_BTTS_LAMBDA_GAP_FLOOR,
+        1.0 - (excess / _LEGACY_BTTS_LAMBDA_GAP_STEP) * _LEGACY_BTTS_LAMBDA_GAP_PENALTY,
+    )
+
+
+def _btts_probability_from_matrix(matrix: dict[tuple[int, int], float]) -> tuple[float, float]:
+    """Return BTTS Yes/No from one normalised score matrix.
+
+    This deliberately uses both equivalent definitions as an invariant.  The
+    event sum is the canonical definition; the zero-score complement catches a
+    future score-grid or filtering mistake before a BTTS probability reaches a
+    market selector.
+    """
+    mass = sum(matrix.values())
+    if not math.isfinite(mass) or not math.isclose(mass, 1.0, rel_tol=0.0, abs_tol=1e-12):
+        raise ValueError(f"BTTS requires a normalised score matrix, got mass={mass!r}")
+    yes = sum(value for (home, away), value in matrix.items() if home >= 1 and away >= 1)
+    home_zero = sum(value for (home, _away), value in matrix.items() if home == 0)
+    away_zero = sum(value for (_home, away), value in matrix.items() if away == 0)
+    nil_nil = float(matrix.get((0, 0), 0.0))
+    complement = 1.0 - home_zero - away_zero + nil_nil
+    if not math.isclose(yes, complement, rel_tol=0.0, abs_tol=1e-12):
+        raise AssertionError(
+            f"BTTS score-matrix identity violated: event={yes!r}, complement={complement!r}"
+        )
+    no = 1.0 - yes
+    if not (0.0 <= yes <= 1.0 and 0.0 <= no <= 1.0):
+        raise AssertionError(f"BTTS probability outside unit interval: yes={yes!r}, no={no!r}")
+    return yes, no
+
 
 def _support_size(pmf, minimum: int) -> tuple[int, float]:
     """Return a score support whose omitted marginal mass is negligible."""
@@ -239,13 +292,13 @@ def _compute_ensemble_markets(
     p_home = sum(v for (h, a), v in matrix.items() if h > a)
     p_draw  = sum(v for (h, a), v in matrix.items() if h == a)
     p_away  = sum(v for (h, a), v in matrix.items() if h < a)
-    p_btts  = sum(v for (h, a), v in matrix.items() if h >= 1 and a >= 1)
-    # Dampen BTTS when lambda gap is large: dominant team more likely to keep clean sheet
+    p_btts_score_matrix, _p_btts_no_score_matrix = _btts_probability_from_matrix(matrix)
+    # BTTS production starts from the canonical score-matrix event.  The old
+    # gap damp was a second, uncalibrated probability mutation and could invert
+    # monotonicity (increase one lambda, lower P(BTTS)).  Do not price it.
+    p_btts = p_btts_score_matrix
     _lambda_gap = abs(lam_home - lam_away)
-    if _lambda_gap > 2.0:
-        _excess = _lambda_gap - 2.0
-        _damp = max(0.75, 1.0 - (_excess / 0.5) * 0.05)
-        p_btts = p_btts * _damp
+    _legacy_btts_lambda_gap = _legacy_btts_lambda_gap_factor(_lambda_gap)
 
     sorted_scores = sorted(matrix.items(), key=lambda x: x[1], reverse=True)
     top8 = [
@@ -378,6 +431,20 @@ def _compute_ensemble_markets(
             "yes": round(p_btts * 100, 1),
             "no":  round((1 - p_btts) * 100, 1),
         },
+        # ``p_btts`` and the score-matrix probability are intentionally the
+        # same under v2.  Consumers evaluating a published market decision use
+        # ``p_btts_production`` written by market_service after other explicit
+        # BTTS policies (xGA/cup/form) have run.
+        "p_btts_score_matrix": {
+            "yes": round(p_btts_score_matrix * 100, 1),
+            "no": round(_p_btts_no_score_matrix * 100, 1),
+        },
+        "btts_probability_policy_version": BTTS_PROBABILITY_POLICY_VERSION,
+        "lambda_gap": round(_lambda_gap, 8),
+        "lambda_gap_threshold_triggered": _lambda_gap > _LEGACY_BTTS_LAMBDA_GAP_THRESHOLD,
+        "legacy_lambda_gap_factor": round(_legacy_btts_lambda_gap, 8),
+        "btts_lambda_gap_damp": 1.0,
+        "lambda_gap_policy_effect": "NONE_ON_PROBABILITY",
         "p_1_1_pct": round(matrix.get((1, 1), 0.0) * 100, 2),
         "ou_table":   ou_table,
         "at_table":   at_table,

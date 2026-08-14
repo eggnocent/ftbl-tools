@@ -60,9 +60,14 @@ def production_canary_runtime_summary(
     created = _audit_dt(budget_snapshot.get("created_at"))
     deadline = _audit_dt(budget_snapshot.get("absolute_deadline"))
     critical_started = _audit_dt(critical[0].get("started_at")) if critical else None
-    total_window_ms = round((deadline - created).total_seconds() * 1000) if created and deadline else None
+    temporal_status = str(budget_snapshot.get("temporal_status") or "ELIGIBLE")
+    # A deadline in the past is an ineligible temporal observation, not a
+    # negative provider budget.  Preserve lateness separately for diagnosis.
+    total_window_ms = max(0, round((deadline - created).total_seconds() * 1000)) if created and deadline else None
     preprocessing_ms = round((critical_started - created).total_seconds() * 1000) if created and critical_started else None
-    provider_time_available_ms = round((deadline - critical_started).total_seconds() * 1000) if deadline and critical_started else None
+    provider_time_available_ms = max(0, round((deadline - critical_started).total_seconds() * 1000)) if deadline and critical_started else (
+        max(0, int(budget_snapshot.get("remaining_ms") or 0)) if deadline else None
+    )
     applied_delta = diagnostic.get("applied_delta")
     mutation = diagnostic.get("status") == "CANARY_APPLIED" and isinstance(applied_delta, (int, float)) and abs(applied_delta) > 1e-12
     provider_status = critical[-1].get("status") if critical else "NOT_CALLED"
@@ -82,6 +87,11 @@ def production_canary_runtime_summary(
         "preprocessing_duration_ms": preprocessing_ms,
         "provider_time_available_ms": provider_time_available_ms,
         "actual_provider_latency_ms": critical[-1].get("latency_ms") if critical else None,
+        "temporal_status": temporal_status,
+        "deadline_lateness_ms": max(0, int(budget_snapshot.get("deadline_lateness_ms") or 0)),
+        "treatment_eligible": diagnostic.get("treatment_eligible", temporal_status == "ELIGIBLE"),
+        "treatment_exposure": diagnostic.get("treatment_exposure"),
+        "exposure_reason": diagnostic.get("exposure_reason"),
     }
 
 
@@ -243,6 +253,24 @@ def production_canary_assignment(db, *, cohort_key: str | int,
     if effect.get("policy_effect") != "TREATMENT_ALLOWED":
         return {**base, "reason": effect.get("reason") or "CASE5_POLICY_BLOCKED",
                 "case5": effect, "compliance": compliance}
+
+    # FULL preserves the same bounded Python adjustment policy, but removes
+    # deterministic cohort sampling. Identity, compliance, and kill-switch
+    # checks above remain mandatory for every request.
+    if treatment.state == "FULL":
+        assignment = deterministic_production_assignment(
+            cohort_key, percent=100.0,
+            assignment_version="case5_full_v1",
+            salt="case5_full_v1", treatment_identity=identity,
+        )
+        return {
+            **base, **assignment,
+            "reason": None,
+            "rollout_state": "FULL",
+            "policy_effect": PRODUCTION_CANARY_POLICY_EFFECT,
+            "case5": effect, "compliance": compliance,
+        }
+
     governance = Case5GovernanceConfig.from_env()
     approved_assignment = dict(effect.get("canary_assignment") or {})
     expected_assignment = {
@@ -265,6 +293,7 @@ def production_canary_assignment(db, *, cohort_key: str | int,
     return {
         **base, **assignment,
         "reason": None if assignment["assigned"] else "CONTROL_COHORT",
+        "rollout_state": "CANARY",
         "policy_effect": PRODUCTION_CANARY_POLICY_EFFECT if assignment["assigned"] else "NONE",
         "case5": effect, "compliance": compliance,
     }
@@ -305,6 +334,25 @@ def run_production_canary(*, assignment: Mapping[str, Any], observed_identity: M
                           context_assessment: Mapping[str, Any], poisson_data: Mapping[str, Any],
                           selection_kwargs: Mapping[str, Any], control_result: Mapping[str, Any],
                           market_odds: Mapping[str, Any] | None) -> dict[str, Any]:
+    temporal_status = str(
+        context_assessment.get("temporal_status") or context_assessment.get("validation_status") or ""
+    )
+    if temporal_status == "KICKOFF_DEADLINE_EXPIRED":
+        output = unavailable_production_canary(
+            assignment=assignment, control_result=control_result,
+            reason="KICKOFF_DEADLINE_EXPIRED",
+        )
+        is_canary = assignment.get("assigned_arm") == "CANARY" and assignment.get("assigned")
+        output.update({
+            "status": "CANARY_NOT_ELIGIBLE_TEMPORAL" if is_canary else "CONTROL_NOT_ELIGIBLE_TEMPORAL",
+            "llm_treatment_status": "NOT_ELIGIBLE_TEMPORAL" if is_canary else "CONTROL_NOT_CALLED",
+            "treatment_eligible": False,
+            "treatment_exposure": "NOT_ATTEMPTED",
+            "exposure_reason": "KICKOFF_DEADLINE_EXPIRED",
+            "provider_status": "NOT_ATTEMPTED",
+            "signal_status": "KICKOFF_DEADLINE_EXPIRED",
+        })
+        return output
     if assignment.get("assigned_arm") != "CANARY" or not assignment.get("assigned"):
         control_with_probabilities = copy.deepcopy(dict(control_result))
         control_with_probabilities.setdefault("poisson_probs", copy.deepcopy(dict(poisson_data)))
@@ -315,6 +363,8 @@ def run_production_canary(*, assignment: Mapping[str, Any], observed_identity: M
         output.update({
             "status": "CONTROL_PYTHON_ONLY", "llm_treatment_status": "NOT_ASSIGNED",
             "published_result": copy.deepcopy(dict(control_result)),
+            "treatment_eligible": True, "treatment_exposure": "NOT_ATTEMPTED",
+            "exposure_reason": "CONTROL_NOT_CALLED",
         })
         return output
     expected_identity = assignment.get("treatment") or {}

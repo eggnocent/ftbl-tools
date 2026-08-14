@@ -16,6 +16,7 @@ from backend.core.eval.deepseek_case5 import (
 from backend.services.deepseek_evaluation_service import (
     activate_kill_switch,
     approve_early_canary,
+    approve_manual_full_override,
     manual_transition,
     resolve_policy_effect,
     revert_for_drift,
@@ -292,6 +293,49 @@ def test_full_approval_requires_canary_history_gate_snapshot_and_explicit_policy
                       reason="full review", gate=gate, compliance_result=_valid_compliance())
     assert row.state == "FULL_APPROVED"
     assert row.promotion_decision == "FULL_APPROVED"
+
+
+def test_manual_full_override_bypasses_only_forward_sample_gate_and_is_audited():
+    report = _report(n=23, folds=0)
+    gate = promotion_gate(report, governance=Case5GovernanceConfig(sample_gate_mode="advisory"))
+    row = _row(report["treatment"], state="CANARY")
+    row.approved_treatment_id = row.treatment_id
+    acknowledgement = {
+        "decision_type": "OPERATOR_MANUAL_FULL_OVERRIDE",
+        "treatment_id": row.treatment_id,
+        "scientific_status": "INSUFFICIENT_EVIDENCE",
+        "risk_acknowledged": True,
+        "acknowledged_items": [
+            "FORWARD_EVIDENCE_BYPASSED", "HIGH_UNCERTAINTY",
+            "NO_PROVEN_INCREMENTAL_VALUE",
+        ],
+        "approved_by": "operator@example.internal",
+        "approved_at": datetime.now(timezone.utc).isoformat(),
+        "notes_hash": "b" * 64,
+        "scientific_report_hash": scientific_report_hash(report),
+        "threshold_config_version": gate["threshold_config_version"],
+    }
+
+    approve_manual_full_override(
+        _Db(), row, report=report, gate=gate, acknowledgement=acknowledgement,
+        compliance_result=_valid_compliance(), reason="Explicit operator FULL override",
+    )
+
+    assert row.state == "FULL_APPROVED"
+    assert row.promotion_decision == "OPERATOR_MANUAL_FULL_OVERRIDE"
+    assert row.scientific_evaluation_status == "INSUFFICIENT_EVIDENCE"
+    assert row.approved_treatment_id == row.treatment_id
+
+
+def test_manual_full_override_still_rejects_hard_integrity_blocker():
+    report = _report(n=23, hard_blockers=["TREATMENT_IDENTITY_MISMATCH"])
+    gate = promotion_gate(report, governance=Case5GovernanceConfig(sample_gate_mode="advisory"))
+    row = _row(report["treatment"], state="CANARY")
+    with pytest.raises(ValueError, match="NON_OVERRIDABLE_GATE_BLOCKED:TREATMENT_IDENTITY_MISMATCH"):
+        approve_manual_full_override(
+            _Db(), row, report=report, gate=gate,
+            acknowledgement={}, compliance_result=_valid_compliance(), reason="override",
+        )
 
 
 def test_operator_override_audit_is_persisted_separately_and_append_only():

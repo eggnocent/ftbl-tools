@@ -83,6 +83,7 @@ def settle_finished_best_bet_snapshots(db: Session, *, limit: int | None = None)
         .filter(
             BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production", "legacy")),
             BestBetDecisionSnapshot.selection_status.in_(("SHADOW_PICK", "PRODUCTION_PICK", "LEGACY_PICK")),
+            BestBetDecisionSnapshot.active_odds > 1.0,
             BestBetDecisionSnapshot.settlement_status == "PENDING",
             Match.status == "finished",
             Match.home_score.isnot(None),
@@ -151,6 +152,7 @@ def capture_closing_snapshots(db: Session, *, match: Match, closing_odds: dict |
         BestBetDecisionSnapshot.match_id == match.id,
         BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production", "legacy")),
         BestBetDecisionSnapshot.selection_status.in_(("SHADOW_PICK", "PRODUCTION_PICK", "LEGACY_PICK")),
+        BestBetDecisionSnapshot.active_odds > 1.0,
         BestBetDecisionSnapshot.closing_odds.is_(None),
     ).all()
     stats = {"updated": 0, "missing_exact_quote": 0}
@@ -175,7 +177,14 @@ def evaluate_promotion_evidence(db) -> dict:
         BestBetDecisionSnapshot.selector_arm.in_(("robust_ev_shadow", "robust_ev_production", "legacy")),
     ).all()
     groups = {"robust_ev": [], "legacy": []}
+    legacy_unexecutable_count = 0
     for row in rows:
+        # Historical rows are immutable.  If an old snapshot says it picked a
+        # Best Bet but lacks executable odds, leave it legacy—not evidence for
+        # either selector's ROI/effectiveness denominator.
+        if row.active_odds is None or float(row.active_odds) <= 1.0:
+            legacy_unexecutable_count += 1
+            continue
         arm = "legacy" if row.selector_arm == "legacy" else "robust_ev"
         groups[arm].append({
             "profit_units": row.profit_units,
@@ -203,5 +212,6 @@ def evaluate_promotion_evidence(db) -> dict:
         "legacy": as_dict(legacy),
         "promotion_eligible": decision.eligible,
         "promotion_blockers": list(decision.reasons),
+        "legacy_unexecutable_excluded_count": legacy_unexecutable_count,
         "note": "CLV is raw implied-price movement until universal de-vig coverage exists.",
     }

@@ -1760,6 +1760,48 @@ def _react_predict(
 
     _home_xga, _hx_src = _resolve_xga(home_stats, "xga_home_pm")
     _away_xga, _ax_src = _resolve_xga(away_stats, "xga_away_pm")
+
+    def _xga_ownership(stats: dict, value: float, source: str) -> dict:
+        """Freeze xGA lineage before market-specific selection.
+
+        The direct opponent-xGA adjustment is marked by prediction_service.
+        A downstream consumer must not infer ownership merely from an xGA
+        value being present: unavailable provenance remains explicitly unknown.
+        """
+        upstream = stats.get("_xga_upstream_lambda") or {}
+        upstream_value = upstream.get("xga_upstream_value")
+        try:
+            same_signal = bool(
+                upstream.get("xga_consumed_upstream_lambda")
+                and source == "xg_model"
+                and value > 0
+                and upstream_value is not None
+                and math.isclose(float(value), float(upstream_value), rel_tol=0.0, abs_tol=1e-9)
+            )
+        except (TypeError, ValueError):
+            same_signal = False
+        return {
+            "xga_signal_available": bool(value > 0),
+            "xga_signal_pit_valid": upstream.get("xga_signal_pit_valid"),
+            "xga_consumed_upstream_lambda": bool(upstream.get("xga_consumed_upstream_lambda")),
+            "xga_upstream_source": upstream.get("xga_upstream_source"),
+            "xga_upstream_value": upstream_value,
+            "xga_upstream_transform": upstream.get("xga_upstream_transform"),
+            "xga_affects_lambda": upstream.get("xga_affects_lambda"),
+            "xga_owner_reason": upstream.get("xga_owner_reason", "UPSTREAM_LINEAGE_UNAVAILABLE"),
+            "xga_downstream_source": source,
+            "xga_downstream_value": value if value > 0 else None,
+            # ``ws`` can be a separately sourced xGA estimate.  It is not
+            # asserted equivalent merely because both values are called xGA;
+            # only an identical venue xg_model value can inherit the direct
+            # lambda owner's lineage.
+            "xga_same_signal_as_upstream": same_signal,
+        }
+
+    poisson_data["xga_signal_ownership"] = {
+        "home": _xga_ownership(home_stats, _home_xga, _hx_src),
+        "away": _xga_ownership(away_stats, _away_xga, _ax_src),
+    }
     if _hx_src != "proxy" or _ax_src != "proxy":
         logger.info(
             f"[gate] xGA source → home={_hx_src}({_home_xga:.2f}) "
@@ -2148,10 +2190,26 @@ def _react_predict(
                 )
             _treatment = {**_treatment, **_context_treatment}
             result["llm_1x2_policy"]["treatment_identity"] = _treatment
+        # Re-check at the last safe boundary before any evidence-provider call.
+        # Queue admission can be valid while data collection makes the job stale.
+        _temporal_status = (
+            llm_budget.current_temporal_status() if llm_budget is not None else "ELIGIBLE"
+        )
         # The legacy Turn-1 direction remains an ungrounded observation only.
         # A separate evidence-bound contextual assessment is the sole Case-3
         # signal that could ever become policy-eligible after shadow research.
-        if _evidence_snapshot is None:
+        if _temporal_status == "KICKOFF_DEADLINE_EXPIRED":
+            _one_x_two_evidence = {
+                "validation_status": "KICKOFF_DEADLINE_EXPIRED",
+                "temporal_status": "KICKOFF_DEADLINE_EXPIRED",
+                "provider_status": "NOT_ATTEMPTED",
+                "provider_runtime": {"status": "NOT_ATTEMPTED", "reason": "KICKOFF_DEADLINE_EXPIRED"},
+                "raw": {
+                    "subject_id": None, "evidence_snapshot_id": (_evidence_snapshot or {}).get("evidence_snapshot_id"),
+                    "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
+                },
+            }
+        elif _evidence_snapshot is None:
             _one_x_two_evidence = {"validation_status": "EVIDENCE_INVALID", "raw": {
                 "subject_id": None, "evidence_snapshot_id": None,
                 "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
@@ -3514,14 +3572,18 @@ def predict_match(
                 "[LLM-Canary] assignment=%s treatment_id=%s signal_status=%s "
                 "provider_status=%s mutation_applied=%s delta=%s fallback_reason=%s "
                 "legacy_probe=%s llm_critical_latency_ms=%s llm_research_latency_ms=%s "
-                "window_ms=%s preprocessing_ms=%s provider_time_available_ms=%s",
+                "window_ms=%s preprocessing_ms=%s provider_time_available_ms=%s "
+                "temporal_status=%s treatment_eligible=%s treatment_exposure=%s "
+                "exposure_reason=%s deadline_lateness_ms=%s",
                 _canary_summary["assignment"], _canary_summary["treatment_id"],
                 _canary_summary["signal_status"], _canary_summary["provider_status"],
                 str(_canary_summary["mutation_applied"]).lower(), _canary_summary["delta"],
                 _canary_summary["fallback_reason"], _canary_summary["legacy_probe"],
                 _canary_summary["llm_critical_latency_ms"], _canary_summary["llm_research_latency_ms"],
                 _canary_summary["total_prediction_window_ms"], _canary_summary["preprocessing_duration_ms"],
-                _canary_summary["provider_time_available_ms"],
+                _canary_summary["provider_time_available_ms"], _canary_summary["temporal_status"],
+                _canary_summary["treatment_eligible"], _canary_summary["treatment_exposure"],
+                _canary_summary["exposure_reason"], _canary_summary["deadline_lateness_ms"],
             )
         # Keep lifecycle status separate from enrichment status.  A successful
         # shadow call still has no authority over Python economics.

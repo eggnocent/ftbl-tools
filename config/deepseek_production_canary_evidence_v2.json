@@ -2,11 +2,11 @@
   "config_version": "production_early_canary_evidence_v2",
   "max_probability_delta": 0.01,
   "treatment": {
-    "treatment_id": "477744fd11ccb7fcc15f72a9f3f9b8dce81922a52318142b5bd0ca5ebae14494",
+    "treatment_id": "ebcc891cf82ad493a12d6fe492df8f0f228d100834fa0aca3599e8841816ab45",
     "provider": "deepseek",
     "requested_model": "deepseek-v4-flash",
     "actual_model": "deepseek-v4-flash",
-    "model_fingerprint": "fp_a18b46594c_prod0820_fp8_kvcache_20260402",
+    "model_fingerprint": "a26a7955944dc5c60445bff77fac9c8e",
     "prompt_version": "evidence_grounded_1x2_context_v2",
     "schema_version": "evidence_signal_contract_v2",
     "policy_version": "production_early_canary_evidence_v2",

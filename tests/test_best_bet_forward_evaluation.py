@@ -64,3 +64,15 @@ def test_closing_capture_uses_same_ah_contract():
     db.refresh(row)
     assert row.closing_odds == 1.80
     assert row.clv > 0  # close moved toward the selected Home contract
+
+
+def test_analysis_only_legacy_snapshot_is_excluded_from_forward_settlement():
+    db = _session()
+    match = Match(id=5, home_team="Home", away_team="Away", league="Demo", status="finished", home_score=1, away_score=0)
+    row = _snapshot(match_id=5, market="over_under", selection="Over 2.5")
+    row.active_odds = None
+    db.add_all([match, row]); db.commit()
+
+    assert settle_finished_best_bet_snapshots(db) == {"settled": 0, "unsettleable": 0}
+    db.refresh(row)
+    assert row.settlement_status == "PENDING"

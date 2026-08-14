@@ -36,6 +36,13 @@ class PredictionLLMBudgetConfig:
     max_window_s: float = max(1.0, float(os.getenv("LLM_PREDICTION_MAX_WINDOW_S", "90")))
     kickoff_safety_margin_s: float = max(0.0, float(os.getenv("LLM_KICKOFF_SAFETY_MARGIN_S", "180")))
     estimated_request_s: float = max(0.0, float(os.getenv("LLM_ESTIMATED_REQUEST_S", "15")))
+    # A request that cannot retain this much wall-clock headroom is not
+    # admissible.  Keep the default aligned with the existing request estimate;
+    # it changes only provider eligibility, never Python probabilities.
+    minimum_provider_budget_s: float = max(
+        0.0,
+        float(os.getenv("LLM_MIN_ADMISSIBLE_PROVIDER_BUDGET_S", os.getenv("LLM_ESTIMATED_REQUEST_S", "15"))),
+    )
     canonical_reserved_slots: int = max(0, int(os.getenv("LLM_CANONICAL_RESERVED_SLOTS", "1")))
     # Observability-only: never denies, cancels, or otherwise changes a call.
     soft_cost_limit_usd: float | None = (float(os.getenv("LLM_COST_SOFT_LIMIT_USD")) if os.getenv("LLM_COST_SOFT_LIMIT_USD") else None)
@@ -48,6 +55,13 @@ class PredictionLLMBudget:
     created_at: datetime
     absolute_deadline: datetime
     config: PredictionLLMBudgetConfig
+    prediction_requested_at: datetime | None = None
+    prediction_started_at: datetime | None = None
+    kickoff_at: datetime | None = None
+    prematch_execution_deadline: datetime | None = None
+    llm_wallclock_deadline: datetime | None = None
+    temporal_status: str = "ELIGIBLE"
+    deadline_lateness_ms: int = 0
     budget_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     status: str = "ACTIVE"
     calls_started: int = 0
@@ -73,6 +87,30 @@ class PredictionLLMBudget:
     def _now(self) -> datetime:
         return datetime.now(timezone.utc)
 
+    @staticmethod
+    def _terminal_status(status: str) -> str:
+        return status if status in {
+            "KICKOFF_DEADLINE_EXPIRED", "INSUFFICIENT_REMAINING_BUDGET",
+            "PROVIDER_FAILURE", "EVIDENCE_INSUFFICIENT", "POLICY_SKIPPED",
+            "CONTROL_NOT_CALLED",
+        } or status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+
+    def _refresh_temporal_state_locked(self, now: datetime) -> None:
+        if self.prematch_execution_deadline is None:
+            return
+        if now >= self.prematch_execution_deadline:
+            self.temporal_status = "KICKOFF_DEADLINE_EXPIRED"
+            self.deadline_lateness_ms = max(
+                0, round((now - self.prematch_execution_deadline).total_seconds() * 1000),
+            )
+            if self.status == "ACTIVE":
+                self.status = "KICKOFF_DEADLINE_EXPIRED"
+
+    def current_temporal_status(self) -> str:
+        with self._lock:
+            self._refresh_temporal_state_locked(self._now())
+            return self.temporal_status
+
     def _deny(self, status: str, *, experimental: bool = False) -> None:
         self.error_breakdown[status] = self.error_breakdown.get(status, 0) + 1
         if status in {"LLM_GLOBAL_BUDGET_EXHAUSTED", "PROBE_SKIPPED_BUDGET"}:
@@ -91,14 +129,19 @@ class PredictionLLMBudget:
         with self._lock:
             now = self._now()
             experimental = priority in {"P2", "P3"}
+            self._refresh_temporal_state_locked(now)
             if self.status != "ACTIVE":
-                status = self.status if self.status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+                status = self._terminal_status(self.status)
                 self._deny(status, experimental=experimental)
                 raise LLMBudgetError(status)
             if now >= self.absolute_deadline:
                 self.status = "LLM_DEADLINE_EXCEEDED"
                 self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
                 raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+            remaining_s = (self.absolute_deadline - now).total_seconds()
+            if remaining_s <= self.config.minimum_provider_budget_s:
+                self._deny("INSUFFICIENT_REMAINING_BUDGET", experimental=experimental)
+                raise LLMBudgetError("INSUFFICIENT_REMAINING_BUDGET")
             existing = self._logical.get(logical_id)
             if existing and existing.get("completed"):
                 return True
@@ -137,14 +180,19 @@ class PredictionLLMBudget:
             if logical is None:
                 raise LLMBudgetError("LLM_REQUEST_CANCELLED", "logical call was not admitted")
             experimental = logical["priority"] in {"P2", "P3"}
+            self._refresh_temporal_state_locked(now)
             if self.status != "ACTIVE":
-                status = self.status if self.status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+                status = self._terminal_status(self.status)
                 self._deny(status, experimental=experimental)
                 raise LLMBudgetError(status)
             if now >= self.absolute_deadline:
                 self.status = "LLM_DEADLINE_EXCEEDED"
                 self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
                 raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+            remaining_s = (self.absolute_deadline - now).total_seconds()
+            if remaining_s <= self.config.minimum_provider_budget_s:
+                self._deny("INSUFFICIENT_REMAINING_BUDGET", experimental=experimental)
+                raise LLMBudgetError("INSUFFICIENT_REMAINING_BUDGET")
             if backoff_s and now + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.absolute_deadline:
                 self._deny("LLM_RETRY_ABORTED_DEADLINE", experimental=experimental)
                 raise LLMBudgetError("LLM_RETRY_ABORTED_DEADLINE")
@@ -201,8 +249,9 @@ class PredictionLLMBudget:
             experimental = bool(logical and logical["priority"] in {"P2", "P3"})
             if logical is None:
                 raise LLMBudgetError("LLM_REQUEST_CANCELLED")
+            self._refresh_temporal_state_locked(self._now())
             if self.status != "ACTIVE":
-                status = self.status if self.status.startswith("LLM_") else "LLM_REQUEST_CANCELLED"
+                status = self._terminal_status(self.status)
                 self._deny(status, experimental=experimental)
                 raise LLMBudgetError(status)
             if self._now() >= self.absolute_deadline:
@@ -301,9 +350,22 @@ class PredictionLLMBudget:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
+            now = self._now()
+            self._refresh_temporal_state_locked(now)
+            remaining_ms = 0 if self.temporal_status == "KICKOFF_DEADLINE_EXPIRED" else max(
+                0, round((self.absolute_deadline - now).total_seconds() * 1000),
+            )
             return {
                 "prediction_id": self.prediction_id, "match_id": self.match_id, "budget_id": self.budget_id,
                 "created_at": self.created_at.isoformat(), "absolute_deadline": self.absolute_deadline.isoformat(),
+                "prediction_requested_at": (self.prediction_requested_at or self.created_at).isoformat(),
+                "prediction_started_at": (self.prediction_started_at or self.created_at).isoformat(),
+                "kickoff_at": self.kickoff_at.isoformat() if self.kickoff_at else None,
+                "prematch_execution_deadline": self.prematch_execution_deadline.isoformat() if self.prematch_execution_deadline else None,
+                "llm_wallclock_deadline": self.llm_wallclock_deadline.isoformat() if self.llm_wallclock_deadline else None,
+                "temporal_status": self.temporal_status,
+                "remaining_ms": remaining_ms,
+                "deadline_lateness_ms": self.deadline_lateness_ms,
                 "max_total_calls": self.config.max_total_calls, "max_logical_calls": self.config.max_logical_calls,
                 "max_provider_attempts": self.config.max_provider_attempts_per_logical,
                 "max_provider_attempts_per_logical": self.config.max_provider_attempts_per_logical,
@@ -356,21 +418,64 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
-def get_or_create_budget(*, prediction_id: str | None, match_id: int | None, kickoff_at: datetime | None, config: PredictionLLMBudgetConfig | None = None) -> PredictionLLMBudget:
+def evaluate_prematch_temporal_eligibility(
+    *, kickoff_at: datetime | None, now: datetime | None = None,
+    config: PredictionLLMBudgetConfig | None = None,
+) -> dict[str, Any]:
+    """Canonical UTC prematch contract shared by queue and runtime.
+
+    The boundary is inclusive: a prediction starting exactly at
+    ``kickoff - buffer`` is no longer a prematch prediction.
+    """
+    config = config or PredictionLLMBudgetConfig()
+    started_at = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    kickoff = _as_utc(kickoff_at)
+    wallclock = started_at + timedelta(seconds=config.max_window_s)
+    prematch_deadline = (
+        kickoff - timedelta(seconds=config.kickoff_safety_margin_s)
+        if kickoff is not None else None
+    )
+    expired = prematch_deadline is not None and started_at >= prematch_deadline
+    llm_deadline = min(wallclock, prematch_deadline) if prematch_deadline else wallclock
+    return {
+        "prediction_started_at": started_at,
+        "kickoff_at": kickoff,
+        "prematch_execution_deadline": prematch_deadline,
+        "llm_wallclock_deadline": wallclock,
+        "absolute_deadline": llm_deadline,
+        "temporal_status": "KICKOFF_DEADLINE_EXPIRED" if expired else "ELIGIBLE",
+        "remaining_ms": max(0, round((llm_deadline - started_at).total_seconds() * 1000)),
+        "deadline_lateness_ms": max(
+            0,
+            round((started_at - prematch_deadline).total_seconds() * 1000),
+        ) if expired and prematch_deadline else 0,
+    }
+
+
+def get_or_create_budget(*, prediction_id: str | None, match_id: int | None, kickoff_at: datetime | None,
+                         config: PredictionLLMBudgetConfig | None = None,
+                         now: datetime | None = None,
+                         prediction_requested_at: datetime | None = None) -> PredictionLLMBudget:
     config = config or PredictionLLMBudgetConfig()
     key = prediction_id or uuid.uuid4().hex
     with _registry_lock:
         existing = _registry.get(key)
         if existing is not None:
             return existing
-        now = datetime.now(timezone.utc)
-        candidates = [now + timedelta(seconds=config.max_window_s)]
-        kickoff = _as_utc(kickoff_at)
-        if kickoff is not None:
-            candidates.append(kickoff - timedelta(seconds=config.kickoff_safety_margin_s))
+        started_at = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+        temporal = evaluate_prematch_temporal_eligibility(
+            kickoff_at=kickoff_at, now=started_at, config=config,
+        )
         budget = PredictionLLMBudget(
-            prediction_id=key, match_id=match_id, created_at=now,
-            absolute_deadline=min(candidates), config=config,
+            prediction_id=key, match_id=match_id, created_at=started_at,
+            absolute_deadline=temporal["absolute_deadline"], config=config,
+            prediction_requested_at=_as_utc(prediction_requested_at) or started_at,
+            prediction_started_at=started_at, kickoff_at=temporal["kickoff_at"],
+            prematch_execution_deadline=temporal["prematch_execution_deadline"],
+            llm_wallclock_deadline=temporal["llm_wallclock_deadline"],
+            temporal_status=temporal["temporal_status"],
+            deadline_lateness_ms=temporal["deadline_lateness_ms"],
+            status=temporal["temporal_status"] if temporal["temporal_status"] != "ELIGIBLE" else "ACTIVE",
         )
         _registry[key] = budget
         return budget

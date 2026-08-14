@@ -373,7 +373,9 @@ class PredictionService:
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True,
                             persist: bool | None = None, dc_w: float | None = None,
-                            llm_budget_id: str | None = None) -> dict:
+                            llm_budget_id: str | None = None,
+                            prediction_requested_at: datetime | None = None,
+                            analysis_only: bool = False) -> dict:
         """
         Full pipeline: ambil data → hitung form → call Ollama → simpan prediksi.
         backtest=True: izinkan predict finished match, langsung evaluate vs hasil aktual.
@@ -402,7 +404,21 @@ class PredictionService:
         llm_budget_id = llm_budget_id or uuid.uuid4().hex
         _prediction_llm_budget = get_or_create_budget(
             prediction_id=llm_budget_id, match_id=match.id, kickoff_at=match.match_date,
+            prediction_requested_at=prediction_requested_at,
         )
+        _temporal = _prediction_llm_budget.snapshot()
+        _analysis_only = bool(analysis_only)
+        if _temporal.get("temporal_status") == "KICKOFF_DEADLINE_EXPIRED":
+            _analysis_only = True
+            logger.info(
+                "[PrematchTemporal] match_id=%s status=KICKOFF_DEADLINE_EXPIRED "
+                "deadline_lateness_ms=%s — Python analysis only; provider ineligible",
+                match.id, _temporal.get("deadline_lateness_ms"),
+            )
+        if _analysis_only:
+            # The Python model output remains useful as retrospective analysis,
+            # but no provider call or executable betting decision is admissible.
+            use_llm_turn1 = False
 
         tag = f"[{match.home_team} vs {match.away_team}]"
         logger.info(f"{'─'*60}")
@@ -739,6 +755,33 @@ class PredictionService:
                 "adjustment disabled pending same-provider PIT reference"
             )
         from backend.core.ablation import disabled as _abl_adj
+        # Preserve the exact venue-xGA lineage used by the opponent adjustment.
+        # The marker is consumed later by BTTS ownership policy; it is not a new
+        # lambda input and must not be inferred from mere key presence.
+        _xga_lineage = (
+            (home_stats, "home", "xga_home_pm", "away", adj_a),
+            (away_stats, "away", "xga_away_pm", "home", adj_h),
+        )
+        for _stats, _side, _key, _target, _adjusted_target_lambda in _xga_lineage:
+            _value = _stats.get(_key)
+            _stats["_xga_upstream_lambda"] = {
+                "xga_signal_available": _value is not None,
+                # A bool is recorded only if a PIT layer supplied one.  Do not
+                # manufacture provenance for legacy TeamStats rows.
+                "xga_signal_pit_valid": _stats.get("xga_signal_pit_valid"),
+                "xga_consumed_upstream_lambda": bool(
+                    _adjusted_target_lambda is not None and not _abl_adj("adj_lambda")
+                ),
+                "xga_upstream_source": f"team_stats.{_key}@{_stats.get('stats_source') or match.league}",
+                "xga_upstream_value": _value,
+                "xga_upstream_transform": "opponent_xga_venue_ratio_blend_65pct_cap_20pct",
+                "xga_affects_lambda": _target,
+                "xga_owner_reason": (
+                    "OPPONENT_XGA_ADJUSTMENT_APPLIED"
+                    if _adjusted_target_lambda is not None and not _abl_adj("adj_lambda")
+                    else "OPPONENT_XGA_ADJUSTMENT_UNAVAILABLE"
+                ),
+            }
         if adj_h is not None and not _abl_adj("adj_lambda"):
             home_stats["adj_lambda"] = adj_h
             away_stats["adj_lambda"] = adj_a
@@ -859,6 +902,16 @@ class PredictionService:
                 f"dilepas, redundant dgn DC MLE)"
             )
             home_stats["adj_skipped_dc"] = away_stats["adj_skipped_dc"] = True
+            # The direct opponent-xGA lambda effect was explicitly replaced by
+            # raw venue lambdas.  Preserve that fact rather than claiming a
+            # signal was still consumed after the override.
+            for _stats in (home_stats, away_stats):
+                _lineage = _stats.get("_xga_upstream_lambda") or {}
+                _lineage.update({
+                    "xga_consumed_upstream_lambda": False,
+                    "xga_owner_reason": "OPPONENT_XGA_ADJUSTMENT_OVERRIDDEN_BY_DC",
+                })
+                _stats["_xga_upstream_lambda"] = _lineage
 
         # 5. Ambil H2H
         logger.info(f"  [4/8] Loading H2H...")
@@ -1509,6 +1562,17 @@ class PredictionService:
                 f"| odds={_source_snapshot.get('sources',{}).get('odds','?')} "
                 f"| audit={_audit_snapshot.get('prediction_audit_result', _audit_snapshot.get('graph_audit_result','?'))}"
             )
+            # Preserve the existing readiness definition of odds staleness, but
+            # carry it into candidate construction as execution metadata.  It
+            # does not affect probabilities or market direction; it prevents a
+            # stale quote from first winning Best Bet and only then being cleaned
+            # up by readiness.
+            _odds_stale = (
+                (_audit_snapshot.get("details") or {}).get("odds", {}).get("status") == "STALE"
+                or "ODDS_1XBET_STALE" in set(_audit_snapshot.get("warnings") or [])
+            )
+            if market_odds and _odds_stale:
+                market_odds = {**market_odds, "quote_stale": True}
         except Exception as _snap_err:
             logger.warning(f"  [Snapshot] build failed (non-critical): {_snap_err}")
 
@@ -1533,7 +1597,7 @@ class PredictionService:
             _match_upcoming = bool(
                 match.match_date and match.match_date > datetime.now()
             )
-            if (_cb_mode in ("shadow", "on") and _match_upcoming
+            if (_cb_mode in ("shadow", "on") and _match_upcoming and not _analysis_only
                     and not _fast_predict and (persist or _cb_mode == "on")):
                 from backend.services.context_brief_service import (
                     format_brief_for_prompt,
@@ -1579,7 +1643,7 @@ class PredictionService:
         _vote_eligible = bool(
             _vote_mode in ("shadow", "shadow+backtest")
             and (not backtest or _vote_mode == "shadow+backtest")
-            and use_llm_turn1 and persist and not _fast_predict
+            and use_llm_turn1 and persist and not _fast_predict and not _analysis_only
         )
         # Deterministic 20% sampling is stable across retries and does not skew
         # toward whichever jobs happen to be retried. League/tier remain in the
@@ -1665,7 +1729,7 @@ class PredictionService:
         # CONTROL/CANARY assignment or treatment publication.
         _v32_mirror_enabled = False
         _v32_mirror_config = None
-        if persist and not backtest:
+        if persist and not backtest and not _analysis_only:
             try:
                 from backend.core.deepseek_v32_shadow_mirror import (
                     collection_active, load_v32_shadow_mirror_config,
@@ -1731,10 +1795,20 @@ class PredictionService:
             logger.error(f"✗ PREDICT FAILED {tag}: {result['error']}")
             return result
 
+        if _analysis_only:
+            result["analysis_only"] = True
+            result["analysis_only_reason"] = (
+                "KICKOFF_DEADLINE_EXPIRED"
+                if _temporal.get("temporal_status") == "KICKOFF_DEADLINE_EXPIRED"
+                else "HISTORICAL_MATCH"
+            )
+            result["temporal"] = _temporal
+
         self._write_llm_runtime_audit(match, result.get("llm_runtime") or {}, result=result)
-        self._write_llm_counterfactual_snapshot(match, result)
-        self._write_llm_market_candidate_snapshots(match, result)
-        self._write_paper_trading_snapshot(match, result, prediction_id=llm_budget_id)
+        if not _analysis_only:
+            self._write_llm_counterfactual_snapshot(match, result)
+            self._write_llm_market_candidate_snapshots(match, result)
+            self._write_paper_trading_snapshot(match, result, prediction_id=llm_budget_id)
 
         # The consensus probe is intentionally low-priority and asynchronous.  A
         # separate session avoids sharing this request's SQLAlchemy session across
@@ -1749,6 +1823,13 @@ class PredictionService:
         result["player_module"] = player_module   # Tahap 1: report-only (λ tak disentuh)
         result["absence_ownership"] = _absence_ownership
         result["context_brief"] = _ctx_brief      # Opsi A: shadow/on (observabilitas)
+        if isinstance(result.get("poisson_probs"), dict):
+            # Make the PIT entry self-identifying without deriving any value
+            # from mutable time or post-match state.
+            result["poisson_probs"].setdefault("prediction_id", _prediction_llm_budget.prediction_id)
+            result["poisson_probs"].setdefault(
+                "prediction_as_of", _prediction_llm_budget.snapshot().get("prediction_started_at")
+            )
 
         # Tulis snapshot vote (APPEND-ONLY). Ditulis DI SINI, bukan di llm_service,
         # supaya modul itu tetap bebas-DB. Gagal menulis TIDAK boleh menjatuhkan
@@ -1760,9 +1841,36 @@ class PredictionService:
             except Exception as _vs_err:
                 logger.warning(f"       [Turn1-Vote] gagal menulis snapshot (non-critical): {_vs_err}")
         if _feature_snapshot:
-            _feature_snapshot["dc_guard"] = (
-                (result.get("poisson_probs") or {}).get("dc_guard")
-            )
+            _poisson_snapshot = result.get("poisson_probs") or {}
+            _feature_snapshot["dc_guard"] = _poisson_snapshot.get("dc_guard")
+            # Immutable BTTS provenance for later residual-xGA PIT analysis.
+            # This is appended to the prediction snapshot only; it never feeds
+            # a market direction, quote, economics, or Best Bet decision.
+            _btts_production = _poisson_snapshot.get("p_btts_production") or {}
+            _btts_ownership = _poisson_snapshot.get("btts_xga_ownership") or {}
+            _feature_snapshot["btts_probability_v3"] = {
+                "prediction_id": _prediction_llm_budget.prediction_id,
+                "prediction_as_of": _prediction_llm_budget.snapshot().get("prediction_started_at"),
+                "lambda_home": _poisson_snapshot.get("lambda_home"),
+                "lambda_away": _poisson_snapshot.get("lambda_away"),
+                "p_btts_score_matrix": _poisson_snapshot.get("p_btts_score_matrix"),
+                "p_btts_production": _btts_production,
+                "home_xga": _btts_ownership.get("xga_home"),
+                "away_xga": _btts_ownership.get("xga_away"),
+                "xga_lineage": _btts_ownership,
+                "sample_sizes": {
+                    "home_matches": home_stats.get("matches_played"),
+                    "away_matches": away_stats.get("matches_played"),
+                },
+                "legacy_xga_counterfactual": {
+                    "signal_probability": _btts_ownership.get("legacy_xga_signal_probability"),
+                    "blend_triggered": _btts_ownership.get("legacy_xga_blend_triggered"),
+                    "blend_probability": _btts_ownership.get("legacy_xga_blend_probability"),
+                    "delta_pp": _btts_ownership.get("legacy_xga_delta_pp"),
+                    "production_effect": _btts_ownership.get("production_effect"),
+                },
+                "policy_version": _poisson_snapshot.get("btts_probability_policy_version"),
+            }
 
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")
@@ -1788,6 +1896,27 @@ class PredictionService:
                 backtest=bool(backtest),
                 match_league=match.league,
             )
+            if _analysis_only:
+                # Analysis-only is a publication boundary, not a probability
+                # mutation. Keep the model analysis but remove all executable
+                # Best Bet/value-bet/evidence paths before ranking can run.
+                _blocking = list(_prediction_readiness.get("blocking_reason_codes") or [])
+                if "ANALYSIS_ONLY_TEMPORAL" not in _blocking:
+                    _blocking.append("ANALYSIS_ONLY_TEMPORAL")
+                _advisory = list(_prediction_readiness.get("advisory_reason_codes") or [])
+                _prediction_readiness.update({
+                    "ready_for_market_selection": False,
+                    "ready_for_value_bet": False,
+                    "ready_for_persist": False,
+                    "blocking_reason_codes": _blocking,
+                    "reason_codes": list(dict.fromkeys([*_blocking, *_advisory])),
+                    "selection_status": (
+                        "SUPPRESSED" if isinstance(result.get("best_bet"), dict) else "NO_CANDIDATE"
+                    ),
+                    "analysis_only": True,
+                    "analysis_only_reason": result["analysis_only_reason"],
+                    "note": "Analysis-only — match sudah melewati batas prematch; Best Bet dan value bet dinonaktifkan",
+                })
             if _feature_snapshot:
                 _feature_snapshot["prediction_readiness"] = _prediction_readiness
             if not _prediction_readiness.get("ready_for_market_selection"):
@@ -1796,7 +1925,26 @@ class PredictionService:
                         "       [Readiness] best_bet cleared: "
                         f"{_prediction_readiness.get('reason_codes', [])}"
                     )
+                    _selected_market = (result.get("best_bet") or {}).get("market")
+                    _selected_result = result.get(_selected_market) or {}
+                    _selected_status = _selected_result.get("economics_status")
+                    if _selected_status and _selected_status != "AVAILABLE":
+                        _bb_observability = result.setdefault("best_bet_observability", {})
+                        _bb_observability["readiness_best_bet_invalidated_after_selection"] = (
+                            int(_bb_observability.get("readiness_best_bet_invalidated_after_selection") or 0) + 1
+                        )
+                        logger.error(
+                            "       [BestBet-Econ] invariant breach: readiness invalidated non-executable "
+                            "best_bet market=%s economics=%s",
+                            _selected_market,
+                            _selected_status,
+                        )
                 apply_prediction_readiness_gate(result, _prediction_readiness)
+                if _analysis_only:
+                    result["market_selection_note"] = _prediction_readiness["note"]
+                    _summary = result.get("summary")
+                    if isinstance(_summary, dict):
+                        _summary["key_insight"] = "Analysis-only — tidak ada rekomendasi taruhan prematch"
         except Exception as _readiness_err:
             # Readiness adalah batas publikasi taruhan, jadi gagal menghitungnya
             # harus fail-closed. Sebelumnya fallback ini membiarkan Best Bet aktif
@@ -1879,14 +2027,15 @@ class PredictionService:
             # Robust-EV selector is shadow-only until forward promotion criteria
             # are met. It is intentionally captured before mutable UI fields are
             # written, and never replaces the legacy production decision here.
-            try:
-                from backend.services.best_bet_economics_service import capture_economic_shadow
-                capture_economic_shadow(
-                    self.db, match=match, result=result, market_odds=market_odds,
-                    legacy_best_bet=_legacy_best_bet_for_economics,
-                )
-            except Exception as _bb_econ_err:
-                logger.warning("       [BestBet-Econ] shadow snapshot failed (non-critical): %s", _bb_econ_err)
+            if not _analysis_only:
+                try:
+                    from backend.services.best_bet_economics_service import capture_economic_shadow
+                    capture_economic_shadow(
+                        self.db, match=match, result=result, market_odds=market_odds,
+                        legacy_best_bet=_legacy_best_bet_for_economics,
+                    )
+                except Exception as _bb_econ_err:
+                    logger.warning("       [BestBet-Econ] shadow snapshot failed (non-critical): %s", _bb_econ_err)
             # Hapus AccuracyLog terkait dulu agar tidak jadi orphan / double-count
             old_pred_ids = [
                 p.id for p in self.db.query(Prediction.id).filter(Prediction.match_id == match_id).all()
@@ -1901,7 +2050,7 @@ class PredictionService:
             saved_types = self._save_predictions(match_id, result)
 
         # 9b. CLV: snapshot odds saat prediksi dibuat
-        if persist and market_odds:
+        if persist and market_odds and not _analysis_only:
             try:
                 import json as _json_clv
                 from backend.services.odds_service import build_clv_snapshot
@@ -1923,7 +2072,7 @@ class PredictionService:
         # Forward-only O/U evidence.  Keep the exact selected line and its
         # executable entry quote in an isolated table; it is never consulted by
         # selector/gates and survives future Prediction regeneration.
-        if persist:
+        if persist and not _analysis_only:
             try:
                 from backend.services.ou_forward_evaluation_service import capture_entry_snapshot
                 _ou_eval = capture_entry_snapshot(
@@ -2092,7 +2241,7 @@ class PredictionService:
         best_bet = result.get("best_bet")
         suppressed_best_bet = result.get("best_bet_suppressed")
         if persist:
-            if best_bet and isinstance(best_bet, dict):
+            if not _analysis_only and best_bet and isinstance(best_bet, dict):
                 match.best_bet = _json.dumps(best_bet, ensure_ascii=False)
                 match.best_bet_suppressed = None
             else:
@@ -2121,7 +2270,7 @@ class PredictionService:
         # evaluation below is authoritative whenever arbitration is active, so
         # do not create a misleading WS_DATA_UNAVAILABLE row for SofaScore-led
         # matches.
-        if persist:
+        if persist and not _analysis_only:
             try:
                 from backend.core.eval.forward_eval import (
                     run_forward_eval_snapshot,
@@ -2147,7 +2296,7 @@ class PredictionService:
         # Immutable five-mode source evaluation. Shadow-only outputs never touch
         # Prediction, Match.best_bet, or market selection.
         _source_arbitration_eval: dict = {}
-        if persist and _source_arbitration:
+        if persist and _source_arbitration and not _analysis_only:
             try:
                 from backend.services.source_arbitration_eval_service import (
                     freeze_source_arbitration_evaluation,
@@ -2317,6 +2466,9 @@ class PredictionService:
             "value_bets": value_bets,
             "react_reasoning": result.get("react_reasoning"),
             "prediction_mode": result.get("prediction_mode", "single_shot"),
+            "analysis_only": _analysis_only,
+            "analysis_only_reason": result.get("analysis_only_reason"),
+            "temporal": _temporal,
             "llm_budget": result.get("llm_budget"),
             "poisson_probs": result.get("poisson_probs"),
             "data_quality": _dq_obj,
@@ -2388,7 +2540,7 @@ class PredictionService:
                 )
 
         # 12. Backtest: langsung evaluasi vs hasil aktual
-        if backtest and match.home_score is not None and match.away_score is not None:
+        if backtest and not _analysis_only and match.home_score is not None and match.away_score is not None:
             bt = self._evaluate_backtest(match_id, match, result=None if persist else result)
             out["backtest"] = bt
             tag = f"[{match.home_team} vs {match.away_team}]"
@@ -2776,6 +2928,9 @@ class PredictionService:
                     "llm_signal": diagnostic.get("llm_signal"),
                     "signal_status": diagnostic.get("signal_status"),
                     "provider_status": diagnostic.get("provider_status"),
+                    "treatment_eligible": diagnostic.get("treatment_eligible"),
+                    "treatment_exposure": diagnostic.get("treatment_exposure"),
+                    "exposure_reason": diagnostic.get("exposure_reason"),
                     "evidence_snapshot_id": diagnostic.get("evidence_snapshot_id"),
                     "claims": diagnostic.get("claims") or [],
                     "treatment_identity": diagnostic.get("treatment_identity") or {},

@@ -744,6 +744,12 @@ const activeFilterCount = computed(() => {
                     <p class="text-[10px] text-muted-foreground/70 truncate">
                       {{ item.league }} · {{ formatMatchDate(item.match_date) }}
                     </p>
+                    <p
+                      v-if="cartStore.queue?.items.find(q => q.match_id === item.id)?.analysis_only"
+                      class="text-[10px] font-medium text-amber-600"
+                    >
+                      Analisis saja — bukan prediksi prematch
+                    </p>
                   </div>
 
                   <!-- Actions -->

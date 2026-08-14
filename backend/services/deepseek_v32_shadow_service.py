@@ -63,6 +63,11 @@ def _runtime_ready(treatment: EvaluationTreatment | None, expected_identity: Map
 def _budget_skip_reason(budget, config: Mapping[str, Any]) -> str | None:
     if budget is None:
         return None
+    if (
+        getattr(budget, "temporal_status", None) == "KICKOFF_DEADLINE_EXPIRED"
+        or getattr(budget, "status", None) == "KICKOFF_DEADLINE_EXPIRED"
+    ):
+        return "KICKOFF_DEADLINE_EXPIRED"
     if getattr(budget, "status", "ACTIVE") != "ACTIVE":
         return str(getattr(budget, "status", None) or "BUDGET_UNAVAILABLE")
     now = datetime.now(timezone.utc)
@@ -165,8 +170,10 @@ def collect_v32_shadow_observation(
         expected_identity,
     )
     budget_blocker = _budget_skip_reason(budget, config)
-    blocker = runtime_blocker or (None if eligibility.get("eligible") else eligibility.get("reason")) \
-        or candidate_blocker or budget_blocker
+    # Temporal expiry wins over evidence/candidate diagnostics: the provider was
+    # intentionally not eligible, rather than failing an attempted treatment.
+    blocker = runtime_blocker or budget_blocker or (None if eligibility.get("eligible") else eligibility.get("reason")) \
+        or candidate_blocker
     row = LLMV32ShadowObservation(
         observation_id=observation_id, prediction_id=prediction_id, match_id=match_id,
         treatment_id=treatment_id, collection_version=str(config["collection_version"]),
@@ -200,7 +207,7 @@ def collect_v32_shadow_observation(
 
     if blocker:
         row.skip_reason = str(blocker)
-        row.status = "SKIPPED_BUDGET" if str(blocker).startswith("PROBE_SKIPPED") else "SKIPPED_EVIDENCE" \
+        row.status = "SKIPPED_TEMPORAL_DEADLINE" if str(blocker) == "KICKOFF_DEADLINE_EXPIRED" else "SKIPPED_BUDGET" if str(blocker).startswith("PROBE_SKIPPED") else "SKIPPED_EVIDENCE" \
             if not eligibility.get("eligible") else "SKIPPED_GOVERNANCE"
         row.completed_at = datetime.utcnow()
         db.commit()

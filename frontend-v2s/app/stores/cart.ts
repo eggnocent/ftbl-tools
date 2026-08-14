@@ -16,6 +16,9 @@ export interface QueueItem {
   started_at?: string
   done_at?: string
   error?: string
+  /** Generated after the prematch boundary; never an executable betting pick. */
+  analysis_only?: boolean
+  temporal_status?: string
 }
 
 export interface QueueState {

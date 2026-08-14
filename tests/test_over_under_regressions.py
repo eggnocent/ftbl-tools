@@ -26,6 +26,49 @@ def test_high_scoring_h2h_without_gap_does_not_crash_selector():
     assert result["over_under"]["prediction"] == "Under"
 
 
+def test_no_exact_ou_quote_is_analysis_only_and_never_legacy_best_bet():
+    """A missing executable price is unknown economics, never zero-EV ranking input."""
+    result = _python_select_markets(
+        _compute_ensemble_markets(1.0, 1.0),
+        None,
+        [],
+        "",
+        "Home",
+        "Away",
+    )
+
+    over_under = result["over_under"]
+    assert over_under["entry_odds"] is None
+    assert over_under["execution_status"] == "ANALYSIS_ONLY"
+    assert over_under["economics_status"] == "UNAVAILABLE_MISSING_EXACT_QUOTE"
+    assert over_under["best_bet_eligible"] is False
+    assert result["best_bet"] is None
+
+
+def test_all_market_picks_remain_analysis_only_when_odds_snapshot_is_missing():
+    result = _python_select_markets(
+        _compute_ensemble_markets(1.0, 1.0),
+        None,
+        [],
+        "",
+        "Home",
+        "Away",
+    )
+
+    for market in ("1x2", "over_under", "asian_handicap", "btts", "double_chance", "eu_handicap"):
+        item = result[market]
+        assert item["entry_odds"] is None
+        assert item["economics_status"] == "UNAVAILABLE_MISSING_EXACT_QUOTE"
+        assert item["analysis_candidate"] is True
+        assert item["best_bet_eligible"] is False
+        assert item["python_expected_return"] is None
+        assert item["python_price_edge"] is None
+        assert item["robust_ev"] is None
+    assert result["best_bet"] is None
+    assert result["best_bet_observability"]["ranking_candidate_count"] == 0
+    assert result["best_bet_observability"]["readiness_best_bet_invalidated_after_selection"] == 0
+
+
 def test_probability_engine_exposes_explicit_one_one_probability():
     probabilities = _compute_ensemble_markets(1.1, 1.1)
 

@@ -61,6 +61,51 @@ def test_feature_snapshot_is_immutable_and_settles_without_mutating_features():
     db.close()
 
 
+def test_feature_snapshot_freezes_xga_ownership_counterfactual_without_using_it():
+    db = _session()
+    kickoff = datetime(2026, 8, 12, 12, 0)
+    match = Match(id=91, home_team="Home", away_team="Away", league="Demo", match_date=kickoff, status="scheduled")
+    db.add(match)
+    db.commit()
+    poisson = {
+        **_poisson(),
+        "prediction_id": "prediction-91",
+        "prediction_as_of": "2026-08-12T10:00:00+00:00",
+        "lambda_home": 1.4,
+        "lambda_away": 1.1,
+        "p_btts_score_matrix": {"yes": 55.9, "no": 44.1},
+        "p_btts_production": {
+            "yes": 55.9, "no": 44.1,
+            "score_matrix_probability": 55.9,
+            "xga_effect": 0.0,
+            "final_production_probability": 55.9,
+        },
+        "btts_probability_policy_version": "btts_score_matrix_no_lambda_gap_no_xga_reblend_v3",
+        "btts_xga_ownership": {
+            "xga_home": 1.4, "xga_away": 1.3,
+            "xga_probability_owner": "UPSTREAM_LAMBDA",
+            "production_effect": "NONE",
+            "legacy_xga_signal_probability": 55.2,
+            "legacy_xga_blend_triggered": True,
+            "legacy_xga_blend_probability": 55.6,
+            "legacy_xga_delta_pp": -0.3,
+        },
+    }
+
+    snapshot = capture_feature_snapshot(
+        db, match=match, poisson_data=poisson, captured_at=kickoff - timedelta(hours=1),
+    )
+    frozen = snapshot.debug_json["frozen_research"]
+    assert frozen["prediction_id"] == "prediction-91"
+    assert frozen["lambda_home"] == 1.4
+    assert frozen["p_btts_score_matrix"]["yes"] == 55.9
+    assert frozen["p_btts_production"]["xga_effect"] == 0.0
+    assert frozen["xga_lineage"]["xga_probability_owner"] == "UPSTREAM_LAMBDA"
+    assert frozen["legacy_xga_counterfactual"]["production_effect"] == "NONE"
+    assert frozen["match_outcome"] is None
+    db.close()
+
+
 def test_bootstrap_artifact_excludes_its_training_rows_from_shadow_entries():
     db = _session()
     base = datetime(2026, 7, 1, 12, 0)

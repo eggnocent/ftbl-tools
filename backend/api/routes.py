@@ -257,13 +257,34 @@ def _seq_worker():
                 # Auto-detect backtest: match finished → evaluasi vs hasil aktual
                 match_obj = db.query(Match).filter(Match.id == match_id).first()
                 is_backtest = bool(match_obj and match_obj.status == "finished")
+                # Queue admission can mark a job stale, but the service remains
+                # the authority: a job can cross the prematch boundary while it
+                # waits behind another match. Finished jobs use the same
+                # analysis-only contract rather than publishing a retrospective
+                # betting recommendation.
+                analysis_only = bool((item or {}).get("analysis_only")) or is_backtest
                 svc = PredictionService(db=db, model=_DEFAULT_MODEL)
-                result = svc.predict_by_match_id(match_id, backtest=is_backtest)
+                queued_at = item.get("queued_at") if item else None
+                try:
+                    prediction_requested_at = datetime.fromisoformat(queued_at) if queued_at else None
+                except (TypeError, ValueError):
+                    prediction_requested_at = None
+                result = svc.predict_by_match_id(
+                    match_id, backtest=is_backtest,
+                    persist=True if analysis_only else None,
+                    analysis_only=analysis_only,
+                    prediction_requested_at=prediction_requested_at,
+                )
                 with _seq_lock:
                     item = _seq_get_item(match_id)
                     if item:
                         item["status"] = "error" if "error" in result else "done"
                         item["done_at"] = datetime.utcnow().isoformat()
+                        item["analysis_only"] = bool(result.get("analysis_only", analysis_only))
+                        item["temporal_status"] = (
+                            (result.get("temporal") or {}).get("temporal_status")
+                            or item.get("temporal_status")
+                        )
                         if "error" in result:
                             item["error"] = result.get("error", "Unknown error")
             except Exception as e:
@@ -4423,6 +4444,21 @@ def queue_enqueue(body: dict):
     match_ids = body.get("match_ids", [])
     if not match_ids:
         raise HTTPException(status_code=400, detail="match_ids tidak boleh kosong")
+    # Layer 1 marks an already-stale prematch job as analysis-only.  The
+    # prediction service repeats the check at execution because a valid queued
+    # job can become stale while waiting behind another match.
+    from backend.core.prediction_llm_budget import evaluate_prematch_temporal_eligibility
+    stale_ids: set[int] = set()
+    db = SessionLocal()
+    try:
+        for mid in match_ids:
+            match = db.query(Match).filter(Match.id == mid).first()
+            if match and match.status != "finished" and match.match_date:
+                temporal = evaluate_prematch_temporal_eligibility(kickoff_at=match.match_date)
+                if temporal["temporal_status"] == "KICKOFF_DEADLINE_EXPIRED":
+                    stale_ids.add(mid)
+    finally:
+        db.close()
     with _seq_lock:
         # Bersihkan item done/error dari run sebelumnya supaya drawer rapi
         _seq_state["items"] = [
@@ -4434,15 +4470,30 @@ def queue_enqueue(body: dict):
                 _seq_state["items"].append({
                     "match_id": mid,
                     "status": "waiting",
-                    "queued_at": datetime.utcnow().isoformat(),
+                    "queued_at": datetime.now(timezone.utc).isoformat(),
                     "started_at": None,
                     "done_at": None,
                     "error": None,
+                    # A user can still request historical/model analysis after
+                    # the prematch boundary, but it must never be presented as
+                    # an executable prematch recommendation.
+                    "analysis_only": mid in stale_ids,
+                    "temporal_status": (
+                        "KICKOFF_DEADLINE_EXPIRED" if mid in stale_ids else "ELIGIBLE"
+                    ),
                 })
                 _seq_queue.put(mid)
-        _seq_state["is_running"] = True
-    logger.info(f"[SeqQueue] Enqueued {len(match_ids)} matches → queue size={_seq_queue.qsize()}")
-    return _seq_snapshot()
+        _seq_state["is_running"] = any(
+            item["status"] in ("waiting", "processing") for item in _seq_state["items"]
+        )
+    logger.info(
+        "[SeqQueue] Enqueued %s matches → queue size=%s%s",
+        len(match_ids), _seq_queue.qsize(),
+        f"; analysis_only_temporal={sorted(stale_ids)}" if stale_ids else "",
+    )
+    snapshot = _seq_snapshot()
+    snapshot["analysis_only_temporal"] = sorted(stale_ids)
+    return snapshot
 
 
 @router.get("/queue/status")

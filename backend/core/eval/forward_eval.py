@@ -481,7 +481,12 @@ def run_forward_eval_snapshot(
     }
 
     _p1x2  = poisson.get("p1x2") or {}
-    _pbtts = poisson.get("p_btts") or {}
+    # ``p_btts`` is the ensemble-stage probability.  The selector can apply
+    # approved BTTS-only policies (for example cup context), so a published
+    # production snapshot must prefer the final frozen binary distribution.
+    # Historical rows created before that field existed retain the ensemble
+    # fallback for backwards-compatible diagnostic replay.
+    _pbtts = poisson.get("p_btts_production") or poisson.get("p_btts") or {}
     _ou25  = poisson.get("ou_table", {}).get("2.5")   # float or None
 
     def _pct(v: float | None) -> float | None:

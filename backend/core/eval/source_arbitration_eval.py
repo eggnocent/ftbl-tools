@@ -402,6 +402,10 @@ def normalize_probabilities(value: Any) -> dict[str, float | None]:
         or markets.get("over_under")
     )
     ensemble_btts = _json_mapping(raw.get("p_btts"))
+    # The score-engine value is intentionally preserved separately from the
+    # final BTTS market probability.  Prefer the latter when it was frozen by
+    # the production selector; old rows fall back to the ensemble value.
+    production_btts = _json_mapping(raw.get("p_btts_production"))
     btts = _json_mapping(raw.get("btts") or markets.get("btts"))
 
     home = _first_probability(
@@ -436,10 +440,12 @@ def normalize_probabilities(value: Any) -> dict[str, float | None]:
 
     btts_yes = _first_probability(
         raw.get("btts_yes"), btts.get("yes"), btts.get("btts_yes"),
+        _probability(production_btts.get("yes"), percentage=True),
         _probability(ensemble_btts.get("yes"), percentage=True),
     )
     btts_no = _first_probability(
         raw.get("btts_no"), btts.get("no"), btts.get("btts_no"),
+        _probability(production_btts.get("no"), percentage=True),
         _probability(ensemble_btts.get("no"), percentage=True),
     )
     if btts_yes is None and btts_no is not None:

@@ -7,6 +7,7 @@ from pathlib import Path
 from backend.core.eu_quote import resolve_eu_quote
 from backend.core.ah_quote import resolve_ah_quote
 from backend.core.betting_economics import POLICY_EXCLUDED_MARKETS
+from backend.core.best_bet_quote_contract import annotate_market_economics, valid_executable_odds
 from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
     select_target_matched_exact_ah,
@@ -448,6 +449,112 @@ _BTTS_NO_BET_REASONS = frozenset({
 # ambang" — keduanya mendarat di cabang `else` yang sama dan tanpa ini tampak identik.
 _BTTS_BASE_YES_THR = 50.0
 
+# xGA has an upstream owner when opponent venue xGA has already changed the
+# lambda pair.  The old BTTS reblend then used the same defensive information a
+# second time after the score matrix.  This version is carried in the frozen
+# BTTS probability payload, not in LLM treatment identity.
+_BTTS_XGA_OWNERSHIP_POLICY_VERSION = "btts_xga_upstream_owner_shadow_only_v1"
+_LEGACY_BTTS_XGA_MIN_SCORE_PROBABILITY = 34.0
+_LEGACY_BTTS_XGA_MIN_VALUE = 1.2
+_LEGACY_BTTS_XGA_DIVERGENCE_PP = 10.0
+_LEGACY_BTTS_XGA_BLEND_WEIGHT = 0.40
+
+
+def _btts_xga_shadow_observation(
+    *,
+    poisson_data: dict,
+    canonical_probability: float,
+    home_xga: float,
+    away_xga: float,
+    has_drought: bool,
+) -> dict:
+    """Freeze retired xGA-reblend counterfactual without mutating BTTS.
+
+    Regardless of whether a direct lambda owner can be proven, the legacy
+    downstream reblend is shadow-only.  That fail-closed fallback avoids
+    elevating a non-PIT-validated alternate model to a production probability.
+    """
+    input_ownership = poisson_data.get("xga_signal_ownership") or {}
+    home = dict(input_ownership.get("home") or {})
+    away = dict(input_ownership.get("away") or {})
+    available = home_xga > 0 and away_xga > 0
+    consumed = bool(home.get("xga_consumed_upstream_lambda")) or bool(
+        away.get("xga_consumed_upstream_lambda")
+    )
+    # This is deliberately stricter than "some source supplied a flag".  A
+    # downstream residual model would need PIT evidence for both defensive
+    # sides before it could ever become a production owner.
+    pit_valid = bool(
+        home.get("xga_signal_pit_valid") is True
+        and away.get("xga_signal_pit_valid") is True
+    )
+    same_signal = bool(home.get("xga_same_signal_as_upstream")) and bool(
+        away.get("xga_same_signal_as_upstream")
+    )
+    # An xGA value with another provider/source is not silently declared a
+    # duplicate.  It remains shadow-only pending a separately validated
+    # residual model; neither branch may mutate the production event price.
+    owner = "NONE" if not available else (
+        "UPSTREAM_LAMBDA" if consumed and same_signal else "SHADOW_ONLY"
+    )
+    candidate = (
+        canonical_probability >= _LEGACY_BTTS_XGA_MIN_SCORE_PROBABILITY
+        and home_xga >= _LEGACY_BTTS_XGA_MIN_VALUE
+        and away_xga >= _LEGACY_BTTS_XGA_MIN_VALUE
+        and not has_drought
+    )
+    signal_probability = None
+    legacy_triggered = False
+    legacy_after = canonical_probability
+    if candidate:
+        score_away = (1.0 - math.exp(-home_xga)) * 100.0
+        score_home = (1.0 - math.exp(-away_xga)) * 100.0
+        signal_probability = score_away * score_home / 100.0
+        legacy_triggered = abs(signal_probability - canonical_probability) > _LEGACY_BTTS_XGA_DIVERGENCE_PP
+        if legacy_triggered:
+            legacy_after = round(
+                (1.0 - _LEGACY_BTTS_XGA_BLEND_WEIGHT) * canonical_probability
+                + _LEGACY_BTTS_XGA_BLEND_WEIGHT * signal_probability,
+                1,
+            )
+
+    for side, value in ((home, home_xga), (away, away_xga)):
+        side["xga_signal_available"] = bool(value > 0)
+        side["xga_downstream_candidate"] = bool(candidate)
+        side["xga_probability_owner"] = owner
+        side["xga_policy_effect"] = "NONE_ON_PROBABILITY"
+
+    return {
+        "policy_version": _BTTS_XGA_OWNERSHIP_POLICY_VERSION,
+        # Canonical top-level ownership contract.  The older, per-side fields
+        # remain below so historical diagnostic readers keep working.
+        "xga_available": available,
+        "xga_pit_valid": pit_valid,
+        "xga_consumed_upstream_lambda": consumed,
+        "xga_upstream_lineage": {
+            "home": home.get("xga_upstream_source"),
+            "away": away.get("xga_upstream_source"),
+        },
+        "xga_downstream_signal_available": available,
+        "xga_probability_owner": owner,
+        "xga_policy_effect": "NONE_ON_PROBABILITY",
+        "production_effect": "NONE",
+        "home": home,
+        "away": away,
+        "xga_home": home_xga if home_xga > 0 else None,
+        "xga_away": away_xga if away_xga > 0 else None,
+        "xga_signal_probability": round(signal_probability, 4) if signal_probability is not None else None,
+        "legacy_xga_signal_probability": round(signal_probability, 4) if signal_probability is not None else None,
+        "xga_triggered": legacy_triggered,
+        "legacy_xga_blend_triggered": legacy_triggered,
+        "legacy_xga_blend_weight": _LEGACY_BTTS_XGA_BLEND_WEIGHT,
+        "legacy_xga_probability_before": canonical_probability,
+        "legacy_xga_probability_after": legacy_after,
+        "legacy_xga_blend_probability": legacy_after,
+        "legacy_xga_delta_pp": round(legacy_after - canonical_probability, 4),
+        "xga_same_signal_as_upstream": same_signal,
+    }
+
 # Setengah-lebar zona ragu confidence, diukur dari titik NETRAL 50% — bukan dari
 # `_BTTS_BASE_YES_THR`. Angkanya kebetulan sama-sama berpangkal di 50, maknanya
 # tidak: yang satu ambang GATE (pick Yes atau tidak), yang satu titik lempar-koin
@@ -575,6 +682,56 @@ def _ah_eff_pct(line_key: str, model_pct: float) -> float:
         return model_pct + _AH_TYPE_BONUS.get(frac, 0.0)
     except (ValueError, TypeError):
         return model_pct
+
+
+def _eu_push_trap_probability(
+    margin_distribution: dict | None,
+    side: str,
+    lam_home: float,
+    lam_away: float,
+) -> float:
+    """Return P(the selected EU +1 side loses by exactly one).
+
+    The production score engine already emits an adaptive, normalised margin
+    distribution shared by 1X2, AH and EU.  Use it here too: an old diagnostic
+    implementation rebuilt a fixed 0..6 independent-Poisson grid, which could
+    disagree with the NB/DC ensemble and discard tail mass.  The fallback only
+    preserves compatibility for legacy callers that do not supply a margin
+    distribution; normal production data always carries the canonical source.
+    """
+    if side not in {"Home", "Away"}:
+        return 0.0
+    target_margin = -1 if side == "Home" else 1
+    parsed: dict[int, float] = {}
+    for raw_margin, raw_probability in (margin_distribution or {}).items():
+        try:
+            margin, probability = int(raw_margin), float(raw_probability)
+        except (TypeError, ValueError):
+            parsed = {}
+            break
+        if not math.isfinite(probability) or probability < 0.0:
+            parsed = {}
+            break
+        parsed[margin] = parsed.get(margin, 0.0) + probability
+    mass = sum(parsed.values())
+    if mass > 0.0 and math.isfinite(mass):
+        return max(0.0, min(1.0, parsed.get(target_margin, 0.0) / mass))
+
+    # Compatibility-only fallback for incomplete legacy diagnostic payloads.
+    # It is never used by the canonical ensemble production path.
+    if lam_home < 0.0 or lam_away < 0.0:
+        return 0.0
+    if side == "Home":
+        return sum(
+            (math.exp(-lam_home) * lam_home ** j / math.factorial(j))
+            * (math.exp(-lam_away) * lam_away ** (j + 1) / math.factorial(j + 1))
+            for j in range(7)
+        )
+    return sum(
+        (math.exp(-lam_home) * lam_home ** (j + 1) / math.factorial(j + 1))
+        * (math.exp(-lam_away) * lam_away ** j / math.factorial(j))
+        for j in range(7)
+    )
 
 
 def _python_select_markets(
@@ -1262,6 +1419,9 @@ def _python_select_markets(
         + "]"
         if (turn1_arm or turn1_conv_src) else ""
     )
+    _1x2_odds_key = {"Home": "home", "Draw": "draw", "Away": "away"}.get(pick_1x2)
+    _1x2_entry_odds = h2h_odds.get(_1x2_odds_key) if _1x2_odds_key else None
+    _1x2_executable = valid_executable_odds(_1x2_entry_odds)
     result_1x2 = {
         "prediction": pick_1x2,
         # Exact probability is a model fact; confidence is a separate
@@ -1281,6 +1441,9 @@ def _python_select_markets(
         "experimental_policy_weight_applied": round(_bounded_delta_applied, 4),
         "confidence_before_llm": round(_confidence_before_llm, 4),
         "confidence_after_llm": round(conf_1x2, 4),
+        "entry_odds": float(_1x2_entry_odds) if _1x2_executable else None,
+        "quote_source": "exact_h2h" if _1x2_executable else "missing",
+        "execution_status": "EXECUTABLE" if _1x2_executable else "ANALYSIS_ONLY",
         "reasoning": (
             f"{'Python' if _bounded_1x2 else 'LLM'}={pick_1x2 if _bounded_1x2 else (turn1_1x2 or 'n/a')} "
             f"LLM={turn1_1x2 or 'n/a'} Poi={poisson_1x2_pick} [{_agree_tag}] conv={_llm_conviction} → final={pick_1x2}; "
@@ -1375,17 +1538,16 @@ def _python_select_markets(
             f"→ h_xga={h_xga:.2f} a_xga={a_xga:.2f}"
         )
 
-    # ── xGA-consistency correction ──
-    # Ketika λ adjustment (lineup blend / opponent factor) menekan λ_away terlalu jauh
-    # dari apa yang data xGA historis implikasikan, Poisson BTTS bisa undershoot signifikan.
-    #
-    # h_xga = home team xGA at home = proxy seberapa mudah away team mencetak gol di venue ini
-    # a_xga = away team xGA away  = proxy seberapa mudah home team mencetak gol vs tim ini
-    #
-    # xGA-implied BTTS = P(away ≥ 1 | h_xga) × P(home ≥ 1 | a_xga)
-    # Blend 40% xGA-implied hanya jika divergensi > 10% dan kedua xGA > threshold.
-    # Tidak aktif saat has_drought (scoring drought override lebih reliable).
-    _p_btts_yes = p_btts_yes  # effective value — bisa di-adjust oleh xGA/GAP blend
+    # ── xGA ownership ────────────────────────────────────────────────────────
+    # The normalized score matrix is already a function of xGA whenever the
+    # opponent-xGA lambda adjustment owns that signal.  The legacy post-matrix
+    # 60/40 reblend used the same defensive information again.  It is retained
+    # only as a frozen research counterfactual, never as a production mutation.
+    _p_btts_yes = p_btts_yes
+    _score_matrix_probability = p_btts_yes
+    _xga_effect = 0.0
+    _cup_effect = 0.0
+    _form_effect = 0.0
     _btts_xga_blend_note = ""
 
     # Legacy GAP-BTTS is quarantined from production selection.  Its historical
@@ -1400,30 +1562,32 @@ def _python_select_markets(
             "(diagnostic-only; no production effect)",
             p_btts_yes, _gap_btts_pct,
         )
-    if p_btts_yes >= 34.0 and h_xga >= 1.2 and a_xga >= 1.2 and not has_drought:
-        _p_score_away_xga = (1.0 - math.exp(-h_xga)) * 100  # P(away ≥ 1) dari h_xga
-        _p_score_home_xga = (1.0 - math.exp(-a_xga)) * 100  # P(home ≥ 1) dari a_xga
-        _p_btts_xga = _p_score_away_xga * _p_score_home_xga / 100
-        if _p_btts_xga > p_btts_yes + 10.0:
-            # Divergensi signifikan: blend 40% xGA-implied untuk koreksi underprediction.
-            _p_btts_yes = round(0.60 * p_btts_yes + 0.40 * _p_btts_xga, 1)
-            _btts_xga_blend_note = f" [xGA-blend↑: Poisson={p_btts_yes:.1f}% xGA-implied={_p_btts_xga:.1f}% → eff={_p_btts_yes:.1f}%]"
-            logger.info(
-                f"[PySelect] BTTS xGA-blend↑: Poisson={p_btts_yes:.1f}% "
-                f"xGA-implied={_p_btts_xga:.1f}% → eff={_p_btts_yes:.1f}% "
-                f"(h_xga={h_xga:.3f} a_xga={a_xga:.3f})"
-            )
-        elif _p_btts_xga < p_btts_yes - 10.0:
-            # Overprediction: xGA implies lebih rendah dari Poisson → blend ke bawah
-            _p_btts_yes = round(0.60 * p_btts_yes + 0.40 * _p_btts_xga, 1)
-            _btts_xga_blend_note = f" [xGA-blend↓: Poisson={p_btts_yes:.1f}% xGA-implied={_p_btts_xga:.1f}% → eff={_p_btts_yes:.1f}%]"
-            logger.info(
-                f"[PySelect] BTTS xGA-blend↓: Poisson={p_btts_yes:.1f}% "
-                f"xGA-implied={_p_btts_xga:.1f}% → eff={_p_btts_yes:.1f}% "
-                f"(h_xga={h_xga:.3f} a_xga={a_xga:.3f})"
-            )
+    _btts_xga_observation = _btts_xga_shadow_observation(
+        poisson_data=poisson_data,
+        canonical_probability=p_btts_yes,
+        home_xga=h_xga,
+        away_xga=a_xga,
+        has_drought=has_drought,
+    )
+    poisson_data["btts_xga_ownership"] = _btts_xga_observation
+    if _btts_xga_observation["xga_triggered"]:
+        _btts_xga_blend_note = (
+            " [xGA-reblend shadow-only: "
+            f"Poisson={p_btts_yes:.1f}% xGA-implied={_btts_xga_observation['xga_signal_probability']:.1f}% "
+            f"legacy_eff={_btts_xga_observation['legacy_xga_probability_after']:.1f}% "
+            f"owner={_btts_xga_observation['xga_probability_owner']}]"
+        )
+        logger.info(
+            "[PySelect] BTTS xGA reblend suppressed: Poisson=%.1f%% xGA-implied=%.1f%% "
+            "legacy_eff=%.1f%% owner=%s (diagnostic-only; no production effect)",
+            p_btts_yes,
+            _btts_xga_observation["xga_signal_probability"],
+            _btts_xga_observation["legacy_xga_probability_after"],
+            _btts_xga_observation["xga_probability_owner"],
+        )
 
     # [Cup-BTTS] Penalty untuk cup matches — tim lebih defensive, BTTS lower than league average
+    _p_btts_before_cup = _p_btts_yes
     _cup_btts_leg2_boosted = False  # True jika Leg 2 boost aktif (kedua tim harus menyerang)
     if cup_context:
         _is_leg1 = cup_context.get("first_leg") is None
@@ -1468,6 +1632,11 @@ def _python_select_markets(
                     _p_btts_yes = round(min(_p_btts_yes * _factor, 85.0), 1)
                     _cup_btts_leg2_boosted = True
                 logger.info(f"[Cup-BTTS] Leg 2 level agg — BTTS ×{_factor} → {_p_btts_yes:.1f}% ({match_league})")
+
+    # The xGA ownership change intentionally does not absorb, reorder, or
+    # otherwise reinterpret independent cup policy.  Freeze only its actual
+    # net effect for forward decomposition.
+    _cup_effect = round(_p_btts_yes - _p_btts_before_cup, 4)
 
     # Per-league BTTS Yes historical rate — dari data pasar bookmaker
     # Dipakai sebagai implied baseline untuk gap calculation (ganti flat 50%)
@@ -1661,7 +1830,9 @@ def _python_select_markets(
                 # KEPUTUSAN GATE TIDAK BERGESER: baris `_both_attack_ok` membaca
                 # angka yang sama persis seperti sebelumnya.
                 _poi_before_form = _p_btts_yes   # pra-blend — HANYA untuk note & log
+                _p_btts_before_form = _p_btts_yes
                 _p_btts_yes = round(0.60 * _p_btts_yes + 0.40 * _btts_league_baseline, 1)
+                _form_effect = round(_p_btts_yes - _p_btts_before_form, 4)
                 _btts_xga_blend_note += (
                     f" [no-xGA form-blend: Poi={_poi_before_form:.1f}% "
                     f"formBTTS={_btts_league_baseline:.1f}% → eff={_p_btts_yes:.1f}%]"
@@ -1868,6 +2039,14 @@ def _python_select_markets(
     if _btts_is_gated:
         conf_btts = 0.52
 
+    _btts_odds_key = "home_odds" if pick_btts == "Yes" else "away_odds"
+    _btts_implied_key = "implied_yes" if pick_btts == "Yes" else "implied_no"
+    _btts_entry_odds = _btts_real.get(_btts_odds_key)
+    _btts_executable = (
+        valid_executable_odds(_btts_entry_odds)
+        and _btts_real.get(_btts_implied_key) is not None
+    )
+
     result_btts = {
         "prediction": pick_btts, "confidence": conf_btts,
         # model_pct/edge eksplisit, paritas dgn result_ou. Observabilitas saja untuk
@@ -1876,6 +2055,9 @@ def _python_select_markets(
         # tetap regex-parse `reasoning`. Berguna kalau nanti angka ini dipersist.
         "model_pct": round(model_pct_btts, 1),
         "edge": edge_btts,
+        "entry_odds": float(_btts_entry_odds) if _btts_executable else None,
+        "quote_source": "exact_btts" if _btts_executable else "missing",
+        "execution_status": "EXECUTABLE" if _btts_executable else "ANALYSIS_ONLY",
         "gated": _btts_is_gated,
         "gate_reason": _btts_primary_gate_reason,
         "gate_reasons": list(_btts_gate_reasons),
@@ -1892,6 +2074,32 @@ def _python_select_markets(
                f" p={_p_btts_yes:.1f} thr={_btts_yes_threshold:.1f}]"
                if _btts_gate_reason else "")
         ),
+    }
+    # ``p_btts`` is the ensemble-level input and may intentionally differ from
+    # the final production event probability after the explicitly documented
+    # xGA/cup/form BTTS policies above.  Freeze both sides of the *published*
+    # binary distribution so forward evaluation never pairs a final pick with a
+    # pre-policy probability.  This is observability/provenance only; it does
+    # not alter a prediction, gate, quote, or economic decision.
+    poisson_data["p_btts_production"] = {
+        "yes": round(_p_btts_yes, 1),
+        "no": round(100.0 - _p_btts_yes, 1),
+        "score_matrix_probability": round(_score_matrix_probability, 1),
+        "xga_effect": _xga_effect,
+        "cup_effect": _cup_effect,
+        "form_effect": _form_effect,
+        "final_production_probability": round(_p_btts_yes, 1),
+        "source": "market_selector_btts_v1",
+        # This binds the frozen market probability to the exact score-matrix
+        # policy that seeded it.  It is additive: historical snapshots retain
+        # their original payload and evaluator fallback behavior.
+        "probability_policy_version": poisson_data.get(
+            "btts_probability_policy_version", "btts_legacy_unknown"
+        ),
+        "xga_ownership_policy_version": _btts_xga_observation["policy_version"],
+        "xga_probability_owner": _btts_xga_observation["xga_probability_owner"],
+        "xga_policy_effect": _btts_xga_observation["xga_policy_effect"],
+        "xga_ownership": _btts_xga_observation,
     }
 
     # ── Over/Under — 100% Python, tidak bergantung LLM ──
@@ -3730,17 +3938,9 @@ def _python_select_markets(
     # in their bookmaker if push protection is preferred.
     _eu_push_trap_note = ""
     if best_eu_n == -1:  # EU line is "+1"
-        _p_home_by_1 = sum(
-            (math.exp(-lam_home) * lam_home ** (j + 1) / math.factorial(j + 1)) *
-            (math.exp(-lam_away) * lam_away ** j / math.factorial(j))
-            for j in range(7)
+        _trap_prob = _eu_push_trap_probability(
+            poisson_data.get("margin_distribution"), eu_side, lam_home, lam_away
         )
-        _p_away_by_1 = sum(
-            (math.exp(-lam_home) * lam_home ** j / math.factorial(j)) *
-            (math.exp(-lam_away) * lam_away ** (j + 1) / math.factorial(j + 1))
-            for j in range(7)
-        )
-        _trap_prob = _p_away_by_1 if eu_side == "Home" else _p_home_by_1
         # Soft confidence nudge (5%) at high trap_prob ≥ 0.25 — gives BB competition
         # a small advantage to non-trap alternatives without killing EU+1 wins.
         # Threshold 0.25 chosen above the worst-acc bucket (18-22%) to avoid
@@ -3947,19 +4147,25 @@ def _python_select_markets(
     def _dc_imp_all(sel: str) -> float | None:
         o = {"1X": _dc_odds.get("1X"), "X2": _dc_odds.get("X2"), "12": _dc_odds.get("12")}
         want = o.get(sel)
-        if not want:
+        if not valid_executable_odds(want):
             return None
-        if all(o.values()):   # de-vig sum-2 (3 selection overlap → Σ=2)
-            booksum = sum(1.0 / x for x in o.values())
+        if all(valid_executable_odds(value) for value in o.values()):   # de-vig sum-2 (3 selection overlap → Σ=2)
+            booksum = sum(1.0 / float(x) for x in o.values())
             if booksum > 0:
-                return round((1.0 / want) * 2.0 / booksum * 100, 1)
-        return round(1.0 / want * 100, 1)
+                return round((1.0 / float(want)) * 2.0 / booksum * 100, 1)
+        return round(1.0 / float(want) * 100, 1)
 
     _dc_pick = {"Home": "1X", "Away": "X2",
                 "Draw": "1X" if ph >= pa else "X2"}.get(pick_1x2, "1X")
     _dc_mpct = _dc_model[_dc_pick]
     _dc_imp = _dc_imp_all(_dc_pick)
+    # Keep the legacy numeric edge local to selection/confidence code below,
+    # but never expose a missing exact quote as a measured 0% economic edge.
+    # DC is executable only with its own exact 1X/X2/12 quote.
     _dc_edge = round(_dc_mpct - _dc_imp, 1) if _dc_imp is not None else 0.0
+    _dc_display_edge = _dc_edge if _dc_imp is not None else None
+    _dc_entry_odds = _dc_odds.get(_dc_pick) if _dc_imp is not None else None
+    _dc_status = "EXECUTABLE" if _dc_imp is not None else "MISSING_EXACT_DOUBLE_CHANCE"
     _dc_src = "mkt" if _dc_imp is not None else "model"
     conf_dc = _calibrate_confidence(_dc_mpct, edge=(_dc_edge or 0.0), market="double_chance")
     # warisi cap induk (DC turunan 1x2 — jangan lebih PD dari 1x2)
@@ -3977,12 +4183,20 @@ def _python_select_markets(
     if _is_data_poor:
         conf_dc = min(conf_dc, 0.62)
     _dc_imp_str = f"{_dc_imp:.1f}%" if _dc_imp is not None else "n/a"
+    _dc_edge_str = f"{_dc_edge:+.1f}%" if _dc_display_edge is not None else "n/a"
     result_double_chance = {
-        "prediction": _dc_pick, "confidence": conf_dc,
+        "prediction": _dc_pick,
+        "model_pct": _dc_mpct,
+        "implied_pct": _dc_imp,
+        "edge": _dc_display_edge,
+        "entry_odds": _dc_entry_odds,
+        "quote_source": "exact_double_chance" if _dc_imp is not None else "missing",
+        "execution_status": _dc_status,
+        "confidence": conf_dc,
         "reasoning": (
             f"Double Chance dari 1x2 (H={ph:.1f}% D={pd_:.1f}% A={pa:.1f}%); "
             f"pick={_dc_pick} model={_dc_mpct:.1f}% vs implied={_dc_imp_str}[{_dc_src}] "
-            f"→ edge={_dc_edge:+.1f}% (best-bet hanya bila edge≥5%: low-odds, hit-rate "
+            f"→ edge={_dc_edge_str} (best-bet hanya bila edge≥5%: low-odds, hit-rate "
             f"tinggi≠+EV; prior 1X 0.80/X2 0.68 dari bb_prior_dc.py)"
         ),
     }
@@ -4140,6 +4354,23 @@ def _python_select_markets(
     # (guard prior AH, Away +0.50, |line|≥1.00, dst.) tetap ditambahkan di bawah.
     _BB_HARD_EXCLUDED = set(POLICY_EXCLUDED_MARKETS)
     _ah_bb_exclusion_reasons: list[str] = []
+
+    # A model preference without its exact executable quote remains useful for
+    # analysis, but it is not an economic candidate.  Do this before every
+    # confidence/prior score or rescue path: numeric display sentinels (often
+    # 0.0) are not EV and must never participate in Best Bet ranking.
+    if not _ou_has_real_odds:
+        _BB_HARD_EXCLUDED.add("over_under")
+        logger.info("[BB-Score] O/U hard-excluded: missing exact selected-line quote")
+    if not _btts_executable:
+        _BB_HARD_EXCLUDED.add("btts")
+        logger.info("[BB-Score] BTTS hard-excluded: missing exact selected-side quote")
+    if _dc_imp is None or not valid_executable_odds(_dc_entry_odds):
+        _BB_HARD_EXCLUDED.add("double_chance")
+        logger.info("[BB-Score] DoubleChance hard-excluded: missing exact selection quote")
+    if bool((market_odds or {}).get("quote_stale")):
+        _BB_HARD_EXCLUDED.update({"over_under", "asian_handicap", "btts", "double_chance"})
+        logger.info("[BB-Score] all executable markets hard-excluded: quote snapshot stale")
 
     def _exclude_ah_from_best_bet(reason: str) -> None:
         _BB_HARD_EXCLUDED.add("asian_handicap")
@@ -5360,6 +5591,63 @@ def _python_select_markets(
         best_bet = None
         best_mkt = None
 
+    # Canonical economics contract is attached only after every market's final
+    # direction, exact-line resolver, and structural gates are known.  The
+    # top-level snapshot timestamp is the quote-observation time for binary
+    # markets; totals keeps its exact ladder timestamp when available.
+    def _quote_observed_at_for(market: str, item: dict) -> str | None:
+        if market == "over_under" and item.get("quote_source") == "exact_ladder":
+            try:
+                target = float(item.get("line"))
+            except (TypeError, ValueError):
+                target = None
+            for row in (market_odds or {}).get("totals_lines") or []:
+                try:
+                    if target is not None and abs(float(row.get("line")) - target) < 0.01:
+                        observed = row.get("fetched_at")
+                        if isinstance(observed, str) and observed:
+                            return observed
+                except (TypeError, ValueError):
+                    continue
+        observed = (market_odds or {}).get("fetched_at")
+        return observed if isinstance(observed, str) and observed else None
+
+    _quote_stale = bool((market_odds or {}).get("quote_stale"))
+    for _market_name, _market_result in _final_markets.items():
+        _status = annotate_market_economics(
+            _market_result,
+            quote_observed_at=_quote_observed_at_for(_market_name, _market_result),
+            quote_stale=_quote_stale,
+            policy_excluded=_market_name in _BB_HARD_EXCLUDED,
+        )
+        if _status != "AVAILABLE":
+            logger.info(
+                "[BestBet-Econ] %s analysis pick=%s economics=%s best_bet_eligible=false",
+                _market_name,
+                _market_result.get("prediction") or f"{_market_result.get('side', '')} {_market_result.get('line', '')}".strip(),
+                _status,
+            )
+
+    # Defense in depth for any future scoring/rescue branch added after the
+    # pre-ranking exclusion above.  It must be impossible to publish an
+    # analysis-only market merely because its legacy display edge is numeric.
+    if best_bet:
+        _selected_result = _final_markets.get(best_bet.get("market")) or {}
+        if not _selected_result.get("best_bet_eligible"):
+            best_bet_suppressed = {
+                "candidate": dict(best_bet),
+                "blocking_reason_codes": [
+                    str(_selected_result.get("economics_status") or "UNAVAILABLE_EXECUTABLE_ECONOMICS")
+                ],
+            }
+            logger.info(
+                "[BestBet-Econ] suppressing non-executable legacy candidate market=%s status=%s",
+                best_bet.get("market"),
+                _selected_result.get("economics_status"),
+            )
+            best_bet = None
+            best_mkt = None
+
     # ── 1X2 probability vs confidence finalisation ────────────────────────────
     # P(pick) dan confidence memiliki kontrak berbeda.  `model_probability`
     # selalu menyimpan probabilitas ensemble untuk outcome FINAL; dipakai oleh
@@ -5429,6 +5717,26 @@ def _python_select_markets(
         ),
     }
 
+    _economics_statuses = [
+        item.get("economics_status") for item in _final_markets.values()
+        if isinstance(item, dict)
+    ]
+    _best_bet_observability = {
+        "candidate_count_total": len(_final_markets),
+        "analysis_only_candidate_count": sum(status != "AVAILABLE" for status in _economics_statuses),
+        "economics_available_count": sum(status == "AVAILABLE" for status in _economics_statuses),
+        "best_bet_eligible_count": sum(
+            bool(item.get("best_bet_eligible")) for item in _final_markets.values()
+            if isinstance(item, dict)
+        ),
+        "missing_exact_quote_count": sum(status == "UNAVAILABLE_MISSING_EXACT_QUOTE" for status in _economics_statuses),
+        "stale_quote_count": sum(status == "UNAVAILABLE_STALE_QUOTE" for status in _economics_statuses),
+        "invalid_quote_count": sum(status == "UNAVAILABLE_INVALID_QUOTE" for status in _economics_statuses),
+        "ranking_candidate_count": len(_bb_scores),
+        "best_bet_candidate_id": None,
+        "readiness_best_bet_invalidated_after_selection": 0,
+    }
+
     return {
         **_final_markets,
         "best_bet":       best_bet,
@@ -5450,5 +5758,6 @@ def _python_select_markets(
         # menang argmax EV — persis kelas kebocoran yang sudah ditutup untuk
         # `1x2`/`eu_handicap`.
         "bb_excluded_markets": sorted(_BB_HARD_EXCLUDED),
+        "best_bet_observability": _best_bet_observability,
         "summary":        summary,
     }

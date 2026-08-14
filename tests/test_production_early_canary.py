@@ -392,6 +392,50 @@ def test_runtime_summary_reports_window_preprocessing_and_critical_latency():
     assert summary["mutation_applied"] is True
 
 
+def test_temporally_expired_canary_is_not_a_provider_or_evidence_fallback():
+    from backend.core.production_early_canary import run_production_canary
+
+    identity = _v2_identity()
+    output = run_production_canary(
+        assignment={"assigned": True, "assigned_arm": "CANARY", "treatment": identity,
+                    "treatment_id": identity["treatment_id"], "max_probability_delta": .01},
+        observed_identity=identity,
+        context_assessment={"validation_status": "KICKOFF_DEADLINE_EXPIRED", "temporal_status": "KICKOFF_DEADLINE_EXPIRED"},
+        poisson_data={"p1x2": {"home": 55, "draw": 27, "away": 18}},
+        selection_kwargs={}, control_result={"1x2": {"prediction": "Home"}}, market_odds=None,
+    )
+
+    assert output["status"] == "CANARY_NOT_ELIGIBLE_TEMPORAL"
+    assert output["llm_treatment_status"] == "NOT_ELIGIBLE_TEMPORAL"
+    assert output["treatment_eligible"] is False
+    assert output["treatment_exposure"] == "NOT_ATTEMPTED"
+    assert output["exposure_reason"] == "KICKOFF_DEADLINE_EXPIRED"
+
+
+def test_temporal_summary_clamps_window_to_zero_and_records_lateness():
+    from backend.core.production_early_canary import production_canary_runtime_summary
+
+    summary = production_canary_runtime_summary(
+        assignment={"assigned_arm": "CONTROL", "treatment_id": "t1"},
+        diagnostic={"status": "CONTROL_NOT_ELIGIBLE_TEMPORAL", "reason": "KICKOFF_DEADLINE_EXPIRED"},
+        context_assessment={"validation_status": "KICKOFF_DEADLINE_EXPIRED"},
+        budget_snapshot={
+            "created_at": "2026-08-12T12:44:18.250+00:00",
+            "absolute_deadline": "2026-08-12T07:20:00+00:00",
+            "temporal_status": "KICKOFF_DEADLINE_EXPIRED",
+            "remaining_ms": 0,
+            "deadline_lateness_ms": 19_441_825,
+            "attempts": [],
+        },
+        legacy_probe="skipped", legacy_probe_reason="LEGACY_PROBE_DISABLED_PRODUCTION",
+    )
+
+    assert summary["total_prediction_window_ms"] == 0
+    assert summary["provider_time_available_ms"] == 0
+    assert summary["deadline_lateness_ms"] == 19_441_825
+    assert summary["temporal_status"] == "KICKOFF_DEADLINE_EXPIRED"
+
+
 def test_assignment_is_deterministic_and_exactly_versioned():
     from backend.core.production_early_canary import deterministic_production_assignment
 
@@ -677,6 +721,41 @@ def test_active_case5_treatment_is_required_for_runtime_assignment(monkeypatch):
     db.close()
 
 
+def test_full_case5_treatment_assigns_every_eligible_cohort(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from backend.models import database as dbmod
+    from backend.services.deepseek_evaluation_service import register_treatment
+    from backend.core.production_early_canary import load_production_canary_config, production_canary_assignment
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    dbmod.Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    row = register_treatment(db, _identity())
+    row.state = "FULL"
+    row.approved_treatment_id = row.treatment_id
+    row.promotion_decision = "OPERATOR_MANUAL_FULL_OVERRIDE"
+    db.commit()
+    monkeypatch.setenv("LLM_INFLUENCE_MODE", "production_early_canary")
+    compliance = {
+        "deployment_scope": "PRIVATE_ANALYTICS", "deepseek_policy_effect_allowed": True,
+        "execution_capability_status": "DISABLED", "real_money_execution": False, "statuses": [],
+    }
+    frozen_config = load_production_canary_config(path="config/deepseek_production_early_canary.json")
+
+    assignments = [
+        production_canary_assignment(db, cohort_key=key, config=frozen_config, compliance_result=compliance)
+        for key in (1, 12345, "any-match")
+    ]
+
+    assert all(item["assigned"] is True for item in assignments)
+    assert all(item["assigned_arm"] == "CANARY" for item in assignments)
+    assert all(item["canary_percent"] == 100.0 for item in assignments)
+    assert all(item["rollout_state"] == "FULL" for item in assignments)
+    db.close()
+
+
 def test_python_selector_can_change_best_bet_only_after_economic_threshold(monkeypatch):
     from backend.core.production_early_canary import run_production_canary
     import backend.services.market_service as market_service
@@ -880,14 +959,17 @@ def test_canary_health_counts_unique_assignment_matches_and_prediction_observati
     treatment = register_treatment(db, _identity())
     treatment.state = "CANARY"
     for index, prediction_id in enumerate(("A", "B"), start=1):
+        temporal = prediction_id == "B"
         db.add(LLMProductionCanarySnapshot(
             snapshot_id=str(index) * 64, observation_id=str(index + 2) * 64,
             assignment_id="a" * 64, prediction_id=prediction_id, match_id=991,
             treatment_id=treatment.treatment_id, created_at=datetime(2026, 8, 12, 12, index),
             assigned_arm="CANARY", assignment_version="v1", assignment_salt="s1",
             assignment_hash="b" * 64, assignment_bucket=1, status="CANARY_UNAVAILABLE",
-            llm_effect="NONE", fallback_reason="EVIDENCE_INSUFFICIENT",
-            real_money_execution=False, control_json={}, treatment_json=None, integrity_json={},
+            llm_effect="NONE", fallback_reason="KICKOFF_DEADLINE_EXPIRED" if temporal else "EVIDENCE_INSUFFICIENT",
+            real_money_execution=False, control_json={}, treatment_json=None,
+            integrity_json={"treatment_eligible": not temporal,
+                            "exposure_reason": "KICKOFF_DEADLINE_EXPIRED" if temporal else None},
         ))
     db.add_all([
         LLMProviderAttemptAudit(
@@ -911,6 +993,11 @@ def test_canary_health_counts_unique_assignment_matches_and_prediction_observati
     assert health["control_observations"] == 0
     # Backwards-compatible operational counter is now explicitly observation-based.
     assert health["canary_assigned"] == 2
+    assert health["assigned_canary_count"] == 2
+    assert health["eligible_canary_count"] == 1
+    assert health["provider_attempted_count"] == 1
+    assert health["treatment_applied_count"] == 0
+    assert health["temporal_expired_count"] == 1
     assert health["current_treatment_critical_latency"]["p95_ms"] == 120
     assert health["historical_legacy_latency"]["p95_ms"] == 80_000
     assert health["p95_provider_latency_ms"] == 120

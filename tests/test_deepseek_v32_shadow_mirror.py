@@ -226,6 +226,32 @@ def test_unsafe_remaining_budget_skips_shadow_without_provider(db):
     assert row.production_effect == "NONE"
 
 
+def test_temporally_expired_budget_skips_shadow_without_provider_failure(db):
+    budget = SimpleNamespace(
+        status="KICKOFF_DEADLINE_EXPIRED", temporal_status="KICKOFF_DEADLINE_EXPIRED",
+        absolute_deadline=datetime.now(timezone.utc) - timedelta(seconds=1),
+        calls_started=0, logical_calls_started=0,
+        config=SimpleNamespace(
+            estimated_request_s=15, max_total_calls=6, canonical_reserved_slots=1,
+            max_logical_calls=4,
+        ),
+    )
+    calls = 0
+
+    def forbidden(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        raise AssertionError("provider must not run")
+
+    row = collect_v32_shadow_observation(
+        db, request=_request(prediction_id="prediction-temporal"), budget=budget,
+        assessment_runner=forbidden,
+    )
+    assert calls == 0
+    assert row.status == "SKIPPED_TEMPORAL_DEADLINE"
+    assert row.skip_reason == "KICKOFF_DEADLINE_EXPIRED"
+
+
 def test_same_prediction_is_idempotent_but_new_run_same_match_is_new_observation(db):
     first = collect_v32_shadow_observation(db, request=_request(), assessment_runner=_valid_runner)
     retry = collect_v32_shadow_observation(db, request=_request(), assessment_runner=_valid_runner)

@@ -84,6 +84,39 @@ def _feature_payload(
     }
 
 
+def _research_payload(*, poisson_data: dict[str, Any] | None) -> dict[str, Any]:
+    """Freeze non-feature BTTS provenance outside the fitted PIT contract."""
+    data = poisson_data or {}
+    production = data.get("p_btts_production") or {}
+    ownership = data.get("btts_xga_ownership") or {}
+    return {
+        # PIT-only provenance.  These are frozen in debug_json below rather
+        # than becoming inputs to the existing shadow feature fit.  A residual
+        # xGA model must earn a new explicit feature contract before it can use
+        # them, and may never retroactively mutate this snapshot.
+        "prediction_id": data.get("prediction_id"),
+        "prediction_as_of": data.get("prediction_as_of"),
+        "lambda_home": _as_nonnegative(data.get("lambda_home")),
+        "lambda_away": _as_nonnegative(data.get("lambda_away")),
+        "p_btts_score_matrix": data.get("p_btts_score_matrix"),
+        "p_btts_production": production,
+        "home_xga": _as_nonnegative(ownership.get("xga_home")),
+        "away_xga": _as_nonnegative(ownership.get("xga_away")),
+        "xga_lineage": ownership,
+        "legacy_xga_counterfactual": {
+            "signal_probability": ownership.get("legacy_xga_signal_probability"),
+            "blend_triggered": ownership.get("legacy_xga_blend_triggered"),
+            "blend_probability": ownership.get("legacy_xga_blend_probability"),
+            "delta_pp": ownership.get("legacy_xga_delta_pp"),
+            "production_effect": ownership.get("production_effect"),
+        },
+        # The result is intentionally unknown at entry.  Settlement is
+        # appended only by ``settle_feature_snapshots``.
+        "match_outcome": None,
+        "policy_version": data.get("btts_probability_policy_version"),
+    }
+
+
 def capture_feature_snapshot(
     db: Session,
     *,
@@ -105,8 +138,11 @@ def capture_feature_snapshot(
 
     now = (captured_at or datetime.utcnow()).replace(tzinfo=None)
     payload = _feature_payload(match=match, poisson_data=poisson_data, captured_at=now)
+    research = _research_payload(poisson_data=poisson_data)
     valid, reason = validate_frozen_features(payload)
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    canonical = json.dumps(
+        {"features": payload, "research": research}, sort_keys=True, separators=(",", ":")
+    )
     row = BttsPitFeatureSnapshot(
         match_id=match.id,
         snapshot_at=now,
@@ -118,7 +154,7 @@ def capture_feature_snapshot(
         home_pressure=payload["home_pressure"],
         away_pressure=payload["away_pressure"],
         payload_hash=hashlib.sha256(canonical.encode()).hexdigest(),
-        debug_json={"validation": reason},
+        debug_json={"validation": reason, "frozen_payload": payload, "frozen_research": research},
     )
     db.add(row)
     db.commit()

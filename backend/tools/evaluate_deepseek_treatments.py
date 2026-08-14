@@ -201,12 +201,13 @@ def _production_canary_rows(db, treatment_id: str):
         control, treatment = snapshot.control_json or {}, snapshot.treatment_json or {}
         integrity, settled = snapshot.integrity_json or {}, snapshot.settlement_json or {}
         pit_valid = bool(snapshot.kickoff_at and snapshot.created_at < snapshot.kickoff_at)
+        treatment_eligible = integrity.get("treatment_eligible", True) is True
         base = {
             "match_id": snapshot.match_id, "generated_at": snapshot.created_at,
             "kickoff_at": snapshot.kickoff_at, "treatment_identity": identity,
             "snapshot_point_in_time_valid": pit_valid,
             "lookahead_violation": not pit_valid,
-            "evaluation_eligible": snapshot.status == "CANARY_APPLIED" and pit_valid,
+            "evaluation_eligible": snapshot.status == "CANARY_APPLIED" and pit_valid and treatment_eligible,
             "outcome": _outcome(match),
             "llm_signal": integrity.get("llm_signal", "unavailable"),
             "evidence_regime": integrity.get("evidence_regime", "unavailable"),
@@ -227,7 +228,7 @@ def _production_canary_rows(db, treatment_id: str):
                 continue
             destination.append({
                 "match_id": snapshot.match_id, "treatment_identity": identity,
-                "evaluation_eligible": snapshot.status == "CANARY_APPLIED" and pit_valid,
+                "evaluation_eligible": snapshot.status == "CANARY_APPLIED" and pit_valid and treatment_eligible,
                 "lookahead_violation": not pit_valid, "market": best.get("market"),
                 "settlement_class": "canonical_selector_contract",
                 "canonical_ev": best.get("expected_value"), "price_edge": best.get("price_edge"),

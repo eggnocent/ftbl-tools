@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -10,6 +11,7 @@ from backend.core.prediction_llm_budget import (
     PredictionLLMBudget,
     PredictionLLMBudgetConfig,
     cancel_prediction_budget,
+    evaluate_prematch_temporal_eligibility,
     get_or_create_budget,
     reserve_nested_provider_attempt,
 )
@@ -23,7 +25,8 @@ def _budget(*, calls=4, logical=4, deadline_s=60, reserved=1, attempts=2):
         config=PredictionLLMBudgetConfig(
             max_total_calls=calls, max_logical_calls=logical,
             max_provider_attempts_per_logical=attempts, max_window_s=60,
-            kickoff_safety_margin_s=0, estimated_request_s=1, canonical_reserved_slots=reserved,
+            kickoff_safety_margin_s=0, estimated_request_s=1, minimum_provider_budget_s=0,
+            canonical_reserved_slots=reserved,
         ),
     )
 
@@ -242,3 +245,94 @@ def test_circuit_open_happens_before_budget_attempt(monkeypatch):
         execute_canonical(lambda: "never", budget=budget, purpose="canonical", priority="P0", logical_id="circuit")
     assert exc.value.status == "CIRCUIT_OPEN"
     assert budget.snapshot()["calls_started"] == 0
+
+
+def test_prematch_deadline_contract_is_utc_aware_and_never_exposes_negative_budget():
+    config = PredictionLLMBudgetConfig(
+        max_window_s=90, kickoff_safety_margin_s=180, estimated_request_s=15,
+    )
+    kickoff = datetime(2026, 8, 14, 12, 0, tzinfo=timezone.utc)
+
+    safe = evaluate_prematch_temporal_eligibility(
+        kickoff_at=kickoff, now=kickoff - timedelta(seconds=181), config=config,
+    )
+    boundary = evaluate_prematch_temporal_eligibility(
+        kickoff_at=kickoff, now=kickoff - timedelta(seconds=180), config=config,
+    )
+    jakarta_input = evaluate_prematch_temporal_eligibility(
+        kickoff_at=datetime(2026, 8, 14, 19, 0, tzinfo=timezone(timedelta(hours=7))),
+        now=kickoff - timedelta(seconds=181), config=config,
+    )
+    naive_jakarta_input = evaluate_prematch_temporal_eligibility(
+        kickoff_at=datetime(2026, 8, 14, 19, 0),
+        now=kickoff - timedelta(seconds=181), config=config,
+    )
+    dst_kickoff = datetime(2026, 11, 1, 1, 0, tzinfo=ZoneInfo("America/New_York"))
+    dst_input = evaluate_prematch_temporal_eligibility(
+        kickoff_at=dst_kickoff,
+        now=dst_kickoff.astimezone(timezone.utc) - timedelta(seconds=181), config=config,
+    )
+
+    assert safe["temporal_status"] == "ELIGIBLE"
+    assert safe["remaining_ms"] >= 0
+    assert boundary["temporal_status"] == "KICKOFF_DEADLINE_EXPIRED"
+    assert boundary["remaining_ms"] == 0
+    assert boundary["deadline_lateness_ms"] == 0
+    assert jakarta_input["prematch_execution_deadline"] == safe["prematch_execution_deadline"]
+    assert naive_jakarta_input["prematch_execution_deadline"] == safe["prematch_execution_deadline"]
+    assert dst_input["temporal_status"] == "ELIGIBLE"
+    assert dst_input["kickoff_at"] == dst_kickoff.astimezone(timezone.utc)
+
+
+def test_stale_budget_is_not_active_and_provider_admission_is_temporally_denied():
+    now = datetime(2026, 8, 14, 12, 0, tzinfo=timezone.utc)
+    config = PredictionLLMBudgetConfig(max_window_s=90, kickoff_safety_margin_s=180, estimated_request_s=15)
+    budget = get_or_create_budget(
+        prediction_id="temporal-expired-budget", match_id=12,
+        kickoff_at=now + timedelta(seconds=179), config=config, now=now,
+    )
+    budget._now = lambda: now
+
+    snapshot = budget.snapshot()
+    assert snapshot["status"] == "KICKOFF_DEADLINE_EXPIRED"
+    assert snapshot["temporal_status"] == "KICKOFF_DEADLINE_EXPIRED"
+    assert snapshot["remaining_ms"] == 0
+    with pytest.raises(LLMBudgetError, match="KICKOFF_DEADLINE_EXPIRED"):
+        budget.admit_logical(purpose="1x2_context", priority="P0", logical_id="context")
+    assert budget.snapshot()["calls_started"] == 0
+
+
+def test_eligible_budget_with_too_little_provider_headroom_is_distinct_from_temporal_expiry():
+    now = datetime(2026, 8, 14, 12, 0, tzinfo=timezone.utc)
+    config = PredictionLLMBudgetConfig(max_window_s=90, kickoff_safety_margin_s=180, estimated_request_s=15)
+    budget = get_or_create_budget(
+        prediction_id="tiny-provider-budget", match_id=12,
+        kickoff_at=now + timedelta(seconds=194), config=config, now=now,
+    )
+    budget._now = lambda: now
+
+    assert budget.snapshot()["temporal_status"] == "ELIGIBLE"
+    with pytest.raises(LLMBudgetError, match="INSUFFICIENT_REMAINING_BUDGET"):
+        budget.admit_logical(purpose="1x2_context", priority="P0", logical_id="context")
+    assert budget.snapshot()["status"] == "ACTIVE"
+
+
+def test_valid_queue_time_can_expire_before_worker_starts():
+    queued_at = datetime(2026, 8, 14, 12, 0, tzinfo=timezone.utc)
+    config = PredictionLLMBudgetConfig(max_window_s=90, kickoff_safety_margin_s=180, estimated_request_s=15)
+    budget = get_or_create_budget(
+        prediction_id="queued-then-stale", match_id=12,
+        kickoff_at=queued_at + timedelta(minutes=10), config=config, now=queued_at,
+        prediction_requested_at=queued_at,
+    )
+    assert budget.snapshot()["temporal_status"] == "ELIGIBLE"
+
+    worker_started_at = queued_at + timedelta(minutes=8)
+    budget._now = lambda: worker_started_at
+    assert budget.current_temporal_status() == "KICKOFF_DEADLINE_EXPIRED"
+    with pytest.raises(LLMBudgetError, match="KICKOFF_DEADLINE_EXPIRED"):
+        budget.admit_logical(purpose="1x2_context", priority="P0", logical_id="context")
+    snapshot = budget.snapshot()
+    assert snapshot["prediction_requested_at"] == queued_at.isoformat()
+    assert snapshot["prediction_started_at"] == queued_at.isoformat()
+    assert snapshot["remaining_ms"] == 0
