@@ -59,6 +59,53 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+def applied_confidence_haircut(
+    blend: Mapping[str, Any] | None,
+    declared_haircut: Any,
+) -> float:
+    """Haircut yang benar-benar berlaku, mengingat bobot prior yang terpakai.
+
+    `confidence_haircut` menggambarkan baseline xG MUSIM LALU. Begitu musim
+    berjalan matang, `current_season_weight` mencapai 1.0 di 10 laga selesai →
+    prior menyumbang NOL ke setiap angka yang dipublikasikan. Menghukum
+    confidence atas dasar itu berarti mengklaim ketidakpastian dari bukti yang
+    tak pernah dipakai. Terukur 2026-08-15 di jendela 10 hari: 36 dari 62
+    sisi-tim ber-haircut duduk di `prior_weight == 0`.
+
+    Gerbangnya BINER, bukan proporsional. Bobot prior positif berapa pun berarti
+    konten estimasi sungguh masuk ke angka, dan mengecilkan penalti di situ
+    justru melemahkan peringatan yang memang layak. Yang dimatikan hanya kasus
+    yang terbukti salah.
+
+    Bobot yang TAK DIKETAHUI (metadata blend absen) mempertahankan haircut:
+    menghapus penalti diam-diam adalah arah gagal yang buruk — pemanggil tak
+    akan pernah melihatnya. Provenance mentah tak disentuh (tetap di
+    `seasonal_blend["prior_xg"]`), jadi tak ada informasi yang hilang.
+
+    `prior_weight` SAJA tidak cukup. Saat nilai musim berjalan absen untuk satu
+    metrik, `blend_lambda_inputs` memakai prior SEPENUHNYA dan menandainya
+    `prior_only` — melewati jadwal bobot. Jadi sebuah rate bisa 100% turunan
+    estimasi sementara `prior_weight == 0.0`. Ketahuan dari E2E match 23904:
+    sesudah agregat PIT yang tipis disaring, `xg_away_pm` Viking jatuh ke
+    `prior_only` (1.7526, estimasi `calibrated_non_goal_v1`) padahal bobotnya
+    nol. Pertanyaannya tetap satu — "apakah konten estimasi sampai ke angka?" —
+    dan kedua jalur itu sama-sama menjawab ya.
+    """
+    haircut = _number(declared_haircut) or 0.0
+    if haircut <= 0:
+        return 0.0
+    meta = blend or {}
+    metrics = meta.get("metrics")
+    if isinstance(metrics, Mapping) and any(
+        value == "prior_only" for value in metrics.values()
+    ):
+        return haircut
+    prior_weight = _number(meta.get("prior_weight"))
+    if prior_weight is None:
+        return haircut
+    return haircut if prior_weight > 0 else 0.0
+
+
 def blend_lambda_inputs(
     current: Mapping[str, Any],
     prior: Mapping[str, Any] | None,
@@ -118,6 +165,7 @@ def blend_lambda_inputs(
 __all__ = [
     "LAMBDA_RATE_KEYS",
     "SEASONAL_BLEND_SCHEDULE",
+    "applied_confidence_haircut",
     "blend_lambda_inputs",
     "current_season_weight",
     "prior_season_key",

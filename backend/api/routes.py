@@ -128,6 +128,28 @@ _predict_executor = ThreadPoolExecutor(max_workers=int(os.getenv("PREDICT_MAX_WO
 _PREDICT_QUEUE_MAX = int(os.getenv("PREDICT_QUEUE_MAX", "25"))
 _TASK_TTL = 30 * 60  # 30 menit
 
+# Sampel minimum sebelum agregat xG venue boleh diterbitkan sebagai rate musim.
+#
+# `_compute_venue_xg_from_stats` dulu merata-ratakan berapa pun jumlah laga yang
+# kebetulan punya xG, sehingga SATU pertandingan bisa jadi `xg_home_pm` — dan
+# kolom itu adalah input PERTAMA rantai λ. Terukur 2026-08-15: 12 dari 14 tim
+# Eliteserien ber-`xg_home_pm` dari n=1 (Rosenborg 2.98 padahal xG musimnya
+# 1.16); lintas liga ada 229 sisi-tim di n=1 dan 262 di n=2.
+#
+# Asimetri yang jadi petunjuk: `_var()` di fungsi yang sama SUDAH mensyaratkan
+# ≥2 sampel, dan `_MIN_CURRENT_XG_MATCHES_FOR_L5 = 3` menjaga kunci L5 — jadi
+# sinyal SEKUNDER dijaga sementara input λ PRIMER tidak.
+#
+# Nilai 3 mengikuti konstanta L5 yang sudah disepakati, bukan angka baru.
+# Diukur di jendela 6 hari: 20 sisi-tim ber-venue tipis, median |Δλ| 0.30,
+# 25% di antaranya ≥0.50 (maks 1.58); fallback-nya `xg_per_match` musim penuh
+# dan terbukti RIIL di 69/69 kasus — nol yang jatuh ke placeholder 1.3.
+#
+# `VENUE_XG_MIN_MATCHES=1` memulihkan perilaku lama persis (killswitch), dan
+# knob-nya sengaja berupa angka, bukan boolean arm: ambangnya memang layak
+# di-tune dari data, bukan cuma dinyalakan/dimatikan.
+_MIN_VENUE_XG_MATCHES = max(1, int(os.getenv("VENUE_XG_MIN_MATCHES", "3")))
+
 # ─── Player stats task store ───────────────────────────────────────────────────
 
 _player_tasks: dict[str, dict] = {}
@@ -6087,14 +6109,23 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
     ts_map = {t.team_name: t for t in all_ts}
     ts_names = list(ts_map.keys())
 
-    def _avg(lst):
-        return round(sum(lst) / len(lst), 3) if lst else None
+    def _avg(lst, min_n: int = 1):
+        """Mean hanya bila sampelnya cukup; kalau tidak → None (bukan angka).
+
+        None di sini BUKAN kehilangan data: rantai λ jatuh ke `xg_per_match`
+        musim penuh yang sumbernya independen (Understat/TSDL/Sofascore season),
+        jadi yang hilang cuma pemisahan venue — bukan estimasi xG-nya.
+        """
+        if not lst or len(lst) < min_n:
+            return None
+        return round(sum(lst) / len(lst), 3)
 
     def _var(lst):
         return round(statistics.variance(lst), 3) if len(lst) >= 2 else None
 
     all_team_names = set(team_xg.keys()) | set(team_goals.keys())
     updated = 0
+    thin_xg_suppressed = 0
 
     for team_name in all_team_names:
         ts = ts_map.get(team_name)
@@ -6121,14 +6152,18 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
         xg  = team_xg.get(team_name, {})
         gls = team_goals.get(team_name, {})
 
-        # xG venue split
+        # xG venue split — sampel tipis TIDAK diterbitkan sebagai rate musim.
         if xg:
-            ts.sc_xg_per_match  = _avg(xg.get("overall_xg", []))
-            ts.sc_xga_per_match = _avg(xg.get("overall_xga", []))
-            ts.xg_home_pm  = _avg(xg.get("home_xg", []))
-            ts.xga_home_pm = _avg(xg.get("home_xga", []))
-            ts.xg_away_pm  = _avg(xg.get("away_xg", []))
-            ts.xga_away_pm = _avg(xg.get("away_xga", []))
+            _n = _MIN_VENUE_XG_MATCHES
+            for _bucket in ("overall_xg", "home_xg", "away_xg"):
+                if 0 < len(xg.get(_bucket, [])) < _n:
+                    thin_xg_suppressed += 1
+            ts.sc_xg_per_match  = _avg(xg.get("overall_xg", []),  _n)
+            ts.sc_xga_per_match = _avg(xg.get("overall_xga", []), _n)
+            ts.xg_home_pm  = _avg(xg.get("home_xg", []),  _n)
+            ts.xga_home_pm = _avg(xg.get("home_xga", []), _n)
+            ts.xg_away_pm  = _avg(xg.get("away_xg", []),  _n)
+            ts.xga_away_pm = _avg(xg.get("away_xga", []), _n)
 
         # variance dari actual goals
         home_goals = gls.get("home", [])
@@ -6143,6 +6178,11 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
 
         updated += 1
 
+    if thin_xg_suppressed:
+        logger.info(
+            f"[BatchStats] {league}: {thin_xg_suppressed} agregat xG ditahan "
+            f"(sampel < {_MIN_VENUE_XG_MATCHES} laga) → λ pakai xg_per_match musim penuh"
+        )
     db.commit()
 
     # The season-level SofaScore endpoint has no xG fields. Match statistics

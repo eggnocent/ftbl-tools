@@ -127,7 +127,18 @@ def test_observed_rates_do_not_cross_season_labels_inside_same_calendar_year():
     assert out["seasonal_blend"]["current_weight"] == 0.10
     assert out["seasonal_blend"]["prior_weight"] == 0.90
     assert out["seasonal_blend"]["prior_source"] == "team_prior"
-    assert out["xg_per_match"] == 1.1
+    # Guard kebocoran — subjek test ini — TIDAK berubah: 18 laga berlabel
+    # 2025-2026 (xG 4.0) tetap tak terserap. Kalau bocor, nilainya akan
+    # mendekati 4.0, bukan ~1.
+    assert out["xg_per_match"] < 2.0
+
+    # 2026-08-15: rate musim dari agregat PIT butuh ≥3 observasi xG
+    # (`_MIN_CURRENT_XG_MATCHES_FOR_RATE`). Sampel di sini n=2, jadi rate
+    # musim berjalan tak diterbitkan dan blend memakai prior saja → 1.0
+    # (dulu 1.1 = 0.10×2.0 + 0.90×1.0). Jadwal bobot TIDAK menutup kasus ini:
+    # ia digerakkan `matches_played`, bukan jumlah laga yang PUNYA xG.
+    assert out["xg_per_match"] == 1.0
+    assert out["seasonal_blend"]["metrics"]["xg_per_match"] == "prior_only"
 
 
 def test_promoted_team_uses_prior_league_average_baseline():
@@ -147,9 +158,14 @@ def test_promoted_team_uses_prior_league_average_baseline():
     out = PredictionService(db, read_season="2025-2026")._blend_one_early_season_stats(
         {"stats_source": "Test League", "xg_per_match": 99.0}, target, "Promoted", None,
     )
-    # 10% current 2.0 + 90% league prior 1.2.
-    assert out["xg_per_match"] == 1.28
+    # Subjek test ini — baseline promosi memakai rata-rata liga — tak berubah.
     assert out["seasonal_blend"]["prior_source"] == "league_prior_fallback"
+
+    # 2026-08-15: dulu 1.28 = 10% current (2.0, dari SATU laga) + 90% prior 1.2.
+    # Rate musim kini butuh ≥3 observasi xG, jadi laga tunggal itu tak lagi
+    # menyumbang dan hasilnya rata-rata liga apa adanya.
+    assert out["xg_per_match"] == 1.2
+    assert out["seasonal_blend"]["metrics"]["xg_per_match"] == "prior_only"
 
 
 def test_current_season_xg_fallback_excludes_prior_season_and_target_match():

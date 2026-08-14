@@ -15,7 +15,11 @@ from typing import Any
 from uuid import uuid4
 
 from backend.core.prediction.prior_xg_resolver import resolve_prior_xg
-from backend.core.prediction.seasonal_stats_blend import blend_lambda_inputs, prior_season_key
+from backend.core.prediction.seasonal_stats_blend import (
+    applied_confidence_haircut,
+    blend_lambda_inputs,
+    prior_season_key,
+)
 from backend.core.eval.forward_eval_metrics import brier_1x2, brier_ou, log_loss_1x2, log_loss_ou
 from backend.models.database import BacktestRun, BacktestRunMatch, Match, SessionLocal, TeamStats
 from backend.scraper.espn import season_date_bounds
@@ -90,7 +94,11 @@ def _pit_stats(service: PredictionService, match: Match, team_name: str, canonic
         "avg_corners": current_stats.get("ms_avg_corners"),
         "ppda": None,
         "stats_source": "pit_match_history",
-        "xg_estimate_confidence_haircut": float(provenance.get("confidence_haircut") or 0.0),
+        # Same rule as production: a prior that carries no weight carries no
+        # penalty.  Replay must not disagree with the pipeline it replays.
+        "xg_estimate_confidence_haircut": applied_confidence_haircut(
+            blended.get("seasonal_blend"), provenance.get("confidence_haircut"),
+        ),
         "seasonal_blend": {
             **(blended.get("seasonal_blend") or {}),
             "prior_xg": provenance,

@@ -44,6 +44,7 @@ from backend.services import odds_service
 from backend.core.math.poisson import _first_not_none
 from backend.core.prediction.seasonal_stats_blend import (
     LAMBDA_RATE_KEYS,
+    applied_confidence_haircut,
     blend_lambda_inputs,
     prior_season_key,
 )
@@ -262,6 +263,16 @@ _RECENT_XG_KEYS = (
     "xg_away_last5", "xga_away_last5",
 )
 _MIN_CURRENT_XG_MATCHES_FOR_L5 = 3
+
+# Sampel minimum sebelum agregat PIT boleh diterbitkan sebagai RATE MUSIM
+# (`xg_home_pm` dkk), berbeda dari ambang L5 di atas walau nilainya sama:
+# yang satu jendela 5-laga, yang satu rata-rata musim-sampai-kini. Disatukan
+# jadi satu konstanta, keduanya akan bergeser bersama saat salah satunya
+# di-tune — kesalahan "kategori terlalu kasar" yang sudah berulang di repo ini.
+# Satu dial `VENUE_XG_MIN_MATCHES` dipakai bersama jalur tulis kolom di
+# `routes._MIN_VENUE_XG_MATCHES`: keduanya menjawab pertanyaan kebijakan yang
+# sama, jadi menyetel satu tanpa yang lain akan membuat keduanya berbeda diam.
+_MIN_CURRENT_XG_MATCHES_FOR_RATE = max(1, int(os.getenv("VENUE_XG_MIN_MATCHES", "3")))
 
 
 def _drop_zero_xg_sentinels(d: dict) -> list[str]:
@@ -4472,6 +4483,49 @@ class PredictionService:
         # cara paling mudah menciptakan kebocoran yang tak kelihatan.
         _is_upcoming = bool(match.match_date and match.match_date > _now_wib_naive())
 
+        # Rate musim dari agregat PIT tunduk pada sampel minimum yang SAMA
+        # seperti L5 di bawah. Tanpa ini, SATU laga ber-xG jadi `xg_home_pm` —
+        # dan kolom itu input PERTAMA rantai λ. Log 23904: Rosenborg 2.98 dari
+        # n=1 (xG musimnya 1.16, peringkat #10) → λ mentah 2.77 melawan tim #2.
+        # Asimetrinya ada di fungsi ini juga: `_current_home_xg_matches` sudah
+        # dihitung sejak awal, tapi hanya dipakai menjaga L5 — sinyal SEKUNDER
+        # dijaga, input λ PRIMER tidak.
+        #
+        # Disaring dari `observed_rates` SEBELUM blok di bawah, supaya kedua
+        # cabang PIT langsung benar tanpa cabang baru: match LAMPAU jatuh ke
+        # `current[key] = None` (tak ada kebocoran TeamStats pasca-kickoff),
+        # match UPCOMING mempertahankan nilai TeamStats musim penuh yang secara
+        # struktural tak mungkin bocor.
+        # Menyaring HANYA saat hitungannya benar-benar diketahui. Hitungan yang
+        # absen bukan bukti sampel tipis — membuang nilai sah atas dasar
+        # metadata yang hilang adalah arah gagal yang salah, dan pemanggil tak
+        # akan pernah melihatnya. `_seasonal_observed_rates` selalu menuliskan
+        # ketiga penghitung; kandidat arbitrasi/pemanggil lain belum tentu.
+        _rate_count_keys = {
+            "xg_per_match": "_current_xg_matches",
+            "xga_per_match": "_current_xg_matches",
+            "xg_home_pm": "_current_home_xg_matches",
+            "xga_home_pm": "_current_home_xg_matches",
+            "xg_away_pm": "_current_away_xg_matches",
+            "xga_away_pm": "_current_away_xg_matches",
+        }
+        _thin_rates = [
+            key for key, count_key in _rate_count_keys.items()
+            if key in observed_rates
+            and count_key in observed_rates
+            and int(observed_rates.get(count_key) or 0) < _MIN_CURRENT_XG_MATCHES_FOR_RATE
+        ]
+        if _thin_rates:
+            observed_rates = {k: v for k, v in observed_rates.items() if k not in _thin_rates}
+            if log_result:
+                logger.info(
+                    "       [ThinXG] %s: %s ditahan (sampel < %d laga: home=%d away=%d) "
+                    "→ λ pakai baseline musim penuh",
+                    team_name, ", ".join(sorted(_thin_rates)),
+                    _MIN_CURRENT_XG_MATCHES_FOR_RATE,
+                    current_home_xg_matches, current_away_xg_matches,
+                )
+
         if not str(current.get("stats_source") or "").startswith("arbitrated:"):
             # Do not let a refreshed live aggregate fill a missing historical
             # rate.  Missing current xG safely falls through to the prior
@@ -4531,9 +4585,14 @@ class PredictionService:
         }
         blended["seasonal_blend"]["prior_xg"] = prior_xg_provenance
         # This is passed to the market-selection adapter, where it is applied
-        # uniformly to every reported market confidence.
-        blended["xg_estimate_confidence_haircut"] = float(
-            prior_xg_provenance.get("confidence_haircut") or 0.0
+        # uniformly to every reported market confidence AND read by
+        # `_resolve_xga` to decide whether xGA may pass the native-model gate.
+        # Both consumers ask "did estimated content reach these numbers?", so
+        # the field must answer that — not merely "was the prior an estimate".
+        # `applied_confidence_haircut` owns that distinction for production and
+        # for the historical replay tool alike.
+        blended["xg_estimate_confidence_haircut"] = applied_confidence_haircut(
+            blended["seasonal_blend"], prior_xg_provenance.get("confidence_haircut"),
         )
         if isinstance(blended.get("_source_arbitration"), dict):
             blended["_source_arbitration"]["seasonal_blend"] = blended["seasonal_blend"]

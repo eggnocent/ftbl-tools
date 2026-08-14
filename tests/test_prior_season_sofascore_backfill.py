@@ -160,10 +160,49 @@ def test_match_xg_backfill_is_strictly_scoped_to_target_season(monkeypatch, db) 
     assert db.query(MatchStatistics).filter_by(match_id=2).first() is None
     home = db.query(TeamStats).filter_by(team_name="Home", season="2025-2026").one()
     away = db.query(TeamStats).filter_by(team_name="Away", season="2025-2026").one()
-    assert home.sc_xg_per_match == 1.7
-    assert home.sc_xga_per_match == 0.8
-    assert away.sc_xg_per_match == 0.8
-    assert away.sc_xga_per_match == 1.7
+    # 2026-08-15: agregat musim butuh ≥3 laga ber-xG (`_MIN_VENUE_XG_MATCHES`),
+    # jadi fixture satu-laga ini tak lagi menerbitkan rate musim. Guard yang
+    # jadi SUBJEK test — scoping ke musim target — dibawa assertion
+    # `MatchStatistics` di atas dan tetap berlaku. Materialisasi agregatnya
+    # diuji oleh test bersampel cukup di bawah. Dampak nyata di data prior
+    # season: 2 tim-musim tertahan vs 326 terbit.
+    assert home.sc_xg_per_match is None
+    assert away.sc_xg_per_match is None
+
+
+def test_match_xg_backfill_publishes_aggregate_once_sample_is_sufficient(monkeypatch, db) -> None:
+    """KONTROL pasangan test di atas: dengan sampel cukup, agregat TETAP terbit.
+
+    Tanpa ini, ambang minimum yang terlalu tinggi — atau yang keliru menahan
+    semuanya — akan lolos hijau dan backfill musim-lalu mati diam-diam.
+    """
+    db.add_all([
+        TeamStats(team_name="Home", league="Demo League", season="2025-2026"),
+        TeamStats(team_name="Away", league="Demo League", season="2025-2026"),
+    ])
+    for index, day in enumerate((1, 8, 15), start=1):
+        db.add(Match(
+            id=index, league="Demo League", season="2025-2026", status="finished",
+            home_team="Home", away_team="Away", match_date=datetime(2025, 8, day),
+            home_score=2, away_score=1,
+        ))
+    db.commit()
+
+    def fake_fetch(rows, *, raise_on_challenge):
+        assert raise_on_challenge is True
+        return [
+            {"match_id": 1, "event_id": 701, "home_xg": 1.5, "away_xg": 0.8},
+            {"match_id": 2, "event_id": 702, "home_xg": 1.7, "away_xg": 0.8},
+            {"match_id": 3, "event_id": 703, "home_xg": 1.9, "away_xg": 0.8},
+        ]
+
+    backfill.backfill_match_xg_for_season(
+        db, team_stats_league="Demo League", season="2025-2026", fetch=fake_fetch,
+    )
+
+    home = db.query(TeamStats).filter_by(team_name="Home", season="2025-2026").one()
+    assert home.sc_xg_per_match == pytest.approx(1.7)
+    assert home.sc_xga_per_match == pytest.approx(0.8)
 
 
 def test_missing_xg_is_retryable_not_persisted_as_a_done_sentinel(monkeypatch, db) -> None:

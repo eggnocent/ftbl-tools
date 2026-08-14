@@ -1710,6 +1710,13 @@ def _react_predict(
         if float(stats.get("xg_estimate_confidence_haircut") or 0.0) > 0:
             # A calibrated prior-season estimate is valid for λ, but must not
             # silently pass the native-xGA BTTS gate as an event/provider model.
+            #
+            # This short-circuit is only sound because the field is written by
+            # `applied_confidence_haircut`, which zeroes it once the prior
+            # carries no weight.  Without that gate this branch fires on mature
+            # seasons too and mislabels REAL current-season venue xGA as an
+            # estimate (log 23904, Eliteserien: 0.72/1.21 tagged
+            # `estimated_non_goal` → `[PySelect] xGA nulled` → O/U prior ×0.70).
             value = stats.get(venue_key) or stats.get("xga_per_match")
             try:
                 return float(value), "estimated_non_goal"
