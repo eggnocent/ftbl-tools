@@ -444,6 +444,29 @@ def get_team_identity_missing(international_only: bool = True, top: int = 30):
 
 # ─── Matches ──────────────────────────────────────────────────────────────────
 
+def _hour_window_criteria(hour_from: int | None, hour_to: int | None) -> list:
+    """Filter jam-tayang WIB, half-open `[hour_from, hour_to)`.
+
+    SATU sumber kebenaran untuk daftar match (`GET /matches`) DAN batch scrape
+    per-window — kalau keduanya punya salinan sendiri, tombol scrape bisa
+    mengerjakan himpunan yang berbeda dari yang dilihat user di layar.
+
+    `match_date` disimpan WIB-naive, jadi `extract("hour", …)` = jam WIB.
+
+    Fix 2026-08-14: dulu `end_hour = 23 if hour_to >= 24` lalu `< end_hour`,
+    sehingga pilihan "21 – 24" DIAM-DIAM membuang seluruh match jam 23 (146
+    baris scheduled saat ditemukan).  24 = akhir hari, jadi batas atasnya 24.
+    """
+    from sqlalchemy import extract
+
+    criteria = []
+    if hour_from is not None:
+        criteria.append(extract("hour", Match.match_date) >= hour_from)
+    if hour_to is not None and hour_to < 24:
+        criteria.append(extract("hour", Match.match_date) < hour_to)
+    return criteria
+
+
 @router.get("/matches")
 def get_matches(
     league: str | None = None,
@@ -472,7 +495,6 @@ def get_matches(
     "Besok"+Selesai (days_from=1) menghasilkan window di masa depan → kosong, dan
     itu memang jawaban yang benar, bukan bug.
     """
-    from sqlalchemy import extract
     query = db.query(Match)
 
     if league:
@@ -495,11 +517,8 @@ def get_matches(
     # lama memakai `<=` sehingga tanggal batas ter-hitung dua kali.
     query = query.filter(Match.match_date >= win_from, Match.match_date < win_to)
 
-    if hour_from is not None:
-        query = query.filter(extract("hour", Match.match_date) >= hour_from)
-    if hour_to is not None:
-        end_hour = 23 if hour_to >= 24 else hour_to
-        query = query.filter(extract("hour", Match.match_date) < end_hour)
+    for criterion in _hour_window_criteria(hour_from, hour_to):
+        query = query.filter(criterion)
 
     # Hasil selesai dibaca terbaru-dulu; upcoming tetap terdekat-dulu.
     query = query.order_by(
@@ -3786,32 +3805,52 @@ def _run_match_all_data(job_id: int, match_id: int):
         db.close()
 
 
-def _today_scheduled_match_ids(db: Session) -> tuple[str, list[int]]:
-    """Return every scheduled match in today's WIB calendar day.
+def _scheduled_match_ids_in_window(
+    db: Session,
+    *,
+    day_offset: int = 0,
+    hour_from: int | None = None,
+    hour_to: int | None = None,
+) -> tuple[str, str, list[int]]:
+    """Scheduled matches inside ONE WIB calendar day, optionally one hour band.
 
-    This intentionally does not inherit dashboard's optional league, search, or
-    hour filters.  The batch action has one explicit contract: scrape *all*
-    scheduled matches today.
+    Deliberately single-day: `day_offset` shifts which day (0 = today, 1 =
+    besok), there is no `days_ahead`.  The original fixed-scope contract existed
+    to stop a multi-day dashboard filter from launching an enormous scrape;
+    shifting the day and narrowing the hours only ever makes the batch SMALLER,
+    so that guard survives intact.
+
+    Still does not inherit the dashboard's league or team-search filters — the
+    button's contract stays "every scheduled match in this time window".
+
+    Returns `(date_key, window_key, match_ids)`; `window_key` identifies the hour
+    band so a 00–03 batch is not deduplicated against a whole-day batch.
     """
-    today = _now_wib().replace(hour=0, minute=0, second=0, microsecond=0)
-    tomorrow = today + timedelta(days=1)
+    start = _now_wib().replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(
+        days=day_offset
+    )
+    end = start + timedelta(days=1)
+    query = db.query(Match.id).filter(
+        Match.status == "scheduled",
+        Match.match_date >= start,
+        Match.match_date < end,
+    )
+    for criterion in _hour_window_criteria(hour_from, hour_to):
+        query = query.filter(criterion)
+
     match_ids = [
         int(row[0])
-        for row in (
-            db.query(Match.id)
-            .filter(
-                Match.status == "scheduled",
-                Match.match_date >= today,
-                Match.match_date < tomorrow,
-            )
-            .order_by(Match.match_date.asc(), Match.id.asc())
-            .all()
-        )
+        for row in query.order_by(Match.match_date.asc(), Match.id.asc()).all()
     ]
-    return today.date().isoformat(), match_ids
+    window_key = (
+        "all"
+        if hour_from is None and hour_to is None
+        else f"h{hour_from if hour_from is not None else 0:02d}-{hour_to if hour_to is not None else 24:02d}"
+    )
+    return start.date().isoformat(), window_key, match_ids
 
 
-def _run_today_match_all_data_batch(batch_job_id: int, match_ids: list[int]) -> None:
+def _run_match_batch_all_data(batch_job_id: int, match_ids: list[int]) -> None:
     """Run today's match-detail scrape sequentially and expose one parent job.
 
     FotMob match pages can fan out into many player-profile requests, so a batch
@@ -3909,22 +3948,48 @@ def _run_today_match_all_data_batch(batch_job_id: int, match_ids: list[int]) -> 
         db.close()
 
 
-@router.post("/scrape/matches/today/all")
-def scrape_today_match_all_data_job(
+@router.post("/scrape/matches/window/all")
+@router.post("/scrape/matches/today/all")  # alias lama: default = hari ini, semua jam
+def scrape_match_window_all_data_job(
     background_tasks: BackgroundTasks,
+    day_offset: int = 0,
+    hour_from: int | None = None,
+    hour_to: int | None = None,
     db: Session = Depends(get_db),
 ):
-    """Queue every *scheduled* match in today's WIB calendar day.
+    """Queue every *scheduled* match in ONE WIB day, optionally one hour band.
 
-    This is purposely a fixed-scope dashboard action, not a generic arbitrary
-    date-range endpoint.  It avoids accidentally launching an expensive scrape
-    across a multi-day dashboard filter.
+    Contoh: jam 23 WIB mau menyiapkan laga dini hari besok →
+    `?day_offset=1&hour_from=0&hour_to=3`.
+
+    Tetap BUKAN endpoint rentang-tanggal generik: tak ada `days_ahead`, jadi satu
+    klik tak pernah bisa menyeret filter multi-hari dashboard ke dalam scrape
+    yang mahal.  Menggeser hari + mempersempit jam hanya MENGECILKAN batch.
+
+    Jam memakai `_hour_window_criteria` yang SAMA dengan `GET /matches` → yang
+    di-scrape persis yang terlihat di layar (minus filter liga/pencarian, yang
+    memang sengaja tak diwarisi).
     """
-    date_key, match_ids = _today_scheduled_match_ids(db)
-    if not match_ids:
-        return {"status": "NO_MATCHES", "date": date_key, "total_items": 0}
+    if not 0 <= day_offset <= 7:
+        raise HTTPException(status_code=400, detail="day_offset harus 0-7 (satu hari saja)")
+    for name, value in (("hour_from", hour_from), ("hour_to", hour_to)):
+        if value is not None and not 0 <= value <= 24:
+            raise HTTPException(status_code=400, detail=f"{name} harus 0-24")
+    if hour_from is not None and hour_to is not None and hour_from >= hour_to:
+        raise HTTPException(status_code=400, detail="hour_from harus lebih kecil dari hour_to")
 
-    scope_key = f"today-scheduled:{date_key}"
+    date_key, window_key, match_ids = _scheduled_match_ids_in_window(
+        db, day_offset=day_offset, hour_from=hour_from, hour_to=hour_to
+    )
+    if not match_ids:
+        return {
+            "status": "NO_MATCHES",
+            "date": date_key,
+            "window": window_key,
+            "total_items": 0,
+        }
+
+    scope_key = f"scheduled:{date_key}:{window_key}"
     jobs = ScrapeJobService(db)
     active = jobs.find_active_scrape_job(
         job_type="MATCH_ALL_DATA_BATCH",
@@ -3936,6 +4001,7 @@ def scrape_today_match_all_data_job(
             "status": active.status,
             "job_id": active.id,
             "date": date_key,
+            "window": window_key,
             "total_items": active.total_items,
             "reused": True,
         }
@@ -3947,16 +4013,17 @@ def scrape_today_match_all_data_job(
         "all",
         scope_key,
         "missing_only",
-        {"date": date_key, "match_ids": match_ids},
+        {"date": date_key, "window": window_key, "match_ids": match_ids},
         total_items=len(match_ids),
         start_immediately=True,
-        worker_id="api-background:today-match-batch",
+        worker_id="api-background:match-window-batch",
     )
-    background_tasks.add_task(_run_today_match_all_data_batch, job.id, match_ids)
+    background_tasks.add_task(_run_match_batch_all_data, job.id, match_ids)
     return {
         "status": "QUEUED",
         "job_id": job.id,
         "date": date_key,
+        "window": window_key,
         "total_items": len(match_ids),
     }
 

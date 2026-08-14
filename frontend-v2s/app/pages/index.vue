@@ -227,7 +227,7 @@ const scraping     = ref(false)
 const scrapeMessage = ref<string | null>(null)
 let scrapeTimer: ReturnType<typeof setTimeout> | null = null
 
-interface TodayMatchScrapeJob {
+interface MatchBatchScrapeJob {
   id: number
   status: string
   total_items: number
@@ -238,69 +238,92 @@ interface TodayMatchScrapeJob {
   error_summary?: string | null
 }
 
-const todayMatchScrapeJob = ref<TodayMatchScrapeJob | null>(null)
-let todayMatchScrapePoll: ReturnType<typeof setTimeout> | null = null
-let todayMatchScrapePollGeneration = 0
-const todayMatchTerminalStatuses = new Set(['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'])
-const todayMatchScrapeRunning = computed(() => {
-  const current = todayMatchScrapeJob.value
-  return !!current && !todayMatchTerminalStatuses.has(current.status)
+const matchBatchScrapeJob = ref<MatchBatchScrapeJob | null>(null)
+let matchBatchScrapePoll: ReturnType<typeof setTimeout> | null = null
+let matchBatchScrapePollGeneration = 0
+const matchBatchTerminalStatuses = new Set(['SUCCESS', 'PARTIAL_SUCCESS', 'FAILED', 'CANCELLED'])
+const matchBatchScrapeRunning = computed(() => {
+  const current = matchBatchScrapeJob.value
+  return !!current && !matchBatchTerminalStatuses.has(current.status)
 })
-const canScrapeTodayMatches = computed(() =>
-  selectedDayIndex.value === 0 && status.value === 'scheduled'
+// Tombol batch hanya untuk window SATU HARI (Hari ini / Besok) + status upcoming.
+// Filter multi-hari (3/7/Semua) tetap diblokir: itu kontrak asli endpoint-nya —
+// satu klik tak boleh menyeret puluhan hari fixture ke dalam scrape yang mahal.
+// Filter JAM justru hanya mengecilkan batch, jadi ia diwarisi.
+const canScrapeMatchWindow = computed(() =>
+  currentDayRange.value.daysAhead === 1 && status.value === 'scheduled'
 )
 
-function stopTodayMatchScrapePolling() {
-  if (todayMatchScrapePoll) clearTimeout(todayMatchScrapePoll)
-  todayMatchScrapePoll = null
-  todayMatchScrapePollGeneration += 1
+// Label window untuk tombol/toast — pakai label filter apa adanya supaya yang
+// tertulis di tombol = yang sedang terlihat di daftar.
+const scrapeWindowLabel = computed(() => {
+  const day = currentDayRange.value.label.toLowerCase()
+  return hourIsFiltered.value ? `${day} · ${currentHour.value.label}` : day
+})
+const runningWindowLabel = ref(scrapeWindowLabel.value)
+
+function stopMatchBatchScrapePolling() {
+  if (matchBatchScrapePoll) clearTimeout(matchBatchScrapePoll)
+  matchBatchScrapePoll = null
+  matchBatchScrapePollGeneration += 1
 }
 
-async function pollTodayMatchScrapeJob(jobId: number, generation: number) {
-  if (generation !== todayMatchScrapePollGeneration) return
+async function pollMatchBatchScrapeJob(jobId: number, generation: number) {
+  if (generation !== matchBatchScrapePollGeneration) return
   try {
-    const job = await $fetch<TodayMatchScrapeJob>(`/scrape/jobs/${jobId}`, {
+    const job = await $fetch<MatchBatchScrapeJob>(`/scrape/jobs/${jobId}`, {
       baseURL: config.public.apiBase,
     })
-    if (generation !== todayMatchScrapePollGeneration) return
-    todayMatchScrapeJob.value = job
-    if (todayMatchTerminalStatuses.has(job.status)) {
-      stopTodayMatchScrapePolling()
+    if (generation !== matchBatchScrapePollGeneration) return
+    matchBatchScrapeJob.value = job
+    if (matchBatchTerminalStatuses.has(job.status)) {
+      stopMatchBatchScrapePolling()
       await refresh()
       const suffix = job.failed_count ? ` · ${job.failed_count} gagal` : ''
-      scrapeMessage.value = `Scrape match hari ini ${job.status === 'SUCCESS' ? 'selesai' : 'selesai sebagian'}: ${job.success_count}/${job.total_items}${suffix}`
+      scrapeMessage.value = `Scrape match ${runningWindowLabel.value} ${job.status === 'SUCCESS' ? 'selesai' : 'selesai sebagian'}: ${job.success_count}/${job.total_items}${suffix}`
       scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 6000)
       return
     }
   } catch {
-    if (generation !== todayMatchScrapePollGeneration) return
-    scrapeMessage.value = 'Gagal membaca progress scrape match hari ini'
-    stopTodayMatchScrapePolling()
+    if (generation !== matchBatchScrapePollGeneration) return
+    scrapeMessage.value = `Gagal membaca progress scrape match ${runningWindowLabel.value}`
+    stopMatchBatchScrapePolling()
     return
   }
-  if (generation !== todayMatchScrapePollGeneration) return
-  todayMatchScrapePoll = setTimeout(
-    () => void pollTodayMatchScrapeJob(jobId, generation),
+  if (generation !== matchBatchScrapePollGeneration) return
+  matchBatchScrapePoll = setTimeout(
+    () => void pollMatchBatchScrapeJob(jobId, generation),
     2500,
   )
 }
 
-async function handleScrapeTodayMatches() {
-  if (!canScrapeTodayMatches.value || todayMatchScrapeRunning.value) return
-  stopTodayMatchScrapePolling()
-  const generation = todayMatchScrapePollGeneration
+async function handleScrapeMatchWindow() {
+  if (!canScrapeMatchWindow.value || matchBatchScrapeRunning.value) return
+  stopMatchBatchScrapePolling()
+  const generation = matchBatchScrapePollGeneration
+  // Bekukan label window yang DIKIRIM: user bisa mengganti filter saat batch
+  // masih jalan, dan toast progres harus tetap menyebut window yang di-scrape.
+  runningWindowLabel.value = scrapeWindowLabel.value
   try {
     const queued = await $fetch<{ status: string; job_id?: number; total_items: number }>(
-      '/scrape/matches/today/all',
-      { baseURL: config.public.apiBase, method: 'POST' },
+      '/scrape/matches/window/all',
+      {
+        baseURL: config.public.apiBase,
+        method: 'POST',
+        query: {
+          day_offset: currentDayRange.value.daysFrom,
+          hour_from:  currentHour.value.start ?? undefined,
+          hour_to:    currentHour.value.end   ?? undefined,
+        },
+      },
     )
     if (queued.status === 'NO_MATCHES') {
-      scrapeMessage.value = 'Tidak ada match akan datang hari ini untuk di-scrape'
+      scrapeMessage.value = `Tidak ada match akan datang ${runningWindowLabel.value} untuk di-scrape`
       scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
       return
     }
     if (!queued.job_id) throw new Error('batch job id missing')
-    todayMatchScrapeJob.value = {
+    matchBatchScrapeJob.value = {
       id: queued.job_id,
       status: queued.status,
       total_items: queued.total_items,
@@ -309,10 +332,10 @@ async function handleScrapeTodayMatches() {
       failed_count: 0,
       progress_percent: 0,
     }
-    scrapeMessage.value = `Memulai scrape ${queued.total_items} match hari ini...`
-    await pollTodayMatchScrapeJob(queued.job_id, generation)
+    scrapeMessage.value = `Memulai scrape ${queued.total_items} match ${runningWindowLabel.value}...`
+    await pollMatchBatchScrapeJob(queued.job_id, generation)
   } catch {
-    scrapeMessage.value = 'Gagal memulai scrape match hari ini'
+    scrapeMessage.value = `Gagal memulai scrape match ${runningWindowLabel.value}`
     scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 4000)
   }
 }
@@ -617,7 +640,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (scrapeTimer)         clearTimeout(scrapeTimer)
   stopTierBScrapePolling()
-  stopTodayMatchScrapePolling()
+  stopMatchBatchScrapePolling()
   window.removeEventListener('tour:open-tools', onTourOpenTools)
   window.removeEventListener('tour:close-tools', onTourCloseTools)
 })
@@ -1086,18 +1109,18 @@ const activeFilterCount = computed(() => {
         <div class="flex-1" />
 
         <button
-          v-if="canScrapeTodayMatches"
+          v-if="canScrapeMatchWindow"
           class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-all disabled:opacity-50"
-          :disabled="todayMatchScrapeRunning"
-          title="Scrape semua match akan datang hari ini"
-          @click="handleScrapeTodayMatches"
+          :disabled="matchBatchScrapeRunning"
+          :title="`Scrape semua match akan datang ${scrapeWindowLabel} (semua liga — filter liga & pencarian tidak diwarisi)`"
+          @click="handleScrapeMatchWindow"
         >
-          <Loader2 v-if="todayMatchScrapeRunning" class="w-3.5 h-3.5 animate-spin" />
+          <Loader2 v-if="matchBatchScrapeRunning" class="w-3.5 h-3.5 animate-spin" />
           <Database v-else class="w-3.5 h-3.5" />
-          <span v-if="todayMatchScrapeRunning">
-            Scrape {{ todayMatchScrapeJob?.processed_items }}/{{ todayMatchScrapeJob?.total_items }}
+          <span v-if="matchBatchScrapeRunning">
+            Scrape {{ matchBatchScrapeJob?.processed_items }}/{{ matchBatchScrapeJob?.total_items }}
           </span>
-          <span v-else>Scrape match data hari ini</span>
+          <span v-else>Scrape match data {{ scrapeWindowLabel }}</span>
         </button>
 
         <!-- Secondary: Hour filter -->
