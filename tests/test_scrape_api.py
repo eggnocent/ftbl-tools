@@ -310,7 +310,7 @@ def test_today_match_batch_queues_only_todays_scheduled_matches(client, monkeypa
     api, db = client
     now = datetime(2026, 8, 6, 12, 0)
     monkeypatch.setattr(routes, "_now_wib", lambda: now)
-    monkeypatch.setattr(routes, "_run_today_match_all_data_batch", lambda *_: None)
+    monkeypatch.setattr(routes, "_run_match_batch_all_data", lambda *_: None)
 
     today = _ready_match(db, match_id=15731)
     today.match_date = datetime(2026, 8, 6, 20, 0)
