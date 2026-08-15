@@ -6,7 +6,8 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match
 from backend.services.team_identity_service import TeamIdentityService
-from backend.scraper.team_alias import team_fuzzy
+from backend.scraper.team_alias import search_terms, team_fuzzy
+from backend.scraper.espn import TIER_A_LEAGUES, TIER_B_LEAGUES
 
 
 @pytest.fixture
@@ -153,3 +154,49 @@ def test_merged_canonical_is_excluded_from_future_name_resolution(session):
 
 def test_danish_odense_alias_matches_fotmob_abbreviation():
     assert team_fuzzy("Odense Boldklub", "OB") >= 0.92
+
+
+@pytest.mark.parametrize(
+    ("canonical", "provider"),
+    [
+        ("F.C. København", "FC Copenhagen"),
+        ("FC Nordsjælland", "Nordsjaelland"),
+        ("FC Midtjylland", "Midtjylland"),
+        ("Sønderjyske Fodbold", "Sonderjyske"),
+        ("Lyngby Boldklub", "Lyngby"),
+        ("Vejle Boldklub", "Vejle"),
+        ("AaB", "Aalborg BK"),
+    ],
+)
+def test_danish_superliga_provider_spellings_match(canonical, provider):
+    assert team_fuzzy(canonical, provider, "Danish Superliga") >= 0.92
+
+
+def test_danish_aliases_are_scoped_and_search_terms_include_provider_name():
+    assert team_fuzzy("F.C. København", "FC Copenhagen", "Premier League") < 0.92
+    terms = search_terms("FC Nordsjælland", "Viborg FF", "Danish Superliga")
+    assert "nordsjaelland viborg" in terms
+
+
+def test_team_fuzzy_handles_diacritics_without_league_alias():
+    assert team_fuzzy("Sønderjyske", "Sonderjyske") >= 0.92
+
+
+def test_tier_b_registry_has_all_34_leagues():
+    assert len(TIER_B_LEAGUES) == 34
+    assert len(set(TIER_B_LEAGUES)) == 34
+
+
+def test_tier_a_registry_has_all_17_leagues():
+    assert len(TIER_A_LEAGUES) == 17
+    assert len(set(TIER_A_LEAGUES)) == 17
+
+
+@pytest.mark.parametrize("league", TIER_B_LEAGUES)
+def test_tier_b_provider_club_marker_normalization_is_scoped(league):
+    assert team_fuzzy("FC Example", "Example", league) >= 0.92
+
+
+@pytest.mark.parametrize("league", TIER_A_LEAGUES)
+def test_tier_a_provider_club_marker_normalization(league):
+    assert team_fuzzy("FC Example", "Example", league) >= 0.92

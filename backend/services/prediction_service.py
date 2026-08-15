@@ -419,7 +419,26 @@ class PredictionService:
         )
         _temporal = _prediction_llm_budget.snapshot()
         _analysis_only = bool(analysis_only)
-        if _temporal.get("temporal_status") == "KICKOFF_DEADLINE_EXPIRED":
+        if _temporal.get("temporal_gate_bypassed"):
+            # PREMATCH_TEMPORAL_GATE_OFF=1 (audit). Jalur LLM + best-bet dibuka
+            # untuk laga yang SUDAH kickoff, jadi hasilnya BUKAN prediksi
+            # prematch dan tak boleh masuk korpus: baris seperti ini akan
+            # terbaca prematch oleh AccuracyLog/Platt/prior dan mencemarinya
+            # persis seperti artefak backtest pra-isolasi.  Karena itu persist
+            # dimatikan DI SINI, bukan diserahkan ke kedisiplinan pemanggil.
+            if persist:
+                logger.warning(
+                    "[PrematchTemporal] match_id=%s BYPASS aktif → persist dipaksa OFF "
+                    "(hasil pasca-kickoff tak boleh masuk korpus)", match.id,
+                )
+            persist = False
+            logger.warning(
+                "[PrematchTemporal] match_id=%s GATE DILEWATI (PREMATCH_TEMPORAL_GATE_OFF=1) "
+                "— terlambat %s ms dari deadline prematch; LLM & best-bet diaktifkan "
+                "untuk AUDIT, hasil TIDAK disimpan",
+                match.id, _temporal.get("deadline_lateness_ms"),
+            )
+        elif _temporal.get("temporal_status") == "KICKOFF_DEADLINE_EXPIRED":
             _analysis_only = True
             logger.info(
                 "[PrematchTemporal] match_id=%s status=KICKOFF_DEADLINE_EXPIRED "

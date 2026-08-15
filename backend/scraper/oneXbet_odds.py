@@ -67,12 +67,12 @@ def _get(path: str, params: dict) -> dict | None:
     return None
 
 
-def resolve_game_id(home: str, away: str, match_date=None) -> tuple[int | None, bool]:
+def resolve_game_id(home: str, away: str, match_date=None, league: str = "") -> tuple[int | None, bool]:
     """Cari game id 1xBet via Web_SearchZip. Return (game_id, swapped)."""
-    from datetime import datetime
+    from datetime import datetime, timezone
     # Search sensitif → coba term berjenjang (alias NT + away-only) lalu dedup
     opts, seen = [], set()
-    for term in search_terms(home, away):
+    for term in search_terms(home, away, league):
         d = _get(f"{_LINEFEED}/Web_SearchZip", {"text": term, "lng": "en", "limit": 20})
         for it in (d or {}).get("Value", []) or []:
             gid = it.get("I")
@@ -90,19 +90,24 @@ def resolve_game_id(home: str, away: str, match_date=None) -> tuple[int | None, 
         date_diff = None
         if match_date and it.get("S"):
             try:
-                date_diff = abs((datetime.utcfromtimestamp(it["S"]) - match_date).days)
+                provider_dt = datetime.fromtimestamp(it["S"], tz=timezone.utc)
+                if match_date.tzinfo is None:
+                    match_dt = match_date.replace(tzinfo=timezone.utc)
+                else:
+                    match_dt = match_date.astimezone(timezone.utc)
+                date_diff = abs((provider_dt - match_dt).total_seconds()) / 86400
                 if date_diff > 2:
                     continue
             except Exception:
                 date_diff = None
-        normal = team_fuzzy(home, o1) + team_fuzzy(away, o2)
-        swap = team_fuzzy(home, o2) + team_fuzzy(away, o1)
+        normal = team_fuzzy(home, o1, league) + team_fuzzy(away, o2, league)
+        swap = team_fuzzy(home, o2, league) + team_fuzzy(away, o1, league)
         sc = max(normal, swap)
         if sc > best:
             best, bid, bswap = sc, it.get("I"), (swap > normal)
             # sisi terbaik orientasi pemenang (utk rescue alias NT)
-            bside = (max(team_fuzzy(home, o2), team_fuzzy(away, o1)) if swap > normal
-                     else max(team_fuzzy(home, o1), team_fuzzy(away, o2)))
+            bside = (max(team_fuzzy(home, o2, league), team_fuzzy(away, o1, league)) if swap > normal
+                     else max(team_fuzzy(home, o1, league), team_fuzzy(away, o2, league)))
             bdate_ok = date_diff is not None and date_diff <= 1
     # Terima: skor penuh ≥1.5, ATAU satu-sisi≈sempurna + tanggal pas (alias NT, mis. USA↔United States)
     if bid and (best >= 1.5 or (best >= 1.3 and bside >= 0.9 and bdate_ok)):
@@ -193,7 +198,7 @@ def _parse_game(value: dict, swapped: bool) -> list[dict]:
 
 def fetch_match_odds(home: str, away: str, league: str = "", match_date=None) -> list[dict]:
     """Resolve + fetch + parse → list dict siap MatchOdds. [] bila tak ketemu/gagal."""
-    gid, swap = resolve_game_id(home, away, match_date)
+    gid, swap = resolve_game_id(home, away, match_date, league)
     if not gid:
         return []
     d = _get(f"{_LINEFEED}/GetGameZip",

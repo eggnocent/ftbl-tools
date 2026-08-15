@@ -6832,6 +6832,11 @@ def _save_sofascore_fixtures(league: str, db: Session):
         existing = db.query(Match).filter(Match.sofascore_id == sc_id).first()
         if existing:
             existing.status     = f["status"]
+            # Sofascore timestamps are normalized to the DB's WIB-naive
+            # contract by the scraper; refresh the kickoff when an existing
+            # row was created by the old UTC-naive path.
+            if f.get("match_date") is not None:
+                existing.match_date = f["match_date"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")
             updated += 1
@@ -7046,6 +7051,8 @@ def _save_sofascore_fixtures_fallback(league: str, db: Session) -> int:
         sid = str(f.get("sofascore_id") or "").strip()
         existing = db.query(Match).filter(Match.sofascore_id == sid).first() if sid else None
         if existing:
+            if f.get("match_date") is not None:
+                existing.match_date = f["match_date"]
             existing.status = f["status"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")

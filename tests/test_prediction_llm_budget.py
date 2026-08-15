@@ -325,6 +325,9 @@ def test_valid_queue_time_can_expire_before_worker_starts():
         kickoff_at=queued_at + timedelta(minutes=10), config=config, now=queued_at,
         prediction_requested_at=queued_at,
     )
+    # Freeze the initial observation at enqueue time; otherwise snapshot()
+    # consults wall-clock time and makes this queue-delay scenario nondeterministic.
+    budget._now = lambda: queued_at
     assert budget.snapshot()["temporal_status"] == "ELIGIBLE"
 
     worker_started_at = queued_at + timedelta(minutes=8)

@@ -18,8 +18,9 @@ Perubahan perilaku vs versi Playwright:
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
+from zoneinfo import ZoneInfo
 
 from backend.scraper.sofascore_http import (
     api_get,
@@ -28,6 +29,13 @@ from backend.scraper.sofascore_http import (
 )
 
 logger = logging.getLogger(__name__)
+
+_WIB = ZoneInfo("Asia/Jakarta")
+
+
+def _fixture_local_datetime(timestamp: int | float) -> datetime:
+    """Convert provider UTC epoch to the DB contract: WIB-naive datetime."""
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).astimezone(_WIB).replace(tzinfo=None)
 
 # Sofascore tournament IDs
 LEAGUES = {
@@ -949,7 +957,7 @@ def _parse_event_fixture(event: dict, league_name: str) -> dict | None:
         ts = event.get("startTimestamp")
         if not ts:
             return None
-        match_date = datetime.utcfromtimestamp(ts)
+        match_date = _fixture_local_datetime(ts)
         raw_status = event.get("status", {}).get("type", "notstarted")
         status = _STATUS_MAP.get(raw_status, "scheduled")
         home_score = event.get("homeScore", {}).get("current")
@@ -984,8 +992,9 @@ def scrape_league_fixtures(
         logger.error(f"[Sofascore] League '{league_name}' tidak ditemukan di LEAGUES")
         return []
 
-    cutoff_future = datetime.utcnow() + timedelta(days=days_ahead)
-    cutoff_past   = datetime.utcnow() - timedelta(days=days_back)
+    now_wib = datetime.now(_WIB).replace(tzinfo=None)
+    cutoff_future = now_wib + timedelta(days=days_ahead)
+    cutoff_past   = now_wib - timedelta(days=days_back)
     results: list[dict] = []
 
     try:
@@ -1010,7 +1019,7 @@ def scrape_league_fixtures(
                     if f and f["match_date"] <= cutoff_future:
                         results.append(f)
                 last_ts = events[-1].get("startTimestamp", 0)
-                last_dt = datetime.utcfromtimestamp(last_ts) if last_ts else datetime.utcnow()
+                last_dt = _fixture_local_datetime(last_ts) if last_ts else now_wib
                 if last_dt > cutoff_future or not data.get("hasNextPage", False):
                     break
                 page_idx += 1
@@ -1029,7 +1038,7 @@ def scrape_league_fixtures(
                     if f and f["match_date"] >= cutoff_past:
                         results.append(f)
                 last_ts = events[-1].get("startTimestamp", 0)
-                last_dt = datetime.utcfromtimestamp(last_ts) if last_ts else datetime.utcnow()
+                last_dt = _fixture_local_datetime(last_ts) if last_ts else now_wib
                 if last_dt < cutoff_past or not data.get("hasNextPage", False):
                     break
                 page_idx += 1

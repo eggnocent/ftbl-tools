@@ -62,6 +62,7 @@ class PredictionLLMBudget:
     llm_wallclock_deadline: datetime | None = None
     temporal_status: str = "ELIGIBLE"
     deadline_lateness_ms: int = 0
+    temporal_gate_bypassed: bool = False
     budget_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     status: str = "ACTIVE"
     calls_started: int = 0
@@ -366,6 +367,7 @@ class PredictionLLMBudget:
                 "temporal_status": self.temporal_status,
                 "remaining_ms": remaining_ms,
                 "deadline_lateness_ms": self.deadline_lateness_ms,
+                "temporal_gate_bypassed": self.temporal_gate_bypassed,
                 "max_total_calls": self.config.max_total_calls, "max_logical_calls": self.config.max_logical_calls,
                 "max_provider_attempts": self.config.max_provider_attempts_per_logical,
                 "max_provider_attempts_per_logical": self.config.max_provider_attempts_per_logical,
@@ -418,6 +420,31 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
+def prematch_temporal_gate_disabled() -> bool:
+    """Audit escape hatch untuk gate prematch — DEFAULT MATI.
+
+    Dibaca tiap panggilan (bukan konstanta saat import) supaya bisa di-flip
+    tanpa restart dan bisa di-monkeypatch di test.
+
+    Gate aslinya menegakkan DUA hal dari satu titik ini:
+      1. `temporal_status` → `prediction_service` men-set analysis-only dan
+         mematikan Turn 1;
+      2. `prematch_execution_deadline` → `PredictionLLMBudget` menolak SETIAP
+         admission provider (`admit_logical` melihat status non-ACTIVE).
+    Mematikannya di salah satu saja tak berguna: yang satu memblokir jalur,
+    yang satu memblokir panggilannya.
+
+    Yang TIDAK dilonggarkan: `llm_wallclock_deadline` (90 s) tetap berlaku,
+    jadi bypass ini menghapus batas KICKOFF, bukan batas waktu eksekusi.
+
+    Pemanggil WAJIB memaksa `persist=False` saat bypass aktif — prediksi
+    pasca-kickoff yang masuk korpus akan terbaca sebagai prediksi prematch dan
+    mencemari akurasi/Platt/prior. Itu ditegakkan di `prediction_service` dan
+    dijaga test, bukan diserahkan ke kedisiplinan pemanggil.
+    """
+    return os.getenv("PREMATCH_TEMPORAL_GATE_OFF", "0").strip().lower() in ("1", "true", "yes")
+
+
 def evaluate_prematch_temporal_eligibility(
     *, kickoff_at: datetime | None, now: datetime | None = None,
     config: PredictionLLMBudgetConfig | None = None,
@@ -436,6 +463,21 @@ def evaluate_prematch_temporal_eligibility(
         if kickoff is not None else None
     )
     expired = prematch_deadline is not None and started_at >= prematch_deadline
+    lateness_ms = max(
+        0,
+        round((started_at - prematch_deadline).total_seconds() * 1000),
+    ) if expired and prematch_deadline else 0
+
+    bypassed = expired and prematch_temporal_gate_disabled()
+    if bypassed:
+        # Deadline DIHAPUS, bukan digeser: `_refresh_temporal_state_locked`
+        # keluar lebih awal saat None, sehingga budget tetap ACTIVE dan
+        # provider bisa dipanggil. `deadline_lateness_ms` SENGAJA tetap diisi
+        # nilai sebenarnya — angka itu tetap benar dan jadi jejak bahwa run ini
+        # bukan prematch, meski gatenya dilewati.
+        prematch_deadline = None
+        expired = False
+
     llm_deadline = min(wallclock, prematch_deadline) if prematch_deadline else wallclock
     return {
         "prediction_started_at": started_at,
@@ -445,10 +487,8 @@ def evaluate_prematch_temporal_eligibility(
         "absolute_deadline": llm_deadline,
         "temporal_status": "KICKOFF_DEADLINE_EXPIRED" if expired else "ELIGIBLE",
         "remaining_ms": max(0, round((llm_deadline - started_at).total_seconds() * 1000)),
-        "deadline_lateness_ms": max(
-            0,
-            round((started_at - prematch_deadline).total_seconds() * 1000),
-        ) if expired and prematch_deadline else 0,
+        "deadline_lateness_ms": lateness_ms,
+        "temporal_gate_bypassed": bypassed,
     }
 
 
@@ -475,6 +515,7 @@ def get_or_create_budget(*, prediction_id: str | None, match_id: int | None, kic
             llm_wallclock_deadline=temporal["llm_wallclock_deadline"],
             temporal_status=temporal["temporal_status"],
             deadline_lateness_ms=temporal["deadline_lateness_ms"],
+            temporal_gate_bypassed=bool(temporal.get("temporal_gate_bypassed")),
             status=temporal["temporal_status"] if temporal["temporal_status"] != "ELIGIBLE" else "ACTIVE",
         )
         _registry[key] = budget
