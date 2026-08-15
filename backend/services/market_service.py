@@ -952,10 +952,37 @@ def _python_select_markets(
         _llm_conviction = "unknown"
 
     # ── Bad-form confidence cap ──────────────────────────────────────────────────
+    # Sentinel mismatch (fix 2026-08-15): `calculate_form` mengembalikan STRING
+    # "N/A" saat nol laga — bukan None, bukan "". Guard lama `if not form_str`
+    # karena itu TAK PERNAH kena, dan `"N/A".upper().count("W")` = 0 sehingga tim
+    # yang BELUM MAIN SAMA SEKALI dihukum sebagai form buruk. Komentar aslinya
+    # ("unknown → jangan trigger gate") sudah menyatakan niatnya fail-OPEN; yang
+    # salah sentinelnya, bukan kebijakannya. Terukur saat ditemukan: 148 dari 413
+    # sisi-home fixture 7 hari ke depan ber-form "N/A" (36%).
+    #
+    # Ambang "≤1 menang" juga baru bermakna bila jendelanya cukup panjang. Dengan
+    # 1 laga ia vacuously true — Union St.-Gilloise MENANG satu-satunya laganya
+    # dan tetap kena `wins=1≤1` (2026-08-15). Dengan 2 laga, "≤1 dari 2" = 50%,
+    # yang bukan form buruk. Minimum 3 adalah titik pertama di mana "≤1 menang"
+    # benar-benar berarti di bawah rata-rata (≤33%), dan angkanya mengikuti
+    # konvensi L5 yang SUDAH dipakai repo ini (`L5=disabled(0/3)` di seasonal
+    # blend) — bukan knob baru yang harus dikalibrasi.
+    #
+    # Penghitungan per-KARAKTER, bukan per-token: `calculate_form` memberi
+    # "W W D L W" (berspasi) sementara pemanggil lain bisa memberi "WWDLW", dan
+    # filter token akan diam-diam mengubah bentuk kedua jadi "tak diketahui".
+    #
+    # TANPA killswitch: tak ada "arm kebijakan lama" yang layak dipertahankan —
+    # menghukum tim yang belum bermain bukan kebijakan yang pernah dipilih siapa
+    # pun. Rollback = revert commit.
+    _UNKNOWN_L5_WINS = 99
+    _MIN_FORM_SAMPLE = 3
+
     def _count_l5_wins(form_str: str | None) -> int:
-        if not form_str:
-            return 99  # unknown → jangan trigger gate
-        return form_str.upper().count("W")
+        results = [ch for ch in (form_str or "").upper() if ch in ("W", "D", "L")]
+        if len(results) < _MIN_FORM_SAMPLE:
+            return _UNKNOWN_L5_WINS  # bukti tak cukup → jangan trigger gate
+        return results.count("W")
 
     _home_l5_wins = _count_l5_wins(home_form)
     _away_l5_wins = _count_l5_wins(away_form)
@@ -4616,6 +4643,39 @@ def _python_select_markets(
         logger.info(
             "[BB-Score] AH hard-excluded: garis '%s' tak punya prior terukur "
             "(fallback 0.55 tidak dipakai untuk seleksi BB)", _ah_sel_str,
+        )
+
+    # Lantai edge negatif AH (2026-08-15). `BB-MinConv` di hilir syaratnya
+    # `conf ≤ 0.52 AND edge < 5%` — CONF-gated, jadi boost apa pun yang mengangkat
+    # conf di atas 0.52 membuat market itu KEBAL seberapa pun negatif edge-nya.
+    # Terbaca langsung di match 46129 (Utrecht–AZ, 2026-08-15): AH di-collapse
+    # `[AH-Gate]` ke 0.520, lalu `[SC-CAI] Away underdog CAI=3.265` menaikkannya
+    # ke 0.560, dan `Away +0.75` ber-edge **−8.9%** masuk argmax (0.560×0.66 =
+    # 0.3696). Kali itu kalah dari DC (0.4800) — jadi yang menyelamatkannya cuma
+    # urutan skor, bukan satu pun gate. Kontrasnya di match 45710 pada hari yang
+    # sama: conf tetap 0.52 (tanpa boost) → `BB-MinConv` benar men-null.
+    #
+    # Kenapa AH SAJA, dan ini bukan jalan pintas: O/U sudah punya `OU-EdgeFloor`
+    # (+1.5%) dan DC `_DC_EDGE_FLOOR` (+5%) — dua-duanya lebih ketat dari 0,
+    # jadi menambah lantai 0 di sana redundant. BTTS SENGAJA tak disentuh: audit
+    # kelas-2 memutuskan edge-nya tetap ber-anchor baseline (KEEP-FLAGGED) karena
+    # baseline sqrt-team terbukti informatif, sehingga menghukum edge negatifnya
+    # akan membatalkan keputusan yang sudah diukur. Yang tersisa tanpa lantai
+    # persis satu: AH. Ini menutup asimetri itu, bukan menambah kebijakan baru.
+    #
+    # Ambangnya NOL, satu-satunya angka yang tak perlu dikalibrasi: edge negatif
+    # berarti pasar menghargai kontrak itu lebih baik daripada model kita, dan tak
+    # ada alasan koheren memasangnya. Menebak lantai positif untuk AH akan
+    # mengulang kesalahan prior 0.55 yang baru dicabut 9 Agustus.
+    #
+    # HANYA edge ber-anchor PASAR: rezim no-odds sengaja ber-edge 0.0 (audit
+    # kelas-2) sehingga guard ini inert di sana — `_ah_has_real_odds` menjaganya
+    # agar "tak diketahui" tak pernah terbaca sebagai "buruk".
+    if _ah_has_real_odds and edge_ah < 0.0:
+        _exclude_ah_from_best_bet("NEGATIVE_REAL_EDGE")
+        logger.info(
+            "[BB-Score] AH hard-excluded: edge=%+.1f%% < 0 pada kuotasi riil "
+            "(pasar menghargai kontrak ini lebih baik daripada model)", edge_ah,
         )
 
     # AH hard exclusions
