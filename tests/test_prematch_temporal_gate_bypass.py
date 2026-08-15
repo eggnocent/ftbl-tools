@@ -116,7 +116,16 @@ def test_prematch_run_is_untouched_by_the_flag(gate_off):
 # ── Titik penegakan KEDUA: budget provider ───────────────────────────────────
 
 def _budget(temporal) -> PredictionLLMBudget:
-    return PredictionLLMBudget(
+    """Budget dgn jam BEKU di `prediction_started_at` skenario.
+
+    `admit_logical` memanggil `self._now()` = jam dinding sungguhan, sementara
+    `absolute_deadline` di sini diturunkan dari kickoff yang beku (2026-08-15).
+    Tanpa membekukan `_now`, test ini lulus hanya selama jam nyata masih di
+    bawah deadline itu lalu GAGAL PERMANEN sesudahnya — flake yang sempat
+    terjadi: hijau saat ditulis, merah di suite penuh beberapa jam kemudian
+    dengan `LLM_DEADLINE_EXCEEDED`, bukan karena ada yang rusak.
+    """
+    budget = PredictionLLMBudget(
         prediction_id="t", match_id=1, created_at=temporal["prediction_started_at"],
         absolute_deadline=temporal["absolute_deadline"], config=PredictionLLMBudgetConfig(),
         kickoff_at=temporal["kickoff_at"],
@@ -127,6 +136,14 @@ def _budget(temporal) -> PredictionLLMBudget:
         temporal_gate_bypassed=bool(temporal.get("temporal_gate_bypassed")),
         status=temporal["temporal_status"] if temporal["temporal_status"] != "ELIGIBLE" else "ACTIVE",
     )
+    budget._now = lambda: temporal["prediction_started_at"]
+    return budget
+
+
+def test_budget_helper_is_time_frozen():
+    """Guard anti-flake: hasilnya tak boleh bergantung kapan suite dijalankan."""
+    budget = _budget(_evaluate(LATE))
+    assert budget._now() == LATE
 
 
 def test_budget_blocks_provider_calls_when_gate_is_on(gate_on):

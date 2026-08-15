@@ -1653,6 +1653,20 @@ def _python_select_markets(
         "Championship":      50.0,
         "League One":        49.0,
         "League Two":        48.0,
+        # J1 League — sebelumnya TIDAK terdaftar sehingga memakai default 50.0
+        # tanpa satu pun bukti tentang liga ini. Angka 55.0 = musim BERJALAN
+        # 2026 (n=202, parsial). Provenance-nya SENGAJA ditulis lengkap karena
+        # ia lebih lemah dari entri lain di tabel ini (PL 871 laga, UEFA 1.106):
+        #   2024  n=380 (20 tim, musim penuh) → 53.2%
+        #   2025  n=454 (22 tim!)             → 45.8%  ← TERCEMAR, jangan dipakai
+        #   2026  n=202 (20 tim, parsial)     → 55.0%
+        # Bucket 2025 memuat ~21 laga kandang per tim untuk 22 tim, padahal J1
+        # 20 tim × 19 kandang → ada ~74 laga bukan-liga berlabel 'J1 League'.
+        # Gabungan yang bersih (2024+2026, n=582) = 53.8%. Jadi 55.0 adalah
+        # batas ATAS dari rentang yang masuk akal, bukan titik tengahnya.
+        # Tak mengubah `_xga_thr` (50/53.8/55 sama-sama < 58 → tetap 1.2);
+        # yang bergeser adalah gate No-skeptic dan implied fallback BTTS.
+        "J1 League":         55.0,
         # UEFA clubs: actual BTTS from 1,106 matches — higher than domestic
         "Champions League":  57.0,
         "Europa League":     55.0,

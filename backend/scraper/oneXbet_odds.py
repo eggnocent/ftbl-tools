@@ -143,17 +143,57 @@ def _parse_game(value: dict, swapped: bool) -> list[dict]:
             r["home_odds"], r["away_odds"] = r["away_odds"], r["home_odds"]
         rows.append(r)
 
-    # totals (G17: T9 over, T10 under, P=line)
-    overs = {e.get("P", 0): e.get("C") for e in _events(17) if e.get("T") == 9}
-    unders = {e.get("P", 0): e.get("C") for e in _events(17) if e.get("T") == 10}
+    # ── Ladder 1xBet dipecah DUA grup per market ────────────────────────────
+    # Garis whole/half dan garis QUARTER tinggal di grup terpisah:
+    #   handicap : G2  (T7/T8)     + G2854 (T3829/T3830)
+    #   totals   : G17 (T9/T10)    + G99   (T3827/T3828)
+    # Sampai 2026-08-15 hanya G2/G17 yang dibaca, jadi SELURUH garis .25/.75
+    # tak pernah masuk DB. Akibatnya struktural, bukan kasus tepi: kandidat AH
+    # model adalah ±0.25/±0.5/±0.75 sementara ladder tersimpan hanya
+    # 0/±1/±1.5/±2 → dua himpunan DISJOINT, sehingga `_snap_ah_to_quoted` tak
+    # pernah bisa berhasil dan setiap pick AH berakhir `edge=unknown` lalu
+    # di-gate. Terukur di log: `[AH-ExactQuote]` 154× vs `[AH-Snap]` 3×.
+    # Probe 6 match: 6/6 punya -0.75/-0.25/+0.25/+0.75 di G2854.
+    #
+    # Orientasi grup quarter DIVERIFIKASI, bukan diasumsikan: himpunan garis
+    # T3830 adalah negasi EKSAK dari T3829, pasangan L ↔ −L memberi Σimplied
+    # 1.104-1.107 (identik vig G2 1.074-1.106), dan ladder gabungannya monoton
+    # penuh (-3.5→0.153 … +0.25→0.962) — syarat yang diandalkan
+    # `_build_spreads_implied` dan seluruh interpolasi implied di hilirnya.
+    _TOTALS_GROUPS = ((17, 9, 10), (99, 3827, 3828))
+    _SPREAD_GROUPS = ((2, 7, 8), (2854, 3829, 3830))
+
+    def _ladder(specs):
+        """Kumpulkan {garis: harga} sisi-home/over dan sisi-away/under.
+
+        `P` yang absen berarti garis NOL, bukan data hilang — 1xBet memang
+        menghilangkan `P` di garis nol. Terverifikasi di G2: pasangan tanpa `P`
+        berharga 1.053/6.400 → implied 0.950/0.156, persis pas di antara −0.25
+        (0.855) dan +0.25 (0.962) pada ladder yang monoton. Itu sebabnya
+        `.get("P", 0)` dipertahankan; menyaring None akan MENGHAPUS garis 0
+        yang sah (440 dari 3.467 baris spreads 1xBet tersimpan ada di garis 0).
+
+        `setdefault` → grup utama menang bila suatu garis muncul di dua grup.
+        """
+        first, second = {}, {}
+        for gid_, t_first, t_second in specs:
+            for e in _events(gid_):
+                ln = float(e.get("P", 0) or 0)
+                if e.get("T") == t_first:
+                    first.setdefault(ln, e.get("C"))
+                elif e.get("T") == t_second:
+                    second.setdefault(ln, e.get("C"))
+        return first, second
+
+    # totals (T over @P, T under @P)
+    overs, unders = _ladder(_TOTALS_GROUPS)
     for ln in sorted(set(overs) & set(unders)):
         r = _row("totals")
         r["over_under_line"], r["home_odds"], r["away_odds"] = float(ln), overs[ln], unders[ln]
         rows.append(r)
 
-    # spreads (G2 handicap: T7 home@P, T8 away@P; home line L ↔ away line -L)
-    home_hc = {float(e.get("P", 0)): e.get("C") for e in _events(2) if e.get("T") == 7}
-    away_hc = {float(e.get("P", 0)): e.get("C") for e in _events(2) if e.get("T") == 8}
+    # spreads (T home@P, T away@P; home line L ↔ away line -L)
+    home_hc, away_hc = _ladder(_SPREAD_GROUPS)
     for ln in sorted(home_hc):
         opp = round(-ln, 2)
         if opp in away_hc:
