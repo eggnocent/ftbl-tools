@@ -108,13 +108,6 @@ import re as _re
 
 router = APIRouter()
 
-_espn_all_state_lock = threading.Lock()
-_espn_all_state = {
-    "status": "IDLE",
-    "started_at": None,
-    "finished_at": None,
-    "failed": [],
-}
 logger = logging.getLogger(__name__)
 
 from backend.core.config import DEFAULT_MODEL as _DEFAULT_MODEL
@@ -946,6 +939,62 @@ def _build_all_fields_payload(
     }
 
 
+_xga_fallback_cache: dict[tuple, tuple[float, float | None, float | None, dict[str, object]]] = {}
+_xga_fallback_cache_lock = threading.Lock()
+
+
+def _xga_fallback_for_row(db: Session, row: TeamStats) -> tuple[float, float | None, float | None, dict[str, object]] | None:
+    """Return cached native historical xGA fallback for one TeamStats row."""
+    key = (row.id, str(row.updated_at), row.league, row.season, row.canonical_team_id, row.team_name)
+    with _xga_fallback_cache_lock:
+        if key in _xga_fallback_cache:
+            return _xga_fallback_cache[key]
+
+    def _season_start(value: str | None) -> int:
+        head = str(value or "").split("-", 1)[0]
+        return int(head) if head.isdigit() else 0
+
+    candidates = db.query(TeamStats).filter(
+        TeamStats.league == row.league,
+        TeamStats.id != row.id,
+        TeamStats.season.isnot(None),
+    ).all()
+    team_candidates = (
+        [item for item in candidates if item.canonical_team_id == row.canonical_team_id]
+        if row.canonical_team_id
+        else [item for item in candidates if item.team_name == row.team_name]
+    )
+
+    def _native_xga(item: TeamStats) -> tuple[float, float | None, float | None] | None:
+        rates, _ = native_xg_rates(item)
+        if not rates:
+            return None
+        return rates["xga_per_match"], rates.get("xga_home_pm"), rates.get("xga_away_pm")
+
+    historical = [(_season_start(item.season), item, _native_xga(item)) for item in team_candidates]
+    historical = [item for item in historical if item[2] is not None]
+    if historical:
+        _, source_row, rates = max(historical, key=lambda item: (_season_start(item[1].season), item[1].matches_played or 0))
+        assert rates is not None
+        result = (*rates, {"kind": "historical_team_native", "season": source_row.season, "team_stats_id": source_row.id})
+    else:
+        league_rows = [item for item in candidates if (item.season or "") < (row.season or "")]
+        league_xga = [(_native_xga(item), item) for item in league_rows]
+        league_xga = [(rates, item) for rates, item in league_xga if rates is not None]
+        if not league_xga:
+            return None
+        values = sorted(item[0][0] for item in league_xga)
+        mid = len(values) // 2
+        xga = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+        result = (xga, xga, xga, {"kind": "historical_league_native_median", "season": max(item.season for _, item in league_xga if item.season)})
+
+    with _xga_fallback_cache_lock:
+        if len(_xga_fallback_cache) >= 1024:
+            _xga_fallback_cache.pop(next(iter(_xga_fallback_cache)))
+        _xga_fallback_cache[key] = result
+    return result
+
+
 def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
     """Payload stats dari TeamStats (Sofascore sc_* + TSDL xG) — bentuk key
     IDENTIK dgn _ws_stats_payload agar tab Statistik frontend render tanpa ubahan."""
@@ -963,57 +1012,14 @@ def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
     provenance: dict[str, object]
     xga_fallback: dict[str, object] | None = None
 
-    def _season_start(value: str | None) -> int:
-        head = str(value or "").split("-", 1)[0]
-        return int(head) if head.isdigit() else 0
-
     # xG and xGA are separate provider fields.  A current-season row can have
     # native xG while xGA is temporarily absent, so the old all-or-nothing
     # fallback left a misleading blank.  Fill only the missing defensive
     # metric from native xGA history; never derive it from goals conceded.
     if xg_against is None:
-        candidates = db.query(TeamStats).filter(
-            TeamStats.league == row.league,
-            TeamStats.id != row.id,
-            TeamStats.season.isnot(None),
-        ).all()
-        if row.canonical_team_id:
-            team_candidates = [item for item in candidates
-                               if item.canonical_team_id == row.canonical_team_id]
-        else:
-            team_candidates = [item for item in candidates
-                               if item.team_name == row.team_name]
-
-        def _native_xga(item: TeamStats) -> tuple[float, float | None, float | None] | None:
-            rates, _ = native_xg_rates(item)
-            if not rates:
-                return None
-            return rates["xga_per_match"], rates.get("xga_home_pm"), rates.get("xga_away_pm")
-
-        historical = [(_season_start(item.season), item, _native_xga(item))
-                      for item in team_candidates]
-        historical = [item for item in historical if item[2] is not None]
-        if historical:
-            _, source_row, rates = max(historical, key=lambda item: (item[0] or 0, item[1].matches_played or 0))
-            assert rates is not None
-            xg_against, xga_home, xga_away = rates
-            xga_fallback = {"kind": "historical_team_native", "season": source_row.season,
-                            "team_stats_id": source_row.id}
-        else:
-            # Promoted/new teams may have no same-team history.  A same-league
-            # native median is safer than fabricating from goals and is marked
-            # explicitly as an estimate in the response.
-            league_rows = [item for item in candidates if (item.season or "") < (row.season or "")]
-            league_xga = [(_native_xga(item), item) for item in league_rows]
-            league_xga = [(rates, item) for rates, item in league_xga if rates is not None]
-            if league_xga:
-                values = sorted(item[0][0] for item in league_xga)
-                mid = len(values) // 2
-                xg_against = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
-                xga_home = xg_against
-                xga_away = xg_against
-                xga_fallback = {"kind": "historical_league_native_median",
-                                "season": max(item.season for _, item in league_xga if item.season)}
+        fallback = _xga_fallback_for_row(db, row)
+        if fallback:
+            xg_against, xga_home, xga_away, xga_fallback = fallback
 
     if xg_for is not None and xg_against is not None:
         provenance = {
@@ -1510,22 +1516,45 @@ def trigger_sofascore_fixtures(
 @router.post("/scrape/espn/all")
 def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Scrape fixtures + past results + standings liga ber-tier (TIERED_LEAGUES) dari ESPN."""
-    with _espn_all_state_lock:
-        if _espn_all_state["status"] == "RUNNING":
-            return {"status": "already_running", "message": "ESPN scraping masih berjalan"}
-        # Reserve the job before handing it to FastAPI's background queue. This
-        # closes the double-click race where two requests arrive before the
-        # first task gets its first CPU slice.
-        _espn_all_state.update(
-            status="RUNNING",
-            started_at=datetime.now(timezone.utc).isoformat(),
-            finished_at=None,
-            failed=[],
+    job_service = ScrapeJobService(db)
+    job_service.fail_stale_scrape_jobs(
+        job_type="ESPN_ALL", scope_type="all", scope_key_prefix="espn-all",
+        stale_after_seconds=2 * 60 * 60,
+    )
+    active = job_service.find_active_scrape_job(
+        job_type="ESPN_ALL", scope_type="all", scope_key="espn-all",
+    )
+    if active:
+        response = scrape_job_to_dict(active)
+        response.update({"status": "already_running", "message": "ESPN scraping masih berjalan"})
+        return response
+    try:
+        job = job_service.create_scrape_job(
+            job_type="ESPN_ALL", scope_type="all", scope_key="espn-all",
+            payload={"provider": "espn", "executor": "fastapi_background"},
+            total_items=len(ESPN_REFRESH_LEAGUES) + len(ESPN_NT_COMPETITIONS) + 3,
+            start_immediately=True,
+            worker_id=f"fastapi-background:{os.getpid()}",
         )
-    def _run_all():
+    except IntegrityError:
+        db.rollback()
+        active = job_service.find_active_scrape_job(
+            job_type="ESPN_ALL", scope_type="all", scope_key="espn-all",
+        )
+        if active:
+            response = scrape_job_to_dict(active)
+            response.update({"status": "already_running", "message": "ESPN scraping masih berjalan"})
+            return response
+        raise HTTPException(status_code=409, detail="ESPN scraping batch lain masih berjalan")
+    job_id = job.id
+
+    def _run_all_impl():
+        run_db = SessionLocal()
+        run_service = ScrapeJobService(run_db)
         # Guard per-liga (pola sama loop NT di bawah) — dulu satu liga error
         # mematikan sisa loop diam-diam tanpa jejak liga mana yang gagal.
         _failed: list[str] = []
+        _failed_nt: list[str] = []
         from backend.scraper.espn import _ESPN_DEAD_SLUGS, LEAGUES as _ESPN_SLUGS
         for league in ESPN_REFRESH_LEAGUES:
             try:
@@ -1534,14 +1563,20 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
                     # Sofascore, yang MEMANG sudah jadi sumber stats liga-liga ini.
                     # Standings di-skip: `_save_espn_standings` hanya bisa ESPN, dan
                     # tanpa fixture standings-nya toh tak menambah apa pun.
-                    _save_sofascore_fixtures_fallback(league, db)
+                    _save_sofascore_fixtures_fallback(league, run_db)
                 else:
-                    _save_espn_fixtures(league, db)
+                    _save_espn_fixtures(league, run_db)
                     if league not in ESPN_CUP_LEAGUES:
-                        _save_espn_standings(league, db)
+                        _save_espn_standings(league, run_db)
             except Exception as e:
                 _failed.append(league)
                 logger.warning(f"[ESPN/All] ✗ {league}: {type(e).__name__}: {e}")
+            run_service.update_scrape_job_progress(
+                job_id, processed_delta=1,
+                success_delta=0 if league in _failed else 1,
+                failed_delta=1 if league in _failed else 0,
+                result={"current": league, "failed": list(_failed)},
+            )
         if _failed:
             logger.error(f"[ESPN/All] {len(_failed)} liga GAGAL: {', '.join(_failed)}")
         else:
@@ -1549,47 +1584,82 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
         # Scrape NT competitions + resolve placeholders + recompute NT stats
         for comp in ESPN_NT_COMPETITIONS:
             try:
-                _save_espn_fixtures_nt(comp, db)
+                _save_espn_fixtures_nt(comp, run_db)
                 logger.info(f"[ESPN/All] ✓ NT {comp}")
             except Exception as e:
+                _failed_nt.append(comp)
                 logger.warning(f"[ESPN/All] ✗ NT {comp}: {e}")
+            run_service.update_scrape_job_progress(
+                job_id, processed_delta=1,
+                success_delta=0 if comp in _failed_nt else 1,
+                failed_delta=1 if comp in _failed_nt else 0,
+                result={"current": comp, "failed": list(_failed + _failed_nt)},
+            )
         # Hook: backfill identitas kanonik tim — fixture baru lahir TANPA canonical
         # id → graph/scrape-all mentok TEAM_MAPPING_REQUIRED sampai backfill jalan
         # (dulu manual-only via backend/tools). Idempotent & murah (~detik).
         try:
             from backend.tools.backfill_team_identity_from_espn_matches import backfill as _identity_backfill
-            _bf = _identity_backfill(update_matches=True, db=db)
+            _bf = _identity_backfill(update_matches=True, db=run_db)
             logger.info(
                 f"[ESPN/All] identity backfill: ready={_bf.get('matches_ready')} "
                 f"mapping_required={_bf.get('matches_team_mapping_required')}"
             )
         except Exception as e:
             logger.error(f"[ESPN/All] identity backfill gagal: {e}")
+        run_service.update_scrape_job_progress(job_id, processed_delta=1, result={"phase": "identity_backfill", "failed": list(_failed + _failed_nt)})
         try:
-            recompute_nt_stats(db)
+            recompute_nt_stats(run_db)
         except Exception as e:
             logger.error(f"[ESPN/All] recompute_nt_stats gagal: {e}")
+        run_service.update_scrape_job_progress(job_id, processed_delta=1, result={"phase": "recompute_nt_stats", "failed": list(_failed + _failed_nt)})
         # Otomatis evaluasi akurasi setelah semua fixture diupdate
         try:
-            svc = PredictionService(db=db)
+            svc = PredictionService(db=run_db)
             svc.check_accuracy()
         except Exception as e:
             logger.error(f"[ESPN/All] check_accuracy gagal: {e}")
-        with _espn_all_state_lock:
-            _espn_all_state.update(
-                status="FAILED" if _failed else "DONE",
-                finished_at=datetime.now(timezone.utc).isoformat(),
-                failed=list(_failed),
-            )
+        run_service.update_scrape_job_progress(job_id, processed_delta=1, result={"phase": "check_accuracy", "failed": list(_failed + _failed_nt)})
+        result = {
+            "failed": list(_failed), "failed_nt": list(_failed_nt),
+            "successful_leagues": len(ESPN_REFRESH_LEAGUES) - len(_failed),
+        }
+        if _failed or _failed_nt:
+            run_service.mark_scrape_job_partial(job_id, result=result, error_summary=", ".join(_failed + _failed_nt))
+        else:
+            run_service.mark_scrape_job_success(job_id, result=result)
+        run_db.close()
+    def _run_all():
+        try:
+            _run_all_impl()
+        except Exception as exc:
+            logger.exception("[ESPN/All] unexpected batch failure")
+            failure_db = SessionLocal()
+            try:
+                ScrapeJobService(failure_db).mark_scrape_job_failed(
+                    job_id, error_summary=f"{type(exc).__name__}: {exc}"
+                )
+            finally:
+                failure_db.close()
     background_tasks.add_task(_run_all)
-    return {"message": f"ESPN scraping {len(ESPN_REFRESH_LEAGUES)} liga (tier + cup) + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"}
+    response = scrape_job_to_dict(job)
+    response["message"] = f"ESPN scraping {len(ESPN_REFRESH_LEAGUES)} liga (tier + cup) + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"
+    return response
 
 
 @router.get("/scrape/espn/all/status")
 def get_espn_all_status():
-    """Return background ESPN-all state so clients do not refresh mid-scrape."""
-    with _espn_all_state_lock:
-        return dict(_espn_all_state)
+    """Return persistent ESPN-all job state so clients survive restarts/workers."""
+    db = SessionLocal()
+    try:
+        job = ScrapeJobService(db).list_scrape_jobs(job_type="ESPN_ALL", limit=1)
+        if not job:
+            return {"status": "IDLE", "job_id": None}
+        payload = scrape_job_to_dict(job[0])
+        payload["job_id"] = job[0].id
+        return payload
+    finally:
+        db.close()
 
 
 @router.post("/scrape/nt/fixtures")

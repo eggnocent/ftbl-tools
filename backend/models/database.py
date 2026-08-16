@@ -2802,6 +2802,16 @@ class ScrapeJob(Base):
                 "AND status IN ('QUEUED', 'RUNNING')"
             ),
         ),
+        Index(
+            "ux_scrape_jobs_active_espn_all",
+            "job_type",
+            unique=True,
+            sqlite_where=text(
+                "job_type = 'ESPN_ALL' AND scope_type = 'all' "
+                "AND scope_key = 'espn-all' "
+                "AND status IN ('QUEUED', 'RUNNING')"
+            ),
+        ),
     )
 
 
@@ -3481,6 +3491,14 @@ def init_db():
             WHERE job_type = 'TEAM_STATS'
               AND scope_type = 'all'
               AND scope_key LIKE 'sofascore-tier-%'
+              AND status IN ('QUEUED', 'RUNNING')
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_scrape_jobs_active_espn_all
+            ON scrape_jobs (job_type)
+            WHERE job_type = 'ESPN_ALL'
+              AND scope_type = 'all'
+              AND scope_key = 'espn-all'
               AND status IN ('QUEUED', 'RUNNING')
             """,
             """

@@ -20,6 +20,7 @@ JOB_TYPES = {
     "MATCH_MANAGER_CONTEXT",
     "TEAM_STATS_SCOPE",
     "FIFA_RANKING",
+    "ESPN_ALL",
 }
 SCOPE_TYPES = {"match", "team", "competition", "continent", "international", "all", None}
 MODES = {"missing_only", "failed_only", "force_refresh", "dry_run"}
