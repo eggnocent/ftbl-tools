@@ -114,6 +114,10 @@ def test_same_name_is_passthrough():
     assert stable_team_name({"1001": "Tenerife"}, "1001", "Tenerife") == "Tenerife"
 
 
+def test_real_team_never_inherits_tournament_placeholder_anchor():
+    assert stable_team_name({"448": "Semifinal 2 Loser"}, "448", "England") == "England"
+
+
 def test_similar_names_different_ids_are_untouched():
     """KONTROL DISKRIMINATIF. `Guinea-Bissau` dan `Guinea` adalah negara berbeda
     dengan id berbeda. Tanpa test ini, implementasi berbasis kemiripan nama juga

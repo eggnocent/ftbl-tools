@@ -110,6 +110,51 @@ def test_sofascore_payload_labels_materialized_estimate_without_mutating_native(
     assert row.sc_xga_per_match is None
 
 
+def test_sofascore_payload_fills_missing_xga_per_metric_from_native_team_history(db) -> None:
+    prior = TeamStats(
+        team_name="Odense Boldklub", canonical_team_id=1653,
+        league="Danish Superliga", season="2025-2026", matches_played=32,
+        xg_per_match=1.50, xga_per_match=1.54,
+        xga_home_pm=1.60, xga_away_pm=1.48,
+    )
+    current = TeamStats(
+        team_name="Odense Boldklub", canonical_team_id=1653,
+        league="Danish Superliga", season="2026-2027", matches_played=3,
+        sc_xg_per_match=1.66, sc_xga_per_match=None,
+    )
+    db.add_all([prior, current])
+    db.commit()
+
+    payload = routes._sofascore_stats_payload(db, current)
+
+    assert payload["xg_for"] == 1.66
+    assert payload["xg_against"] == 1.54
+    assert payload["xga_home"] == 1.60
+    assert payload["xga_away"] == 1.48
+    assert payload["xg_provenance"]["kind"] == "partial_native"
+    assert payload["xg_provenance"]["xga_fallback"]["kind"] == "historical_team_native"
+
+
+def test_sofascore_payload_uses_league_native_median_for_new_team_xga(db) -> None:
+    db.add_all([
+        TeamStats(team_name="A", league="Danish Superliga", season="2025-2026",
+                  matches_played=32, xg_per_match=1.2, xga_per_match=1.0),
+        TeamStats(team_name="B", league="Danish Superliga", season="2025-2026",
+                  matches_played=32, xg_per_match=1.4, xga_per_match=1.4),
+        TeamStats(team_name="New Team", league="Danish Superliga", season="2026-2027",
+                  matches_played=3, sc_xg_per_match=0.8),
+    ])
+    db.commit()
+    row = db.query(TeamStats).filter(TeamStats.team_name == "New Team").one()
+
+    payload = routes._sofascore_stats_payload(db, row)
+
+    assert payload["xg_for"] == 0.8
+    assert payload["xg_against"] == pytest.approx(1.2)
+    assert payload["xga_home"] == pytest.approx(1.2)
+    assert payload["xg_provenance"]["xga_fallback"]["kind"] == "historical_league_native_median"
+
+
 def test_manifest_rejects_ambiguous_provider_season(monkeypatch, db) -> None:
     monkeypatch.setattr(backfill, "canonical_season", lambda _league: "2026")
     monkeypatch.setattr(backfill, "discover_league_seasons", lambda *_args, **_kwargs: [

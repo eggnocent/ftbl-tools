@@ -80,7 +80,7 @@ from backend.services.team_identity_service import (
     resolve_team_stats_row,
 )
 from backend.services.team_name_registry import build_team_name_anchors, stable_team_name
-from backend.core.prediction.prior_xg_resolver import resolve_prior_xg
+from backend.core.prediction.prior_xg_resolver import native_xg_rates, resolve_prior_xg
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.services.fifa_ranking_service import (
@@ -107,6 +107,14 @@ from backend.services.nt_service import recompute_nt_stats
 import re as _re
 
 router = APIRouter()
+
+_espn_all_state_lock = threading.Lock()
+_espn_all_state = {
+    "status": "IDLE",
+    "started_at": None,
+    "finished_at": None,
+    "failed": [],
+}
 logger = logging.getLogger(__name__)
 
 from backend.core.config import DEFAULT_MODEL as _DEFAULT_MODEL
@@ -529,6 +537,10 @@ def get_matches(
     day_end = start + timedelta(days=1)          # akhir hari `start`
     if status == "scheduled":
         win_from, win_to = start, start + timedelta(days=days_ahead)
+        # A provider can leave a row marked scheduled until its next refresh.
+        # Upcoming must be time-safe even during that synchronization lag.
+        if days_from == 0:
+            win_from = max(win_from, _now_wib())
     elif status == "finished":
         win_from, win_to = day_end - timedelta(days=days_ahead), day_end
     else:
@@ -949,9 +961,63 @@ def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
     xg_away = row.xg_away_pm
     xga_away = row.xga_away_pm
     provenance: dict[str, object]
+    xga_fallback: dict[str, object] | None = None
+
+    def _season_start(value: str | None) -> int:
+        head = str(value or "").split("-", 1)[0]
+        return int(head) if head.isdigit() else 0
+
+    # xG and xGA are separate provider fields.  A current-season row can have
+    # native xG while xGA is temporarily absent, so the old all-or-nothing
+    # fallback left a misleading blank.  Fill only the missing defensive
+    # metric from native xGA history; never derive it from goals conceded.
+    if xg_against is None:
+        candidates = db.query(TeamStats).filter(
+            TeamStats.league == row.league,
+            TeamStats.id != row.id,
+            TeamStats.season.isnot(None),
+        ).all()
+        if row.canonical_team_id:
+            team_candidates = [item for item in candidates
+                               if item.canonical_team_id == row.canonical_team_id]
+        else:
+            team_candidates = [item for item in candidates
+                               if item.team_name == row.team_name]
+
+        def _native_xga(item: TeamStats) -> tuple[float, float | None, float | None] | None:
+            rates, _ = native_xg_rates(item)
+            if not rates:
+                return None
+            return rates["xga_per_match"], rates.get("xga_home_pm"), rates.get("xga_away_pm")
+
+        historical = [(_season_start(item.season), item, _native_xga(item))
+                      for item in team_candidates]
+        historical = [item for item in historical if item[2] is not None]
+        if historical:
+            _, source_row, rates = max(historical, key=lambda item: (item[0] or 0, item[1].matches_played or 0))
+            assert rates is not None
+            xg_against, xga_home, xga_away = rates
+            xga_fallback = {"kind": "historical_team_native", "season": source_row.season,
+                            "team_stats_id": source_row.id}
+        else:
+            # Promoted/new teams may have no same-team history.  A same-league
+            # native median is safer than fabricating from goals and is marked
+            # explicitly as an estimate in the response.
+            league_rows = [item for item in candidates if (item.season or "") < (row.season or "")]
+            league_xga = [(_native_xga(item), item) for item in league_rows]
+            league_xga = [(rates, item) for rates, item in league_xga if rates is not None]
+            if league_xga:
+                values = sorted(item[0][0] for item in league_xga)
+                mid = len(values) // 2
+                xg_against = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+                xga_home = xg_against
+                xga_away = xg_against
+                xga_fallback = {"kind": "historical_league_native_median",
+                                "season": max(item.season for _, item in league_xga if item.season)}
+
     if xg_for is not None and xg_against is not None:
         provenance = {
-            "kind": "native",
+            "kind": "partial_native" if xga_fallback else "native",
             "source": (
                 "whoscored" if row.ws_xg_per_match and row.ws_xga_per_match else
                 "sofascore" if row.sc_xg_per_match and row.sc_xga_per_match else
@@ -979,6 +1045,8 @@ def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
             provenance = {"kind": "unavailable", "source": "unavailable", "season": row.season}
     else:
         provenance = {"kind": "partial_native", "source": "incomplete", "season": row.season}
+    if xga_fallback:
+        provenance["xga_fallback"] = xga_fallback
 
     return {
         "xg_for": xg_for,
@@ -1442,6 +1510,18 @@ def trigger_sofascore_fixtures(
 @router.post("/scrape/espn/all")
 def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Scrape fixtures + past results + standings liga ber-tier (TIERED_LEAGUES) dari ESPN."""
+    with _espn_all_state_lock:
+        if _espn_all_state["status"] == "RUNNING":
+            return {"status": "already_running", "message": "ESPN scraping masih berjalan"}
+        # Reserve the job before handing it to FastAPI's background queue. This
+        # closes the double-click race where two requests arrive before the
+        # first task gets its first CPU slice.
+        _espn_all_state.update(
+            status="RUNNING",
+            started_at=datetime.now(timezone.utc).isoformat(),
+            finished_at=None,
+            failed=[],
+        )
     def _run_all():
         # Guard per-liga (pola sama loop NT di bawah) — dulu satu liga error
         # mematikan sisa loop diam-diam tanpa jejak liga mana yang gagal.
@@ -1495,8 +1575,21 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
             svc.check_accuracy()
         except Exception as e:
             logger.error(f"[ESPN/All] check_accuracy gagal: {e}")
+        with _espn_all_state_lock:
+            _espn_all_state.update(
+                status="FAILED" if _failed else "DONE",
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                failed=list(_failed),
+            )
     background_tasks.add_task(_run_all)
     return {"message": f"ESPN scraping {len(ESPN_REFRESH_LEAGUES)} liga (tier + cup) + {len(ESPN_NT_COMPETITIONS)} NT competitions dimulai"}
+
+
+@router.get("/scrape/espn/all/status")
+def get_espn_all_status():
+    """Return background ESPN-all state so clients do not refresh mid-scrape."""
+    with _espn_all_state_lock:
+        return dict(_espn_all_state)
 
 
 @router.post("/scrape/nt/fixtures")

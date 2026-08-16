@@ -20,15 +20,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import Base, Match
+from backend.api import routes
 from backend.api.routes import get_matches, _now_wib
 
 
 @pytest.fixture()
-def db():
+def db(monkeypatch):
     eng = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=eng)
     s = sessionmaker(bind=eng)()
     today = _now_wib().replace(hour=12, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(routes, "_now_wib", lambda: today)
     rows = [
         # (offset hari, status, skor)
         (-10, "finished", (2, 1)),
@@ -42,9 +44,10 @@ def db():
         (20,  "scheduled", None),
     ]
     for i, (off, st, score) in enumerate(rows, start=1):
+        match_time = today + timedelta(hours=1) if st == "scheduled" and off == 0 else today + timedelta(days=off)
         s.add(Match(
             id=i, sofascore_id=f"m{i}", home_team=f"H{i}", away_team=f"A{i}",
-            match_date=today + timedelta(days=off), league="Liga Uji",
+            match_date=match_time, league="Liga Uji",
             status=st,
             home_score=score[0] if score else None,
             away_score=score[1] if score else None,
@@ -88,6 +91,14 @@ def test_scheduled_looks_forward(db):
     assert _ids(db, status="scheduled", days_ahead=1, days_from=0) == {5}
     assert _ids(db, status="scheduled", days_ahead=3, days_from=0) == {5, 6, 7}
     assert 9 in _ids(db, status="scheduled", days_ahead=30, days_from=0)
+
+
+def test_scheduled_excludes_kickoffs_already_past(db):
+    db.add(Match(id=998, sofascore_id="stale", home_team="Hs", away_team="As",
+                 match_date=routes._now_wib() - timedelta(minutes=1), league="Liga Uji",
+                 status="scheduled"))
+    db.commit()
+    assert 998 not in _ids(db, status="scheduled", days_ahead=1, days_from=0)
 
 
 def test_window_boundary_is_exclusive(db):

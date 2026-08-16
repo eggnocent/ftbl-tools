@@ -31,12 +31,20 @@ setiap nama dibiarkan apa adanya.
 from __future__ import annotations
 
 import logging
+import re
 
 from sqlalchemy.orm import Session
 
 from backend.models.database import Match
 
 logger = logging.getLogger(__name__)
+
+_PLACEHOLDER_TEAM_RE = re.compile(
+    r"^(?:group\s+.+|quarterfinal\s+\d+\s+(?:winner|loser)|"
+    r"semifinal\s+\d+\s+(?:winner|loser)|final\s+(?:winner|loser)|"
+    r"tbd|to be determined)$",
+    re.IGNORECASE,
+)
 
 
 def build_team_name_anchors(db: Session, league: str | None = None) -> dict[str, str]:
@@ -81,6 +89,15 @@ def stable_team_name(anchors: dict[str, str], team_id, incoming: str,
         return incoming
     anchor = anchors.get(str(team_id))
     if not anchor or anchor == incoming:
+        return incoming
+    # A tournament placeholder must never become the stable name of a real
+    # team when a provider later resolves the fixture (e.g. England replacing
+    # "Semifinal 2 Loser" in World Cup data).
+    if _PLACEHOLDER_TEAM_RE.match(anchor.strip()) and not _PLACEHOLDER_TEAM_RE.match(incoming.strip()):
+        logger.warning(
+            "[NameGuard] %s: placeholder anchor '%s' ignored for real incoming '%s' id=%s",
+            context or "ingest", anchor, incoming, team_id,
+        )
         return incoming
     logger.info(
         "[NameGuard] %s: provider mengirim '%s' untuk id=%s → dipakai nama mapan '%s' "

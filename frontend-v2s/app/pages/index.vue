@@ -346,12 +346,27 @@ async function handleRefreshEspn() {
   scrapeMessage.value = 'Scraping ESPN...'
   try {
     await $fetch('/scrape/espn/all', { baseURL: config.public.apiBase, method: 'POST' })
-    scrapeMessage.value = 'Selesai. Refresh data dalam 5 detik...'
-    scrapeTimer = setTimeout(() => {
-      refresh()
-      scrapeMessage.value = null
-      scraping.value = false
-    }, 5000)
+    scrapeMessage.value = 'Scrape ESPN berjalan di background...'
+    const poll = async () => {
+      try {
+        const state = await $fetch<{ status: string; failed?: string[] }>('/scrape/espn/all/status', {
+          baseURL: config.public.apiBase,
+        })
+        if (state.status === 'RUNNING') {
+          scrapeTimer = setTimeout(() => void poll(), 5000)
+          return
+        }
+        await refresh()
+        scraping.value = false
+        scrapeMessage.value = state.status === 'FAILED'
+          ? `Scrape selesai sebagian: ${state.failed?.length ?? 0} liga gagal`
+          : 'Scrape ESPN selesai'
+        scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 6000)
+      } catch {
+        scrapeTimer = setTimeout(() => void poll(), 5000)
+      }
+    }
+    scrapeTimer = setTimeout(() => void poll(), 1000)
   } catch {
     scrapeMessage.value = 'Gagal scrape ESPN'
     scraping.value = false
