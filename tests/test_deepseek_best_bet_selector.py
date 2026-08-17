@@ -1,6 +1,7 @@
 import pytest
 
 from backend.services.deepseek_best_bet_service import (
+    NoBetAbstention,
     select_validated_candidate,
 )
 
@@ -82,13 +83,30 @@ def test_deepseek_invalid_or_missing_candidate_fails_closed():
 
 
 def test_deepseek_no_bet_fails_closed():
+    """DeepSeek menolak semua kandidat → abstain, best_bet lama dibersihkan.
+
+    DIPERKUAT 2026-08-17: dulu test ini mencocokkan PESAN
+    "no executable candidate selected". Dua alasan menggantinya dengan kontrak
+    TIPE + `.reason`:
+
+      * pesannya keliru untuk kasus ini — kandidatnya ADA, DeepSeek yang
+        menolak; "no executable candidate" menggambarkan kasus yang berbeda,
+      * mencocokkan teks error itu rapuh, dan `NoBetAbstention.reason` adalah
+        kontrak yang memang dibaca pemanggil di `prediction_service`.
+
+    `NoBetAbstention` tetap turunan `ValueError`, jadi ini penguatan, bukan
+    pelonggaran.
+    """
     result = {"best_bet": {"market": "over_under", "selection": "Under 3.5"}}
 
-    with pytest.raises(ValueError, match="no executable candidate selected"):
+    with pytest.raises(NoBetAbstention) as exc:
         select_validated_candidate(
             result,
             _diagnostic(),
             chooser=lambda candidates: {"no_bet": True, "selected_candidate_id": None},
         )
 
+    assert isinstance(exc.value, ValueError)
+    assert exc.value.reason == "DEEPSEEK_NO_BET"
     assert result["best_bet"] is None
+    assert result["deepseek_best_bet"]["reason"] == "DEEPSEEK_NO_BET"

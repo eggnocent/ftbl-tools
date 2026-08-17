@@ -2034,6 +2034,7 @@ class PredictionService:
                     # the resulting executable candidate IDs.  Any provider or
                     # contract failure is deliberately fail-closed to NO_BET.
                     from backend.services.deepseek_best_bet_service import (
+                        NoBetAbstention,
                         choose_with_deepseek,
                         fail_closed as fail_closed_deepseek,
                     )
@@ -2059,6 +2060,29 @@ class PredictionService:
                             (result.get("best_bet") or {}).get("market") or "NO_BET",
                             (result.get("best_bet") or {}).get("selection") or "—",
                         )
+                    except NoBetAbstention as _deepseek_abstain:
+                        # Abstain yang DISENGAJA, bukan kegagalan. Dua bedanya
+                        # dari cabang di bawah, dan keduanya penting:
+                        #
+                        #  * level INFO, bukan ERROR — saat tak ada kandidat
+                        #    eksekutabel, provider tidak pernah dihubungi sama
+                        #    sekali, jadi "failed closed" membuat pembaca log
+                        #    memburu kegagalan provider yang tak pernah ada.
+                        #  * TIDAK memanggil `fail_closed_deepseek` — pemanggil
+                        #    di dalam sudah menulis alasan SPESIFIK
+                        #    (`NO_EXECUTABLE_CANDIDATE` / `DEEPSEEK_NO_BET`),
+                        #    dan menimpanya dengan `DEEPSEEK_SELECTION_UNAVAILABLE`
+                        #    yang generik justru membuang satu-satunya keterangan
+                        #    kenapa tak ada taruhan.
+                        result["best_bet"] = None
+                        result["best_bet_selector"] = "deepseek"
+                        result["best_bet_selection_status"] = "NO_BET"
+                        result["best_bet_economics"]["selection_status"] = "NO_BET"
+                        logger.info(
+                            "       [BestBet-DeepSeek] abstain=%s — tak ada kontrak yang layak dipasang",
+                            _deepseek_abstain.reason,
+                        )
+                        logger.info("       [BestBet-Final] selector=deepseek market=NO_BET selection=—")
                     except Exception as _deepseek_bb_err:
                         fail_closed_deepseek(
                             result,
@@ -2553,6 +2577,17 @@ class PredictionService:
             "predictions": self._extract_predictions(result),
             "best_bet": best_bet,
             "best_bet_suppressed": suppressed_best_bet,
+            # Jejak keputusan best-bet. `out` dirakit kunci-per-kunci dari
+            # `result`, dan keempat kunci ini tak pernah ikut disalin — sehingga
+            # diagnostik yang SUDAH dihitung (kandidat, status ekonomi per
+            # market, alasan abstain) tak pernah sampai ke pemanggil dan NO_BET
+            # tampak tanpa sebab. Terukur di match 46440: log mencetak
+            # `arm=deepseek status=DEEPSEEK_PENDING` sementara respons tak punya
+            # `best_bet_economics` sama sekali.
+            "best_bet_economics": result.get("best_bet_economics"),
+            "best_bet_selector": result.get("best_bet_selector"),
+            "best_bet_selection_status": result.get("best_bet_selection_status"),
+            "deepseek_best_bet": result.get("deepseek_best_bet"),
             "model_used": self.model,
             "has_odds": market_odds is not None,
             "value_bets": value_bets,

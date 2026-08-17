@@ -23,6 +23,41 @@ SELECTION_SCHEMA = {
 }
 
 
+class NoBetAbstention(ValueError):
+    """No-bet yang DISENGAJA — kontraknya utuh, memang tak ada yang layak dipasang.
+
+    Dipisahkan dari kegagalan selektor yang sesungguhnya supaya pemanggil bisa
+    mencatat abstain sebagai abstain. Sebelum 2026-08-17 keduanya melempar
+    `ValueError` polos dan pemanggil mencatat SEMUANYA di level ERROR dengan
+    kalimat "failed closed", yang terbaca seperti malfungsi provider — padahal
+    saat tak ada kandidat, provider bahkan tidak pernah dihubungi.
+
+    Tetap turunan `ValueError` supaya pemanggil lama yang menangkapnya lewat
+    `except Exception`/`except ValueError` tak berubah perilakunya.
+    """
+
+    def __init__(self, reason: str, message: str | None = None):
+        self.reason = reason
+        super().__init__(message or reason)
+
+
+def _executable_odds(row: dict):
+    """Harga yang benar-benar bisa dieksekusi: `entry_odds`, jatuh ke `odds`.
+
+    Bentuk lama `row.get("entry_odds", row.get("odds"))` SALAH: `dict.get`
+    memakai nilai default hanya bila kunci TIDAK ADA. Baris kandidat ekonomi
+    selalu MENYERTAKAN `entry_odds`, kadang bernilai `None` — sehingga fallback
+    ke `odds` tak pernah terjadi dan kandidat ber-harga sah ikut terbuang tanpa
+    jejak. Terukur di match 46440: `entry_odds=None` sementara `odds=1.311`.
+
+    Kelas kesalahan yang sama dengan `h2h["home_odds"]` vs `h2h["home"]` dan
+    `"market_type"` vs `"market"` yang sudah tercatat di CLAUDE.md: kunci ada,
+    isinya kosong, dan guard-nya menyangka kuncinya tak ada.
+    """
+    entry = row.get("entry_odds")
+    return entry if entry is not None else row.get("odds")
+
+
 def executable_candidates(diagnostic: dict | None) -> list[dict]:
     """Return only candidates that can be executed at the frozen quote."""
     return [
@@ -31,7 +66,7 @@ def executable_candidates(diagnostic: dict | None) -> list[dict]:
         if row.get("eligible") is True
         and row.get("economics_status") == "AVAILABLE"
         and row.get("market_candidate_id")
-        and row.get("entry_odds", row.get("odds")) is not None
+        and _executable_odds(row) is not None
     ]
 
 
@@ -47,7 +82,7 @@ def _publish(result: dict, candidate: dict, response: dict) -> dict:
         "expected_value": candidate.get("expected_value"),
         "robust_expected_value": candidate.get("robust_expected_value"),
         "fair_odds": candidate.get("fair_odds"),
-        "entry_odds": candidate.get("entry_odds", candidate.get("odds")),
+        "entry_odds": _executable_odds(candidate),
         "quote_source": candidate.get("quote_source"),
         "quote_observed_at": candidate.get("quote_observed_at"),
         "market_candidate_id": candidate["market_candidate_id"],
@@ -81,7 +116,7 @@ def select_validated_candidate(
             "selector": "deepseek", "validated": False,
             "reason": "NO_EXECUTABLE_CANDIDATE",
         }
-        raise ValueError("no executable candidate selected")
+        raise NoBetAbstention("NO_EXECUTABLE_CANDIDATE", "no executable candidate available")
 
     response = chooser(candidates) or {}
     if response.get("no_bet"):
@@ -90,7 +125,7 @@ def select_validated_candidate(
             "selector": "deepseek", "validated": False,
             "reason": "DEEPSEEK_NO_BET", "response": response,
         }
-        raise ValueError("no executable candidate selected")
+        raise NoBetAbstention("DEEPSEEK_NO_BET", "deepseek declined every candidate")
 
     selected_id = response.get("selected_candidate_id")
     candidate = next((row for row in candidates if row["market_candidate_id"] == selected_id), None)
@@ -111,7 +146,7 @@ def build_selection_messages(home_team: str, away_team: str, candidates: list[di
             "candidate_id": row["market_candidate_id"],
             "market": row["market"],
             "selection": row["selection"],
-            "odds": row.get("entry_odds", row.get("odds")),
+            "odds": _executable_odds(row),
             "model_probability": row.get("model_probability"),
             "fair_odds": row.get("fair_odds"),
             "expected_value": row.get("expected_value"),
@@ -161,7 +196,7 @@ def choose_with_deepseek(
     candidates = executable_candidates(diagnostic)
     if not candidates:
         fail_closed(result, "NO_EXECUTABLE_CANDIDATE")
-        raise ValueError("no executable candidate selected")
+        raise NoBetAbstention("NO_EXECUTABLE_CANDIDATE", "no executable candidate available")
     messages = build_selection_messages(home_team, away_team, candidates)
 
     def _call():
