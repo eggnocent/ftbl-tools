@@ -265,6 +265,120 @@ def collect_whoscored_mapping(db: Session, spec: WhoScoredCollectSpec) -> dict[s
     }
 
 
+def materialize_raw_canonical(
+    db: Session,
+    *,
+    league_key_internal: str,
+    season_id: str,
+    stage_id: str,
+) -> dict[str, int | str]:
+    """Rebuild canonical WhoScored rows from persisted raw payloads.
+
+    This path is network-free and idempotent. It is intentionally limited to
+    one exact league/season/stage so a stale tournament snapshot cannot be
+    mixed with another competition.
+    """
+    comp = db.query(WhoScoredCompetition).filter(
+        WhoScoredCompetition.provider == _PROVIDER,
+        WhoScoredCompetition.league_key_internal == league_key_internal,
+        WhoScoredCompetition.season_id == str(season_id),
+    ).first()
+    stage = db.query(WhoScoredStage).filter(
+        WhoScoredStage.provider == _PROVIDER,
+        WhoScoredStage.league_key_internal == league_key_internal,
+        WhoScoredStage.season_id == str(season_id),
+        WhoScoredStage.stage_id == str(stage_id),
+    ).first()
+    rows = db.query(WhoScoredTeamStatsRaw).filter(
+        WhoScoredTeamStatsRaw.provider == _PROVIDER,
+        WhoScoredTeamStatsRaw.league_key_internal == league_key_internal,
+        WhoScoredTeamStatsRaw.season_id == str(season_id),
+        WhoScoredTeamStatsRaw.stage_id == str(stage_id),
+        WhoScoredTeamStatsRaw.rate_mode == "per_game",
+    ).order_by(WhoScoredTeamStatsRaw.scraped_at.desc(), WhoScoredTeamStatsRaw.id.desc()).all()
+    if not rows:
+        return {"league_key_internal": league_key_internal, "season_id": str(season_id), "stage_id": str(stage_id), "raw_rows": 0, "canonical_rows": 0}
+
+    import json as _json_module
+    scope_names = {"overall": "Overall", "home": "Home", "away": "Away"}
+    raw: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    seen: set[tuple[str, str, int | None]] = set()
+    for row in rows:
+        payload = row.raw_payload
+        if not payload:
+            continue
+        try:
+            team = _json_module.loads(payload) if isinstance(payload, str) else payload
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(team, dict):
+            continue
+        scope = scope_names.get(str(row.scope).lower(), str(row.scope))
+        key = (scope, str(row.category_key or ""), row.team_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        raw.setdefault(scope, {}).setdefault(str(row.category_key or ""), []).append(team)
+
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+    scopes = tuple(scope for scope in ("Overall", "Home", "Away") if scope in raw)
+    adapter = WhoScoredTeamStatsAdapter(
+        stage_id=int(stage_id),
+        region_id=int((stage.region_id if stage else None) or (comp.region_id if comp else 0)),
+        tournament_id=int((stage.tournament_id if stage else None) or (comp.tournament_id if comp else 0)),
+        # Historical raw captures may use canonical season labels (e.g.
+        # ``2025-2026``) rather than numeric provider IDs. The adapter only
+        # carries this value for metadata during transformation, so preserve it.
+        season_id=season_id,
+        competition=(comp.tournament_name if comp else None) or league_key_internal,
+        season=(comp.season_label if comp else None) or str(season_id),
+        scopes=scopes or ("Overall",),
+    )
+    records = adapter._transform(raw)
+    if not records:
+        # Older captures may contain only Detailed tabs (no Summary/xG tabs).
+        # Still materialize one canonical row per team/scope so the raw
+        # defensive/offensive metrics are queryable; missing xG remains NULL.
+        for scope, tabs in raw.items():
+            teams_by_id: dict[int, dict[str, Any]] = {}
+            for teams in tabs.values():
+                for team in teams:
+                    tid = _int_or_none(team.get("teamId"))
+                    if tid is not None:
+                        teams_by_id.setdefault(tid, team)
+            for tid, team in teams_by_id.items():
+                records.append({
+                    "scope": scope, "team_id": tid,
+                    "team_name": team.get("teamName") or team.get("name") or str(tid),
+                    "apps": _float_or_none(team.get("apps")),
+                    "tab_availability": {key: True for key in tabs},
+                    "valid_apps_per_metric": {},
+                })
+    spec = WhoScoredCollectSpec(
+        league_key_internal=league_key_internal,
+        season_id=str(season_id), stage_id=str(stage_id),
+        region_id=stage.region_id if stage else comp.region_id if comp else None,
+        tournament_id=stage.tournament_id if stage else comp.tournament_id if comp else None,
+        tournament_name=comp.tournament_name if comp else league_key_internal,
+        season_label=comp.season_label if comp else str(season_id),
+        season_key_canonical=comp.season_key_canonical if comp else str(season_id),
+        stage_name=stage.stage_name if stage else None,
+        stage_status=stage.scan_status if stage else None,
+        stage_coverage_type=stage.season_completeness if stage else None,
+        tournament_coverage_status=comp.season_completeness if comp else None,
+        competition_type=comp.competition_type if comp else None,
+        stats_url=stage.raw_url if stage else comp.raw_url if comp else None,
+        is_national_team=bool(rows[0].is_national_team), scopes=scopes or ("Overall",),
+    )
+    canonical_count = _persist_canonical(db, spec, records)
+    db.commit()
+    return {
+        "league_key_internal": league_key_internal, "season_id": str(season_id),
+        "stage_id": str(stage_id), "raw_rows": len(rows),
+        "canonical_rows": canonical_count,
+    }
+
+
 def import_whoscored_detailed_cache(
     db: Session,
     cache_file: str | Path,
