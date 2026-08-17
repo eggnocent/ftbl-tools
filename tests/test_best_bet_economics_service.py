@@ -73,7 +73,23 @@ def test_shadow_reports_specific_market_exclusion_reasons():
     assert missing_shadow["unsupported_markets"]["asian_handicap"] == ["UNAVAILABLE_MISSING_EXACT_QUOTE"]
 
 
-def test_eu_exact_equivalent_deduplicates_double_chance_contract():
+def test_eu_exact_equivalent_deduplicates_double_chance_contract(monkeypatch):
+    """EU `+1` dan DC `1X` adalah KONTRAK YANG SAMA → hanya boleh muncul sekali.
+
+    DIPERKUAT 2026-08-17. Versi lama menjalankan ini di kebijakan produksi, di
+    mana `eu_handicap` sudah ter-exclude — jadi sumber `dc:1x` cuma SATU dan
+    assertion `== 1` terpenuhi tanpa dedup ikut bekerja sama sekali. Sejak
+    `double_chance` ikut ter-exclude (audit `_DC_EDGE_FLOOR`), sumbernya jadi NOL
+    dan test-nya memerah — memperlihatkan bahwa yang selama ini dijaga bukan
+    dedup-nya.
+
+    Kebijakan di-patch ke `{"1x2"}` supaya EU dan DC SAMA-SAMA jadi kandidat;
+    barulah dedup benar-benar diuji. Ia tetap relevan karena logika dedup masih
+    hidup dan akan aktif lagi lewat `DC_BEST_BET_LEGACY=1`.
+    """
+    import backend.services.best_bet_economics_service as be_svc
+
+    monkeypatch.setattr(be_svc, "POLICY_EXCLUDED_MARKETS", frozenset({"1x2"}))
     result = {
         "eu_handicap": {"side": "Home", "line": "+1", "entry_odds": 1.90, "quote_source": "exact_double_chance", "execution_status": "EXECUTABLE"},
         "double_chance": {"prediction": "1X", "model_pct": 70.0, "entry_odds": 1.90, "quote_source": "exact", "execution_status": "EXECUTABLE"},

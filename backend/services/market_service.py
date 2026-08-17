@@ -4889,10 +4889,24 @@ def _python_select_markets(
     # KETAT 5% (vs O/U ~1.5%): low-odds butuh edge lebih besar utk +EV. DC coherent
     # biasanya edge rendah/negatif (versi-aman favorit dihargai mahal) → praktis
     # hanya masuk BB saat DC benar-benar underpriced (rare, tapi di situ genuine kuat).
+    # AUDIT 2026-08-17: floor ini terbukti BERBALIK — ia meloloskan separuh yang
+    # kalah (edge ≥5: hit 50,0%, ROI harga-nyata −22,4%) dan membuang separuh
+    # yang menang (edge <5: hit 90,7%). `double_chance` karena itu masuk
+    # `POLICY_EXCLUDED_MARKETS`; bukti lengkap + alasan kenapa floor-nya TIDAK
+    # sekadar dibalik ada di sana. Blok ini dipertahankan sebagai perilaku arm
+    # legacy (`DC_BEST_BET_LEGACY=1`), bukan kode mati.
     _DC_PRIOR = {"1X": 0.80, "X2": 0.68, "12": 0.62}
     _DC_EDGE_FLOOR = 5.0
     _dc_prior = _DC_PRIOR.get(_dc_pick, 0.60)
-    if _dc_edge < _DC_EDGE_FLOOR:
+    if "double_chance" in POLICY_EXCLUDED_MARKETS:
+        # Sudah ter-exclude sejak awal oleh kebijakan. Jangan cetak alasan EDGE
+        # di sini: ia akan menyalahkan angka yang bukan penyebabnya, dan audit
+        # korpus berikutnya akan salah membaca kenapa DC tak pernah jadi BB.
+        logger.info(
+            "[BB-Score] DoubleChance hard-excluded: POLICY_EXCLUDED_MARKET "
+            "(audit 2026-08-17: edge-floor terbalik; DC_BEST_BET_LEGACY=1 utk arm lama)"
+        )
+    elif _dc_edge < _DC_EDGE_FLOOR:
         _BB_HARD_EXCLUDED.add("double_chance")
         logger.info(
             f"[BB-Score] DoubleChance hard-excluded: edge={_dc_edge:+.1f}% < floor "

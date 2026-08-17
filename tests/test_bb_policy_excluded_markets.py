@@ -1,4 +1,13 @@
-"""`1x2` & `eu_handicap` tak boleh jadi Best Bet, di JALUR MANA PUN (2026-08-09).
+"""Market ber-kebijakan tak boleh jadi Best Bet, di JALUR MANA PUN (2026-08-09).
+
+DIPERBARUI 2026-08-17: `double_chance` bergabung dengan `1x2` & `eu_handicap`
+(audit `_DC_EDGE_FLOOR` — floor-nya terbukti TERBALIK; bukti lengkap ada di
+`core/betting_economics.py`). Konsekuensinya untuk file ini: DC dulu dipakai
+sebagai KENDARAAN "market sehat" di empat test, dan kendaraan itu kini
+ter-exclude. Kendaraannya diganti `btts` — yang diuji tetap sama persis
+(market layak harus bisa menang; kanal dinamis hanya menahan yang disebut),
+hanya vehicle-nya yang bukan lagi market ber-kebijakan.
+
 
 LATAR: pengecualian ini lama ditegakkan secara STRUKTURAL — loop `_bb_scores` di
 `market_service` hanya mengiterasi 4 market, jadi keduanya tak pernah jadi
@@ -13,7 +22,9 @@ Akar masalahnya DUA DAFTAR untuk satu konsep: `_BB_HARD_EXCLUDED` lokal di
 membaca `POLICY_EXCLUDED_MARKETS` di `backend/core/betting_economics.py`.
 
 Yang dikunci di sini:
-  1. konstanta kebijakan berisi persis dua market itu
+  1. konstanta kebijakan berisi PERSIS market-market itu — dan market sehat
+     TIDAK ikut di dalamnya (tanpa kontrol kedua, memperbarui literalnya saja
+     akan meloloskan "kecualikan semuanya")
   2. selektor ekonomi TIDAK PERNAH mengembalikannya sebagai `best`, bahkan ketika
      EV-nya paling besar  ← kontrol terpenting
   3. market yang layak TETAP bisa terpilih ← kontrol diskriminatif; tanpa ini,
@@ -51,14 +62,25 @@ _EU_RICH = {"side": "Home", "line": 1.0, "entry_odds": 5.00,
             "model_pct": 80.0, "quote_source": "exact_ladder", "execution_status": "EXECUTABLE", "gated": False}
 _1X2_RICH = {"prediction": "Home", "model_pct": 80.0, "entry_odds": 5.00,
              "quote_source": "market_odds_exact", "execution_status": "EXECUTABLE", "gated": False}
-_DC_OK = {"prediction": "1X", "model_pct": 70.0, "entry_odds": 1.60,
-          "quote_source": "market_odds_exact", "execution_status": "EXECUTABLE", "gated": False}
+# Kendaraan "market sehat". Dulu `double_chance`; sejak 2026-08-17 DC ikut
+# ter-exclude kebijakan, jadi vehicle-nya harus market yang benar-benar layak —
+# kalau tidak, kontrol diskriminatifnya berubah jadi tautologi.
+_BTTS_OK = {"prediction": "Yes", "model_pct": 70.0, "entry_odds": 1.60,
+            "quote_source": "exact_btts", "execution_status": "EXECUTABLE", "gated": False}
 
 _OBSERVED = {"fetched_at": "2026-08-14T00:00:00+00:00"}
 
 
-def test_policy_constant_is_exactly_the_two_markets():
-    assert POLICY_EXCLUDED_MARKETS == frozenset({"1x2", "eu_handicap"})
+def test_policy_constant_is_exactly_these_three_markets():
+    """Kunci isi konstanta — supaya market tak bisa ditambah/dibuang diam-diam."""
+    assert POLICY_EXCLUDED_MARKETS == frozenset({"1x2", "eu_handicap", "double_chance"})
+
+
+@pytest.mark.parametrize("market", ["over_under", "asian_handicap", "btts"])
+def test_healthy_markets_are_not_in_the_policy(market):
+    """KONTROL: tanpa ini, mengecualikan SEMUA market juga lolos test di atas
+    kalau seseorang sekadar memperbarui literalnya."""
+    assert market not in POLICY_EXCLUDED_MARKETS
 
 
 # ── 2. KONTROL TERPENTING: tak pernah jadi `best` walau EV terbesar ──────────
@@ -77,7 +99,7 @@ def test_1x2_never_wins_even_with_the_largest_ev():
 
 
 def test_excluded_market_does_not_win_over_an_eligible_one():
-    """EU dihargai jauh lebih baik dari DC — DC tetap yang harus menang.
+    """EU dihargai jauh lebih baik dari BTTS — BTTS tetap yang harus menang.
 
     Garis EU sengaja `-1.0`, BUKAN `+1.0`: `_eu_contract` memetakan `+1.0` ke
     `contract_key` `dc:1x` — identik dengan Double Chance — sehingga keduanya
@@ -90,14 +112,14 @@ def test_excluded_market_does_not_win_over_an_eligible_one():
     # kalau tidak EV-nya negatif dan test lolos tanpa guard ikut bekerja (itu yang
     # terjadi di versi kedua test ini).
     eu_deep = {**_EU_RICH, "line": -1.0}
-    payload = _result(eu_handicap=eu_deep, double_chance=dict(_DC_OK))
+    payload = _result(eu_handicap=eu_deep, btts=dict(_BTTS_OK))
     payload["poisson_probs"]["margin_distribution"] = {
         "-1": 0.05, "0": 0.10, "1": 0.25, "2": 0.60,   # P(Home −1) = 0.60 → EV +2.0u
     }
     d = build_economic_shadow(payload, _OBSERVED)
     best = d.get("best")
     assert best is not None, "tak ada kandidat sama sekali — fixture tak menguji apa pun"
-    assert best["market"] == "double_chance"
+    assert best["market"] == "btts"
 
 
 # ── 3. KONTROL DISKRIMINATIF: yang layak tetap bisa menang ──────────────────
@@ -105,10 +127,10 @@ def test_excluded_market_does_not_win_over_an_eligible_one():
 def test_eligible_market_is_still_selectable():
     """Tanpa test ini, implementasi yang memblokir SEMUA market juga lolos hijau."""
     d = build_economic_shadow(
-        _result(double_chance=dict(_DC_OK)), _OBSERVED
+        _result(btts=dict(_BTTS_OK)), _OBSERVED
     )
     best = d.get("best")
-    assert best is not None and best["market"] == "double_chance"
+    assert best is not None and best["market"] == "btts"
 
 
 # ── 4. tetap terlihat di diagnostik ─────────────────────────────────────────
@@ -151,21 +173,21 @@ def test_legacy_path_reads_the_same_policy_source():
 # reused as a future gate".
 
 def test_dynamic_exclusion_is_honoured():
-    payload = _result(double_chance=dict(_DC_OK))
-    payload["bb_excluded_markets"] = ["double_chance"]
+    payload = _result(btts=dict(_BTTS_OK))
+    payload["bb_excluded_markets"] = ["btts"]
     d = build_economic_shadow(payload, _OBSERVED)
-    assert (d.get("best") or {}).get("market") != "double_chance"
-    assert d["unsupported_markets"]["double_chance"] == ["BEST_BET_EXCLUDED_FOR_MATCH"]
+    assert (d.get("best") or {}).get("market") != "btts"
+    assert d["unsupported_markets"]["btts"] == ["BEST_BET_EXCLUDED_FOR_MATCH"]
 
 
 def test_dynamic_and_policy_reasons_are_distinguishable():
     """Kebijakan tingkat-market vs penahanan per-match harus terbedakan di jejak."""
-    payload = _result(double_chance=dict(_DC_OK), eu_handicap=dict(_EU_RICH))
-    payload["bb_excluded_markets"] = ["double_chance", "eu_handicap"]
+    payload = _result(btts=dict(_BTTS_OK), eu_handicap=dict(_EU_RICH))
+    payload["bb_excluded_markets"] = ["btts", "eu_handicap"]
     d = build_economic_shadow(payload, _OBSERVED)
     um = d["unsupported_markets"]
     assert um["eu_handicap"] == ["POLICY_EXCLUDED_MARKET"]
-    assert um["double_chance"] == ["BEST_BET_EXCLUDED_FOR_MATCH"]
+    assert um["btts"] == ["BEST_BET_EXCLUDED_FOR_MATCH"]
 
 
 def test_absent_channel_still_enforces_static_policy():
@@ -178,8 +200,12 @@ def test_absent_channel_still_enforces_static_policy():
 
 def test_dynamic_channel_does_not_block_untouched_markets():
     """KONTROL: hanya market yang DISEBUT yang tertahan, bukan semuanya."""
-    payload = _result(double_chance=dict(_DC_OK))
-    payload["bb_excluded_markets"] = ["over_under", "btts"]
+    payload = _result(btts=dict(_BTTS_OK))
+    # Daftar ini sengaja TIDAK memuat kendaraannya. Saat vehicle-nya masih
+    # `double_chance`, daftar lamanya `["over_under","btts"]` aman; sesudah
+    # vehicle jadi `btts`, daftar itu ikut menahan kendaraannya sendiri dan test
+    # berubah jadi kontradiksi, bukan kontrol.
+    payload["bb_excluded_markets"] = ["over_under", "asian_handicap"]
     d = build_economic_shadow(payload, _OBSERVED)
     best = d.get("best")
-    assert best is not None and best["market"] == "double_chance"
+    assert best is not None and best["market"] == "btts"

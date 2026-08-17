@@ -7,6 +7,7 @@ the same calculations can be used by production, shadow evaluation, and tests.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from math import isfinite
 from typing import Iterable
@@ -40,10 +41,62 @@ __all__ = [
 #   eu_handicap  — tak punya edge terbukti (audit NT + audit kelas-2); seluruh
 #                  implied EU sintetis karena 1xBet tak pernah menguotasi EU
 #                  handicap, dan garis 0 sudah di-retire karena menduplikasi 1x2.
+#   double_chance — lihat blok audit di bawah (2026-08-17).
 #
-# Keduanya TETAP dihitung dan dilaporkan sebagai analisis — yang dilarang hanya
+# Semuanya TETAP dihitung dan dilaporkan sebagai analisis — yang dilarang hanya
 # menjadikannya taruhan yang direkomendasikan.
-POLICY_EXCLUDED_MARKETS: frozenset[str] = frozenset({"1x2", "eu_handicap"})
+#
+# ── double_chance, audit 2026-08-17 ──────────────────────────────────────────
+# Dikeluarkan bukan karena market-nya buruk (DC hit 70,7%; 87,8% saat pick 1x2
+# kita sepakat dengan favorit pasar) melainkan karena SATU-SATUNYA aturan
+# seleksi yang kita punya berjalan TERBALIK.
+#
+# `_DC_EDGE_FLOOR = 5.0` di `market_service` dimaksudkan menyaring DC yang
+# underpriced. Terukur di 301 prediksi DC ber-kuotasi (13 Jun–16 Agu), ia justru
+# meloloskan separuh yang kalah dan membuang separuh yang menang — monoton, jadi
+# tak ada nilai floor yang menolong:
+#
+#     edge ≥ 0   n=142  hit 66,2%   EV −1,0%
+#     edge ≥ 5   n= 92  hit 57,6%   EV −8,2%    ← floor lama
+#     edge ≥10   n= 53  hit 43,4%   EV −23,7%
+#     edge ≥15   n= 26  hit 34,6%   EV −32,7%
+#
+# (EV di atas dihitung di harga TANPA vig = batas ATAS profitabilitas; harga
+# nyata lebih buruk.) Leak-free memperkuat, bukan melemahkan: edge ≥5 turun ke
+# 50,0% / EV −20,8%, sementara edge <5 naik ke 90,7% / EV +16,9%. Di harga NYATA
+# (`entry_odds`, vig terukur ~6%): edge ≥5 → ROI −22,4% (n=45); edge <5 → +4,1%
+# (n=72). CI kedua kelompok tak bersinggungan di potongan mana pun.
+#
+# SEBABNYA, dan ini yang membuat keputusannya bukan sekadar tuning ambang:
+#   * model DC kita DIKALAHKAN pasar — Brier 0,1781 vs 0,1395 (leak-free). Kalau
+#     estimator kita lebih buruk, "edge besar" menandai kita menyimpang jauh
+#     dari estimator yang lebih baik, jadi ia pertanda KITA salah.
+#   * "edge tinggi" praktis cuma label untuk 1x2 kontrarian:
+#         1x2 sepakat favorit pasar  n=181  hit 87,8%  edge rata −3,2pp
+#         1x2 beda dari pasar        n= 46  hit 45,7%  edge rata +12,6pp
+#     dan 1x2 kita hanya 42,6% akurat, jadi kontrarian adalah titik terlemah.
+#
+# Penyakit yang sama sudah tercatat untuk BTTS ("|edge| besar → hit TURUN").
+#
+# SENGAJA TIDAK dilakukan: membalik floor jadi ceiling (`edge < 5`). Ambangnya
+# akan dipilih dari sapuan di data yang sama — persis kesalahan prior karangan
+# 0.55 yang dicabut 2026-08-09 — dan semantiknya tak koheren (memasang taruhan
+# justru saat model sendiri bilang tak ada value). Angka +4,1% itu n=72 ber-CI
+# lebar, dan sebagiannya bisa artefak de-vig: kalibrasi menunjukkan implied
+# pasar di rentang favorit (75-85%) menghasilkan aktual 89,5%, indikasi de-vig
+# sum-2 kita over-correct.
+#
+# Killswitch `DC_BEST_BET_LEGACY=1` memulihkan DC sebagai kandidat best-bet
+# (kembali digerbangi `_DC_EDGE_FLOOR`). SENGAJA tidak ditaruh di `.env`:
+# `load_dotenv()` jalan saat import, jadi satu baris nyasar akan diam-diam
+# mengunci produksi ke arm lama.
+_DC_BEST_BET_LEGACY = os.environ.get("DC_BEST_BET_LEGACY", "0").lower() in (
+    "1", "true", "yes",
+)
+
+POLICY_EXCLUDED_MARKETS: frozenset[str] = frozenset(
+    {"1x2", "eu_handicap"} | (set() if _DC_BEST_BET_LEGACY else {"double_chance"})
+)
 
 
 @dataclass(frozen=True)
