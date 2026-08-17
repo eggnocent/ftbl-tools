@@ -941,6 +941,133 @@ def _build_all_fields_payload(
 
 _xga_fallback_cache: dict[tuple, tuple[float, float | None, float | None, dict[str, object]]] = {}
 _xga_fallback_cache_lock = threading.Lock()
+_xg_fallback_cache: dict[tuple, tuple[float, float | None, float | None, dict[str, object]]] = {}
+_xg_fallback_cache_lock = threading.Lock()
+
+
+def _xg_fallback_for_row(db: Session, row: TeamStats) -> tuple[float, float | None, float | None, dict[str, object]] | None:
+    """Return native historical xG for a current row missing attacking xG.
+
+    This is a display fallback only.  It never mutates TeamStats and is kept
+    separate from the prediction resolver so the UI can explain that the
+    value came from the prior native season.
+    """
+    key = (row.id, str(row.updated_at), row.league, row.season, row.canonical_team_id, row.team_name)
+    with _xg_fallback_cache_lock:
+        if key in _xg_fallback_cache:
+            return _xg_fallback_cache[key]
+
+    def _season_start(value: str | None) -> int:
+        head = str(value or "").split("-", 1)[0]
+        return int(head) if head.isdigit() else 0
+
+    candidates = db.query(TeamStats).filter(
+        TeamStats.league == row.league,
+        TeamStats.id != row.id,
+        TeamStats.season.isnot(None),
+    ).all()
+    team_candidates = (
+        [item for item in candidates if item.canonical_team_id == row.canonical_team_id]
+        if row.canonical_team_id
+        else [item for item in candidates if item.team_name == row.team_name]
+    )
+
+    def _native_xg(item: TeamStats) -> tuple[float, float | None, float | None] | None:
+        rates, _ = native_xg_rates(item)
+        if not rates:
+            return None
+        return rates["xg_per_match"], rates.get("xg_home_pm"), rates.get("xg_away_pm")
+
+    historical = [(_season_start(item.season), item, _native_xg(item)) for item in team_candidates]
+    historical = [item for item in historical if item[2] is not None]
+    if historical:
+        _, source_row, rates = max(historical, key=lambda item: (_season_start(item[1].season), item[1].matches_played or 0))
+        assert rates is not None
+        result = (*rates, {"kind": "historical_team_native", "season": source_row.season, "team_stats_id": source_row.id})
+    else:
+        # Some Tier-B leagues have explicit non-goal estimates but no native
+        # historical xG (for example Arabian Gulf League).  Reuse the latest
+        # completed-season estimate only as a labelled display fallback.
+        estimated = []
+        for item in team_candidates:
+            resolved, meta = resolve_prior_xg(db, item)
+            if resolved and meta.get("estimated"):
+                estimated.append((_season_start(item.season), item, resolved, meta))
+        if estimated:
+            _, source_row, rates, meta = max(
+                estimated,
+                key=lambda item: (_season_start(item[1].season), item[1].matches_played or 0),
+            )
+            result = (
+                rates["xg_per_match"],
+                rates.get("xg_home_pm"),
+                rates.get("xg_away_pm"),
+                {
+                    "kind": "historical_team_estimate",
+                    "season": source_row.season,
+                    "team_stats_id": source_row.id,
+                    "model_version": meta.get("model_version"),
+                    "source": meta.get("source"),
+                    "confidence_haircut": meta.get("confidence_haircut", 0.0),
+                    "xga_per_match": rates.get("xga_per_match"),
+                    "xga_home_pm": rates.get("xga_home_pm"),
+                    "xga_away_pm": rates.get("xga_away_pm"),
+                },
+            )
+        else:
+            # Promoted/new teams may have no prior team row.  Use the median
+            # of explicit prior-season estimates for the same league rather
+            # than exposing a blank or deriving xG from goals.
+            league_estimated = []
+            for item in candidates:
+                if (item.season or "") >= (row.season or ""):
+                    continue
+                resolved, meta = resolve_prior_xg(db, item)
+                if resolved and meta.get("estimated"):
+                    league_estimated.append((item, resolved, meta))
+            if league_estimated:
+                def _median(values: list[float]) -> float:
+                    ordered = sorted(values)
+                    middle = len(ordered) // 2
+                    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+                xg = _median([rates["xg_per_match"] for _, rates, _ in league_estimated])
+                xga = _median([rates["xga_per_match"] for _, rates, _ in league_estimated])
+                xg_home = _median([rates.get("xg_home_pm", rates["xg_per_match"]) for _, rates, _ in league_estimated])
+                xg_away = _median([rates.get("xg_away_pm", rates["xg_per_match"]) for _, rates, _ in league_estimated])
+                xga_home = _median([rates.get("xga_home_pm", rates["xga_per_match"]) for _, rates, _ in league_estimated])
+                xga_away = _median([rates.get("xga_away_pm", rates["xga_per_match"]) for _, rates, _ in league_estimated])
+                meta = league_estimated[0][2]
+                result = (
+                    xg, xg_home, xg_away,
+                    {
+                        "kind": "historical_league_estimate",
+                        "season": max(item.season for item, _, _ in league_estimated if item.season),
+                        "team_count": len(league_estimated),
+                        "model_version": meta.get("model_version"),
+                        "source": meta.get("source"),
+                        "confidence_haircut": max(float(item[2].get("confidence_haircut") or 0.0) for item in league_estimated),
+                        "xga_per_match": xga,
+                        "xga_home_pm": xga_home,
+                        "xga_away_pm": xga_away,
+                    },
+                )
+            else:
+                league_rows = [item for item in candidates if (item.season or "") < (row.season or "")]
+                league_xg = [(_native_xg(item), item) for item in league_rows]
+                league_xg = [(rates, item) for rates, item in league_xg if rates is not None]
+                if not league_xg:
+                    return None
+                values = sorted(item[0][0] for item in league_xg)
+                mid = len(values) // 2
+                xg = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+                result = (xg, xg, xg, {"kind": "historical_league_native_median", "season": max(item.season for _, item in league_xg if item.season)})
+
+    with _xg_fallback_cache_lock:
+        if len(_xg_fallback_cache) >= 1024:
+            _xg_fallback_cache.pop(next(iter(_xg_fallback_cache)))
+        _xg_fallback_cache[key] = result
+    return result
 
 
 def _xga_fallback_for_row(db: Session, row: TeamStats) -> tuple[float, float | None, float | None, dict[str, object]] | None:
@@ -1010,7 +1137,13 @@ def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
     xg_away = row.xg_away_pm
     xga_away = row.xga_away_pm
     provenance: dict[str, object]
+    xg_fallback: dict[str, object] | None = None
     xga_fallback: dict[str, object] | None = None
+
+    if xg_for is None:
+        fallback = _xg_fallback_for_row(db, row)
+        if fallback:
+            xg_for, xg_home, xg_away, xg_fallback = fallback
 
     # xG and xGA are separate provider fields.  A current-season row can have
     # native xG while xGA is temporarily absent, so the old all-or-nothing
@@ -1020,17 +1153,26 @@ def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
         fallback = _xga_fallback_for_row(db, row)
         if fallback:
             xg_against, xga_home, xga_away, xga_fallback = fallback
+        elif xg_fallback and xg_fallback.get("xga_per_match") is not None:
+            xg_against = xg_fallback["xga_per_match"]
+            xga_home = xg_fallback.get("xga_home_pm")
+            xga_away = xg_fallback.get("xga_away_pm")
 
     if xg_for is not None and xg_against is not None:
+        is_estimated = bool(
+            xg_fallback and str(xg_fallback.get("kind") or "").endswith("_estimate")
+        )
         provenance = {
-            "kind": "partial_native" if xga_fallback else "native",
+            "kind": "estimated" if is_estimated else ("partial_native" if (xg_fallback or xga_fallback) else "native"),
             "source": (
+                xg_fallback.get("source") if is_estimated else
+                xg_fallback.get("kind") if xg_fallback else
                 "whoscored" if row.ws_xg_per_match and row.ws_xga_per_match else
                 "sofascore" if row.sc_xg_per_match and row.sc_xga_per_match else
                 "generic"
             ),
             "season": row.season,
-            "confidence_haircut": 0.0,
+            "confidence_haircut": xg_fallback.get("confidence_haircut", 0.0) if is_estimated else 0.0,
         }
     elif xg_for is None and xg_against is None:
         estimated, estimate_meta = resolve_prior_xg(db, row)
@@ -1053,6 +1195,8 @@ def _sofascore_stats_payload(db: Session, row: TeamStats | None) -> dict:
         provenance = {"kind": "partial_native", "source": "incomplete", "season": row.season}
     if xga_fallback:
         provenance["xga_fallback"] = xga_fallback
+    if xg_fallback:
+        provenance["xg_fallback"] = xg_fallback
 
     return {
         "xg_for": xg_for,

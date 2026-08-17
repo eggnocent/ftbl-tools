@@ -135,6 +135,113 @@ def test_sofascore_payload_fills_missing_xga_per_metric_from_native_team_history
     assert payload["xg_provenance"]["xga_fallback"]["kind"] == "historical_team_native"
 
 
+def test_sofascore_payload_fills_missing_xg_from_native_team_history(db) -> None:
+    prior = TeamStats(
+        team_name="Burgos", canonical_team_id=485,
+        league="La Liga 2", season="2025-2026", matches_played=42,
+        xg_per_match=1.03, xga_per_match=0.96,
+        xg_home_pm=1.13, xg_away_pm=1.27,
+    )
+    current = TeamStats(
+        team_name="Burgos CF", canonical_team_id=485,
+        league="La Liga 2", season="2026-2027", matches_played=1,
+        sc_xg_per_match=None, sc_xga_per_match=0.96,
+    )
+    db.add_all([prior, current])
+    db.commit()
+
+    payload = routes._sofascore_stats_payload(db, current)
+
+    assert payload["xg_for"] == 1.03
+    assert payload["xg_home"] == 1.13
+    assert payload["xg_away"] == 1.27
+    assert payload["xg_provenance"]["kind"] == "partial_native"
+    assert payload["xg_provenance"]["xg_fallback"]["kind"] == "historical_team_native"
+
+
+def test_sofascore_payload_uses_labelled_prior_estimate_when_native_xg_is_absent(db) -> None:
+    prior = TeamStats(
+        team_name="Al-Wahda FC", canonical_team_id=1999,
+        league="Arabian Gulf League", season="2025-2026", matches_played=26,
+    )
+    current = TeamStats(
+        team_name="Al-Wahda FC", canonical_team_id=1999,
+        league="Arabian Gulf League", season="2026-2027", matches_played=1,
+        sc_xg_per_match=0.0, sc_xga_per_match=None,
+    )
+    db.add_all([prior, current])
+    db.flush()
+    db.add(TeamXgEstimate(
+        team_stats_id=prior.id,
+        league=prior.league,
+        season=prior.season,
+        team_name=prior.team_name,
+        xg_per_match=1.35,
+        xga_per_match=1.42,
+        xg_home_pm=1.35,
+        xga_home_pm=1.42,
+        xg_away_pm=1.35,
+        xga_away_pm=1.42,
+        source="calibrated_non_goal_v1",
+        confidence_haircut=0.08,
+        model_version=MODEL_VERSION,
+        training_cutoff_season="2026-2027",
+        training_rows=721,
+        feature_coverage=0.5,
+        provenance_json={"policy": "non_goal_prior_xg_v1"},
+    ))
+    db.commit()
+
+    payload = routes._sofascore_stats_payload(db, current)
+
+    assert payload["xg_for"] == 1.35
+    assert payload["xg_against"] == 1.42
+    assert payload["xg_provenance"]["kind"] == "estimated"
+    assert payload["xg_provenance"]["source"] == "calibrated_non_goal_v1"
+    assert payload["xg_provenance"]["confidence_haircut"] == 0.08
+    assert payload["xg_provenance"]["xg_fallback"]["kind"] == "historical_team_estimate"
+
+
+def test_sofascore_payload_uses_league_estimate_for_new_tier_b_team(db) -> None:
+    prior = TeamStats(
+        team_name="Established", canonical_team_id=1,
+        league="Arabian Gulf League", season="2025-2026", matches_played=26,
+    )
+    current = TeamStats(
+        team_name="Promoted", canonical_team_id=2,
+        league="Arabian Gulf League", season="2026-2027", matches_played=1,
+    )
+    db.add_all([prior, current])
+    db.flush()
+    db.add(TeamXgEstimate(
+        team_stats_id=prior.id,
+        league=prior.league,
+        season=prior.season,
+        team_name=prior.team_name,
+        xg_per_match=1.30,
+        xga_per_match=1.50,
+        xg_home_pm=1.30,
+        xga_home_pm=1.50,
+        xg_away_pm=1.30,
+        xga_away_pm=1.50,
+        source="league_intercept_non_goal_v1",
+        confidence_haircut=0.15,
+        model_version=MODEL_VERSION,
+        training_cutoff_season="2026-2027",
+        training_rows=20,
+        feature_coverage=None,
+        provenance_json={"policy": "non_goal_prior_xg_v1"},
+    ))
+    db.commit()
+
+    payload = routes._sofascore_stats_payload(db, current)
+
+    assert payload["xg_for"] == 1.30
+    assert payload["xg_against"] == 1.50
+    assert payload["xg_provenance"]["kind"] == "estimated"
+    assert payload["xg_provenance"]["xg_fallback"]["kind"] == "historical_league_estimate"
+
+
 def test_sofascore_payload_uses_league_native_median_for_new_team_xga(db) -> None:
     db.add_all([
         TeamStats(team_name="A", league="Danish Superliga", season="2025-2026",
