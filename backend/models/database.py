@@ -277,6 +277,12 @@ class TeamStats(Base):
     xga_away_pm         = Column(Float, nullable=True)
     gf_away_pm          = Column(Float, nullable=True)
     ga_away_pm          = Column(Float, nullable=True)
+    # Berapa laga yang MEMBENTUK venue split di atas. Tanpa ini, `lambda_computer`
+    # tak bisa membedakan rata-rata 3 laga dari rata-rata 19 laga, dan yang 3 laga
+    # menang hanya karena lebih dulu di rantai prioritas (audit 2026-08-17).
+    # Hanya diisi jalur agregat MatchStatistics; NULL utk baris lain (mis. NT).
+    xg_home_matches     = Column(Integer, nullable=True)
+    xg_away_matches     = Column(Integer, nullable=True)
     # Venue split: rata-rata 5 match terakhir di kandang / tandang
     xg_home_last5       = Column(Float, nullable=True)
     xga_home_last5      = Column(Float, nullable=True)
@@ -3182,6 +3188,8 @@ def init_db():
             ("team_stats",   "xga_away_pm",            "REAL"),
             ("team_stats",   "gf_away_pm",             "REAL"),
             ("team_stats",   "ga_away_pm",             "REAL"),
+            ("team_stats",   "xg_home_matches",        "INTEGER"),
+            ("team_stats",   "xg_away_matches",        "INTEGER"),
             ("team_stats",   "xg_home_last5",          "REAL"),
             ("team_stats",   "xga_home_last5",         "REAL"),
             ("team_stats",   "xg_away_last5",          "REAL"),

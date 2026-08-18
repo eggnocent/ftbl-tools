@@ -42,6 +42,7 @@ from backend.services.form_calculator import (
 )
 from backend.services import odds_service
 from backend.core.math.poisson import _first_not_none
+from backend.core.prediction.venue_xg_shrink import shrink_venue_xg
 from backend.core.prediction.seasonal_stats_blend import (
     LAMBDA_RATE_KEYS,
     applied_confidence_haircut,
@@ -524,6 +525,19 @@ class PredictionService:
         home_stats, away_stats = self._apply_early_season_blending(
             match, home_stats, away_stats, _source_arbitration,
         )
+
+        # Venue-xG di-shrink ke rata-rata musim sesuai ukuran sampelnya, SEKALI di
+        # sini — sebelum `adj_lambda`, λ ensemble, DCI, dan lambda-trace membacanya.
+        # Menambalnya di tiap situs seleksi λ (ada 4+) akan melahirkan salinan yang
+        # bisa drift; itu kelas bug yang berulang di repo ini.
+        for _side, _st in (("home", home_stats), ("away", away_stats)):
+            _shr = shrink_venue_xg(_st, _side)
+            if _shr:
+                logger.info(
+                    "       [VenueShrink] %s %s %.3f → %.3f (n=%d, musim=%.3f, k=%g)",
+                    _side, _shr["key"], _shr["before"], _shr["after"],
+                    _shr["n"], _shr["season"], _shr["k"],
+                )
 
         h_xg = _first_not_none(
             home_stats.get("xg_home_last5"),
@@ -4139,6 +4153,10 @@ class PredictionService:
             "xga_away_pm":      stats.xga_away_pm,
             "gf_away_pm":       stats.gf_away_pm,
             "ga_away_pm":       stats.ga_away_pm,
+            # Jumlah laga di balik venue split — dipakai `shrink_venue_xg`.
+            # NULL = provenance tak diketahui → venue dibiarkan apa adanya.
+            "xg_home_matches":  stats.xg_home_matches,
+            "xg_away_matches":  stats.xg_away_matches,
             "xg_home_last5":    stats.xg_home_last5,
             "xga_home_last5":   stats.xga_home_last5,
             "xg_away_last5":    stats.xg_away_last5,

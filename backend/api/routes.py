@@ -6471,6 +6471,12 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
             ts.xga_home_pm = _avg(xg.get("home_xga", []), _n)
             ts.xg_away_pm  = _avg(xg.get("away_xg", []),  _n)
             ts.xga_away_pm = _avg(xg.get("away_xga", []), _n)
+            # Jumlah laga yang membentuk rata-rata di atas. Wajib disimpan, bukan
+            # dihitung ulang saat baca: window musimnya (`season_date_bounds`)
+            # ditentukan DI SINI, dan menghitung ulangnya di jalur baca akan
+            # melahirkan dua sumber kebenaran untuk satu angka.
+            ts.xg_home_matches = len(xg.get("home_xg", [])) or None
+            ts.xg_away_matches = len(xg.get("away_xg", [])) or None
 
         # variance dari actual goals
         home_goals = gls.get("home", [])
