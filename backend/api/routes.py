@@ -1244,12 +1244,50 @@ def _team_stats_row_for(
 def _sofascore_team_statistics_response(db: Session, match: Match, match_id: int) -> dict | None:
     """Fallback tab Statistik utk liga non-WhoScored (Tier B/C): TeamStats Sofascore.
     Return None bila kedua tim tak punya baris → caller lanjut ke NOT_AVAILABLE."""
+    def _domestic_row_for(team_name: str, canonical_id: int | None) -> TeamStats | None:
+        """Use domestic TeamStats for cup matches when cup-scoped rows do not exist.
+
+        Tier-A cup fixtures do not have a WhoScored stage/team-statistics page,
+        but the same clubs can still have useful domestic TeamStats.  Keeping
+        this fallback here makes the tab degrade to PARTIAL/AVAILABLE instead
+        of rendering a stage-mapping error with an otherwise empty panel.
+        """
+        if not canonical_id:
+            return None
+        rows = db.query(TeamStats).filter(
+            TeamStats.canonical_team_id == canonical_id,
+            TeamStats.league.notin_(ESPN_CUP_LEAGUES),
+            TeamStats.season.isnot(None),
+        ).all()
+        if not rows:
+            return None
+
+        def _rank(row: TeamStats) -> tuple[int, int, int, str]:
+            has_xg = int(any(
+                value is not None and float(value) > 0
+                for value in (
+                    row.xg_per_match, row.sc_xg_per_match, row.ws_xg_per_match,
+                    row.xga_per_match, row.sc_xga_per_match, row.ws_xga_per_match,
+                )
+            ))
+            return (
+                int(row.season == match.season),
+                has_xg,
+                int(row.matches_played or 0),
+                str(row.season or ""),
+            )
+
+        return max(rows, key=_rank)
+
     home_row = _team_stats_row_for(
         db, match.home_team, match.league, match.home_canonical_team_id
     )
     away_row = _team_stats_row_for(
         db, match.away_team, match.league, match.away_canonical_team_id
     )
+    if match.league in ESPN_CUP_LEAGUES:
+        home_row = home_row or _domestic_row_for(match.home_team, match.home_canonical_team_id)
+        away_row = away_row or _domestic_row_for(match.away_team, match.away_canonical_team_id)
     if not home_row and not away_row:
         return None
 

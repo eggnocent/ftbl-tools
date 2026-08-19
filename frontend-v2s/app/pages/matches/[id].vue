@@ -785,6 +785,7 @@ async function fetchTeamStatistics() {
       `/matches/${matchId.value}/team-statistics`,
       { baseURL: config.public.apiBase }
     )
+    mergeTeamStatisticsXg()
   } catch {
     teamStatistics.value = null
   }
@@ -1007,6 +1008,27 @@ function pickRichestStats(rows: TeamStats[] | null, teamName?: string): TeamStat
   )[0]
 }
 
+// The legacy `/stats` endpoint can have goals/defensive fields while the
+// canonical team-statistics endpoint has the best available xG fallback
+// (especially for Tier-A domestic cups). Merge only non-null xG fields so the
+// comparison cards do not render a misleading blank when the graph payload is
+// already available.
+function mergeTeamStatisticsXg() {
+  for (const [side, current] of [['home', homeStats], ['away', awayStats] ] as const) {
+    const provider = teamStatistics.value?.[side]?.stats
+    if (!provider || !current.value) continue
+    current.value = {
+      ...current.value,
+      xg_per_match: provider.xg_for ?? current.value.xg_per_match,
+      xga_per_match: provider.xg_against ?? current.value.xga_per_match,
+      xg_home_pm: provider.xg_home ?? current.value.xg_home_pm,
+      xga_home_pm: provider.xga_home ?? current.value.xga_home_pm,
+      xg_away_pm: provider.xg_away ?? current.value.xg_away_pm,
+      xga_away_pm: provider.xga_away ?? current.value.xga_away_pm,
+    }
+  }
+}
+
 async function fetchTeamStats() {
   if (!match.value) return
   statsPending.value = true
@@ -1033,6 +1055,7 @@ async function fetchTeamStats() {
     ])
     homeStats.value = pickRichestStats(h, match.value.home_team)
     awayStats.value = pickRichestStats(a, match.value.away_team)
+    mergeTeamStatisticsXg()
   } finally {
     statsPending.value = false
   }

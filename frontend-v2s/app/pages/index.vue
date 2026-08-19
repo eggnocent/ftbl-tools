@@ -33,6 +33,7 @@ import { useFlatLeagues } from '~/composables/useLeagues'
 const PAGE_SIZE = 16
 
 const DAY_RANGES = [
+  { label: 'Kemarin',  daysAhead: 1, daysFrom: -1 },
   { label: 'Hari ini', daysAhead: 1, daysFrom: 0 },
   { label: 'Besok',    daysAhead: 1, daysFrom: 1 },
   { label: '3 Hari',  daysAhead: 3, daysFrom: 0 },
@@ -130,7 +131,7 @@ const NT_SLUGS = new Set([
 const isNTLeague = computed(() => !!leagueFromQuery.value && NT_SLUGS.has(leagueFromQuery.value))
 
 // Filter state
-const selectedDayIndex  = ref(3) // default "7 Hari"
+const selectedDayIndex  = ref(4) // default "7 Hari"
 const status            = ref<string>('scheduled')
 const teamSearch        = ref('')
 const searchOpen        = ref(false)
@@ -251,7 +252,9 @@ const matchBatchScrapeRunning = computed(() => {
 // satu klik tak boleh menyeret puluhan hari fixture ke dalam scrape yang mahal.
 // Filter JAM justru hanya mengecilkan batch, jadi ia diwarisi.
 const canScrapeMatchWindow = computed(() =>
-  currentDayRange.value.daysAhead === 1 && status.value === 'scheduled'
+  currentDayRange.value.daysAhead === 1 &&
+  currentDayRange.value.daysFrom >= 0 &&
+  status.value === 'scheduled'
 )
 
 // Label window untuk tombol/toast — pakai label filter apa adanya supaya yang

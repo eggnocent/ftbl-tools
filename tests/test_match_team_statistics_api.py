@@ -192,3 +192,41 @@ def test_tier_b_team_statistics_exposes_sofascore_xg_fields():
         assert payload["away"]["stats"]["xg_against"] == 4.23
     finally:
         db.close()
+
+
+def test_domestic_team_stats_fallback_for_cup_without_whoscored_stage():
+    api, db = _client()
+    try:
+        db.add(
+            Match(
+                id=48740,
+                home_team="Al-Faisaly",
+                away_team="Neom SC",
+                league="King's Cup",
+                season="2026-2027",
+                home_canonical_team_id=2523,
+                away_canonical_team_id=1019,
+            )
+        )
+        db.add_all([
+            TeamStats(
+                team_name="Al-Faisaly", canonical_team_id=2523,
+                league="Saudi Pro League", season="2026-2027",
+                matches_played=1, avg_goals_for=2.0,
+            ),
+            TeamStats(
+                team_name="Neom SC", canonical_team_id=1019,
+                league="Saudi Pro League", season="2025-2026",
+                matches_played=34, sc_xg_per_match=1.35, sc_xga_per_match=1.27,
+            ),
+        ])
+        db.commit()
+
+        payload = api.get("/api/matches/48740/team-statistics").json()
+
+        assert payload["status"] == "AVAILABLE"
+        assert payload["source"] == "sofascore_team_stats"
+        assert payload["home"]["stats"]["goals_for"] == 2.0
+        assert payload["away"]["stats"]["xg_for"] == 1.35
+    finally:
+        db.close()

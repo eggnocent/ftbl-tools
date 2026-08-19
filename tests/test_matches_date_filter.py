@@ -130,6 +130,17 @@ def test_besok_finished_is_empty_and_that_is_correct(db):
     assert _ids(db, status="finished", days_ahead=1, days_from=1) == set()
 
 
+def test_kemarin_finished_targets_yesterday_only(db):
+    yesterday = routes._now_wib() - timedelta(days=1)
+    db.add(Match(
+        id=100, sofascore_id="yesterday", home_team="Hy", away_team="Ay",
+        match_date=yesterday, league="Liga Uji", status="finished",
+        home_score=2, away_score=0,
+    ))
+    db.commit()
+    assert _ids(db, status="finished", days_ahead=1, days_from=-1) == {100}
+
+
 def test_days_from_shifts_window(db):
     """"Besok"+Akan Datang hanya besok, bukan hari ini."""
     got = _ids(db, status="scheduled", days_ahead=1, days_from=1)
