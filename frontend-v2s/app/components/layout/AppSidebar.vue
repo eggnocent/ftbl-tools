@@ -17,7 +17,11 @@ import { useCartStore } from '~/stores/cart'
 import { useLeaguesByTier } from '~/composables/useLeagues'
 
 // Fetch leagues by tier
-const { tierGroups } = useLeaguesByTier()
+const { tierGroups, pending: leaguesPending, error: leaguesError, refresh: refreshLeagues } = useLeaguesByTier()
+
+// Refresh once when the shell mounts so a long-lived dashboard tab does not
+// keep stale tier counts after a backend scrape completed in another view.
+onMounted(() => { void refreshLeagues() })
 
 // Router for league filter
 const router = useRouter()
@@ -139,6 +143,12 @@ watch([activeLeague, tierGroups], ([id]) => {
       </p>
 
       <div class="overflow-y-auto flex-1 pr-0.5 space-y-1">
+        <p v-if="leaguesPending && !tierGroups.some(t => t.competitions.length)" class="text-xs text-muted-foreground/50 px-1 py-2">
+          Memuat daftar liga...
+        </p>
+        <p v-else-if="leaguesError && !tierGroups.some(t => t.competitions.length)" class="text-xs text-red-500/70 px-1 py-2">
+          Gagal memuat daftar liga.
+        </p>
         <div v-for="tierGroup in tierGroups" :key="tierGroup.tier">
 
           <!-- Tier header -->

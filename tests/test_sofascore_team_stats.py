@@ -39,7 +39,19 @@ def test_scraper_uses_latest_started_season_and_reads_expected_goals(monkeypatch
             }
         raise AssertionError(f"unexpected Sofascore path: {path}")
 
+    def fake_api_get_detailed(_session, path: str, retries: int = 2):
+        """Seam BARU untuk stats per-tim (2026-08-18).
+
+        Sejak coverage memisahkan "tim memang tak punya statistik" (HTTP 404)
+        dari "data hilang", panggilan statistik per-tim lewat `api_get_detailed`.
+        Fake-nya sengaja MENDELEGASIKAN ke `fake_api_get` yang sama supaya tak
+        ada dua definisi respons yang bisa saling menyimpang.
+        """
+        payload = fake_api_get(_session, path)
+        return payload, (scraper.OUTCOME_ABSENT if payload is None else "ok")
+
     monkeypatch.setattr(scraper, "api_get", fake_api_get)
+    monkeypatch.setattr(scraper, "api_get_detailed", fake_api_get_detailed)
 
     rows = scraper.scrape_league_team_stats(
         "Austrian Bundesliga",

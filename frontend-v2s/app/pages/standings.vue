@@ -5,6 +5,8 @@ import { useLeagues } from '~/composables/useLeagues'
 const config = useRuntimeConfig()
 
 interface StandingRow {
+  league: string
+  season?: string | null
   position: number
   team_name: string
   group_name?: string | null
@@ -87,6 +89,7 @@ const selectedLeagueName = computed(
 const standings       = ref<StandingRow[]>([])
 const standingsPending = ref(false)
 const standingsError  = ref<string | null>(null)
+const selectedSeason = computed(() => standings.value[0]?.season ?? null)
 
 async function fetchStandings() {
   if (!selectedLeague.value || !selectedLeagueName.value) return
@@ -254,7 +257,12 @@ function gdClass(gd: number): string {
 
         <!-- Card header -->
         <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-border flex-wrap">
-          <h2 class="font-semibold text-foreground">{{ selectedLeagueName || 'Klasemen' }}</h2>
+          <div class="flex items-center gap-2">
+            <h2 class="font-semibold text-foreground">{{ selectedLeagueName || 'Klasemen' }}</h2>
+            <span v-if="selectedSeason" class="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
+              {{ selectedSeason }}
+            </span>
+          </div>
           <div class="flex items-center gap-2 flex-wrap">
             <!-- Scrape semua liga -->
             <button

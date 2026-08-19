@@ -2019,14 +2019,39 @@ def get_standings(
     league: str | None = None,
     db: Session = Depends(get_db),
 ):
-    """Ambil klasemen liga."""
+    """Ambil klasemen musim terbaru untuk satu atau semua liga.
+
+    Standing rows are retained historically, so filtering only by league can
+    leak relegated teams or old positions into the current table. Prefer the
+    canonical current season; if it has not been ingested yet, fall back to
+    the newest season actually present for that league.
+    """
     query = db.query(Standing)
     if league:
         query = query.filter(Standing.league == league)
-    standings = query.order_by(Standing.league, Standing.group_name, Standing.position).all()
+    rows = query.all()
+
+    by_league: dict[str, list[Standing]] = {}
+    for row in rows:
+        by_league.setdefault(row.league, []).append(row)
+
+    selected: list[Standing] = []
+    selected_seasons: dict[str, str | None] = {}
+    for league_name, league_rows in by_league.items():
+        current = canonical_season(league_name)
+        available = {row.season for row in league_rows if row.season}
+        target = current if current in available else max(available, default=None)
+        selected_seasons[league_name] = target
+        selected.extend(row for row in league_rows if row.season == target)
+
+    standings = sorted(
+        selected,
+        key=lambda row: (row.league, row.group_name or "", row.position or 9999),
+    )
     return [
         {
             "league": s.league,
+            "season": selected_seasons.get(s.league),
             "group_name": getattr(s, "group_name", None),
             "position": s.position,
             "team_name": s.team_name,
@@ -2845,13 +2870,32 @@ def trigger_sofascore_stats_all_tier(
                     expected = int((save_summary or {}).get("expected_teams") or 0)
                     fetched = int((save_summary or {}).get("fetched_teams") or expected)
                     saved = int((save_summary or {}).get("saved_teams") or fetched)
-                    incomplete = expected > 0 and (fetched < expected or saved < fetched)
+                    # Tim ber-404 keluar dari PENYEBUT: provider sudah menjawab
+                    # bahwa mereka tak punya statistik musim ini, jadi tak ada
+                    # data yang hilang. Default 0 → produsen summary lain
+                    # (mis. `prior_season_sofascore_backfill`) berperilaku persis
+                    # seperti sebelum perubahan ini.
+                    absent = int((save_summary or {}).get("absent_teams") or 0)
+                    absent_names = list(
+                        (save_summary or {}).get("absent_team_names") or []
+                    )
+                    accountable = max(expected - absent, 0)
+                    incomplete = accountable > 0 and (
+                        fetched < accountable or saved < fetched
+                    )
+                    if not incomplete and absent:
+                        logger.info(
+                            "%s %s: %d tim di roster tanpa statistik musim ini "
+                            "(bukan peserta) → tak dihitung kegagalan: %s",
+                            _tag, lg, absent, absent_names,
+                        )
                     if incomplete:
                         partial_team_stats[lg] = {
                             **save_summary,
                             "error": (
                                 f"incomplete team coverage: fetched={fetched}/"
-                                f"expected={expected}, saved={saved}"
+                                f"accountable={accountable} (roster={expected}, "
+                                f"absent={absent}), saved={saved}"
                             ),
                         }
                         progress = job_service.update_scrape_job_progress(
@@ -8781,12 +8825,45 @@ def _save_sofascore_team_stats(
         ),
         default=0,
     ) or len(stats_list)
+    # Tim yang di-skip DIPISAH menurut sebabnya (lihat `sofascore_http`):
+    # 404 = provider menyatakan tim itu tak punya statistik musim ini (roster
+    # turnamen memuat peserta playoff / tim yang sudah turun kasta), sedangkan
+    # UNAVAILABLE = kita gagal mendapat jawaban. Hanya yang kedua kehilangan data.
+    absent = max(
+        (int(item.get("_absent_team_count") or 0) for item in stats_list),
+        default=0,
+    )
+    unavailable = max(
+        (int(item.get("_unavailable_team_count") or 0) for item in stats_list),
+        default=0,
+    )
+    absent_names = next(
+        (list(item.get("_absent_team_names") or []) for item in stats_list
+         if item.get("_absent_team_names")),
+        [],
+    )
+    unavailable_names = next(
+        (list(item.get("_unavailable_team_names") or []) for item in stats_list
+         if item.get("_unavailable_team_names")),
+        [],
+    )
+    # `expected` (roster mentah) SENGAJA dilaporkan apa adanya supaya angka yang
+    # sudah ada tak berubah artinya; `accountable` adalah penyebut kelayakan.
+    accountable = max(expected - absent, 0)
     return {
         "league": league,
         "expected_teams": expected,
         "fetched_teams": len(stats_list),
         "saved_teams": saved,
+        "absent_teams": absent,
+        "absent_team_names": absent_names,
+        "unavailable_teams": unavailable,
+        "unavailable_team_names": unavailable_names,
+        "accountable_teams": accountable,
         "coverage": round(len(stats_list) / expected, 4) if expected else 0.0,
+        "accountable_coverage": (
+            round(len(stats_list) / accountable, 4) if accountable else 0.0
+        ),
         "unmapped": sorted(set(strict_unmapped)),
     }
 

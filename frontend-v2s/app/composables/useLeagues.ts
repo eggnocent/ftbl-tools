@@ -103,16 +103,24 @@ export const useLeagues = () => {
 }
 
 export const useLeaguesByTier = () => {
-  const { data } = useLeagues()
+  const { data, pending, error, refresh } = useLeagues()
+
+  const refreshLeagues = () => refresh()
+
+  function apiTierOrFallback(comp: Competition): 'A' | 'B' | 'C' {
+    return comp.tier === 'A' || comp.tier === 'B' || comp.tier === 'C'
+      ? comp.tier
+      : getCompetitionTier(comp.name)
+  }
 
   const tierGroups = computed((): TierGroup[] => {
     const allComps = (data.value ?? []).flatMap(g =>
       g.countries.flatMap(c =>
         c.competitions.map(comp => ({
           ...comp,
-          // Use tier from API (backend-computed from last season data)
-          // Fallback to getCompetitionTier if not provided (backward compat)
-          tier: (comp.tier ?? getCompetitionTier(comp.name)) as 'A' | 'B' | 'C',
+          // Backend is the source of truth. The static mapping is only a
+          // compatibility fallback for older API payloads without `tier`.
+          tier: apiTierOrFallback(comp),
         }))
       )
     )
@@ -122,26 +130,26 @@ export const useLeaguesByTier = () => {
         tier: 'A',
         label: 'Tier A - Premium',
         description: 'Full xG data + Player stats (WhoScored)',
-        competitions: allComps.filter(c => c.tier === 'A'),
+        competitions: allComps.filter(c => c.tier === 'A').sort((a, b) => a.name.localeCompare(b.name)),
       },
       B: {
         tier: 'B',
         label: 'Tier B - Standard',
         description: 'xG data + Sofascore stats',
-        competitions: allComps.filter(c => c.tier === 'B'),
+        competitions: allComps.filter(c => c.tier === 'B').sort((a, b) => a.name.localeCompare(b.name)),
       },
       C: {
         tier: 'C',
         label: 'Tier C - Basic',
         description: 'Sofascore stats only',
-        competitions: allComps.filter(c => c.tier === 'C'),
+        competitions: allComps.filter(c => c.tier === 'C').sort((a, b) => a.name.localeCompare(b.name)),
       },
     }
 
     return [tiers.A, tiers.B, tiers.C]
   })
 
-  return { tierGroups, data }
+  return { tierGroups, data, pending, error, refresh: refreshLeagues }
 }
 
 export const useFlatLeagues = () => {

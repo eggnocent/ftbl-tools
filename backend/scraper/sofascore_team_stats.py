@@ -14,7 +14,9 @@ import logging
 import re
 from difflib import SequenceMatcher
 
-from backend.scraper.sofascore_http import make_session, api_get, SofascoreChallengeError
+from backend.scraper.sofascore_http import (
+    make_session, api_get, api_get_detailed, OUTCOME_ABSENT, SofascoreChallengeError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +223,13 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
     teams = teams_data.get("teams", [])
     logger.info(f"[SofaStats] {len(teams)} tim ditemukan")
 
+    # Tim yang tak menghasilkan baris stats dipisah menurut SEBABNYA. Roster
+    # turnamen Sofascore rutin memuat tim yang tak benar-benar berkompetisi di
+    # musim itu (peserta playoff, tim yang sudah turun kasta) — provider menjawab
+    # 404 untuk mereka, dan itu jawaban yang BENAR, bukan kegagalan kita.
+    absent_teams: list[dict] = []        # 404 → memang tak punya statistik
+    unavailable_teams: list[dict] = []   # gagal dapat jawaban → data hilang
+
     # 3. Stats per tim
     for team in teams:
         team_id   = team.get("id")
@@ -228,12 +237,25 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
         if not team_id:
             continue
 
-        stats_data = api_get(
+        stats_data, outcome = api_get_detailed(
             session,
             f"/team/{team_id}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall"
         )
         if not stats_data:
-            logger.warning(f"[SofaStats] Skip {team_name} — tidak ada stats")
+            record = {"sofascore_team_id": team_id, "sofascore_team_name": team_name}
+            # 200 ber-body kosong ikut ke UNAVAILABLE: itu bukan pernyataan
+            # ketiadaan dari provider, jadi arah gagalnya harus ke alarm.
+            if outcome == OUTCOME_ABSENT:
+                absent_teams.append(record)
+                logger.info(
+                    f"[SofaStats] Lewati {team_name} — provider: tak ada statistik "
+                    f"musim ini (404), bukan peserta"
+                )
+            else:
+                unavailable_teams.append(record)
+                logger.warning(
+                    f"[SofaStats] Gagal {team_name} — jawaban tak didapat ({outcome})"
+                )
             continue
 
         s = stats_data.get("statistics", {})
@@ -353,8 +375,20 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
         )
 
     expected_team_count = sum(1 for team in teams if team.get("id"))
+    absent_names = [t["sofascore_team_name"] for t in absent_teams]
+    unavailable_names = [t["sofascore_team_name"] for t in unavailable_teams]
+    if absent_teams or unavailable_teams:
+        logger.info(
+            f"[SofaStats] roster={expected_team_count} ok={len(results)} "
+            f"absent={len(absent_teams)}{absent_names or ''} "
+            f"unavailable={len(unavailable_teams)}{unavailable_names or ''}"
+        )
     for result in results:
         result["_expected_team_count"] = expected_team_count
+        result["_absent_team_count"] = len(absent_teams)
+        result["_unavailable_team_count"] = len(unavailable_teams)
+        result["_absent_team_names"] = absent_names
+        result["_unavailable_team_names"] = unavailable_names
 
     return results
 

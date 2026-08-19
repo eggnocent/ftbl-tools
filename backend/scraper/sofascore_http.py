@@ -114,15 +114,32 @@ def _throttle() -> None:
         _last_request_ts = time.monotonic()
 
 
-def api_get(session: Session, path: str, retries: int = 2) -> dict | None:
-    """GET satu endpoint API Sofascore.
+# Hasil satu panggilan API, dipisah supaya pemanggil bisa membedakan DUA keadaan
+# yang dulu sama-sama muncul sebagai `None`:
+#
+#   ABSENT      — provider MENJAWAB, dan jawabannya "tidak ada" (HTTP 404). Untuk
+#                 endpoint statistik tim ini bukti POSITIF bahwa tim itu memang
+#                 tak punya statistik di musim tsb (mis. peserta playoff yang
+#                 ikut terdaftar di roster turnamen).
+#   UNAVAILABLE — kita GAGAL mendapat jawaban (timeout, 5xx, 4xx lain, body tak
+#                 bisa di-parse). Tak memberi informasi apa pun soal ada/tidaknya.
+#
+# Menyatukan keduanya membuat gerbang coverage di `routes.py` tak bisa memisahkan
+# "provider menahan data" dari "datanya memang tak ada" — kategori terlalu kasar,
+# kelas bug yang sama dengan whitelist `_XGA_LEAGUES`.
+OUTCOME_OK = "ok"
+OUTCOME_ABSENT = "absent"
+OUTCOME_UNAVAILABLE = "unavailable"
 
-    Return:
-      - dict          jika 200
-      - None          jika non-200 selain challenge, atau gagal parse
-    Raise:
-      - SofascoreChallengeError  jika 403 anti-bot challenge (abort batch)
-    Error jaringan di-retry (backoff), lalu None.
+
+def api_get_detailed(
+    session: Session, path: str, retries: int = 2
+) -> tuple[dict | None, str]:
+    """`api_get` + label hasil. SATU implementasi transport untuk keduanya.
+
+    Return: (payload, outcome) dengan outcome salah satu dari
+            OUTCOME_OK / OUTCOME_ABSENT / OUTCOME_UNAVAILABLE.
+    Raise:  SofascoreChallengeError bila 403 anti-bot challenge (abort batch).
     """
     url = f"{_API_BASE}{path}"
     for attempt in range(retries + 1):
@@ -136,9 +153,11 @@ def api_get(session: Session, path: str, retries: int = 2) -> dict | None:
 
         if r.status_code == 200:
             try:
-                return r.json()
+                return r.json(), OUTCOME_OK
             except Exception:
-                return None
+                # 200 tapi tak terbaca BUKAN bukti ketiadaan — jangan diberi
+                # label ABSENT, arah gagalnya harus ke alarm.
+                return None, OUTCOME_UNAVAILABLE
 
         if r.status_code == 403:
             reason = ""
@@ -152,5 +171,22 @@ def api_get(session: Session, path: str, retries: int = 2) -> dict | None:
                 )
 
         logger.warning(f"[Sofascore] {path} → {r.status_code}")
-        return None
-    return None
+        return None, (OUTCOME_ABSENT if r.status_code == 404 else OUTCOME_UNAVAILABLE)
+    return None, OUTCOME_UNAVAILABLE
+
+
+def api_get(session: Session, path: str, retries: int = 2) -> dict | None:
+    """GET satu endpoint API Sofascore.
+
+    Return:
+      - dict          jika 200
+      - None          jika non-200 selain challenge, atau gagal parse
+    Raise:
+      - SofascoreChallengeError  jika 403 anti-bot challenge (abort batch)
+    Error jaringan di-retry (backoff), lalu None.
+
+    Pembungkus TIPIS `api_get_detailed` — perilakunya identik dengan sebelumnya.
+    Yang perlu membedakan 404 dari kegagalan transport memakai varian detailed;
+    dua implementasi transport terpisah akan drift, jadi hanya ada satu.
+    """
+    return api_get_detailed(session, path, retries=retries)[0]

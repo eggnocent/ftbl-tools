@@ -26,7 +26,7 @@ import {
 } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
 import type { MatchParams } from '~/composables/useMatches'
-import { useFlatLeagues } from '~/composables/useLeagues'
+import { useFlatLeagues, useLeaguesByTier } from '~/composables/useLeagues'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -113,6 +113,7 @@ const leagueFromQuery = computed(() => {
 })
 
 const flatLeagues = useFlatLeagues()
+const { refresh: refreshLeagues } = useLeaguesByTier()
 const activeLeagueName = computed(() => {
   if (!leagueFromQuery.value) return null
   return flatLeagues.value.find(l => l.id === leagueFromQuery.value)?.name ?? leagueFromQuery.value
@@ -359,7 +360,7 @@ async function handleRefreshEspn() {
           scrapeTimer = setTimeout(() => void poll(), 5000)
           return
         }
-        await refresh()
+        await Promise.all([refresh(), refreshLeagues()])
         scraping.value = false
         scrapeMessage.value = state.status === 'FAILED'
           ? `Scrape selesai sebagian: ${state.failed?.length ?? 0} liga gagal`
@@ -508,6 +509,7 @@ async function handleScrapeTierAStats() {
     ? `Tier A selesai sebagian: ${tierAStatsFailed.value}/${tierAStatsTotal} liga perlu dicek ulang`
     : `Tier A selesai: ${tierAStatsTotal}/${tierAStatsTotal} liga berhasil diproses`
   scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 7000)
+  await refreshLeagues()
 }
 
 const scrapingTierB = ref(false)
@@ -556,6 +558,7 @@ async function pollTierBScrapeJob(jobId: number, generation: number) {
       } else {
         scrapeMessage.value = `Tier B gagal: ${job.failed_count} tahap gagal`
       }
+      await refreshLeagues()
       return
     }
   } catch {
