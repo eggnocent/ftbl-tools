@@ -2880,6 +2880,16 @@ def trigger_sofascore_stats_all_tier(
                         (save_summary or {}).get("absent_team_names") or []
                     )
                     accountable = max(expected - absent, 0)
+                    # Sebab kegagalan HARUS ikut terlaporkan, bukan cuma
+                    # jumlahnya: "provider tak punya data" (aksi: tak ada) dan
+                    # "transport gagal" (aksi: cek IP/jaringan) menuntut respons
+                    # BERBEDA. Turunan `accountable - fetched` dipakai hanya bila
+                    # produsen summary lama tak mengirim kunci ini.
+                    _rep_unavail = (save_summary or {}).get("unavailable_teams")
+                    unavailable = (
+                        int(_rep_unavail) if _rep_unavail is not None
+                        else max(accountable - fetched, 0)
+                    )
                     incomplete = accountable > 0 and (
                         fetched < accountable or saved < fetched
                     )
@@ -2895,7 +2905,8 @@ def trigger_sofascore_stats_all_tier(
                             "error": (
                                 f"incomplete team coverage: fetched={fetched}/"
                                 f"accountable={accountable} (roster={expected}, "
-                                f"absent={absent}), saved={saved}"
+                                f"absent={absent}, unavailable={unavailable}), "
+                                f"saved={saved}"
                             ),
                         }
                         progress = job_service.update_scrape_job_progress(
@@ -2906,12 +2917,10 @@ def trigger_sofascore_stats_all_tier(
                             error_summary=partial_team_stats[lg]["error"],
                         )
                         logger.warning(
-                            "%s partial %s: fetched=%d/%d, saved=%d",
-                            _tag,
-                            lg,
-                            fetched,
-                            expected,
-                            saved,
+                            "%s partial %s: fetched=%d/%d accountable=%d "
+                            "absent=%d unavailable=%d saved=%d",
+                            _tag, lg, fetched, expected, accountable,
+                            absent, unavailable, saved,
                         )
                     else:
                         ok.append(lg)

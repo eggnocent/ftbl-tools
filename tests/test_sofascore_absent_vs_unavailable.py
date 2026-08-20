@@ -285,6 +285,21 @@ def test_unavailable_team_still_fails_the_league(monkeypatch):
     assert payload["failed_count"] == 1
     partial = (payload["result_json"] or {})["partial_team_stats"]["League One"]
     assert "accountable=22" in partial["error"]
+    # Jumlah saja tak cukup: operator perlu tahu SEBABNYA, karena "provider tak
+    # punya data" (aksi: tak ada) dan "transport gagal" (aksi: cek IP/jaringan)
+    # menuntut respons berbeda. Tanpa assertion ini, klasifikasi yang sudah
+    # dihitung berhenti di dalam kode dan tak pernah sampai ke pembacanya.
+    assert "unavailable=20" in partial["error"]
+
+
+def test_failure_cause_is_reported_for_legacy_summaries(monkeypatch):
+    """Produsen lama tak mengirim `unavailable_teams` → diturunkan, bukan hilang."""
+    payload = _run_gate(monkeypatch, {
+        "league": "League One", "expected_teams": 20, "fetched_teams": 15,
+        "saved_teams": 15, "unmapped": [],
+    })
+    partial = (payload["result_json"] or {})["partial_team_stats"]["League One"]
+    assert "unavailable=5" in partial["error"]
 
 
 def test_mixed_absent_and_unavailable_still_fails(monkeypatch):
