@@ -6,6 +6,14 @@ from datetime import datetime, date, timedelta, timezone, UTC
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from league_seasons import (
+    CALENDAR_YEAR_LEAGUES as _CALENDAR_YEAR_LEAGUES,
+    canonical_season,
+    canonical_season_from_name,
+    current_season as _current_season,
+    season_date_bounds,
+)
+
 _WIB = ZoneInfo("Asia/Jakarta")
 
 logger = logging.getLogger(__name__)
@@ -910,110 +918,3 @@ def _parse_iso(date_str: str) -> datetime | None:
         return utc_dt.astimezone(_WIB).replace(tzinfo=None)
     except ValueError:
         return None
-
-
-_CALENDAR_YEAR_LEAGUES = {
-    # Indonesia
-    "Liga 1",
-    # Scandinavia
-    "Eliteserien", "Allsvenskan",
-    # South America (semua pakai kalender tahun)
-    "Argentine Liga Profesional de Fútbol", "Argentine Nacional B",
-    "Liga Profesional",        # nama kanonik arg.1 (dipakai TIERED_LEAGUES)
-    "Brazilian Serie A", "Brazilian Serie B",
-    "Brasileirão Série B",   # nama display Sofascore
-    "Copa Argentina",
-    "Chilean Primera División", "Colombian Primera A", "Colombian Primera B",
-    "Liga BetPlay",            # nama kanonik col.1 (dipakai TIERED_LEAGUES)
-    "Peruvian Liga 1", "Liga 1 Peru",
-    "Liga AUF Uruguaya", "Uruguayan Primera",
-    "Venezuelan Primera División", "LigaPro Ecuador",
-    "Bolivian Liga Profesional", "Paraguayan Primera División",
-    # Asia (calendar year)
-    "Japanese J.League", "J1 League", "Chinese Super League",
-    "K League 1", "Thai League 1", "Malaysian Super League",
-    "Singaporean Premier League",
-    "I-League", "Indian I-League", "Indian Super League",
-    # North & Central America (calendar year)
-    "Mexican Liga BBVA MX", "Mexican Liga de Expansión MX",
-    "Costa Rican Primera Division", "Salvadoran Primera Division",
-    "Jamaican Premier League", "Concacaf League",
-} | {
-    record["name"]
-    for record in _TIER_A_CATALOG_RECORDS
-    if record["season_mode"] == "calendar"
-}
-
-
-def _current_season(league_name: str = "") -> str:
-    now = datetime.utcnow()
-    # Beberapa liga pakai kalender tahun (bukan split musim Eropa)
-    if league_name in _CALENDAR_YEAR_LEAGUES:
-        return str(now.year)
-    if now.month >= 7:
-        return f"{now.year}-{now.year + 1}"
-    return f"{now.year - 1}-{now.year}"
-
-
-def canonical_season(league_name: str = "") -> str:
-    """Season key kanonik untuk satu liga — SATU sumber kebenaran.
-
-    Dipakai semua writer TeamStats agar season string konsisten lintas sumber
-    (Understat/FotMob/Sofascore/TSDL) → upsert by (team, league, season) tidak
-    pecah jadi baris ganda. Format: liga Eropa "YYYY-YYYY", liga kalender "YYYY".
-    """
-    return _current_season(league_name)
-
-
-def _parse_season_start_year(season_name: str) -> int | None:
-    """Tahun-MULAI dari nama season sumber (mis. Sofascore).
-
-    "25/26" / "Serie B 25/26" → 2025 ; "2026" / "Eliteserien 2026" → 2026.
-    None bila tak ter-parse.
-    """
-    if not season_name:
-        return None
-    m = re.search(r"\b(\d{2})/(\d{2})\b", season_name)
-    if m:
-        y = int(m.group(1))
-        return (2000 + y) if y <= 50 else (1900 + y)
-    m = re.search(r"\b(20\d{2}|19\d{2})\b", season_name)
-    if m:
-        return int(m.group(1))
-    return None
-
-
-def canonical_season_from_name(league_name: str, season_name: str) -> str | None:
-    """Konversi nama season SUMBER → format canonical DB, hormati kalender/Eropa.
-
-    Beda dari canonical_season() yang selalu musim BERJALAN (dari tanggal hari
-    ini): fungsi ini memetakan season DATA yang sebenarnya di-scrape. Perlu
-    karena season-detect scraper bisa memilih musim LALU saat musim berjalan
-    belum kickoff (mis. Serie B 25/26 saat 26/27 belum mulai) — blind-stamp
-    canonical_season() akan melabeli data musim-lalu itu sebagai musim berjalan
-    → baris ganda "bohong" (mp musim penuh di label musim yg 0 game).
-
-    Format identik canonical_season (Eropa "YYYY-YYYY", kalender "YYYY") supaya
-    tetap merge dgn sumber lain (Understat/TSDL). None bila nama tak ter-parse.
-    """
-    y = _parse_season_start_year(season_name)
-    if y is None:
-        return None
-    if league_name in _CALENDAR_YEAR_LEAGUES:
-        return str(y)
-    return f"{y}-{y + 1}"
-
-
-def season_date_bounds(season: str) -> tuple[datetime, datetime]:
-    """Window tanggal (start, end) untuk satu canonical season string.
-
-    - Liga Eropa "YYYY-YYYY" → 1 Jul tahun-1 s/d 30 Jun tahun-2.
-    - Liga kalender "YYYY"    → 1 Jan s/d 31 Des tahun itu.
-    Dipakai untuk memfilter Match per musim saat agregasi (mis. compute-xg)
-    agar tidak mencampur dua musim.
-    """
-    if "-" in season:
-        y1, y2 = season.split("-")
-        return datetime(int(y1), 7, 1), datetime(int(y2), 6, 30, 23, 59, 59)
-    y = int(season)
-    return datetime(y, 1, 1), datetime(y, 12, 31, 23, 59, 59)

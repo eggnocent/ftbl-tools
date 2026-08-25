@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { AlertCircle, Loader2, CheckCircle2, BarChart2, Cloud, Layers, RefreshCw, Zap } from 'lucide-vue-next'
+import {
+  AlertCircle,
+  BarChart2,
+  CheckCircle2,
+  Clock3,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Zap,
+} from 'lucide-vue-next'
 
 useHead({ title: 'Tier B & C — ftbl-tools' })
 
@@ -20,6 +29,34 @@ interface LeagueCoverage {
   match_stats: number
   lineups: number
   tier?: 'B' | 'C'
+  status: CoverageStatus
+  seasonal_status: CoverageStatus
+  xg_status: Exclude<CoverageStatus, 'stale'>
+  target_season: string
+  provider_season: string | null
+  raw_team_rows: number
+  logical_team_count: number
+  provider_team_count: number
+  expected_team_count: number
+  fetched_team_count: number
+  verified_nonparticipant_count: number
+  unresolved_absent_count: number
+  unavailable_count: number
+  identity_unmapped: number
+  identity_conflicts: number
+  duplicate_logical_rows: number
+  seasonal_field_pct: number
+  seasonal_snapshot_at: string | null
+  match_context_at: string | null
+  issues: CoverageIssue[]
+}
+
+type CoverageStatus = 'ready' | 'partial' | 'stale' | 'missing'
+
+interface CoverageIssue {
+  code: string
+  count: number
+  team_names: string[]
 }
 
 // Coverage data-driven dari backend (TIER_B_LEAGUES + evaluasi DB) —
@@ -95,9 +132,45 @@ function scColor(pct: number) {
   return 'text-red-600 bg-red-500/10'
 }
 
+const statusMeta: Record<CoverageStatus, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
+  ready: { label: 'Ready', tone: 'success' },
+  partial: { label: 'Partial', tone: 'warning' },
+  stale: { label: 'Stale', tone: 'danger' },
+  missing: { label: 'Missing', tone: 'neutral' },
+}
+
+const issueLabels: Record<string, string> = {
+  PROVIDER_SEASON_MISSING: 'Snapshot musim provider belum ada',
+  PROVIDER_SEASON_STALE: 'Snapshot provider berasal dari musim lama',
+  PROVIDER_ROSTER_INCOMPLETE: 'Roster provider belum lengkap',
+  UNRESOLVED_PROVIDER_ABSENT: '404 provider belum terbukti nonpartisipan',
+  PROVIDER_UNAVAILABLE: 'Data provider tidak tersedia',
+  IDENTITY_UNMAPPED: 'Identitas tim belum terpetakan',
+  IDENTITY_CONFLICT: 'Identitas tim bertentangan',
+  DUPLICATE_LOGICAL_TEAM: 'Baris tim logis terduplikasi',
+  SNAPSHOT_INELIGIBLE: 'Snapshot belum layak dipakai',
+  XG_CURRENT_MISSING: 'xG musim berjalan belum ada',
+  XG_CURRENT_PARTIAL: 'xG musim berjalan belum lengkap',
+  RICHER_PRIOR_SEASON_AVAILABLE: 'Musim lama memiliki xG lebih lengkap',
+}
+
 function fmtDate(s: string | null) {
   if (!s) return 'belum pernah'
-  return s.slice(0, 16).replace('T', ' ')
+  const parsed = new Date(s)
+  if (Number.isNaN(parsed.getTime())) return s.slice(0, 16).replace('T', ' ')
+  return parsed.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function issueText(issue: CoverageIssue) {
+  const label = issueLabels[issue.code] ?? issue.code
+  const teams = issue.team_names?.length ? ` · ${issue.team_names.join(', ')}` : ''
+  return `${label} (${issue.count})${teams}`
 }
 
 function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
@@ -160,6 +233,11 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
               <strong>Scrape All</strong> = bulk team stats semua liga berurutan; otomatis abort
               bila Sofascore nge-flag IP. Semua jalan di background — cek hasil via Refresh Coverage.
             </p>
+            <p class="mt-2">
+              Status musim, xG, identitas, dan match context dinilai terpisah. Label
+              <strong>Ready</strong> hanya berlaku untuk snapshot pada target season;
+              data musim lama tidak menutupi musim berjalan yang kosong.
+            </p>
           </div>
         </div>
       </div>
@@ -174,36 +252,114 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
         <div
           v-for="lg in coverage?.leagues ?? []"
           :key="lg.league"
+          data-testid="tier-b-league-card"
           class="ui-surface-interactive flex flex-col gap-3 p-4"
         >
-          <!-- League Info + coverage badges -->
+          <!-- League Info + independent readiness badges -->
           <div>
-            <div class="flex items-center justify-between gap-2">
-              <h3 class="font-semibold text-foreground truncate">{{ lg.league }}</h3>
-              <span class="shrink-0 flex items-center gap-1">
-                <span class="text-[11px] font-bold px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="truncate font-semibold text-foreground">{{ lg.league }}</h3>
+                <p class="text-xs text-muted-foreground">{{ lg.espn_slug ?? '—' }}</p>
+              </div>
+              <span class="flex shrink-0 items-center gap-1">
+                <span class="rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold text-muted-foreground">
                   {{ lg.tier ?? 'B' }}
                 </span>
-                <span :class="['text-[11px] font-bold px-1.5 py-0.5 rounded', scColor(lg.xg_pct)]">
-                  xG {{ lg.xg_pct }}%
-                </span>
+                <StatusBadge :tone="statusMeta[lg.seasonal_status].tone" dot>
+                  {{ statusMeta[lg.seasonal_status].label }}
+                </StatusBadge>
               </span>
             </div>
-            <p class="text-xs text-muted-foreground">
-              {{ lg.espn_slug ?? '—' }} · {{ lg.season ?? 'no season' }}
-            </p>
           </div>
 
-          <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span>Tim: <b class="text-foreground">{{ lg.teams }}</b></span>
-            <span>NB siap: <b class="text-foreground">{{ lg.nb_pct }}%</b></span>
-            <span>sc lanjutan: <b class="text-foreground">{{ lg.sc_pct }}%</b></span>
-            <span>sc dasar: <b class="text-foreground">{{ lg.sc_basic_pct }}%</b></span>
-            <span class="col-span-2">xG: <b class="text-foreground">{{ lg.xg_pct }}%</b>
-              <span class="text-muted-foreground/70">({{ lg.xg_source }})</span></span>
-            <span>Match stats: <b class="text-foreground">{{ lg.match_stats }}</b></span>
-            <span>Lineups: <b class="text-foreground">{{ lg.lineups }}</b></span>
-            <span class="col-span-2">Terakhir scrape: <b class="text-foreground">{{ fmtDate(lg.last_scraped) }}</b></span>
+          <div
+            :class="[
+              'rounded-xl border px-3 py-2.5 text-xs',
+              lg.seasonal_status === 'ready'
+                ? 'border-emerald-500/20 bg-emerald-500/5'
+                : lg.seasonal_status === 'stale'
+                  ? 'border-red-500/25 bg-red-500/5'
+                  : 'border-amber-500/25 bg-amber-500/5',
+            ]"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-muted-foreground">Target season</span>
+              <b class="text-foreground">{{ lg.target_season }}</b>
+            </div>
+            <div class="mt-1 flex items-center justify-between gap-3">
+              <span class="text-muted-foreground">Provider season</span>
+              <b :class="lg.provider_season !== lg.target_season ? 'text-red-600' : 'text-foreground'">
+                {{ lg.provider_season ?? 'belum ada' }}
+              </b>
+            </div>
+          </div>
+
+          <dl class="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+            <div>
+              <dt class="text-muted-foreground">Roster provider</dt>
+              <dd class="font-bold tabular-nums text-foreground">
+                {{ lg.fetched_team_count }}/{{ lg.expected_team_count }} fetched
+              </dd>
+            </div>
+            <div>
+              <dt class="text-muted-foreground">Baris / tim logis</dt>
+              <dd class="font-bold tabular-nums text-foreground">
+                {{ lg.raw_team_rows }}/{{ lg.logical_team_count }}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-muted-foreground">Field musiman</dt>
+              <dd class="font-bold tabular-nums text-foreground">{{ lg.seasonal_field_pct }}%</dd>
+            </div>
+            <div>
+              <dt class="text-muted-foreground">NB siap</dt>
+              <dd class="font-bold tabular-nums text-foreground">{{ lg.nb_pct }}%</dd>
+            </div>
+            <div>
+              <dt class="text-muted-foreground">xG musim berjalan</dt>
+              <dd :class="['font-bold tabular-nums', scColor(lg.xg_pct).split(' ')[0]]">
+                {{ statusMeta[lg.xg_status].label }} · {{ lg.xg_pct }}%
+              </dd>
+            </div>
+            <div>
+              <dt class="text-muted-foreground">Match stats / lineup</dt>
+              <dd class="font-bold tabular-nums text-foreground">
+                {{ lg.match_stats }}/{{ lg.lineups }}
+              </dd>
+            </div>
+          </dl>
+
+          <div
+            v-if="lg.identity_unmapped || lg.identity_conflicts || lg.duplicate_logical_rows"
+            class="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+          >
+            Identitas: {{ lg.identity_unmapped }} belum dipetakan ·
+            {{ lg.identity_conflicts }} konflik ·
+            {{ lg.duplicate_logical_rows }} duplikat
+          </div>
+
+          <ul v-if="lg.issues?.length" class="space-y-1 text-xs text-muted-foreground">
+            <li
+              v-for="issue in lg.issues"
+              :key="issue.code"
+              class="flex gap-1.5"
+              :title="issueText(issue)"
+            >
+              <AlertCircle class="mt-0.5 size-3.5 shrink-0 text-amber-500" />
+              <span class="line-clamp-2">{{ issueText(issue) }}</span>
+            </li>
+          </ul>
+
+          <div class="space-y-1 text-[11px] text-muted-foreground">
+            <p class="flex items-center gap-1.5">
+              <Clock3 class="size-3.5" />
+              Snapshot musiman: {{ fmtDate(lg.seasonal_snapshot_at) }}
+            </p>
+            <p class="flex items-center gap-1.5">
+              <Clock3 class="size-3.5" />
+              Match context: {{ fmtDate(lg.match_context_at) }}
+            </p>
           </div>
 
           <!-- Buttons -->

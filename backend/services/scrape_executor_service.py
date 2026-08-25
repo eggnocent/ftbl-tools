@@ -187,7 +187,11 @@ def execute_tier_a_team_stats_job(job: ScrapeJob) -> dict[str, Any]:
                 return {"status": "CANCELLED", "provider": "whoscored", "items": results}
 
             try:
-                run_result = run_tier_a_team_stats(db, league_key)
+                run_result = run_tier_a_team_stats(
+                    db,
+                    league_key,
+                    scrape_job_id=job.id,
+                )
                 outcome = _compact_tier_a_success(league_key, run_result)
             except TierAWhoScoredError as error:
                 outcome = _compact_tier_a_error(league_key, error)

@@ -232,6 +232,7 @@ def run_tier_a_team_stats(
     scopes: tuple[str, ...] = ("Overall", "Home", "Away"),
     include_xg_venue: bool = True,
     persist: bool = True,
+    scrape_job_id: int | None = None,
 ) -> dict[str, Any]:
     """Fetch, validate, and optionally atomically persist one active Tier A league."""
     league = get_tier_a_league_by_key(league_key)
@@ -360,6 +361,7 @@ def run_tier_a_team_stats(
                 season=resolved.target_season,
                 stage_key=str(resolved.stage_id),
                 ingestion_run_id=f"whoscored:{league_key}:{uuid4().hex}",
+                scrape_job_id=scrape_job_id,
             )
             snapshot_count = int(snapshot_result.get("persisted") or 0)
             if snapshot_count != len(records):

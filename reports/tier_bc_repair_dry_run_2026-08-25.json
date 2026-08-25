@@ -1,0 +1,1557 @@
+{
+  "active_jobs": [],
+  "database": "/home/egnooc/Documents/footballTools/football.db",
+  "integrity": "ok",
+  "mode": "dry-run",
+  "planned": {
+    "blockers": [
+      {
+        "code": "REVIEWED_IDENTITY_DECISION_REQUIRED",
+        "league": "Liga 1",
+        "team_names": [
+          "Java United FC"
+        ]
+      }
+    ],
+    "coverage": {
+      "Liga 1": {
+        "duplicate_logical_rows": 0,
+        "espn_slug": "idn.1",
+        "expected_team_count": 18,
+        "fetched_team_count": 18,
+        "identity_conflicts": 1,
+        "identity_unmapped": 0,
+        "issues": [
+          {
+            "code": "PROVIDER_SEASON_STALE",
+            "count": 1,
+            "team_names": []
+          },
+          {
+            "code": "IDENTITY_CONFLICT",
+            "count": 1,
+            "team_names": [
+              "Java United FC"
+            ]
+          },
+          {
+            "code": "XG_CURRENT_MISSING",
+            "count": 1,
+            "team_names": []
+          },
+          {
+            "code": "RICHER_PRIOR_SEASON_AVAILABLE",
+            "count": 1,
+            "team_names": []
+          }
+        ],
+        "last_scraped": "2026-08-24T04:50:57.230982",
+        "league": "Liga 1",
+        "lineups": 0,
+        "logical_team_count": 0,
+        "match_context_at": null,
+        "match_stats": 0,
+        "nb_pct": 0.0,
+        "provider_season": "2025-2026",
+        "provider_team_count": 18,
+        "raw_team_rows": 0,
+        "richer_season": {
+          "season": "2026",
+          "teams": 18,
+          "xg_pct": 100.0
+        },
+        "sc_basic_pct": 0.0,
+        "sc_filled": 0,
+        "sc_pct": 0.0,
+        "season": "2026-2027",
+        "seasonal_field_pct": 47.9,
+        "seasonal_snapshot_at": "2026-08-24T04:50:57.230982",
+        "seasonal_status": "stale",
+        "snapshot_row_count": 18,
+        "status": "stale",
+        "target_season": "2026-2027",
+        "teams": 0,
+        "tier": "B",
+        "unavailable_count": 0,
+        "unresolved_absent_count": 0,
+        "verified_nonparticipant_count": 0,
+        "xg_pct": 0.0,
+        "xg_source": "none",
+        "xg_status": "missing"
+      },
+      "Thai League 1": {
+        "duplicate_logical_rows": 0,
+        "espn_slug": "tha.1",
+        "expected_team_count": 16,
+        "fetched_team_count": 16,
+        "identity_conflicts": 0,
+        "identity_unmapped": 0,
+        "issues": [
+          {
+            "code": "PROVIDER_SEASON_STALE",
+            "count": 1,
+            "team_names": []
+          },
+          {
+            "code": "XG_CURRENT_MISSING",
+            "count": 1,
+            "team_names": []
+          },
+          {
+            "code": "RICHER_PRIOR_SEASON_AVAILABLE",
+            "count": 1,
+            "team_names": []
+          }
+        ],
+        "last_scraped": "2026-08-24T04:49:22.927252",
+        "league": "Thai League 1",
+        "lineups": 0,
+        "logical_team_count": 0,
+        "match_context_at": null,
+        "match_stats": 0,
+        "nb_pct": 0.0,
+        "provider_season": "2025-2026",
+        "provider_team_count": 16,
+        "raw_team_rows": 0,
+        "richer_season": {
+          "season": "2026",
+          "teams": 16,
+          "xg_pct": 100.0
+        },
+        "sc_basic_pct": 0.0,
+        "sc_filled": 0,
+        "sc_pct": 0.0,
+        "season": "2026-2027",
+        "seasonal_field_pct": 95.8,
+        "seasonal_snapshot_at": "2026-08-24T04:49:22.927252",
+        "seasonal_status": "stale",
+        "snapshot_row_count": 16,
+        "status": "stale",
+        "target_season": "2026-2027",
+        "teams": 0,
+        "tier": "B",
+        "unavailable_count": 0,
+        "unresolved_absent_count": 0,
+        "verified_nonparticipant_count": 0,
+        "xg_pct": 0.0,
+        "xg_source": "none",
+        "xg_status": "missing"
+      }
+    },
+    "duplicate_merges": [
+      {
+        "dependent_xg_estimate_ids": [],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          990
+        ],
+        "loser_ids": [
+          1045
+        ],
+        "season": "2025-2026",
+        "survivor_id": 2153
+      },
+      {
+        "dependent_xg_estimate_ids": [],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          2371
+        ],
+        "loser_ids": [
+          1046
+        ],
+        "season": "2025-2026",
+        "survivor_id": 2154
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          235
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          408
+        ],
+        "loser_ids": [
+          2155
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1047
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          236
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          550
+        ],
+        "loser_ids": [
+          2156
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1048
+      },
+      {
+        "dependent_xg_estimate_ids": [],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          1148
+        ],
+        "loser_ids": [
+          1049
+        ],
+        "season": "2025-2026",
+        "survivor_id": 2157
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          238
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          2370
+        ],
+        "loser_ids": [
+          2158
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1050
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          239
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          1279
+        ],
+        "loser_ids": [
+          2159
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1051
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          240
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          1687
+        ],
+        "loser_ids": [
+          2160
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1052
+      },
+      {
+        "dependent_xg_estimate_ids": [],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          1114
+        ],
+        "loser_ids": [
+          1053
+        ],
+        "season": "2025-2026",
+        "survivor_id": 2161
+      },
+      {
+        "dependent_xg_estimate_ids": [],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          407
+        ],
+        "loser_ids": [
+          1054
+        ],
+        "season": "2025-2026",
+        "survivor_id": 2162
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          243
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          1145
+        ],
+        "loser_ids": [
+          2163
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1055
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          244
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          2372
+        ],
+        "loser_ids": [
+          2164
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1056
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          245
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          486
+        ],
+        "loser_ids": [
+          2165
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1057
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          246
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          1336
+        ],
+        "loser_ids": [
+          2166
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1058
+      },
+      {
+        "dependent_xg_estimate_ids": [],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          553
+        ],
+        "loser_ids": [
+          1059
+        ],
+        "season": "2025-2026",
+        "survivor_id": 2167
+      },
+      {
+        "dependent_xg_estimate_ids": [
+          248
+        ],
+        "league": "Thai League 1",
+        "logical_key": [
+          "canonical",
+          894
+        ],
+        "loser_ids": [
+          2168
+        ],
+        "season": "2025-2026",
+        "survivor_id": 1060
+      }
+    ],
+    "identity_changes": [
+      {
+        "from": null,
+        "league": "Liga 1",
+        "provider_id": "220867",
+        "team_name": "Bhayangkara Presisi Lampung FC",
+        "team_stats_id": 1041,
+        "to": 2299
+      }
+    ],
+    "row_count": 102,
+    "scope": [
+      "Thai League 1",
+      "Liga 1"
+    ],
+    "season_changes": [
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11193
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persija Jakarta",
+        "team_stats_id": 2169,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11194
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persik Kediri",
+        "team_stats_id": 2170,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11195
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persis Solo",
+        "team_stats_id": 2171,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11196
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Arema FC",
+        "team_stats_id": 2172,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11197
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persebaya Surabaya",
+        "team_stats_id": 2173,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11198
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "PSIM Yogyakarta",
+        "team_stats_id": 2174,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11199
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Madura United",
+        "team_stats_id": 2175,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11200
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persib Bandung",
+        "team_stats_id": 2176,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11201
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Semen Padang",
+        "team_stats_id": 2177,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11202
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persijap",
+        "team_stats_id": 2178,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11203
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Malut United",
+        "team_stats_id": 2179,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11204
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Bali United",
+        "team_stats_id": 2180,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11205
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Persita Tangerang",
+        "team_stats_id": 2181,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11206
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Dewa United",
+        "team_stats_id": 2182,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11207
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Bhayangkara Surabaya",
+        "team_stats_id": 2183,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11208
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "Borneo FC",
+        "team_stats_id": 2184,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11209
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "PSM Makassar",
+        "team_stats_id": 2185,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 34,
+          "match_ratio": 1.0,
+          "provider_season_name": "Indonesia Super League 25/26",
+          "scraped_at": "2026-08-24T04:50:57.230982",
+          "season": "2025-2026",
+          "snapshot_id": 11210
+        },
+        "from": "2025",
+        "league": "Liga 1",
+        "team_name": "PSBS Biak",
+        "team_stats_id": 2186,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11149
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Muangthong United",
+        "team_stats_id": 2153,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11150
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Nakhon Ratchasima",
+        "team_stats_id": 2154,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11151
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "BG Pathum United",
+        "team_stats_id": 2155,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11152
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Chiangrai United",
+        "team_stats_id": 2156,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11153
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Rayong FC",
+        "team_stats_id": 2157,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11154
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "True Bangkok United",
+        "team_stats_id": 2158,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11155
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Sukhothai FC",
+        "team_stats_id": 2159,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11156
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Kanchanaburi Power FC",
+        "team_stats_id": 2160,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11157
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Port",
+        "team_stats_id": 2161,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11158
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Ayutthaya United",
+        "team_stats_id": 2162,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11159
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Ratchaburi Mitrphol",
+        "team_stats_id": 2163,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11160
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "PT Prachuap",
+        "team_stats_id": 2164,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11161
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Buriram United",
+        "team_stats_id": 2165,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11162
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Uthai Thani",
+        "team_stats_id": 2166,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11163
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Chonburi",
+        "team_stats_id": 2167,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11164
+        },
+        "from": "2025",
+        "league": "Thai League 1",
+        "team_name": "Lamphun Warriors",
+        "team_stats_id": 2168,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11149
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Muangthong United",
+        "team_stats_id": 1045,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11150
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Nakhon Ratchasima",
+        "team_stats_id": 1046,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11151
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "BG Pathum United",
+        "team_stats_id": 1047,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11152
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Chiangrai United",
+        "team_stats_id": 1048,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11153
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Rayong FC",
+        "team_stats_id": 1049,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11154
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "True Bangkok United",
+        "team_stats_id": 1050,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11155
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Sukhothai FC",
+        "team_stats_id": 1051,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11156
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Kanchanaburi Power FC",
+        "team_stats_id": 1052,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11157
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Port",
+        "team_stats_id": 1053,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11158
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Ayutthaya United",
+        "team_stats_id": 1054,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11159
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Ratchaburi Mitrphol",
+        "team_stats_id": 1055,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11160
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "PT Prachuap",
+        "team_stats_id": 1056,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11161
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Buriram United",
+        "team_stats_id": 1057,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11162
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Uthai Thani",
+        "team_stats_id": 1058,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11163
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Chonburi",
+        "team_stats_id": 1059,
+        "to": "2025-2026"
+      },
+      {
+        "evidence": {
+          "compared_fields": 68,
+          "match_ratio": 1.0,
+          "provider_season_name": "Thai League 1 25/26",
+          "scraped_at": "2026-08-24T04:49:22.927252",
+          "season": "2025-2026",
+          "snapshot_id": 11164
+        },
+        "from": "2026",
+        "league": "Thai League 1",
+        "team_name": "Lamphun Warriors",
+        "team_stats_id": 1060,
+        "to": "2025-2026"
+      }
+    ],
+    "warnings": [
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "64295",
+        "season": "2024",
+        "team_name": "Persija Jakarta",
+        "team_stats_id": 2604
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "200020",
+        "season": "2024",
+        "team_name": "Persis Solo",
+        "team_stats_id": 2605
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "135866",
+        "season": "2024",
+        "team_name": "Persik Kediri",
+        "team_stats_id": 2606
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "204733",
+        "season": "2024",
+        "team_name": "PSS Sleman",
+        "team_stats_id": 2607
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "47465",
+        "season": "2024",
+        "team_name": "Arema FC",
+        "team_stats_id": 2608
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "189471",
+        "season": "2024",
+        "team_name": "PSIS Semarang",
+        "team_stats_id": 2609
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "76319",
+        "season": "2024",
+        "team_name": "Persebaya Surabaya",
+        "team_stats_id": 2610
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86578",
+        "season": "2024",
+        "team_name": "Madura United FC",
+        "team_stats_id": 2611
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "64289",
+        "season": "2024",
+        "team_name": "Persib Bandung",
+        "team_stats_id": 2612
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86066",
+        "season": "2024",
+        "team_name": "Semen Padang FC",
+        "team_stats_id": 2613
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "491968",
+        "season": "2024",
+        "team_name": "Malut United FC",
+        "team_stats_id": 2614
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "64299",
+        "season": "2024",
+        "team_name": "Bali United FC",
+        "team_stats_id": 2615
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "383891",
+        "season": "2024",
+        "team_name": "Dewa United FC",
+        "team_stats_id": 2616
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86576",
+        "season": "2024",
+        "team_name": "Persita Tangerang",
+        "team_stats_id": 2617
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86542",
+        "season": "2024",
+        "team_name": "PS Barito Putera",
+        "team_stats_id": 2618
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "189945",
+        "season": "2024",
+        "team_name": "Borneo FC Samarinda",
+        "team_stats_id": 2619
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "135864",
+        "season": "2024",
+        "team_name": "PSM Makassar",
+        "team_stats_id": 2620
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "266861",
+        "season": "2024",
+        "team_name": "PSBS Biak",
+        "team_stats_id": 2621
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "64295",
+        "season": "2026",
+        "team_name": "Persija Jakarta",
+        "team_stats_id": 1027
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "135866",
+        "season": "2026",
+        "team_name": "Persik Kediri",
+        "team_stats_id": 1028
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "200020",
+        "season": "2026",
+        "team_name": "Persis Solo",
+        "team_stats_id": 1029
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "47465",
+        "season": "2026",
+        "team_name": "Arema FC",
+        "team_stats_id": 1030
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "76319",
+        "season": "2026",
+        "team_name": "Persebaya Surabaya",
+        "team_stats_id": 1031
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "75653",
+        "season": "2026",
+        "team_name": "PSIM Yogyakarta",
+        "team_stats_id": 1032
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86578",
+        "season": "2026",
+        "team_name": "Madura United",
+        "team_stats_id": 1033
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "64289",
+        "season": "2026",
+        "team_name": "Persib Bandung",
+        "team_stats_id": 1034
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86066",
+        "season": "2026",
+        "team_name": "Semen Padang",
+        "team_stats_id": 1035
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "135868",
+        "season": "2026",
+        "team_name": "Persijap",
+        "team_stats_id": 1036
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "491968",
+        "season": "2026",
+        "team_name": "Malut United",
+        "team_stats_id": 1037
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "64299",
+        "season": "2026",
+        "team_name": "Bali United",
+        "team_stats_id": 1038
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "86576",
+        "season": "2026",
+        "team_name": "Persita Tangerang",
+        "team_stats_id": 1039
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "383891",
+        "season": "2026",
+        "team_name": "Dewa United",
+        "team_stats_id": 1040
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "220867",
+        "season": "2026",
+        "team_name": "Bhayangkara Presisi Lampung FC",
+        "team_stats_id": 1041
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "189945",
+        "season": "2026",
+        "team_name": "Borneo FC",
+        "team_stats_id": 1042
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "135864",
+        "season": "2026",
+        "team_name": "PSM Makassar",
+        "team_stats_id": 1043
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Liga 1",
+        "provider_id": "266861",
+        "season": "2026",
+        "team_name": "PSBS Biak",
+        "team_stats_id": 1044
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "255501",
+        "season": "2024",
+        "team_name": "Nongbua Pitchaya",
+        "team_stats_id": 2685
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "39946",
+        "season": "2024",
+        "team_name": "Muang Thong United",
+        "team_stats_id": 2686
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "188874",
+        "season": "2024",
+        "team_name": "Nakhon Ratchasima Mazda FC",
+        "team_stats_id": 2687
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "35607",
+        "season": "2024",
+        "team_name": "BG Pathum United",
+        "team_stats_id": 2688
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "66566",
+        "season": "2024",
+        "team_name": "Chiangrai United",
+        "team_stats_id": 2689
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "254730",
+        "season": "2024",
+        "team_name": "Rayong FC",
+        "team_stats_id": 2690
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "85741",
+        "season": "2024",
+        "team_name": "True Bangkok United",
+        "team_stats_id": 2691
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "212198",
+        "season": "2024",
+        "team_name": "Sukhothai",
+        "team_stats_id": 2692
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "40661",
+        "season": "2024",
+        "team_name": "Port FC",
+        "team_stats_id": 2693
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "312550",
+        "season": "2024",
+        "team_name": "Khon Kaen United",
+        "team_stats_id": 2694
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "255498",
+        "season": "2024",
+        "team_name": "Nakhon Pathom United",
+        "team_stats_id": 2695
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "85743",
+        "season": "2024",
+        "team_name": "Ratchaburi",
+        "team_stats_id": 2696
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "34218",
+        "season": "2024",
+        "team_name": "Buriram United",
+        "team_stats_id": 2697
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "252115",
+        "season": "2024",
+        "team_name": "PT Prachuap FC",
+        "team_stats_id": 2698
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "338810",
+        "season": "2024",
+        "team_name": "Uthai Thani FC",
+        "team_stats_id": 2699
+      },
+      {
+        "code": "SEASON_EVIDENCE_MISSING",
+        "league": "Thai League 1",
+        "provider_id": "310778",
+        "season": "2024",
+        "team_name": "Lamphun Warrior",
+        "team_stats_id": 2700
+      }
+    ]
+  }
+}

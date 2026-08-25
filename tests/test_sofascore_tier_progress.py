@@ -8,7 +8,14 @@ from sqlalchemy.pool import StaticPool
 
 from backend.api import routes
 from backend.models import database as database_module
-from backend.models.database import Base, ScrapeJob, TeamCanonical, TeamProviderId, TeamStats
+from backend.models.database import (
+    Base,
+    ScrapeJob,
+    TeamCanonical,
+    TeamProviderId,
+    TeamStatSnapshot,
+    TeamStats,
+)
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
 
 
@@ -313,6 +320,65 @@ def test_sofascore_stats_uses_verified_provider_identity_before_fuzzy(monkeypatc
         engine.dispose()
 
 
+def test_sofascore_snapshot_failure_rolls_back_legacy_team_stats(monkeypatch) -> None:
+    from backend.services import team_stat_ingestion_service
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    seed = Session()
+    seed.add(
+        TeamStats(
+            team_name="Atomic FC",
+            league="J1 League",
+            season="2026",
+            matches_played=0,
+        )
+    )
+    seed.commit()
+    seed.close()
+
+    monkeypatch.setattr(database_module, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "sofascore_team_stats", lambda *_args, **_kwargs: [{
+        "sofascore_team_id": 881,
+        "sofascore_team_name": "Atomic FC",
+        "matches_played": 22,
+        "sc_xg_per_match": 1.55,
+        "_expected_team_count": 1,
+    }])
+
+    def fail_snapshot(*_args, **_kwargs):
+        raise RuntimeError("snapshot storage unavailable")
+
+    monkeypatch.setattr(
+        team_stat_ingestion_service,
+        "persist_sofascore_snapshots",
+        fail_snapshot,
+    )
+
+    with pytest.raises(RuntimeError, match="snapshot storage unavailable"):
+        routes._save_sofascore_team_stats(
+            "J1 League",
+            session=_HttpSession(),
+            season="2026",
+        )
+
+    db = Session()
+    try:
+        row = db.query(TeamStats).one()
+        assert row.matches_played == 0
+        assert row.sofascore_team_id is None
+        assert row.sc_xg_per_match is None
+        assert db.query(TeamStatSnapshot).count() == 0
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_tier_b_main_challenge_aborts_all_follow_up_requests(monkeypatch) -> None:
     from backend.scraper.sofascore_http import SofascoreChallengeError
 
@@ -466,6 +532,62 @@ def test_tier_b_incomplete_team_coverage_is_not_full_success(monkeypatch) -> Non
     assert payload["success_count"] == 1
     assert payload["failed_count"] == 1
     assert job.result_json["partial_team_stats"]["League One"]["fetched_teams"] == 1
+    request_db.close()
+    engine.dispose()
+
+
+def test_tier_b_stale_provider_season_is_reported_not_promoted(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda _tier: ["League One"])
+    monkeypatch.setattr(
+        routes,
+        "_save_sofascore_team_stats",
+        lambda league, *_args, **_kwargs: {
+            "league": league,
+            "target_season": "2026-2027",
+            "provider_season": "2025-2026",
+            "ingestion_run_id": "sofascore:league-one:test",
+            "expected_teams": 20,
+            "fetched_teams": 20,
+            "saved_teams": 20,
+            "snapshot_count": 20,
+        },
+    )
+    monkeypatch.setattr(
+        routes,
+        "scrape_batch_match_stats",
+        lambda *_args, **_kwargs: {"pending": 0, "processed": 0, "saved": 0},
+    )
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.make_session",
+        _HttpSession,
+    )
+
+    tasks = BackgroundTasks()
+    routes.trigger_sofascore_stats_all_tier("B", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    job = request_db.query(ScrapeJob).one()
+
+    assert job.status == "PARTIAL_SUCCESS"
+    assert (job.processed_items, job.success_count, job.failed_count, job.skipped_count) == (
+        2,
+        1,
+        0,
+        1,
+    )
+    result = job.result_json or {}
+    assert result["stale_leagues"]["League One"]["provider_season"] == "2025-2026"
+    assert result["ingestion_runs"]["League One"] == "sofascore:league-one:test"
     request_db.close()
     engine.dispose()
 

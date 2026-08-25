@@ -63,7 +63,12 @@ def test_runner_owns_one_league_fetch_validation_and_atomic_persist(monkeypatch)
         lambda _self, **_kwargs: records,
     )
     try:
-        result = run_tier_a_team_stats(db, "eng.1", scopes=("Overall",))
+        result = run_tier_a_team_stats(
+            db,
+            "eng.1",
+            scopes=("Overall",),
+            scrape_job_id=417,
+        )
 
         assert result["league_key"] == "eng.1"
         assert result["target_season"] == season
@@ -73,7 +78,9 @@ def test_runner_owns_one_league_fetch_validation_and_atomic_persist(monkeypatch)
         assert result["snapshot_count"] == 2
         assert result["persisted"]["snapshots"]["persisted"] == 2
         assert result["records"] is records
-        assert db.query(TeamStatSnapshot).count() == 2
+        snapshots = db.query(TeamStatSnapshot).all()
+        assert len(snapshots) == 2
+        assert {snapshot.scrape_job_id for snapshot in snapshots} == {417}
     finally:
         db.close()
         engine.dispose()

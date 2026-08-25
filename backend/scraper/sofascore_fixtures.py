@@ -13,6 +13,11 @@ import asyncio
 import logging
 from datetime import datetime, date, timedelta
 
+from backend.core.league_seasons import (
+    canonical_season_from_name,
+    current_season,
+)
+
 logger = logging.getLogger(__name__)
 
 # Liga tanpa standings tradisional (format knockout/cup)
@@ -43,10 +48,18 @@ CUP_LEAGUES = {
 
 
 def _current_season(league_name: str = "") -> str:
-    now = datetime.utcnow()
-    if league_name in ("Liga 1", "Liga 2"):
-        return str(now.year)
-    return f"{now.year}-{now.year + 1}" if now.month >= 7 else f"{now.year - 1}-{now.year}"
+    """Compatibility wrapper around the shared provider-neutral registry."""
+    return current_season(league_name)
+
+
+def _provider_season(league_name: str, provider_season: dict | None) -> str:
+    provider_season = provider_season or {}
+    label = str(
+        provider_season.get("name")
+        or provider_season.get("year")
+        or ""
+    )
+    return canonical_season_from_name(league_name, label) or _current_season(league_name)
 
 
 def _parse_status(event: dict) -> str:
@@ -74,16 +87,7 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
         home_score = event.get("homeScore", {}).get("current")
         away_score = event.get("awayScore", {}).get("current")
 
-    # Season: Sofascore year = start year (misal 2024 → "2024-2025")
-    season_year_raw = event.get("season", {}).get("year")
-    try:
-        season_year = int(season_year_raw) if season_year_raw is not None else None
-    except (ValueError, TypeError):
-        season_year = None
-    if league_name in ("Liga 1", "Liga 2"):
-        season = str(season_year) if season_year else _current_season(league_name)
-    else:
-        season = f"{season_year}-{season_year + 1}" if season_year else _current_season(league_name)
+    season = _provider_season(league_name, event.get("season"))
 
     return {
         # Sofascore event ID disimpan di kolom sofascore_id (key "espn_id" untuk kompatibilitas _upsert_fixtures)
@@ -207,11 +211,7 @@ async def _scrape_standings_async(league_names: list[str]) -> list[dict]:
                     continue
                 season = season_data["seasons"][0]
                 sid = season["id"]
-                season_year_raw = season.get("year")
-                try:
-                    season_year = int(season_year_raw) if season_year_raw is not None else None
-                except (ValueError, TypeError):
-                    season_year = None
+                season_key = _provider_season(league_name, season)
 
                 data = await _api_get(context, f"/unique-tournament/{tid}/season/{sid}/standings/total")
                 if not data:
@@ -225,7 +225,7 @@ async def _scrape_standings_async(league_names: list[str]) -> list[dict]:
                         results.append({
                             "league":          league_name,
                             "league_id":       str(tid),
-                            "season":          f"{season_year}-{season_year + 1}" if season_year and league_name not in ("Liga 1", "Liga 2") else str(season_year or ""),
+                            "season":          season_key,
                             "team_name":       team.get("name", ""),
                             "espn_team_id":    str(team.get("id", "")),
                             "position":        row.get("position", 0),

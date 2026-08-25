@@ -28,9 +28,13 @@ DISKRIMINATORNYA EKSAK DAN ADA DI SUMBER, bukan heuristik (diverifikasi live):
 nilai `None` — kategori terlalu kasar, kelas bug yang sama dengan whitelist
 `_XGA_LEAGUES` dan tag biner ws-vs-proxy.
 
+404 hanya membuktikan endpoint statistik tidak memiliki row. Agar tim boleh
+keluar dari penyebut coverage, feed event `last` dan `next` untuk season tepat
+harus selesai dienumerasi dan provider ID tim tidak boleh muncul di sana.
+
 Yang dijaga di sini, dan kenapa masing-masing WAJIB:
 
-  * 404 -> ABSENT, sisanya -> UNAVAILABLE. Tanpa pemisahan ini tak ada fix.
+  * 404 -> ABSENT, sisanya -> UNAVAILABLE; ABSENT belum berarti nonpartisipan.
   * 200 yang tak bisa di-parse TIDAK boleh jadi ABSENT — kita tak punya
     pernyataan apa pun dari provider, jadi arah gagalnya harus ke alarm.
   * `api_get` lama TIDAK berubah perilaku (satu implementasi transport; dua
@@ -179,6 +183,23 @@ def _scrape_with(team_responses: dict[int, _Resp]) -> list[dict]:
     return sts._scrape(1, _Sess(routes_map), season_id=99)
 
 
+def _scrape_with_events(
+    team_responses: dict[int, _Resp],
+    *,
+    last: _Resp,
+    next_: _Resp | None = None,
+) -> list[dict]:
+    roster = {"teams": [{"id": tid, "name": f"Tim {tid}"} for tid in team_responses]}
+    routes_map = {
+        "/season/99/teams": _Resp(200, roster),
+        "/events/last/0": last,
+        "/events/next/0": next_ or _Resp(200, {"events": [], "hasNextPage": False}),
+    }
+    for tid, resp in team_responses.items():
+        routes_map[f"/team/{tid}/"] = resp
+    return sts._scrape(1, _Sess(routes_map), season_id=99)
+
+
 def _stats(matches: int = 20) -> _Resp:
     return _Resp(200, {"statistics": {"matches": matches, "goalsScored": 30}})
 
@@ -210,6 +231,53 @@ def test_classification_is_attached_to_every_row():
     assert len(rows) == 2
     assert {r["_absent_team_count"] for r in rows} == {1}
     assert {r["_expected_team_count"] for r in rows} == {3}
+
+
+def test_404_is_verified_nonparticipant_only_after_complete_event_enumeration():
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(200, {
+            "events": [{"homeTeam": {"id": 1}, "awayTeam": {"id": 3}}],
+            "hasNextPage": False,
+        }),
+    )
+    assert rows[0]["_participation_evidence_complete"] is True
+    assert rows[0]["_verified_nonparticipant_count"] == 1
+    assert rows[0]["_verified_nonparticipant_team_names"] == ["Tim 2"]
+    assert rows[0]["_unresolved_absent_count"] == 0
+
+
+def test_404_for_team_seen_in_exact_season_events_remains_unresolved():
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(200, {
+            "events": [{"homeTeam": {"id": 1}, "awayTeam": {"id": 2}}],
+            "hasNextPage": False,
+        }),
+    )
+    assert rows[0]["_verified_nonparticipant_count"] == 0
+    assert rows[0]["_unresolved_absent_count"] == 1
+    assert rows[0]["_unresolved_absent_team_names"] == ["Tim 2"]
+
+
+def test_incomplete_event_evidence_fails_closed():
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(503),
+    )
+    assert rows[0]["_participation_evidence_complete"] is False
+    assert rows[0]["_verified_nonparticipant_count"] == 0
+    assert rows[0]["_unresolved_absent_count"] == 1
+
+
+def test_missing_event_feed_is_not_treated_as_empty_proof():
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(404, {"error": {}}),
+    )
+    assert rows[0]["_participation_evidence_complete"] is False
+    assert rows[0]["_verified_nonparticipant_count"] == 0
+    assert rows[0]["_unresolved_absent_count"] == 1
 
 
 # ─── C. Gerbang coverage ─────────────────────────────────────────────────────
@@ -258,17 +326,42 @@ _QATAR = {
     "league": "League One", "expected_teams": 13, "fetched_teams": 12,
     "saved_teams": 12, "absent_teams": 1,
     "absent_team_names": ["Al Kharaitiyat SC"], "unavailable_teams": 0,
+    "verified_nonparticipant_teams": 1,
+    "verified_nonparticipant_team_names": ["Al Kharaitiyat SC"],
+    "unresolved_absent_teams": 0,
+    "unresolved_absent_team_names": [],
+    "participation_evidence_complete": True,
     "accountable_teams": 12, "unmapped": [],
 }
 
 
 def test_absent_only_league_is_not_a_failure(monkeypatch):
-    """INTI FIX: 12/13 dengan tim ke-13 ber-404 = coverage LENGKAP."""
+    """404 boleh keluar dari penyebut hanya setelah bukti nonpartisipasi lengkap."""
     payload = _run_gate(monkeypatch, _QATAR)
     assert payload["failed_count"] == 0
     assert payload["success_count"] == 2      # team_stats + freshness
     assert payload["status"] == "SUCCESS"
     assert not (payload["result_json"] or {}).get("partial_team_stats")
+
+
+def test_unresolved_absent_team_fails_the_league(monkeypatch):
+    """404 tanpa event-season evidence tidak boleh lagi dianggap nonpartisipan."""
+    payload = _run_gate(monkeypatch, {
+        **_QATAR,
+        "verified_nonparticipant_teams": 0,
+        "verified_nonparticipant_team_names": [],
+        "unresolved_absent_teams": 1,
+        "unresolved_absent_team_names": ["Al Kharaitiyat SC"],
+        "participation_evidence_complete": False,
+        "accountable_teams": 13,
+    })
+    assert payload["failed_count"] == 1
+    result = payload["result_json"] or {}
+    partial = result["partial_team_stats"]["League One"]
+    assert "unresolved_absent=1" in partial["error"]
+    assert result["unresolved_absent_leagues"]["League One"] == [
+        "Al Kharaitiyat SC"
+    ]
 
 
 def test_unavailable_team_still_fails_the_league(monkeypatch):
@@ -280,6 +373,7 @@ def test_unavailable_team_still_fails_the_league(monkeypatch):
     payload = _run_gate(monkeypatch, {
         **_QATAR, "expected_teams": 22, "fetched_teams": 2, "saved_teams": 2,
         "absent_teams": 0, "absent_team_names": [], "unavailable_teams": 20,
+        "verified_nonparticipant_teams": 0, "unresolved_absent_teams": 0,
         "accountable_teams": 22,
     })
     assert payload["failed_count"] == 1
@@ -317,6 +411,16 @@ def test_partial_save_still_fails_the_league(monkeypatch):
     assert payload["failed_count"] == 1
 
 
+def test_zero_snapshots_cannot_be_hidden_by_a_successful_legacy_save(monkeypatch):
+    payload = _run_gate(monkeypatch, {
+        **_QATAR,
+        "snapshot_count": 0,
+    })
+    assert payload["failed_count"] == 1
+    partial = (payload["result_json"] or {})["partial_team_stats"]["League One"]
+    assert "snapshots=0" in partial["error"]
+
+
 def test_summary_without_new_keys_behaves_as_before(monkeypatch):
     """Kompatibilitas: produsen lain tak mengirim `absent_teams`.
 
@@ -334,6 +438,7 @@ def test_complete_league_is_still_a_success(monkeypatch):
     payload = _run_gate(monkeypatch, {
         **_QATAR, "expected_teams": 20, "fetched_teams": 20, "saved_teams": 20,
         "absent_teams": 0, "absent_team_names": [], "accountable_teams": 20,
+        "verified_nonparticipant_teams": 0, "unresolved_absent_teams": 0,
     })
     assert payload["failed_count"] == 0
     assert payload["status"] == "SUCCESS"

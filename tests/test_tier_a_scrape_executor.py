@@ -38,8 +38,11 @@ def test_executor_runs_leagues_sequentially_and_persists_compact_progress(
     )
     calls: list[str] = []
 
-    def run(_db, league_key: str):
+    observed_job_ids: list[int] = []
+
+    def run(_db, league_key: str, *, scrape_job_id: int | None = None):
         calls.append(league_key)
+        observed_job_ids.append(scrape_job_id)
         if league_key == "esp.1":
             raise TierAWhoScoredError(
                 "PROVIDER_STATS_INCOMPLETE",
@@ -66,6 +69,7 @@ def test_executor_runs_leagues_sequentially_and_persists_compact_progress(
 
         assert outcome["status"] == "PARTIAL_SUCCESS"
         assert calls == ["eng.1", "esp.1", "ger.1"]
+        assert observed_job_ids == [job_id, job_id, job_id]
         assert job.status == "PARTIAL_SUCCESS"
         assert (job.processed_items, job.success_count, job.failed_count, job.skipped_count) == (3, 2, 1, 0)
         assert [item["status"] for item in job.result_json["items"]] == [
@@ -90,8 +94,9 @@ def test_executor_circuit_breaks_provider_outage_and_skips_remaining_leagues(
     )
     calls: list[str] = []
 
-    def run(_db, league_key: str):
+    def run(_db, league_key: str, *, scrape_job_id: int | None = None):
         calls.append(league_key)
+        assert scrape_job_id == job_id
         raise TierAWhoScoredError(
             "PROVIDER_TRANSPORT_UNAVAILABLE",
             "WhoScored unavailable",
@@ -129,8 +134,9 @@ def test_executor_observes_cancellation_before_starting_the_next_league(
     )
     calls: list[str] = []
 
-    def run(db, league_key: str):
+    def run(db, league_key: str, *, scrape_job_id: int | None = None):
         calls.append(league_key)
+        assert scrape_job_id == job_id
         ScrapeJobService(db).cancel_scrape_job(job_id)
         return {"league_key": league_key, "saved_teams": 20, "n_teams": 20}
 
