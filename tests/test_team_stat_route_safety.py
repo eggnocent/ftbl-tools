@@ -7,7 +7,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from backend.api import routes
-from backend.models.database import Base, Prediction, TeamAliasCanonical, TeamCanonical, TeamStats
+from backend.models.database import (
+    Base,
+    Prediction,
+    TeamAliasCanonical,
+    TeamCanonical,
+    TeamProviderId,
+    TeamStatSnapshot,
+    TeamStats,
+    WhoScoredCompetition,
+    WhoScoredStage,
+)
 from backend.services.ai_analysis_service import _build_prompt, _data_quality_from_predictions
 from backend.services.prediction_service import PredictionService
 
@@ -234,3 +244,328 @@ def test_whoscored_empty_response_refuses_false_success(monkeypatch) -> None:
 
     assert exc_info.value.status_code == 502
     assert "refusing false success" in str(exc_info.value.detail)
+
+
+def test_whoscored_legacy_persist_repairs_canonical_id_from_verified_provider() -> None:
+    """The legacy writer must agree with the provider-ID snapshot writer.
+
+    This is the production Barcelona failure pattern: name matching selected a
+    valid-looking TeamStats row that still pointed at Barcelona SC, while
+    WhoScored team ID 65 resolved unambiguously to FC Barcelona.
+    """
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    fc_barcelona = TeamCanonical(
+        canonical_name="Barcelona",
+        country="Spain",
+        is_national_team=False,
+        status="ACTIVE",
+    )
+    barcelona_sc = TeamCanonical(
+        canonical_name="Barcelona SC",
+        country="Ecuador",
+        is_national_team=False,
+        status="ACTIVE",
+    )
+    db.add_all([fc_barcelona, barcelona_sc])
+    db.flush()
+    db.add(TeamProviderId(
+        canonical_team_id=fc_barcelona.id,
+        provider="whoscored",
+        provider_team_id="65",
+        provider_team_name="Barcelona",
+        status="AUTO_VERIFIED",
+    ))
+    row = TeamStats(
+        team_name="Barcelona",
+        league="La Liga",
+        season="2025-2026",
+        canonical_team_id=barcelona_sc.id,
+    )
+    db.add(row)
+    db.commit()
+
+    result = routes._save_whoscored_team_stats_club(
+        db,
+        [{
+            "scope": "Overall",
+            "team_id": 65,
+            "team_name": "Barcelona",
+            "xg_pm": 2.5,
+            "xga_pm": 1.3,
+            "apps": 38,
+        }],
+        "La Liga",
+        "2025-2026",
+    )
+    db.refresh(row)
+
+    assert result["saved_teams"] == 1
+    assert row.canonical_team_id == fc_barcelona.id
+    assert row.ws_xg_per_match == pytest.approx(2.5)
+    assert row.ws_xga_per_match == pytest.approx(1.3)
+
+    db.close()
+    engine.dispose()
+
+
+def _tier_a_db():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    season = routes.canonical_season("Premier League")
+    db.add(WhoScoredCompetition(
+        provider="whoscored",
+        league_key_internal="eng.1",
+        region_id=252,
+        tournament_id=2,
+        season_id="11111",
+        season_label=season,
+        season_key_canonical=season,
+        scan_status="OK",
+        status="OK",
+    ))
+    db.add(WhoScoredStage(
+        provider="whoscored",
+        league_key_internal="eng.1",
+        region_id=252,
+        tournament_id=2,
+        season_id="11111",
+        stage_id="25555",
+        stage_name="Premier League",
+        stage_slug=f"premier-league-{season}",
+        scan_status="OK",
+        status="OK",
+    ))
+    db.commit()
+    return engine, db, season
+
+
+def _complete_whoscored_records():
+    return [
+        {
+            "scope": "Overall",
+            "team_id": 101,
+            "team_name": "Alpha",
+            "xg_pm": 1.7,
+            "xga_pm": 1.1,
+            "apps": 3,
+        },
+        {
+            "scope": "Overall",
+            "team_id": 102,
+            "team_name": "Beta",
+            "xg_pm": 1.3,
+            "xga_pm": 1.2,
+            "apps": 3,
+        },
+    ]
+
+
+def test_tier_a_persist_commits_legacy_rows_and_snapshots_together(monkeypatch) -> None:
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+
+    engine, db, season = _tier_a_db()
+    db.add_all([
+        TeamStats(team_name="Alpha", league="Premier League", season=season),
+        TeamStats(team_name="Beta", league="Premier League", season=season),
+    ])
+    db.commit()
+    monkeypatch.setattr(
+        WhoScoredTeamStatsAdapter,
+        "fetch",
+        lambda _self, **_kwargs: _complete_whoscored_records(),
+    )
+
+    response = routes.scrape_whoscored_team_stats(
+        league="eng.1",
+        scopes="Overall",
+        persist=True,
+        db=db,
+    )
+
+    assert response["status"] == "success"
+    assert response["target_season"] == season
+    assert response["provider_season"] == season
+    assert response["season_id"] == 11111
+    assert response["persisted"]["saved_teams"] == 2
+    assert response["persisted"]["snapshots"]["persisted"] == 2
+    assert db.query(TeamStatSnapshot).count() == 2
+    assert all(row.ws_xga_per_match is not None for row in db.query(TeamStats).all())
+
+    db.close()
+    engine.dispose()
+
+
+def test_tier_a_team_count_mismatch_rolls_back_all_stats_writes(monkeypatch) -> None:
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+
+    engine, db, season = _tier_a_db()
+    row = TeamStats(team_name="Alpha", league="Premier League", season=season)
+    db.add(row)
+    db.commit()
+    monkeypatch.setattr(
+        WhoScoredTeamStatsAdapter,
+        "fetch",
+        lambda _self, **_kwargs: _complete_whoscored_records(),
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        routes.scrape_whoscored_team_stats(
+            league="eng.1",
+            scopes="Overall",
+            persist=True,
+            db=db,
+        )
+
+    db.refresh(row)
+    assert exc_info.value.status_code == 502
+    assert exc_info.value.detail["code"] == "TEAM_PERSIST_COUNT_MISMATCH"
+    assert exc_info.value.detail["n_teams"] == 2
+    assert exc_info.value.detail["saved_teams"] == 1
+    assert row.ws_xg_per_match is None
+    assert db.query(TeamStatSnapshot).count() == 0
+
+    db.close()
+    engine.dispose()
+
+
+def test_tier_a_snapshot_count_mismatch_rolls_back_legacy_stats(monkeypatch) -> None:
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+    from backend.services import team_stat_ingestion_service
+
+    engine, db, season = _tier_a_db()
+    rows = [
+        TeamStats(team_name="Alpha", league="Premier League", season=season),
+        TeamStats(team_name="Beta", league="Premier League", season=season),
+    ]
+    db.add_all(rows)
+    db.commit()
+    monkeypatch.setattr(
+        WhoScoredTeamStatsAdapter,
+        "fetch",
+        lambda _self, **_kwargs: _complete_whoscored_records(),
+    )
+    monkeypatch.setattr(
+        team_stat_ingestion_service,
+        "persist_whoscored_snapshots",
+        lambda *_args, **_kwargs: {"persisted": 1, "snapshot_ids": [], "unmapped": []},
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        routes.scrape_whoscored_team_stats(
+            league="eng.1",
+            scopes="Overall",
+            persist=True,
+            db=db,
+        )
+
+    for row in rows:
+        db.refresh(row)
+        assert row.ws_xg_per_match is None
+    assert exc_info.value.detail["code"] == "SNAPSHOT_COUNT_MISMATCH"
+    assert exc_info.value.detail["n_records"] == 2
+    assert exc_info.value.detail["snapshot_count"] == 1
+
+    db.close()
+    engine.dispose()
+
+
+def test_tier_a_rejects_incomplete_provider_stats_before_writing(monkeypatch) -> None:
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+
+    engine, db, season = _tier_a_db()
+    db.add(TeamStats(team_name="Alpha", league="Premier League", season=season))
+    db.commit()
+    incomplete = [_complete_whoscored_records()[0] | {"xga_pm": None}]
+    monkeypatch.setattr(
+        WhoScoredTeamStatsAdapter,
+        "fetch",
+        lambda _self, **_kwargs: incomplete,
+    )
+    monkeypatch.setattr("backend.api.routes.time.sleep", lambda _seconds: None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        routes.scrape_whoscored_team_stats(
+            league="eng.1",
+            scopes="Overall",
+            persist=True,
+            db=db,
+        )
+
+    assert exc_info.value.detail["code"] == "PROVIDER_STATS_INCOMPLETE"
+    assert exc_info.value.detail["missing_xga"] == ["Alpha"]
+    assert db.query(TeamStatSnapshot).count() == 0
+
+    db.close()
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("override_name", "override_value"),
+    [
+        ("stage_id", 123),
+        ("region_id", 1),
+        ("tournament_id", 2),
+        ("season_id", 3),
+        ("competition", "Premier League"),
+        ("season", "2026-2027"),
+    ],
+)
+def test_tier_a_rejects_provider_identity_overrides(override_name, override_value) -> None:
+    kwargs = {
+        "league": "eng.1",
+        "scopes": "Overall",
+        "persist": False,
+        "db": None,
+        override_name: override_value,
+    }
+
+    with pytest.raises(HTTPException) as exc_info:
+        routes.scrape_whoscored_team_stats(**kwargs)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail["code"] == "TIER_A_OVERRIDE_NOT_ALLOWED"
+    assert override_name in exc_info.value.detail["override_fields"]
+
+
+def test_manual_historical_mode_keeps_explicit_provider_identity(monkeypatch) -> None:
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+
+    captured = {}
+
+    def _fetch(adapter, **_kwargs):
+        captured.update({
+            "stage_id": adapter.stage_id,
+            "region_id": adapter.region_id,
+            "tournament_id": adapter.tournament_id,
+            "season_id": adapter.season_id,
+            "season": adapter.season,
+        })
+        return _complete_whoscored_records()
+
+    monkeypatch.setattr(WhoScoredTeamStatsAdapter, "fetch", _fetch)
+
+    response = routes.scrape_whoscored_team_stats(
+        stage_id=987,
+        region_id=12,
+        tournament_id=34,
+        season_id=56,
+        competition="Historical League",
+        season="2024-2025",
+        scopes="Overall",
+        persist=False,
+        db=None,
+    )
+
+    assert captured == {
+        "stage_id": 987,
+        "region_id": 12,
+        "tournament_id": 34,
+        "season_id": 56,
+        "season": "2024-2025",
+    }
+    assert response["status"] == "success"
+    assert response["season"] == "2024-2025"

@@ -199,7 +199,7 @@ const groupedMatches = computed(() => {
       seen.set(day, groups.length)
       groups.push({ label: formatGroupLabel(m.match_date), matches: [] })
     }
-    groups[seen.get(day)!].matches.push(m)
+    groups[seen.get(day)!]!.matches.push(m)
   }
   return groups
 })
@@ -211,13 +211,15 @@ const router = useRouter()
   <div class="min-h-screen bg-background">
 
     <!-- Header -->
-    <div class="bg-gradient-to-br from-[#111FA2] via-[#1a2ecc] to-[#0a5f80] text-white">
-      <div class="max-w-5xl mx-auto px-6 py-10">
+    <div class="relative overflow-hidden bg-gradient-to-br from-brand-ink via-primary to-info-foreground text-white">
+      <div class="pointer-events-none absolute -right-20 -top-32 size-80 rounded-full border-[48px] border-brand-yellow/10" />
+      <div class="pointer-events-none absolute -bottom-40 left-1/3 size-72 rounded-full bg-brand-cyan/10 blur-3xl" />
+      <div class="relative mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
         <div class="flex items-start justify-between gap-4 flex-wrap">
           <div>
             <div class="flex items-center gap-3 mb-2">
-              <Trophy class="w-7 h-7 text-[#FFDE42]" />
-              <h1 class="text-2xl font-bold tracking-tight">FIFA World Cup 2026</h1>
+              <Trophy class="w-7 h-7 text-brand-yellow" />
+              <h1 class="text-2xl font-extrabold tracking-[-0.04em] sm:text-3xl">FIFA World Cup 2026</h1>
             </div>
             <p class="text-white/60 text-sm flex items-center gap-2">
               <Globe class="w-4 h-4" />
@@ -234,7 +236,7 @@ const router = useRouter()
               <span class="text-[10px] text-white/50 mt-0.5">{{ key }}</span>
             </div>
           </div>
-          <div v-else class="text-[#FFDE42] font-bold text-lg flex items-center gap-2">
+          <div v-else class="text-brand-yellow font-bold text-lg flex items-center gap-2">
             <Trophy class="w-5 h-5" /> Turnamen Sedang Berlangsung!
           </div>
         </div>
@@ -242,10 +244,10 @@ const router = useRouter()
     </div>
 
     <!-- Content -->
-    <div class="max-w-5xl mx-auto px-6 py-6 space-y-4">
+    <div class="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
 
       <!-- Toolbar -->
-      <div class="flex items-center gap-3 flex-wrap">
+      <div class="ui-surface flex flex-wrap items-center gap-2 p-3">
         <!-- Status filter -->
         <div class="flex items-center gap-1 bg-muted/50 rounded-xl p-1">
           <button
@@ -254,7 +256,7 @@ const router = useRouter()
             :class="[
               'px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all',
               status === opt.value
-                ? 'bg-[#111FA2] text-white shadow-sm'
+                ? 'bg-primary text-white shadow-sm'
                 : 'text-muted-foreground hover:text-foreground hover:bg-background/80',
             ]"
             @click="status = opt.value"
@@ -263,16 +265,16 @@ const router = useRouter()
           </button>
         </div>
 
-        <div class="flex-1" />
+        <div class="hidden flex-1 lg:block" />
 
         <!-- Scrape message -->
         <Transition enter-active-class="transition-opacity duration-200" enter-from-class="opacity-0" leave-active-class="transition-opacity duration-200" leave-to-class="opacity-0">
-          <span v-if="scrapeMsg" class="text-xs text-[#0a5f80] font-medium">{{ scrapeMsg }}</span>
+          <span v-if="scrapeMsg" class="text-xs text-info-foreground font-medium">{{ scrapeMsg }}</span>
         </Transition>
 
         <!-- Scrape Player Stats button -->
         <button
-          class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors disabled:opacity-50"
+          class="flex items-center gap-2 rounded-xl bg-success px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-success/85 disabled:opacity-50 sm:px-4 sm:text-sm"
           :disabled="scrapingPlayers || scraping || scrapingStats"
           @click="handleScrapePlayers"
         >
@@ -282,7 +284,7 @@ const router = useRouter()
 
         <!-- Scrape Stats button (Sofascore NT) -->
         <button
-          class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-violet-600 text-white hover:bg-violet-700 transition-colors disabled:opacity-50"
+          class="flex items-center gap-2 rounded-xl bg-brand-blue px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-brand-blue/85 disabled:opacity-50 sm:px-4 sm:text-sm"
           :disabled="scrapingStats || scraping || scrapingPlayers || scrapingWhoScored"
           @click="handleScrapeStats"
         >
@@ -292,7 +294,7 @@ const router = useRouter()
 
         <!-- Scrape WhoScored Team Stats button -->
         <button
-          class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-orange-600 text-white hover:bg-orange-700 transition-colors disabled:opacity-50"
+          class="flex items-center gap-2 rounded-xl bg-warning px-3 py-2 text-xs font-bold text-warning-foreground transition-colors hover:bg-warning/85 disabled:opacity-50 sm:px-4 sm:text-sm"
           :disabled="scrapingWhoScored || scraping || scrapingStats"
           @click="handleScrapeWhoScored"
         >
@@ -302,7 +304,7 @@ const router = useRouter()
 
         <!-- Scrape Fixtures button -->
         <button
-          class="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-[#111FA2] text-white hover:bg-[#1a2ecc] transition-colors disabled:opacity-50"
+          class="flex items-center gap-2 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-brand-ink disabled:opacity-50 sm:px-4 sm:text-sm"
           :disabled="scraping || scrapingStats || scrapingWhoScored"
           @click="handleScrapeFixtures"
         >
@@ -338,7 +340,7 @@ const router = useRouter()
           </div>
 
           <!-- Matches grid -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             <MatchCard
               v-for="match in group.matches"
               :key="match.id"

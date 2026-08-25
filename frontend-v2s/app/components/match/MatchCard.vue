@@ -1,32 +1,21 @@
 <script setup lang="ts">
-import { ShoppingCart, ArrowRight, TrendingUp } from 'lucide-vue-next'
+import { ArrowUpRight, CalendarDays, Clock3, Plus, ShoppingBag, Sparkles } from 'lucide-vue-next'
 import { useCartStore } from '~/stores/cart'
-import { getCompetitionTier } from '~/composables/useLeagues'
-
-interface Prediction {
-  type: string
-  prediction: string
-  line?: number | null
-  confidence?: number
-  is_value_bet?: boolean
-}
-
-interface Match {
-  id: number
-  home_team: string
-  away_team: string
-  match_date: string
-  league: string
-  status: string
-  home_score?: number | null
-  away_score?: number | null
-  predictions?: Prediction[]
-  best_bet?: { market: string; selection: string; line?: number | null; confidence: number; odds?: number | null } | null
-}
+import { useFlatLeagues } from '~/composables/useLeagues'
+import type { Match } from '~/composables/useMatches'
 
 const props = defineProps<{ match: Match }>()
 const cartStore = useCartStore()
+const leagues = useFlatLeagues()
+
 const inCart = computed(() => cartStore.isInCart(props.match.id))
+const isLive = computed(() => props.match.status === 'in_progress')
+const isDone = computed(() => props.match.status === 'finished')
+const hasScore = computed(() => props.match.home_score != null && props.match.away_score != null)
+const hasValueBet = computed(() => props.match.predictions?.some(prediction => prediction.is_value_bet) ?? false)
+
+const tier = computed(() => leagues.value.find(league => league.name === props.match.league)?.tier)
+const tierTone = computed(() => tier.value === 'A' ? 'success' : tier.value === 'B' ? 'warning' : 'neutral')
 
 function toggleCart() {
   cartStore.toggle({
@@ -39,198 +28,142 @@ function toggleCart() {
   })
 }
 
-function formatDate(iso: string) {
-  if (!iso) return 'TBA'
-  const d = new Date(iso)
-  return d.toLocaleDateString('id-ID', {
-    weekday: 'short', day: 'numeric', month: 'short',
-    hour: '2-digit', minute: '2-digit',
-  })
-}
-
-const isLive   = computed(() => props.match.status === 'in_progress')
-const isDone   = computed(() => props.match.status === 'finished')
-const hasScore = computed(() => props.match.home_score != null && props.match.away_score != null)
-
-const hasValueBet    = computed(() => props.match.predictions?.some(p => p.is_value_bet) ?? false)
-const hasPredictions = computed(() => (props.match.predictions?.length ?? 0) > 0)
-
-// Card accent class based on state
-const cardAccentClass = computed(() => {
-  if (isLive.value)       return 'border-l-[3px] border-l-[#FFDE42] shadow-[0_0_12px_rgba(255,222,66,0.15)]'
-  if (hasValueBet.value)  return 'border-l-[3px] border-l-emerald-400'
-  if (hasPredictions.value) return 'border-l-[3px] border-l-[#5478FF]/50'
-  return 'border-l border-l-white/80'
-})
-
-// Best bet label
-const bestBetLabel = computed(() => {
-  const b = props.match.best_bet
-  if (!b) return null
-  const LABELS: Record<string, string> = {
-    '1x2': '1X2', 'asian_handicap': 'AH', 'over_under': 'O/U',
-    'btts': 'BTTS', 'eu_handicap': 'EH',
-  }
-  const mkt = LABELS[b.market] ?? b.market.toUpperCase()
-  const line = b.line != null ? ` ${b.line > 0 ? '+' : ''}${b.line}` : ''
-  const pct  = Math.round(b.confidence * 100)
-  return { label: `${mkt}${line}`, selection: b.selection, confidence: pct }
-})
-
-const MARKET_ORDER = ['1x2', 'asian_handicap', 'over_under', 'btts', 'eu_handicap']
-const preds = computed(() => {
-  if (!props.match.predictions?.length) return []
-  return [...props.match.predictions]
-    .sort((a, b) => MARKET_ORDER.indexOf(a.type) - MARKET_ORDER.indexOf(b.type))
-})
-
-// Tier badge info
-const tierConfig: Record<'A' | 'B' | 'C', { icon: string; color: string; label: string }> = {
-  'A': { icon: '🟢', color: '#10b981', label: 'Premium' },
-  'B': { icon: '🟡', color: '#f59e0b', label: 'Standard' },
-  'C': { icon: '⚪', color: '#6b7280', label: 'Basic' },
-}
-
-const tierInfo = computed(() => {
-  const tier = getCompetitionTier(props.match.league)
+const matchDate = computed(() => {
+  if (!props.match.match_date) return { date: 'TBA', time: '—' }
+  const value = new Date(props.match.match_date)
   return {
-    tier,
-    ...tierConfig[tier],
+    date: value.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' }),
+    time: value.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
   }
 })
+
+const bestBet = computed(() => {
+  const value = props.match.best_bet
+  if (!value) return null
+  const labels: Record<string, string> = {
+    '1x2': '1X2',
+    asian_handicap: 'Asian handicap',
+    over_under: 'Over / Under',
+    btts: 'BTTS',
+    eu_handicap: 'EU handicap',
+  }
+  const confidence = value.confidence > 1 ? value.confidence : value.confidence * 100
+  return {
+    market: labels[value.market] ?? value.market.replaceAll('_', ' '),
+    selection: `${value.selection}${value.line != null ? ` ${value.line > 0 ? '+' : ''}${value.line}` : ''}`,
+    confidence: Math.round(confidence),
+  }
+})
+
+const marketOrder = ['1x2', 'asian_handicap', 'over_under', 'btts', 'eu_handicap']
+const predictions = computed(() => [...(props.match.predictions ?? [])]
+  .sort((left, right) => marketOrder.indexOf(left.type) - marketOrder.indexOf(right.type)))
 </script>
 
 <template>
-  <div
+  <article
     :class="[
-      'bg-card border border-white/80 rounded-2xl p-4 flex flex-col gap-3 shadow-sm',
-      'hover:shadow-lg hover:-translate-y-0.5 transition-all duration-150',
-      cardAccentClass,
+      'ui-surface-interactive relative flex h-full min-h-[258px] flex-col overflow-hidden p-4',
+      isLive ? 'ring-1 ring-brand-yellow/60' : '',
     ]"
   >
-    <!-- Row 1: league + tier badge + date | status + cart -->
-    <div class="flex items-start justify-between gap-2">
+    <span
+      :class="[
+        'absolute inset-x-0 top-0 h-0.5',
+        isLive ? 'bg-brand-yellow' : hasValueBet ? 'bg-success' : predictions.length ? 'bg-brand-blue' : 'bg-border',
+      ]"
+    />
+
+    <div class="flex items-start justify-between gap-3">
       <div class="min-w-0">
-        <div class="flex items-center gap-1.5">
-          <span class="inline-block px-2 py-0.5 rounded-md bg-muted text-[10px] font-bold uppercase tracking-wider text-muted-foreground truncate max-w-[100px]">
+        <div class="flex min-w-0 items-center gap-1.5">
+          <span class="truncate text-[10px] font-extrabold uppercase tracking-[0.08em] text-muted-foreground">
             {{ match.league }}
           </span>
-          <span
-            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide shrink-0 whitespace-nowrap"
-            :style="{
-              backgroundColor: tierInfo.color + '20',
-              color: tierInfo.color,
-              border: `1px solid ${tierInfo.color}40`,
-            }"
-            :title="`Tier ${tierInfo.tier} - ${tierInfo.label}`"
-          >
-            <span>{{ tierInfo.icon }}</span>
-            <span>{{ tierInfo.tier }}</span>
-          </span>
+          <StatusBadge v-if="tier" :tone="tierTone" class="!px-1.5 !py-0.5">Tier {{ tier }}</StatusBadge>
         </div>
-        <p class="text-xs text-muted-foreground mt-1">{{ formatDate(match.match_date) }}</p>
+        <div class="mt-1.5 flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+          <span class="flex items-center gap-1"><CalendarDays class="size-3" />{{ matchDate.date }}</span>
+          <span class="flex items-center gap-1"><Clock3 class="size-3" />{{ matchDate.time }}</span>
+        </div>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <!-- Cart button -->
-        <button
-          :class="[
-            'w-7 h-7 rounded-full flex items-center justify-center transition-all border text-xs font-bold',
-            inCart
-              ? 'text-[#111FA2] bg-[#FFDE42]/30 border-[#FFDE42] scale-110'
-              : 'text-muted-foreground bg-muted border-border hover:border-[#5478FF] hover:text-[#5478FF]',
-          ]"
-          @click.prevent="toggleCart"
-          :title="inCart ? 'Hapus dari keranjang' : 'Tambah ke keranjang'"
-        >
-          <ShoppingCart class="w-3 h-3" />
-        </button>
+      <StatusBadge v-if="isLive" tone="live" dot>Live</StatusBadge>
+      <StatusBadge v-else-if="isDone" tone="neutral">Selesai</StatusBadge>
+      <StatusBadge v-else tone="brand">Upcoming</StatusBadge>
+    </div>
 
-        <!-- Status badge -->
-        <span
-          :class="[
-            'px-2 py-0.5 rounded-md text-[10px] font-bold uppercase flex items-center gap-1',
-            isLive ? 'bg-[#FFDE42] text-[#111FA2]' :
-            isDone ? 'bg-muted text-muted-foreground' :
-                     'bg-[#5478FF]/10 text-[#5478FF]',
-          ]"
-        >
-          <!-- Live pulse dot -->
-          <span v-if="isLive" class="relative flex h-1.5 w-1.5">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#111FA2] opacity-75" />
-            <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#111FA2]" />
-          </span>
-          {{ isLive ? 'Live' : isDone ? 'Selesai' : 'Upcoming' }}
+    <div class="my-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+      <p class="line-clamp-2 text-sm font-extrabold leading-snug text-foreground" :title="match.home_team">
+        {{ match.home_team }}
+      </p>
+      <div v-if="hasScore" class="rounded-xl bg-muted px-2.5 py-1.5 text-base font-extrabold text-foreground tabular-nums">
+        {{ match.home_score }}–{{ match.away_score }}
+      </div>
+      <span v-else class="ui-label rounded-lg bg-muted px-2 py-1">vs</span>
+      <p class="line-clamp-2 text-right text-sm font-extrabold leading-snug text-foreground" :title="match.away_team">
+        {{ match.away_team }}
+      </p>
+    </div>
+
+    <div
+      v-if="bestBet"
+      :class="[
+        'mb-3 rounded-xl border p-3',
+        hasValueBet ? 'border-success/20 bg-success/8' : 'border-primary/15 bg-primary/5',
+      ]"
+    >
+      <div class="flex items-center gap-2">
+        <span :class="['flex size-7 shrink-0 items-center justify-center rounded-lg', hasValueBet ? 'bg-success/12 text-success' : 'bg-primary/10 text-primary']">
+          <Sparkles class="size-3.5" />
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5">
+            <p class="truncate text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">{{ bestBet.market }}</p>
+            <StatusBadge v-if="hasValueBet" tone="success" class="!px-1.5 !py-0.5">Value</StatusBadge>
+          </div>
+          <p class="mt-0.5 truncate text-xs font-extrabold text-foreground">{{ bestBet.selection }}</p>
+        </div>
+        <span :class="['text-sm font-extrabold tabular-nums', bestBet.confidence >= 70 ? 'text-success' : 'text-primary']">
+          {{ bestBet.confidence }}%
         </span>
       </div>
     </div>
 
-    <!-- Row 2: teams + score -->
-    <div class="flex items-center justify-between gap-2">
-      <span class="font-semibold text-sm text-foreground flex-1 leading-tight">{{ match.home_team }}</span>
-      <span v-if="hasScore" class="text-lg font-bold text-foreground px-2 shrink-0 tabular-nums">
-        {{ match.home_score }} – {{ match.away_score }}
-      </span>
-      <span v-else class="text-muted-foreground px-2 text-sm shrink-0">vs</span>
-      <span class="font-semibold text-sm text-foreground flex-1 text-right leading-tight">{{ match.away_team }}</span>
-    </div>
-
-    <!-- Row 3: best bet highlight (if exists) -->
-    <div
-      v-if="bestBetLabel"
-      :class="[
-        'flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs',
-        hasValueBet
-          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
-          : 'bg-[#5478FF]/5 border border-[#5478FF]/15 text-[#111FA2]',
-      ]"
-    >
-      <TrendingUp class="w-3.5 h-3.5 shrink-0" />
-      <span class="font-bold">{{ bestBetLabel.label }}</span>
-      <span class="text-muted-foreground">→</span>
-      <span class="font-semibold flex-1 truncate">{{ bestBetLabel.selection }}</span>
-      <span
-        :class="[
-          'shrink-0 font-bold tabular-nums',
-          bestBetLabel.confidence >= 70 ? 'text-emerald-600' :
-          bestBetLabel.confidence >= 63 ? 'text-[#5478FF]' : 'text-muted-foreground',
-        ]"
-      >
-        {{ bestBetLabel.confidence }}%
-      </span>
-      <span
-        v-if="hasValueBet"
-        class="shrink-0 text-[8px] font-bold uppercase tracking-wide px-1 py-0.5 rounded bg-emerald-500 text-white leading-none"
-      >
-        VAL
-      </span>
-    </div>
-
-    <!-- Row 4: predictions -->
-    <div v-if="preds.length" class="flex flex-wrap gap-1.5 pb-3 border-b border-border">
+    <div v-if="predictions.length" class="mb-3 flex flex-wrap gap-1.5">
       <PredictionBadge
-        v-for="pred in preds"
-        :key="pred.type"
-        :type="pred.type"
-        :prediction="pred.prediction"
-        :line="pred.line"
-        :confidence="pred.confidence"
-        :is-value-bet="pred.is_value_bet"
+        v-for="prediction in predictions"
+        :key="prediction.type"
+        :type="prediction.type"
+        :prediction="prediction.prediction"
+        :line="prediction.line"
+        :confidence="prediction.confidence"
+        :is-value-bet="prediction.is_value_bet"
       />
     </div>
-    <div v-else class="pb-3 border-b border-border">
-      <span class="text-xs text-muted-foreground/50 italic">Belum ada prediksi</span>
-    </div>
+    <p v-else class="mb-3 text-xs italic text-muted-foreground/65">Belum ada prediksi</p>
 
-    <!-- Row 5: actions -->
-    <div class="flex items-center gap-2">
+    <div class="mt-auto flex items-center gap-2 border-t border-border pt-3">
+      <button
+        :class="[
+          'flex h-9 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors',
+          inCart
+            ? 'border-brand-yellow/60 bg-brand-yellow/20 text-brand-ink'
+            : 'border-border bg-card text-muted-foreground hover:border-primary/25 hover:bg-primary/5 hover:text-primary',
+        ]"
+        :aria-label="inCart ? 'Hapus dari prediction queue' : 'Tambah ke prediction queue'"
+        @click="toggleCart"
+      >
+        <ShoppingBag v-if="inCart" class="size-3.5" />
+        <Plus v-else class="size-3.5" />
+        <span class="hidden 2xl:inline">{{ inCart ? 'Queued' : 'Queue' }}</span>
+      </button>
       <NuxtLink
         :to="`/matches/${match.id}`"
-        class="flex-1 text-center text-xs font-semibold text-muted-foreground hover:text-[#5478FF] py-1.5 rounded-lg hover:bg-[#5478FF]/5 transition-colors flex items-center justify-center gap-1"
-        @click.stop
+        class="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 text-xs font-bold text-white transition-colors hover:bg-brand-ink"
       >
-        Lihat Detail
-        <ArrowRight class="w-3 h-3" />
+        Match intelligence
+        <ArrowUpRight class="size-3.5" />
       </NuxtLink>
     </div>
-  </div>
+  </article>
 </template>

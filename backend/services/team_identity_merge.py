@@ -27,6 +27,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.models.database import TeamCanonical, TeamAliasCanonical, TeamProviderId
+from backend.services.canonical_identity_resolver import resolve_canonical_id
 
 # Kolom yang menunjuk identitas dan ikut dipindah saat merge.
 REF_COLUMNS: tuple[str, ...] = (
@@ -46,11 +47,40 @@ def merge_canonical_entities(db: Session, survivor_id: int, loser_id: int) -> di
     """
     if survivor_id == loser_id:
         raise ValueError("survivor dan loser tidak boleh sama")
+    resolved_survivor = resolve_canonical_id(db, survivor_id)
+    if resolved_survivor is None:
+        raise ValueError(f"survivor {survivor_id} tidak ditemukan")
+    survivor_id = int(resolved_survivor)
+    survivor = db.get(TeamCanonical, survivor_id)
+    if survivor is None:
+        raise ValueError(f"survivor {survivor_id} tidak ditemukan")
     loser = db.query(TeamCanonical).filter(TeamCanonical.id == loser_id).first()
-    if loser is None or loser.status == "MERGED":
-        return {"aliases": 0, "providers": 0, "refs": 0, "skipped": True}
+    empty = {
+        "aliases": 0,
+        "providers": 0,
+        "refs": 0,
+        "redirects": 0,
+        "skipped": True,
+    }
+    if loser is None:
+        return empty
+    if loser.status == "MERGED":
+        if loser.merged_into_canonical_id is None:
+            loser.merged_into_canonical_id = survivor_id
+            return {**empty, "redirects": 1}
+        if resolve_canonical_id(db, loser_id) != survivor_id:
+            raise ValueError(
+                f"loser {loser_id} sudah diarahkan ke canonical lain"
+            )
+        return empty
 
-    stat = {"aliases": 0, "providers": 0, "refs": 0, "skipped": False}
+    stat = {
+        "aliases": 0,
+        "providers": 0,
+        "refs": 0,
+        "redirects": 0,
+        "skipped": False,
+    }
 
     # 1. Alias — DISALIN, karena entitas MERGED tak lagi dibaca.
     have = {
@@ -86,4 +116,6 @@ def merge_canonical_entities(db: Session, survivor_id: int, loser_id: int) -> di
 
     # 4. Tandai, jangan hapus.
     loser.status = "MERGED"
+    loser.merged_into_canonical_id = survivor_id
+    stat["redirects"] = 1
     return stat

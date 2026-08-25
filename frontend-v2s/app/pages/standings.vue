@@ -56,12 +56,12 @@ const competitions = computed(() => {
 // Auto-select saat data load
 watch(continents, (data) => {
   if (!data?.length || selectedContinent.value) return
-  selectedContinent.value = data[0].continent
-  const firstCountry = data[0].countries[0]
+  selectedContinent.value = data[0]!.continent
+  const firstCountry = data[0]!.countries[0]
   if (firstCountry) {
     selectedCountry.value = firstCountry.country
     if (firstCountry.competitions.length) {
-      selectedLeague.value = firstCountry.competitions[0].id
+      selectedLeague.value = firstCountry.competitions[0]!.id
     }
   }
 }, { immediate: true })
@@ -162,7 +162,7 @@ async function scrapeAllStandings() {
 onUnmounted(() => { if (countdownTimer) clearInterval(countdownTimer) })
 
 function rowBorderClass(pos: number, total: number): string {
-  if (pos <= 4)           return 'border-l-2 border-[#53CBF3]'
+  if (pos <= 4)           return 'border-l-2 border-brand-cyan'
   if (pos === 5)          return 'border-l-2 border-amber-400'
   if (pos > total - 3)   return 'border-l-2 border-red-400'
   return 'border-l-2 border-transparent'
@@ -177,9 +177,9 @@ function gdClass(gd: number): string {
 
 <template>
   <div class="min-h-screen bg-background">
-    <PageHeader title="Klasemen" subtitle="Tabel liga dan posisi tim" />
+    <PageHeader eyebrow="Analysis" title="Klasemen" subtitle="Posisi, form, dan performa tim per kompetisi" />
 
-    <div class="p-6 md:p-8 space-y-5">
+    <div class="space-y-5 p-4 sm:p-6 lg:p-8">
 
       <!-- Skeleton saat leagues loading -->
       <div v-if="leaguesPending" class="space-y-3">
@@ -200,7 +200,7 @@ function gdClass(gd: number): string {
               :class="[
                 'px-3 py-1.5 rounded-full text-sm font-medium transition-colors',
                 selectedContinent === cont.continent
-                  ? 'bg-[#111FA2] text-white'
+                  ? 'bg-primary text-white'
                   : 'bg-muted text-muted-foreground hover:bg-muted/70',
               ]"
               @click="selectedContinent = cont.continent"
@@ -220,7 +220,7 @@ function gdClass(gd: number): string {
               :class="[
                 'px-3 py-1.5 rounded-full text-sm font-medium transition-colors',
                 selectedCountry === ctry.country
-                  ? 'bg-[#53CBF3] text-white'
+                  ? 'bg-brand-cyan text-white'
                   : 'bg-muted text-muted-foreground hover:bg-muted/70',
               ]"
               @click="selectedCountry = ctry.country"
@@ -240,7 +240,7 @@ function gdClass(gd: number): string {
               :class="[
                 'px-3 py-1.5 rounded-full text-sm font-medium transition-colors flex items-center gap-1.5',
                 selectedLeague === comp.id
-                  ? 'bg-[#5478FF] text-white'
+                  ? 'bg-brand-blue text-white'
                   : 'bg-muted text-muted-foreground hover:bg-muted/70',
               ]"
               @click="selectedLeague = comp.id"
@@ -271,7 +271,7 @@ function gdClass(gd: number): string {
                 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-40',
                 scrapingAll
                   ? 'bg-muted text-muted-foreground cursor-not-allowed'
-                  : 'bg-[#111FA2]/10 text-[#111FA2] hover:bg-[#111FA2]/20',
+                  : 'bg-primary/10 text-primary hover:bg-primary/20',
               ]"
               @click="scrapeAllStandings"
             >
@@ -285,7 +285,7 @@ function gdClass(gd: number): string {
                 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-40',
                 refreshing
                   ? 'bg-muted text-muted-foreground cursor-not-allowed'
-                  : 'bg-[#53CBF3]/15 text-[#0a5f80] hover:bg-[#53CBF3]/25',
+                  : 'bg-brand-cyan/15 text-info-foreground hover:bg-brand-cyan/25',
               ]"
               @click="refreshStandings"
             >
@@ -296,10 +296,10 @@ function gdClass(gd: number): string {
           </div>
         </div>
         <!-- Pesan scrape all -->
-        <div v-if="scrapeAllMsg" class="flex items-center justify-between gap-3 px-5 py-2 text-xs text-[#0a5f80] bg-[#53CBF3]/10 border-b border-[#53CBF3]/20">
+        <div v-if="scrapeAllMsg" class="flex items-center justify-between gap-3 px-5 py-2 text-xs text-info-foreground bg-brand-cyan/10 border-b border-brand-cyan/20">
           <span>{{ scrapeAllMsg }}</span>
           <button
-            class="shrink-0 font-semibold underline underline-offset-2 hover:text-[#111FA2] transition-colors"
+            class="shrink-0 font-semibold underline underline-offset-2 hover:text-primary transition-colors"
             @click="fetchStandings"
           >
             Muat ulang
@@ -340,7 +340,7 @@ function gdClass(gd: number): string {
             <!-- Group header (hanya muncul kalau ada beberapa grup) -->
             <div
               v-if="group.name"
-              class="px-5 py-2 text-xs font-bold uppercase tracking-wider text-[#111FA2] bg-[#5478FF]/5 border-b border-border"
+              class="px-5 py-2 text-xs font-bold uppercase tracking-wider text-primary bg-brand-blue/5 border-b border-border"
             >
               {{ group.name }}
             </div>
@@ -367,7 +367,7 @@ function gdClass(gd: number): string {
                 >
                   <td class="px-5 py-2.5 text-muted-foreground tabular-nums text-xs">{{ row.position }}</td>
                   <td class="px-3 py-2.5 font-medium text-foreground">{{ row.team_name }}</td>
-                  <td class="px-2 py-2.5 text-center tabular-nums text-muted-foreground">{{ row.matches_played }}</td>
+                  <td class="px-2 py-2.5 text-center tabular-nums text-muted-foreground">{{ row.played }}</td>
                   <td class="px-2 py-2.5 text-center tabular-nums font-medium text-green-600">{{ row.wins }}</td>
                   <td class="px-2 py-2.5 text-center tabular-nums text-muted-foreground">{{ row.draws }}</td>
                   <td class="px-2 py-2.5 text-center tabular-nums text-red-400">{{ row.losses }}</td>
@@ -385,7 +385,7 @@ function gdClass(gd: number): string {
           <!-- Legend -->
           <div class="flex flex-wrap items-center gap-5 px-5 py-3 border-t border-border text-xs text-muted-foreground">
             <span class="flex items-center gap-1.5">
-              <span class="inline-block w-2.5 h-2.5 rounded-sm bg-[#53CBF3]" />
+              <span class="inline-block w-2.5 h-2.5 rounded-sm bg-brand-cyan" />
               Kualifikasi UCL
             </span>
             <span class="flex items-center gap-1.5">
@@ -406,7 +406,7 @@ function gdClass(gd: number): string {
         >
           Belum ada data klasemen untuk liga ini.
           <button
-            class="mt-3 block mx-auto text-[#5478FF] hover:underline text-sm"
+            class="mt-3 block mx-auto text-brand-blue hover:underline text-sm"
             @click="refreshStandings"
           >
             Scrape sekarang →

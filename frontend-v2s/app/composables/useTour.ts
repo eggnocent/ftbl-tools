@@ -24,7 +24,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'sidebar-nav',
     title: '📌 Navigasi Utama',
-    body: 'Sidebar ini berisi semua halaman aplikasi:\n• Dashboard — daftar pertandingan\n• Value Bets — prediksi dengan edge tinggi\n• Standings — klasemen liga\n• Akurasi — track record model\n• Backtest — evaluasi historis\n• Riwayat — semua match selesai\n• Manual Book — panduan ini',
+    body: 'Navigasi dikelompokkan berdasarkan workflow:\n• Workspace — Dashboard & Value Bets\n• Analysis — klasemen, akurasi, backtest, dan riwayat\n• Data Operations — coverage serta scraping Tier A–C\n• Events — World Cup 2026\n\nDi desktop sidebar dapat dipadatkan. Di mobile, buka melalui tombol menu.',
     target: '[data-tour="sidebar-nav"]',
     route: '/',
     position: 'right',
@@ -32,10 +32,10 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'league-filter',
     title: '⚽ Filter Liga',
-    body: 'Pilih liga untuk memfilter pertandingan di dashboard. Liga dikelompokkan per benua → negara → kompetisi.\n\nKlik nama liga untuk mengaktifkan filter, klik lagi untuk menghapusnya. Badge "Cup" menandai kompetisi piala.',
+    body: 'Buka filter liga untuk mencari kompetisi berdasarkan nama atau kode. Liga dikelompokkan ke Tier A, B, dan C agar coverage datanya langsung terlihat.\n\nPilihan disimpan di URL sehingga tampilan bisa dibagikan atau dibuka ulang.',
     target: '[data-tour="league-filter"]',
     route: '/',
-    position: 'right',
+    position: 'bottom',
   },
   {
     id: 'filter-bar',
@@ -84,7 +84,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'match-card',
     title: '🃏 Kartu Pertandingan',
-    body: 'Setiap kartu menampilkan:\n• Nama kedua tim + skor (jika sudah selesai)\n• Liga & tanggal/jam kickoff\n• Badge prediksi jika sudah di-generate\n• Icon ⭐ untuk Best Bet\n\nKlik kartu untuk membuka halaman detail match — tempat kamu scrape lineup, odds, dan generate prediksi.',
+    body: 'Setiap kartu menyatukan konteks liga, tier data, kickoff, status, kedua tim, Best Bet, dan market predictions.\n\nTambahkan match ke Prediction Queue untuk batch processing, atau buka Match Intelligence untuk analisis lengkap.',
     target: '[data-tour="match-card"]',
     route: '/',
     position: 'bottom',
@@ -138,7 +138,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'done',
     title: '🎉 Walkthrough Selesai!',
-    body: 'Kamu sudah memahami alur kerja lengkap ftbl-tools.\n\n📋 Urutan ideal sebelum match:\n1. Refresh ESPN (jadwal)\n2. Scrape Stats per benua\n3. Hitung xG\n4. Scrape Lineup (~1 jam sebelum kickoff)\n5. Scrape Odds\n6. Generate Prediksi\n\nBuka Manual Book kapan saja untuk referensi cepat. Selamat menganalisis! ⚽',
+    body: 'Kamu sudah memahami workflow ftbl-tools.\n\nUrutan ideal sebelum match:\n1. Refresh fixture ESPN\n2. Lengkapi stats dan xG\n3. Scrape lineup (~1 jam sebelum kickoff)\n4. Refresh odds\n5. Generate prediction\n6. Audit hasil di Value Bets dan Accuracy\n\nBuka Manual Book kapan saja untuk referensi cepat.',
     target: null,
     route: null,
     position: 'center',

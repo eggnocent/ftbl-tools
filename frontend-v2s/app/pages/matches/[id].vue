@@ -115,7 +115,6 @@ interface TeamStats {
   avg_goals_against?: number | null
   goals_for?: number | null
   goals_against?: number | null
-  avg_goals_for?: number | null
   clean_sheets?: number | null
   clean_sheet_pct?: number | null
   form?: string | null
@@ -627,6 +626,9 @@ const awayPosition = computed(() =>
 // ─── Tab state ────────────────────────────────────────────────────────────────
 
 const activeTab = ref('prediksi')
+const matchContentWidthClass = computed(() =>
+  activeTab.value === 'prediksi' ? 'max-w-7xl' : 'max-w-[1600px]'
+)
 
 // ─── H2H tab state ────────────────────────────────────────────────────────────
 const h2hData = ref<any | null>(null)
@@ -698,6 +700,9 @@ const graphLineup = ref<GraphLineup | null>(null)
 const graphPlayerStats = ref<GraphPlayerStats | null>(null)
 const managerContext = ref<ManagerContext | null>(null)
 const teamStatistics = ref<MatchTeamStatistics | null>(null)
+const hasTeamStatisticsPanel = computed(() =>
+  ['NOT_AVAILABLE', 'AVAILABLE', 'PARTIAL'].includes(teamStatistics.value?.status ?? '')
+)
 
 // Label source dinamis — Tier A = WhoScored, Tier B/C fallback = Sofascore TeamStats
 const teamStatsSourceLabel = computed(() => {
@@ -1005,7 +1010,7 @@ function pickRichestStats(rows: TeamStats[] | null, teamName?: string): TeamStat
   }
   return [...pool].sort(
     (a, b) => score(b) - score(a) || (b.matches_played ?? 0) - (a.matches_played ?? 0),
-  )[0]
+  )[0] ?? null
 }
 
 // The legacy `/stats` endpoint can have goals/defensive fields while the
@@ -1014,17 +1019,20 @@ function pickRichestStats(rows: TeamStats[] | null, teamName?: string): TeamStat
 // comparison cards do not render a misleading blank when the graph payload is
 // already available.
 function mergeTeamStatisticsXg() {
+  const numberOr = (value: number | string | null | undefined, fallback: number | null | undefined) =>
+    typeof value === 'number' ? value : fallback
+
   for (const [side, current] of [['home', homeStats], ['away', awayStats] ] as const) {
     const provider = teamStatistics.value?.[side]?.stats
     if (!provider || !current.value) continue
     current.value = {
       ...current.value,
-      xg_per_match: provider.xg_for ?? current.value.xg_per_match,
-      xga_per_match: provider.xg_against ?? current.value.xga_per_match,
-      xg_home_pm: provider.xg_home ?? current.value.xg_home_pm,
-      xga_home_pm: provider.xga_home ?? current.value.xga_home_pm,
-      xg_away_pm: provider.xg_away ?? current.value.xg_away_pm,
-      xga_away_pm: provider.xga_away ?? current.value.xga_away_pm,
+      xg_per_match: numberOr(provider.xg_for, current.value.xg_per_match),
+      xga_per_match: numberOr(provider.xg_against, current.value.xga_per_match),
+      xg_home_pm: numberOr(provider.xg_home, current.value.xg_home_pm),
+      xga_home_pm: numberOr(provider.xga_home, current.value.xga_home_pm),
+      xg_away_pm: numberOr(provider.xg_away, current.value.xg_away_pm),
+      xga_away_pm: numberOr(provider.xga_away, current.value.xga_away_pm),
     }
   }
 }
@@ -1519,7 +1527,7 @@ function impliedPct(odds: number | undefined): string {
 function valueBetColorClass(edge: number): string {
   if (edge >= 0.15) return 'text-emerald-600'
   if (edge >= 0.1) return 'text-amber-500'
-  return 'text-[#5478FF]'
+  return 'text-brand-blue'
 }
 
 function impliedFromOdds(odds: number | undefined | null): number {
@@ -1607,8 +1615,8 @@ const oddsSummary = computed<OddsSummary | null>(() => {
 // ─── Prediction display helpers ───────────────────────────────────────────────
 
 const OUTCOME_COLORS: Record<string, string> = {
-  home: 'bg-[#5478FF]/15 text-[#111FA2]',
-  away: 'bg-[#53CBF3]/20 text-[#0a5f80]',
+  home: 'bg-brand-blue/15 text-primary',
+  away: 'bg-brand-cyan/20 text-info-foreground',
   draw: 'bg-muted text-muted-foreground',
   over: 'bg-emerald-100 text-emerald-800',
   under: 'bg-rose-100 text-rose-700',
@@ -1733,7 +1741,7 @@ function pmStat(fotmobPlayerId?: string | null): GraphPlayerStat | null {
 function ratingBadgeCls(r?: number | null): string {
   if (r == null) return ''
   if (r >= 7.5) return 'bg-emerald-100 text-emerald-700'
-  if (r >= 6.8) return 'bg-[#5478FF]/10 text-[#5478FF]'
+  if (r >= 6.8) return 'bg-brand-blue/10 text-brand-blue'
   if (r >= 6.0) return 'bg-amber-100 text-amber-700'
   return 'bg-rose-100 text-rose-600'
 }
@@ -1964,7 +1972,7 @@ onUnmounted(() => {
     >
       <AlertCircle class="w-10 h-10 text-muted-foreground" />
       <p class="text-muted-foreground">Pertandingan tidak ditemukan.</p>
-      <NuxtLink to="/" class="text-sm text-[#5478FF] hover:underline">
+      <NuxtLink to="/" class="text-sm text-brand-blue hover:underline">
         Kembali ke Dashboard
       </NuxtLink>
     </div>
@@ -1974,22 +1982,22 @@ onUnmounted(() => {
       <!-- ════════════════════════════════════════
            HEADER — sticky, di atas tabs
       ════════════════════════════════════════ -->
-      <div class="bg-card border-b border-border sticky top-0 z-10">
-        <div class="px-8 pt-5 pb-0">
+      <div class="sticky top-0 z-30 border-b border-border bg-card/95 shadow-[0_1px_0_hsl(var(--border))] backdrop-blur-xl">
+        <div class="px-4 pb-0 pt-4 sm:px-6 lg:px-8">
           <!-- Row 1: back + meta -->
-          <div class="flex items-center justify-between mb-5">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <NuxtLink
               to="/"
-              class="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+              class="ui-control-ghost min-h-8 px-2 text-xs"
             >
               <ArrowLeft class="w-4 h-4" />
               Kembali
             </NuxtLink>
 
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center justify-end gap-2">
               <button
-                class="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors"
-                :class="scrapeAllRunning ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#5478FF]/10 text-[#111FA2] hover:bg-[#5478FF]/20'"
+                class="flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors"
+                :class="scrapeAllRunning ? 'cursor-not-allowed bg-muted text-muted-foreground' : 'bg-primary/10 text-primary hover:bg-primary/15'"
                 :disabled="scrapeAllRunning"
                 @click="scrapeAllMatchData"
               >
@@ -1999,24 +2007,13 @@ onUnmounted(() => {
               </button>
 
               <!-- Status chip -->
-              <span
-                :class="[
-                  'text-xs font-medium px-2.5 py-1 rounded-full',
-                  match.status === 'finished'
-                    ? 'bg-muted text-muted-foreground'
-                    : match.status === 'in_progress'
-                    ? 'bg-green-100 text-green-700'
-                    : 'bg-[#53CBF3]/20 text-[#0a5f80]',
-                ]"
+              <StatusBadge
+                :tone="match.status === 'finished' ? 'neutral' : match.status === 'in_progress' ? 'live' : 'info'"
+                :dot="match.status === 'in_progress'"
+                size="md"
               >
                 <template v-if="match.status === 'in_progress'">
-                  <span class="inline-flex items-center gap-1.5">
-                    <span class="relative flex h-1.5 w-1.5">
-                      <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
-                      <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-green-500" />
-                    </span>
-                    Live
-                  </span>
+                  Live
                 </template>
                 <template v-else-if="match.status === 'finished'">
                   Selesai
@@ -2024,20 +2021,20 @@ onUnmounted(() => {
                 <template v-else>
                   {{ formatDate(match.match_date) }} · {{ formatTime(match.match_date) }}
                 </template>
-              </span>
+              </StatusBadge>
 
               <!-- Liga badge -->
-              <span class="text-xs px-2.5 py-1 rounded-full bg-muted text-muted-foreground">
+              <span class="hidden rounded-lg bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground sm:inline-flex">
                 {{ match.league }}
               </span>
             </div>
           </div>
 
           <!-- Row 2: Teams + Score -->
-          <div class="grid grid-cols-3 items-center gap-4 pb-5">
+          <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-3 pb-4 sm:gap-6 sm:pb-5">
             <!-- Home -->
             <div class="text-right space-y-1">
-              <p class="text-xl font-bold leading-tight">{{ match.home_team }}</p>
+              <p class="text-sm font-extrabold leading-tight sm:text-xl">{{ match.home_team }}</p>
               <p
                 v-if="homePosition"
                 class="text-xs text-muted-foreground"
@@ -2051,20 +2048,20 @@ onUnmounted(() => {
               <template
                 v-if="match.home_score != null && match.away_score != null"
               >
-                <p class="text-4xl font-extrabold tabular-nums tracking-tight">
+                <p class="text-2xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
                   {{ match.home_score }}
                   <span class="text-muted-foreground mx-1">–</span>
                   {{ match.away_score }}
                 </p>
               </template>
               <template v-else>
-                <p class="text-2xl font-semibold text-muted-foreground">vs</p>
+                <p class="rounded-xl bg-muted px-2.5 py-1.5 text-xs font-bold uppercase text-muted-foreground sm:text-sm">vs</p>
               </template>
             </div>
 
             <!-- Away -->
             <div class="text-left space-y-1">
-              <p class="text-xl font-bold leading-tight">{{ match.away_team }}</p>
+              <p class="text-sm font-extrabold leading-tight sm:text-xl">{{ match.away_team }}</p>
               <p
                 v-if="awayPosition"
                 class="text-xs text-muted-foreground"
@@ -2075,71 +2072,24 @@ onUnmounted(() => {
           </div>
 
           <!-- Row 3: Tabs -->
-          <div class="flex gap-0 border-t border-border -mx-8 px-8">
-            <button
-              v-for="tab in [
-                { key: 'prediksi', label: 'Prediksi', icon: Zap },
-                { key: 'statistik', label: 'Statistik', icon: TrendingUp },
-                { key: 'odds', label: 'Odds', icon: DollarSign },
-                { key: 'lineup', label: 'Lineup', icon: Users },
-                { key: 'h2h', label: 'H2H', icon: Clock },
-                { key: 'players', label: 'Stats Tim', icon: BarChart3 },
-              ]"
-              :key="tab.key"
-              :class="[
-                'flex items-center gap-1.5 px-4 py-3 text-sm font-medium border-b-2 transition-colors',
-                activeTab === tab.key
-                  ? 'border-[#5478FF] text-[#5478FF]'
-                  : 'border-transparent text-muted-foreground hover:text-foreground',
-              ]"
-              @click="activeTab = tab.key"
-            >
-              <component :is="tab.icon" class="w-4 h-4" />
-              {{ tab.label }}
-            </button>
-          </div>
+          <MatchTabNav v-model="activeTab" />
 
-          <div
+          <MatchScrapeStatus
             v-if="scrapeAllJob || scrapeAllError"
-            class="-mx-8 px-8 py-3 border-t border-border bg-muted/20"
-          >
-            <div class="flex items-center justify-between gap-4 text-xs">
-              <div class="flex items-center gap-3 flex-wrap">
-                <span class="font-semibold text-foreground">Scrape job</span>
-                <span
-                  :class="[
-                    'px-2 py-0.5 rounded-md font-semibold',
-                    scrapeAllJob?.status === 'SUCCESS' ? 'bg-emerald-100 text-emerald-700' :
-                    scrapeAllJob?.status === 'PARTIAL_SUCCESS' ? 'bg-amber-100 text-amber-700' :
-                    scrapeAllJob?.status === 'FAILED' ? 'bg-rose-100 text-rose-700' :
-                    'bg-muted text-muted-foreground',
-                  ]"
-                >
-                  {{ scrapeAllJob?.status ?? 'ERROR' }}
-                </span>
-                <span v-if="scrapeAllJob?.id" class="text-muted-foreground">#{{ scrapeAllJob.id }}</span>
-                <span v-if="scrapeAllError" class="text-rose-600">{{ scrapeAllError }}</span>
-                <span v-else-if="scrapeAllNote" class="text-sky-700">{{ scrapeAllNote }}</span>
-                <span v-else-if="scrapeAllJob?.error_summary" class="text-rose-600">{{ scrapeAllJob.error_summary }}</span>
-              </div>
-              <div class="hidden lg:flex items-center gap-2 text-muted-foreground">
-                <span>Provider mapping</span>
-                <span>History context</span>
-                <span>Lineup</span>
-                <span>Player stats</span>
-                <span>Manager</span>
-                <span>Odds</span>
-                <span>Final audit</span>
-              </div>
-            </div>
-          </div>
+            :job="scrapeAllJob"
+            :error="scrapeAllError"
+            :note="scrapeAllNote"
+          />
         </div>
       </div>
 
       <!-- ════════════════════════════════════════
            TAB CONTENT AREA
       ════════════════════════════════════════ -->
-      <div class="p-8 max-w-5xl mx-auto">
+      <div
+        data-layout="match-content"
+        :class="['mx-auto w-full p-4 sm:p-6 lg:p-8', matchContentWidthClass]"
+      >
 
         <!-- ┌─────────────────────────────────────┐
              │  TAB 1: PREDIKSI                    │
@@ -2147,19 +2097,19 @@ onUnmounted(() => {
         <div v-if="activeTab === 'prediksi'" data-tour="prediksi-section" class="space-y-6">
           <div
             v-if="shouldShowMarketReadinessNotice"
-            class="rounded-xl border border-amber-200 bg-amber-50 p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+            class="flex flex-col gap-4 rounded-2xl border border-warning/25 bg-warning/10 p-5 sm:flex-row sm:items-center sm:justify-between"
           >
             <div class="flex items-start gap-3">
-              <AlertCircle class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <AlertCircle class="mt-0.5 size-5 shrink-0 text-warning-foreground" />
               <div class="space-y-1">
-                <p class="font-semibold text-amber-900">
+                <p class="font-bold text-warning-foreground">
                   Best Bet ditahan sampai data inti taruhan siap.
                 </p>
                 <div class="flex flex-wrap gap-1.5">
                   <span
                     v-for="reason in predictionReadiness?.blocking_reason_codes ?? predictionReadiness?.reason_codes ?? []"
                     :key="reason"
-                    class="px-2 py-0.5 rounded-md bg-white/70 text-[11px] font-semibold text-amber-800"
+                    class="rounded-md bg-white/75 px-2 py-0.5 text-[11px] font-semibold text-warning-foreground"
                   >
                     {{ readinessReasonText(reason) }}
                   </span>
@@ -2170,7 +2120,7 @@ onUnmounted(() => {
             <button
               v-if="needsOddsRefresh"
               class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
-              :class="oddsScraping ? 'bg-muted text-muted-foreground' : 'bg-amber-600 text-white hover:bg-amber-700'"
+              :class="oddsScraping ? 'bg-muted text-muted-foreground' : 'bg-warning text-warning-foreground hover:bg-warning/85'"
               :disabled="oddsScraping"
               @click="scrapeOdds"
             >
@@ -2186,7 +2136,7 @@ onUnmounted(() => {
             class="bg-card rounded-2xl border border-border p-8 flex flex-col items-center gap-5"
           >
             <div class="flex items-center gap-3">
-              <Loader2 class="w-5 h-5 animate-spin text-[#5478FF]" />
+              <Loader2 class="w-5 h-5 animate-spin text-brand-blue" />
               <span class="font-semibold">Generating prediksi…</span>
               <span class="text-muted-foreground text-sm tabular-nums">
                 {{ elapsedFormatted }}
@@ -2217,8 +2167,8 @@ onUnmounted(() => {
           <!-- State: belum ada prediksi -->
           <template v-else-if="!hasPredictions">
             <div class="bg-card rounded-2xl border border-border p-12 flex flex-col items-center gap-6 text-center">
-              <div class="w-16 h-16 rounded-full bg-[#5478FF]/10 flex items-center justify-center">
-                <Zap class="w-7 h-7 text-[#5478FF]" />
+              <div class="w-16 h-16 rounded-full bg-brand-blue/10 flex items-center justify-center">
+                <Zap class="w-7 h-7 text-brand-blue" />
               </div>
               <div class="space-y-1">
                 <p class="font-semibold text-lg">Belum ada prediksi</p>
@@ -2231,7 +2181,7 @@ onUnmounted(() => {
                 <span class="text-muted-foreground">Musim data:</span>
                 <select
                   v-model="selectedSeason"
-                  class="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#5478FF]/40"
+                  class="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand-blue/40"
                 >
                   <option v-for="s in availableSeasons" :key="s" :value="s">{{ s }}</option>
                 </select>
@@ -2239,7 +2189,7 @@ onUnmounted(() => {
               <button
                 data-tour="predict-btn"
                 class="px-6 py-3 rounded-xl font-semibold text-white transition-opacity hover:opacity-90 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-                :class="backtestLoading ? 'bg-[#111FA2]/70' : 'bg-[#111FA2] hover:bg-[#0d1880]'"
+                :class="backtestLoading ? 'bg-primary/70' : 'bg-primary hover:bg-brand-ink'"
                 :disabled="backtestLoading"
                 @click="match.status === 'finished' ? runBacktest() : runPredict()"
               >
@@ -2257,9 +2207,9 @@ onUnmounted(() => {
             <!-- Best Bet card -->
             <div
               v-if="match.best_bet && !shouldShowMarketReadinessNotice"
-              class="rounded-2xl border p-6 space-y-4 bg-[#5478FF]/5 border border-[#5478FF]/20"
+              class="rounded-2xl border p-6 space-y-4 bg-brand-blue/5 border border-brand-blue/20"
             >
-              <p class="text-xs font-semibold uppercase tracking-wider text-[#5478FF]">
+              <p class="text-xs font-semibold uppercase tracking-wider text-brand-blue">
                 Best Bet
               </p>
 
@@ -2288,7 +2238,7 @@ onUnmounted(() => {
                   </div>
                   <div class="text-right">
                     <p class="text-xs text-muted-foreground mb-0.5">Kepercayaan</p>
-                    <p class="text-xl font-bold text-[#5478FF]">
+                    <p class="text-xl font-bold text-brand-blue">
                       {{ formatConfidencePct(match.best_bet.confidence) }}
                     </p>
                   </div>
@@ -2418,7 +2368,7 @@ onUnmounted(() => {
                   Minta AI memberi narasi pendukung; AI hanya menjadi fallback jika Best Bet model tidak tersedia.
                 </p>
                 <button
-                  class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg bg-[#5478FF]/10 text-[#5478FF] hover:bg-[#5478FF]/20 transition-colors"
+                  class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg bg-brand-blue/10 text-brand-blue hover:bg-brand-blue/20 transition-colors"
                   @click="generateAiAnalysis(false)"
                 >
                   ✨ Buat Analisis AI
@@ -2461,7 +2411,7 @@ onUnmounted(() => {
 
               <div
                 v-if="aiAnalysis.recommendation_status === 'MODEL_PRIMARY'"
-                class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 text-xs text-[#3656C9]"
+                class="rounded-xl border border-brand-blue/20 bg-brand-blue/5 p-4 text-xs text-[#3656C9]"
               >
                 Best Bet model adalah rekomendasi utama. Analis AI hanya memberikan narasi pendukung.
               </div>
@@ -2477,14 +2427,14 @@ onUnmounted(() => {
 
               <div
                 v-if="aiAnalysis.recommendation_status === 'AI_FALLBACK' && aiAnalysis.suggestion"
-                class="rounded-xl border border-[#5478FF]/20 bg-[#5478FF]/5 p-4 space-y-1.5"
+                class="rounded-xl border border-brand-blue/20 bg-brand-blue/5 p-4 space-y-1.5"
               >
-                  <p class="text-[11px] font-semibold uppercase tracking-wider text-[#5478FF]">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-brand-blue">
                     Best Bet Analis AI · Fallback
                   </p>
                   <div class="flex items-center gap-2 flex-wrap">
                     <span class="text-xs text-muted-foreground">{{ aiAnalysis.suggestion.label }}</span>
-                    <span class="px-2.5 py-1 rounded-lg text-sm font-semibold capitalize bg-[#5478FF]/10 text-[#5478FF]">
+                    <span class="px-2.5 py-1 rounded-lg text-sm font-semibold capitalize bg-brand-blue/10 text-brand-blue">
                       {{ aiAnalysis.suggestion.selection }}
                     </span>
                     <span v-if="aiAnalysis.suggestion.odds != null" class="px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-100 text-emerald-700 tabular-nums">
@@ -2524,7 +2474,7 @@ onUnmounted(() => {
                 <template v-if="match.status === 'finished'">
                   <button
                     class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
-                    :class="backtestLoading ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#111FA2]/10 text-[#111FA2] hover:bg-[#111FA2]/20'"
+                    :class="backtestLoading ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-primary/10 text-primary hover:bg-primary/20'"
                     :disabled="backtestLoading"
                     @click="runBacktest"
                   >
@@ -2540,7 +2490,7 @@ onUnmounted(() => {
                 <select
                   v-if="availableSeasons.length"
                   v-model="selectedSeason"
-                  class="px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#5478FF]/40"
+                  class="px-2.5 py-1.5 rounded-lg border border-border bg-card text-foreground text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-blue/40"
                   title="Musim data TeamStats yang dipakai"
                 >
                   <option v-for="s in availableSeasons" :key="s" :value="s">{{ s }}</option>
@@ -2593,9 +2543,9 @@ onUnmounted(() => {
             <!-- Sticky team header -->
             <div class="bg-card rounded-2xl border border-border overflow-hidden">
               <div class="grid grid-cols-3 items-center px-6 py-3 bg-muted/30">
-                <p class="font-semibold text-right text-[#5478FF] truncate">{{ match.home_team }}</p>
+                <p class="font-semibold text-right text-brand-blue truncate">{{ match.home_team }}</p>
                 <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground text-center">Statistik</p>
-                <p class="font-semibold text-left text-[#53CBF3] truncate">{{ match.away_team }}</p>
+                <p class="font-semibold text-left text-brand-cyan truncate">{{ match.away_team }}</p>
               </div>
               <div class="px-5 py-2 flex items-center justify-between text-xs text-muted-foreground border-t border-border bg-muted/10">
                 <span>Team stats: {{ teamStatsSourceLabel }}</span>
@@ -2604,31 +2554,27 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div class="bg-card rounded-2xl border border-border p-4">
-              <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Source</p>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-muted-foreground">
-                <span>Team stats: {{ teamStatsSourceLabel }}</span>
-                <span>Recent form: WhoScored DOM</span>
-                <span>Player stats: FotMob pre-match profile</span>
-                <span>Odds: 1xBet</span>
-                <span>FIFA ranking: FotMob</span>
-              </div>
-            </div>
-
             <div
-              v-if="teamStatistics?.status === 'NOT_AVAILABLE'"
-              class="bg-card rounded-2xl border border-border p-6 space-y-2"
+              :class="[
+                'grid gap-3 2xl:items-start',
+                hasTeamStatisticsPanel ? '2xl:grid-cols-12' : '2xl:grid-cols-1',
+              ]"
             >
-              <p class="font-semibold">WhoScored team statistics belum tersedia untuk stage ini.</p>
-              <p class="text-sm text-muted-foreground">
-                {{ teamStatistics.reason ?? 'WHOSCORED_TEAM_STATISTICS_NOT_AVAILABLE_FOR_STAGE' }}
-              </p>
-            </div>
+              <div v-if="hasTeamStatisticsPanel" data-layout="stats-main" class="min-w-0 2xl:col-span-8">
+                <div
+                  v-if="teamStatistics?.status === 'NOT_AVAILABLE'"
+                  class="bg-card rounded-2xl border border-border p-6 space-y-2"
+                >
+                  <p class="font-semibold">WhoScored team statistics belum tersedia untuk stage ini.</p>
+                  <p class="text-sm text-muted-foreground">
+                    {{ teamStatistics.reason ?? 'WHOSCORED_TEAM_STATISTICS_NOT_AVAILABLE_FOR_STAGE' }}
+                  </p>
+                </div>
 
-            <div
-              v-else-if="teamStatistics?.status === 'AVAILABLE' || teamStatistics?.status === 'PARTIAL'"
-              class="bg-card rounded-2xl border border-border overflow-hidden"
-            >
+                <div
+                  v-else-if="teamStatistics?.status === 'AVAILABLE' || teamStatistics?.status === 'PARTIAL'"
+                  class="bg-card rounded-2xl border border-border overflow-hidden"
+                >
               <div class="px-5 py-3 border-b border-border bg-muted/30 flex items-center justify-between gap-4">
                 <div>
                   <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">{{ teamStatsSourceLabel }}</p>
@@ -2846,16 +2792,35 @@ onUnmounted(() => {
                 </div>
               </div>
 
-              <div class="px-5 py-3 bg-muted/20 border-t border-border text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
-                <span>home ws id: {{ teamStatistics.home?.whoscored_team_id ?? '—' }}</span>
-                <span>away ws id: {{ teamStatistics.away?.whoscored_team_id ?? '—' }}</span>
-                <span>field completeness: {{ teamStatistics.metadata?.field_completeness != null ? Math.round(teamStatistics.metadata.field_completeness * 100) + '%' : '—' }}</span>
-                <span>updated: {{ teamStatistics.metadata?.updated_at ? new Date(teamStatistics.metadata.updated_at).toLocaleString('id-ID') : '—' }}</span>
+                  <div class="px-5 py-3 bg-muted/20 border-t border-border text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
+                    <span>home ws id: {{ teamStatistics.home?.whoscored_team_id ?? '—' }}</span>
+                    <span>away ws id: {{ teamStatistics.away?.whoscored_team_id ?? '—' }}</span>
+                    <span>field completeness: {{ teamStatistics.metadata?.field_completeness != null ? Math.round(teamStatistics.metadata.field_completeness * 100) + '%' : '—' }}</span>
+                    <span>updated: {{ teamStatistics.metadata?.updated_at ? new Date(teamStatistics.metadata.updated_at).toLocaleString('id-ID') : '—' }}</span>
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <!-- Match graph summary -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
+              <aside
+                :class="[
+                  'space-y-3',
+                  hasTeamStatisticsPanel ? '2xl:col-span-4 2xl:sticky 2xl:top-40' : '',
+                ]"
+                aria-label="Statistical context"
+              >
+                <div class="bg-card rounded-2xl border border-border p-4">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-2">Data sources</p>
+                  <div class="grid grid-cols-1 gap-2 text-xs text-muted-foreground sm:grid-cols-2 2xl:grid-cols-1">
+                    <span>Team stats: {{ teamStatsSourceLabel }}</span>
+                    <span>Recent form: WhoScored DOM</span>
+                    <span>Player stats: FotMob pre-match profile</span>
+                    <span>Odds: 1xBet</span>
+                    <span>FIFA ranking: FotMob</span>
+                  </div>
+                </div>
+
+                <!-- Match graph summary -->
+                <div class="grid grid-cols-1 gap-2">
               <div class="bg-card rounded-2xl border border-border p-5 space-y-3">
                 <div class="flex items-center justify-between">
                   <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">FIFA Ranking</p>
@@ -2865,7 +2830,7 @@ onUnmounted(() => {
                 </div>
                 <div class="grid grid-cols-3 items-center gap-3">
                   <div class="text-right">
-                    <p class="text-2xl font-bold text-[#5478FF]">#{{ dataSummary?.fifa_ranking?.home?.rank ?? '—' }}</p>
+                    <p class="text-2xl font-bold text-brand-blue">#{{ dataSummary?.fifa_ranking?.home?.rank ?? '—' }}</p>
                     <p class="text-xs text-muted-foreground tabular-nums">{{ dataSummary?.fifa_ranking?.home?.points?.toFixed?.(2) ?? '—' }} pts</p>
                   </div>
                   <div class="text-center text-xs text-muted-foreground">
@@ -2873,7 +2838,7 @@ onUnmounted(() => {
                     <span class="font-semibold tabular-nums">{{ dataSummary?.fifa_ranking?.ranking_gap ?? '—' }}</span>
                   </div>
                   <div>
-                    <p class="text-2xl font-bold text-[#0a5f80]">#{{ dataSummary?.fifa_ranking?.away?.rank ?? '—' }}</p>
+                    <p class="text-2xl font-bold text-info-foreground">#{{ dataSummary?.fifa_ranking?.away?.rank ?? '—' }}</p>
                     <p class="text-xs text-muted-foreground tabular-nums">{{ dataSummary?.fifa_ranking?.away?.points?.toFixed?.(2) ?? '—' }} pts</p>
                   </div>
                 </div>
@@ -2919,15 +2884,15 @@ onUnmounted(() => {
                   <span class="px-2 py-1 rounded bg-muted text-muted-foreground">Odds: {{ graphOdds?.status ?? '—' }}</span>
                 </div>
               </div>
-            </div>
+                </div>
 
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-2">
+                <div class="grid grid-cols-1 gap-2">
               <div class="bg-card rounded-2xl border border-border p-5 space-y-2">
                 <p class="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Managers</p>
                 <div class="flex items-center justify-between gap-3 text-sm">
-                  <span class="font-semibold text-[#5478FF] truncate">{{ dataSummary?.manager_context?.home?.manager_name ?? managerContext?.home?.manager_name ?? '—' }}</span>
+                  <span class="font-semibold text-brand-blue truncate">{{ dataSummary?.manager_context?.home?.manager_name ?? managerContext?.home?.manager_name ?? '—' }}</span>
                   <span class="text-muted-foreground">vs</span>
-                  <span class="font-semibold text-[#0a5f80] truncate text-right">{{ dataSummary?.manager_context?.away?.manager_name ?? managerContext?.away?.manager_name ?? '—' }}</span>
+                  <span class="font-semibold text-info-foreground truncate text-right">{{ dataSummary?.manager_context?.away?.manager_name ?? managerContext?.away?.manager_name ?? '—' }}</span>
                 </div>
               </div>
               <div class="bg-card rounded-2xl border border-border p-5 space-y-2">
@@ -2954,6 +2919,8 @@ onUnmounted(() => {
                   <span class="font-semibold">{{ graphOdds?.latest_snapshot_at ? new Date(graphOdds.latest_snapshot_at).toLocaleString('id-ID') : '—' }}</span>
                 </div>
               </div>
+                </div>
+              </aside>
             </div>
 
             <!-- 2 kolom eksplisit agar card langsung nempel satu sama lain -->
@@ -2999,25 +2966,25 @@ onUnmounted(() => {
                 ]" :key="row.label">
                   <div class="px-5 py-3 space-y-1.5">
                     <div class="grid grid-cols-3 items-center gap-2">
-                      <p :class="['text-right font-bold tabular-nums text-sm', statComparison(row.hv, row.av, row.low).homeWins ? 'text-[#5478FF]' : 'text-foreground']">
+                      <p :class="['text-right font-bold tabular-nums text-sm', statComparison(row.hv, row.av, row.low).homeWins ? 'text-brand-blue' : 'text-foreground']">
                         {{ formatStat(row.hv) }}
                       </p>
                       <p class="text-xs text-muted-foreground text-center">{{ row.label }}</p>
-                      <p :class="['text-left font-bold tabular-nums text-sm', statComparison(row.hv, row.av, row.low).awayWins ? 'text-[#53CBF3]' : 'text-foreground']">
+                      <p :class="['text-left font-bold tabular-nums text-sm', statComparison(row.hv, row.av, row.low).awayWins ? 'text-brand-cyan' : 'text-foreground']">
                         {{ formatStat(row.av) }}
                       </p>
                     </div>
                     <div v-if="row.hv != null && row.av != null" class="h-1.5 bg-muted rounded-full overflow-hidden flex">
-                      <div class="h-full bg-[#5478FF] rounded-l-full" :style="{ width: barWidth(row.hv, row.av) }" />
-                      <div class="h-full bg-[#53CBF3] rounded-r-full flex-1" />
+                      <div class="h-full bg-brand-blue rounded-l-full" :style="{ width: barWidth(row.hv, row.av) }" />
+                      <div class="h-full bg-brand-cyan rounded-r-full flex-1" />
                     </div>
                   </div>
                 </template>
                 <!-- PPDA -->
                 <div v-if="homeStats?.ppda != null || awayStats?.ppda != null" class="px-5 py-3 grid grid-cols-3 items-center gap-2">
-                  <p :class="['text-right font-bold tabular-nums text-sm', statComparison(homeStats?.ppda, awayStats?.ppda, true).homeWins ? 'text-[#5478FF]' : 'text-foreground']">{{ formatStat(homeStats?.ppda) }}</p>
+                  <p :class="['text-right font-bold tabular-nums text-sm', statComparison(homeStats?.ppda, awayStats?.ppda, true).homeWins ? 'text-brand-blue' : 'text-foreground']">{{ formatStat(homeStats?.ppda) }}</p>
                   <div class="text-center"><p class="text-xs text-muted-foreground">PPDA</p><p class="text-[9px] text-muted-foreground/50">kecil = lebih baik</p></div>
-                  <p :class="['text-left font-bold tabular-nums text-sm', statComparison(homeStats?.ppda, awayStats?.ppda, true).awayWins ? 'text-[#53CBF3]' : 'text-foreground']">{{ formatStat(awayStats?.ppda) }}</p>
+                  <p :class="['text-left font-bold tabular-nums text-sm', statComparison(homeStats?.ppda, awayStats?.ppda, true).awayWins ? 'text-brand-cyan' : 'text-foreground']">{{ formatStat(awayStats?.ppda) }}</p>
                 </div>
                 <!-- Clean sheets -->
                 <div v-if="homeStats?.clean_sheets != null || awayStats?.clean_sheets != null" class="px-5 py-3 grid grid-cols-3 items-center gap-2">
@@ -3057,14 +3024,14 @@ onUnmounted(() => {
                 <!-- Matchup rows -->
                 <div v-if="homeStats?.xg_home_pm != null && awayStats?.xga_away_pm != null" class="px-5 py-2.5 space-y-0.5">
                   <div class="grid grid-cols-3 items-center gap-2">
-                    <p class="text-right text-sm font-semibold tabular-nums text-[#5478FF]/80">{{ formatStat(homeStats?.xg_home_pm) }}</p>
+                    <p class="text-right text-sm font-semibold tabular-nums text-brand-blue/80">{{ formatStat(homeStats?.xg_home_pm) }}</p>
                     <p class="text-xs text-muted-foreground text-center">xG Kand vs xGA Tand</p>
-                    <p class="text-left text-sm font-semibold tabular-nums text-[#53CBF3]/80">{{ formatStat(awayStats?.xga_away_pm) }}</p>
+                    <p class="text-left text-sm font-semibold tabular-nums text-brand-cyan/80">{{ formatStat(awayStats?.xga_away_pm) }}</p>
                   </div>
                   <div class="grid grid-cols-3 items-center gap-2">
-                    <p class="text-right text-sm font-semibold tabular-nums text-[#5478FF]/80">{{ formatStat(homeStats?.xga_home_pm) }}</p>
+                    <p class="text-right text-sm font-semibold tabular-nums text-brand-blue/80">{{ formatStat(homeStats?.xga_home_pm) }}</p>
                     <p class="text-xs text-muted-foreground text-center">xGA Kand vs xG Tand</p>
-                    <p class="text-left text-sm font-semibold tabular-nums text-[#53CBF3]/80">{{ formatStat(awayStats?.xg_away_pm) }}</p>
+                    <p class="text-left text-sm font-semibold tabular-nums text-brand-cyan/80">{{ formatStat(awayStats?.xg_away_pm) }}</p>
                   </div>
                 </div>
               </div>
@@ -3253,11 +3220,11 @@ onUnmounted(() => {
               </div>
               <div class="divide-y divide-border/60">
                 <div class="px-5 py-3 grid grid-cols-3 items-center gap-2">
-                  <p :class="['text-right text-lg font-bold tabular-nums', (wsStats.home?.rating ?? 0) >= (wsStats.away?.rating ?? 0) ? 'text-[#5478FF]' : 'text-foreground']">
+                  <p :class="['text-right text-lg font-bold tabular-nums', (wsStats.home?.rating ?? 0) >= (wsStats.away?.rating ?? 0) ? 'text-brand-blue' : 'text-foreground']">
                     {{ wsStats.home?.rating?.toFixed(2) ?? '—' }}
                   </p>
                   <p class="text-xs text-muted-foreground text-center">Rating WS</p>
-                  <p :class="['text-left text-lg font-bold tabular-nums', (wsStats.away?.rating ?? 0) > (wsStats.home?.rating ?? 0) ? 'text-[#53CBF3]' : 'text-foreground']">
+                  <p :class="['text-left text-lg font-bold tabular-nums', (wsStats.away?.rating ?? 0) > (wsStats.home?.rating ?? 0) ? 'text-brand-cyan' : 'text-foreground']">
                     {{ wsStats.away?.rating?.toFixed(2) ?? '—' }}
                   </p>
                 </div>
@@ -3302,7 +3269,7 @@ onUnmounted(() => {
                 data-tour="scrape-odds"
                 :disabled="oddsScraping"
                 class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all"
-                :class="oddsScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#53CBF3]/20 text-[#0a5f80] hover:bg-[#53CBF3]/30'"
+                :class="oddsScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-brand-cyan/20 text-info-foreground hover:bg-brand-cyan/30'"
                 @click="scrapeOdds"
               >
                 <Loader2 v-if="oddsScraping" class="w-4 h-4 animate-spin" />
@@ -3357,11 +3324,11 @@ onUnmounted(() => {
                   <div class="flex items-center gap-5 text-right">
                     <div v-if="vb.confidence != null">
                       <p class="text-xs text-emerald-700/70">Model</p>
-                      <p class="font-semibold tabular-nums text-emerald-800">{{ Math.round(vb.confidence * 100) }}%</p>
+                      <p class="font-semibold tabular-nums text-emerald-800">{{ Math.round(vb.confidence! * 100) }}%</p>
                     </div>
                     <div v-if="vb.implied_prob != null">
                       <p class="text-xs text-emerald-700/70">Implied</p>
-                      <p class="font-semibold tabular-nums text-emerald-800">{{ Math.round(vb.implied_prob * 100) }}%</p>
+                      <p class="font-semibold tabular-nums text-emerald-800">{{ Math.round(vb.implied_prob! * 100) }}%</p>
                     </div>
                     <div v-if="vb.edge_pct != null">
                       <p class="text-xs text-emerald-700/70">Edge</p>
@@ -3379,9 +3346,9 @@ onUnmounted(() => {
               </div>
               <div class="px-5 py-4">
                 <div class="grid grid-cols-3 gap-3">
-                  <div class="text-center p-3 rounded-xl bg-[#5478FF]/5 border border-[#5478FF]/10">
+                  <div class="text-center p-3 rounded-xl bg-brand-blue/5 border border-brand-blue/10">
                     <p class="text-xs text-muted-foreground mb-1">Kandang</p>
-                    <p class="text-xl font-bold tabular-nums text-[#5478FF]">{{ oddsSummary.h2h.home.toFixed(2) }}</p>
+                    <p class="text-xl font-bold tabular-nums text-brand-blue">{{ oddsSummary.h2h.home.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground mt-0.5">{{ Math.round(oddsSummary.h2h.implied_home * 100) }}%</p>
                   </div>
                   <div class="text-center p-3 rounded-xl bg-muted/30 border border-border">
@@ -3389,9 +3356,9 @@ onUnmounted(() => {
                     <p class="text-xl font-bold tabular-nums text-foreground">{{ oddsSummary.h2h.draw.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground mt-0.5">{{ Math.round(oddsSummary.h2h.implied_draw * 100) }}%</p>
                   </div>
-                  <div class="text-center p-3 rounded-xl bg-[#53CBF3]/10 border border-[#53CBF3]/20">
+                  <div class="text-center p-3 rounded-xl bg-brand-cyan/10 border border-brand-cyan/20">
                     <p class="text-xs text-muted-foreground mb-1">Tandang</p>
-                    <p class="text-xl font-bold tabular-nums text-[#0a5f80]">{{ oddsSummary.h2h.away.toFixed(2) }}</p>
+                    <p class="text-xl font-bold tabular-nums text-info-foreground">{{ oddsSummary.h2h.away.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground mt-0.5">{{ Math.round(oddsSummary.h2h.implied_away * 100) }}%</p>
                   </div>
                 </div>
@@ -3440,12 +3407,12 @@ onUnmounted(() => {
                   </p>
                   <div class="text-center">
                     <p class="text-xs text-muted-foreground mb-0.5">Kandang</p>
-                    <p class="font-bold tabular-nums text-[#5478FF]">{{ s.home.toFixed(2) }}</p>
+                    <p class="font-bold tabular-nums text-brand-blue">{{ s.home.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground">{{ Math.round(s.implied_home * 100) }}%</p>
                   </div>
                   <div class="text-center">
                     <p class="text-xs text-muted-foreground mb-0.5">Tandang</p>
-                    <p class="font-bold tabular-nums text-[#0a5f80]">{{ s.away.toFixed(2) }}</p>
+                    <p class="font-bold tabular-nums text-info-foreground">{{ s.away.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground">{{ Math.round(s.implied_away * 100) }}%</p>
                   </div>
                 </div>
@@ -3479,7 +3446,7 @@ onUnmounted(() => {
                   </div>
                   <div class="text-center">
                     <p class="text-[10px] text-muted-foreground mb-0.5">Kandang</p>
-                    <p class="font-bold tabular-nums text-[#5478FF]">{{ eu.home?.toFixed(2) ?? '—' }}</p>
+                    <p class="font-bold tabular-nums text-brand-blue">{{ eu.home?.toFixed(2) ?? '—' }}</p>
                   </div>
                   <div v-if="eu.draw != null" class="text-center">
                     <p class="text-[10px] text-muted-foreground mb-0.5">Seri</p>
@@ -3487,7 +3454,7 @@ onUnmounted(() => {
                   </div>
                   <div class="text-center">
                     <p class="text-[10px] text-muted-foreground mb-0.5">Tandang</p>
-                    <p class="font-bold tabular-nums text-[#0a5f80]">{{ eu.away?.toFixed(2) ?? '—' }}</p>
+                    <p class="font-bold tabular-nums text-info-foreground">{{ eu.away?.toFixed(2) ?? '—' }}</p>
                   </div>
                 </div>
               </div>
@@ -3539,13 +3506,13 @@ onUnmounted(() => {
                 <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">Draw No Bet</p>
               </div>
               <div class="px-5 py-4 grid grid-cols-2 gap-4">
-                <div class="text-center p-3 rounded-xl bg-[#5478FF]/5 border border-[#5478FF]/10">
+                <div class="text-center p-3 rounded-xl bg-brand-blue/5 border border-brand-blue/10">
                   <p class="text-xs text-muted-foreground mb-1">Kandang</p>
-                  <p class="text-xl font-bold tabular-nums text-[#5478FF]">{{ oddsSummary.dnb.home.toFixed(2) }}</p>
+                  <p class="text-xl font-bold tabular-nums text-brand-blue">{{ oddsSummary.dnb.home.toFixed(2) }}</p>
                 </div>
-                <div class="text-center p-3 rounded-xl bg-[#53CBF3]/10 border border-[#53CBF3]/20">
+                <div class="text-center p-3 rounded-xl bg-brand-cyan/10 border border-brand-cyan/20">
                   <p class="text-xs text-muted-foreground mb-1">Tandang</p>
-                  <p class="text-xl font-bold tabular-nums text-[#0a5f80]">{{ oddsSummary.dnb.away.toFixed(2) }}</p>
+                  <p class="text-xl font-bold tabular-nums text-info-foreground">{{ oddsSummary.dnb.away.toFixed(2) }}</p>
                 </div>
               </div>
             </div>
@@ -3557,9 +3524,9 @@ onUnmounted(() => {
               </div>
               <div class="px-5 py-4">
                 <div class="grid grid-cols-3 gap-3">
-                  <div class="text-center p-3 rounded-xl bg-[#5478FF]/5 border border-[#5478FF]/10">
+                  <div class="text-center p-3 rounded-xl bg-brand-blue/5 border border-brand-blue/10">
                     <p class="text-xs text-muted-foreground mb-1">Kandang</p>
-                    <p class="text-xl font-bold tabular-nums text-[#5478FF]">{{ oddsSummary.h2h_ht.home.toFixed(2) }}</p>
+                    <p class="text-xl font-bold tabular-nums text-brand-blue">{{ oddsSummary.h2h_ht.home.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground mt-0.5">{{ Math.round(oddsSummary.h2h_ht.implied_home * 100) }}%</p>
                   </div>
                   <div class="text-center p-3 rounded-xl bg-muted/30 border border-border">
@@ -3567,9 +3534,9 @@ onUnmounted(() => {
                     <p class="text-xl font-bold tabular-nums text-foreground">{{ oddsSummary.h2h_ht.draw.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground mt-0.5">{{ Math.round(oddsSummary.h2h_ht.implied_draw * 100) }}%</p>
                   </div>
-                  <div class="text-center p-3 rounded-xl bg-[#53CBF3]/10 border border-[#53CBF3]/20">
+                  <div class="text-center p-3 rounded-xl bg-brand-cyan/10 border border-brand-cyan/20">
                     <p class="text-xs text-muted-foreground mb-1">Tandang</p>
-                    <p class="text-xl font-bold tabular-nums text-[#0a5f80]">{{ oddsSummary.h2h_ht.away.toFixed(2) }}</p>
+                    <p class="text-xl font-bold tabular-nums text-info-foreground">{{ oddsSummary.h2h_ht.away.toFixed(2) }}</p>
                     <p class="text-xs text-muted-foreground mt-0.5">{{ Math.round(oddsSummary.h2h_ht.implied_away * 100) }}%</p>
                   </div>
                 </div>
@@ -3661,7 +3628,7 @@ onUnmounted(() => {
                 data-tour="scrape-lineup"
                 :disabled="lineupScraping"
                 class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all"
-                :class="lineupScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#53CBF3]/20 text-[#0a5f80] hover:bg-[#53CBF3]/30'"
+                :class="lineupScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-brand-cyan/20 text-info-foreground hover:bg-brand-cyan/30'"
                 @click="scrapeLineup"
               >
                 <Loader2 v-if="lineupScraping" class="w-4 h-4 animate-spin" />
@@ -3705,20 +3672,20 @@ onUnmounted(() => {
             <!-- Formasi visual: kedua tim dalam satu lapangan horizontal -->
             <div v-if="lineup!.home_formation && lineup!.away_formation" class="space-y-1.5">
               <div class="flex items-center justify-between px-1">
-                <p class="text-xs font-semibold text-[#5478FF]">
+                <p class="text-xs font-semibold text-brand-blue">
                   {{ match!.home_team }} · {{ lineup!.home_formation }}
                 </p>
-                <p class="text-xs font-semibold text-[#0a5f80]">
+                <p class="text-xs font-semibold text-info-foreground">
                   {{ lineup!.away_formation }} · {{ match!.away_team }}
                 </p>
               </div>
               <FormationPitch
                 :home-formation="lineup!.home_formation"
                 :home-players="lineup!.home_starting ?? []"
-                home-dot-class="bg-[#5478FF]"
+                home-dot-class="bg-brand-blue"
                 :away-formation="lineup!.away_formation"
                 :away-players="lineup!.away_starting ?? []"
-                away-dot-class="bg-[#53CBF3]"
+                away-dot-class="bg-brand-cyan"
                 @player-click="(name, side) => openPlayerDetail(name, side === 'home' ? match!.home_team : match!.away_team)"
               />
             </div>
@@ -3729,10 +3696,10 @@ onUnmounted(() => {
               <div class="bg-card rounded-2xl border border-border p-5 space-y-4">
                 <!-- Header -->
                 <div class="flex items-center justify-between">
-                  <p class="font-semibold text-[#5478FF] truncate">{{ match!.home_team }}</p>
+                  <p class="font-semibold text-brand-blue truncate">{{ match!.home_team }}</p>
                   <span
                     v-if="lineup!.home_formation"
-                    class="text-xs px-2 py-1 rounded-md bg-[#5478FF]/10 text-[#5478FF] font-mono font-bold shrink-0 ml-2"
+                    class="text-xs px-2 py-1 rounded-md bg-brand-blue/10 text-brand-blue font-mono font-bold shrink-0 ml-2"
                   >{{ lineup!.home_formation }}</span>
                 </div>
 
@@ -3764,7 +3731,7 @@ onUnmounted(() => {
                       :class="[
                         'text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0',
                         player.position === 'G' ? 'bg-amber-100 text-amber-700' :
-                        player.position === 'D' ? 'bg-[#5478FF]/10 text-[#5478FF]' :
+                        player.position === 'D' ? 'bg-brand-blue/10 text-brand-blue' :
                         player.position === 'M' ? 'bg-emerald-100 text-emerald-700' :
                         'bg-rose-100 text-rose-600',
                       ]"
@@ -3809,10 +3776,10 @@ onUnmounted(() => {
               <div class="bg-card rounded-2xl border border-border p-5 space-y-4">
                 <!-- Header -->
                 <div class="flex items-center justify-between">
-                  <p class="font-semibold text-[#0a5f80] truncate">{{ match!.away_team }}</p>
+                  <p class="font-semibold text-info-foreground truncate">{{ match!.away_team }}</p>
                   <span
                     v-if="lineup!.away_formation"
-                    class="text-xs px-2 py-1 rounded-md bg-[#53CBF3]/10 text-[#0a5f80] font-mono font-bold shrink-0 ml-2"
+                    class="text-xs px-2 py-1 rounded-md bg-brand-cyan/10 text-info-foreground font-mono font-bold shrink-0 ml-2"
                   >{{ lineup!.away_formation }}</span>
                 </div>
 
@@ -3839,7 +3806,7 @@ onUnmounted(() => {
                       :class="[
                         'text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0',
                         player.position === 'G' ? 'bg-amber-100 text-amber-700' :
-                        player.position === 'D' ? 'bg-[#5478FF]/10 text-[#5478FF]' :
+                        player.position === 'D' ? 'bg-brand-blue/10 text-brand-blue' :
                         player.position === 'M' ? 'bg-emerald-100 text-emerald-700' :
                         'bg-rose-100 text-rose-600',
                       ]"
@@ -3941,7 +3908,7 @@ onUnmounted(() => {
               <button
                 :disabled="lineupScraping"
                 class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all"
-                :class="lineupScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-[#53CBF3]/20 text-[#0a5f80] hover:bg-[#53CBF3]/30'"
+                :class="lineupScraping ? 'bg-muted text-muted-foreground cursor-not-allowed' : 'bg-brand-cyan/20 text-info-foreground hover:bg-brand-cyan/30'"
                 @click="scrapeLineup"
               >
                 <Loader2 v-if="lineupScraping" class="w-4 h-4 animate-spin" />
@@ -3961,7 +3928,7 @@ onUnmounted(() => {
               <!-- home strip -->
               <div v-if="h2hData.recent_form.home?.length" class="flex items-center gap-3">
                 <span class="text-xs text-muted-foreground w-28 shrink-0 truncate flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-full bg-[#5478FF] shrink-0" />
+                  <span class="w-2 h-2 rounded-full bg-brand-blue shrink-0" />
                   {{ match!.home_team }}
                 </span>
                 <div class="flex gap-1">
@@ -3979,7 +3946,7 @@ onUnmounted(() => {
               <!-- away strip -->
               <div v-if="h2hData.recent_form.away?.length" class="flex items-center gap-3">
                 <span class="text-xs text-muted-foreground w-28 shrink-0 truncate flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-full bg-[#53CBF3] shrink-0" />
+                  <span class="w-2 h-2 rounded-full bg-brand-cyan shrink-0" />
                   {{ match!.away_team }}
                 </span>
                 <div class="flex gap-1">
@@ -4005,7 +3972,7 @@ onUnmounted(() => {
               <!-- Home form detail -->
               <div class="bg-card rounded-2xl border border-border overflow-hidden">
                 <div class="px-3 py-2 border-b border-border bg-muted/30 flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full bg-[#5478FF] shrink-0" />
+                  <span class="w-2 h-2 rounded-full bg-brand-blue shrink-0" />
                   <p class="text-xs font-bold text-muted-foreground truncate">{{ match!.home_team }}</p>
                 </div>
                 <div class="divide-y divide-border/50">
@@ -4039,7 +4006,7 @@ onUnmounted(() => {
               <!-- Away form detail -->
               <div class="bg-card rounded-2xl border border-border overflow-hidden">
                 <div class="px-3 py-2 border-b border-border bg-muted/30 flex items-center gap-2">
-                  <span class="w-2 h-2 rounded-full bg-[#53CBF3] shrink-0" />
+                  <span class="w-2 h-2 rounded-full bg-brand-cyan shrink-0" />
                   <p class="text-xs font-bold text-muted-foreground truncate">{{ match!.away_team }}</p>
                 </div>
                 <div class="divide-y divide-border/50">
@@ -4081,7 +4048,7 @@ onUnmounted(() => {
               <div class="px-5 py-3 border-b border-border">
                 <div class="grid grid-cols-3 text-center gap-3">
                   <div>
-                    <p class="text-xl font-bold text-[#5478FF]">
+                    <p class="text-xl font-bold text-brand-blue">
                       {{
                         h2hData.previous_meetings.filter((m: any) => {
                           const isHome = m.home_team_name === match!.home_team
@@ -4104,7 +4071,7 @@ onUnmounted(() => {
                     <p class="text-[10px] text-muted-foreground mt-0.5">Seri</p>
                   </div>
                   <div>
-                    <p class="text-xl font-bold text-[#53CBF3]">
+                    <p class="text-xl font-bold text-brand-cyan">
                       {{
                         h2hData.previous_meetings.filter((m: any) => {
                           const isHome = m.home_team_name === match!.home_team
@@ -4218,19 +4185,19 @@ onUnmounted(() => {
             <div class="flex gap-2 flex-wrap">
               <span
                 v-if="wsStats.home"
-                class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[#5478FF]/10 text-[#5478FF] border border-[#5478FF]/20"
+                class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-brand-blue/10 text-brand-blue border border-brand-blue/20"
               >
-                <span class="w-1.5 h-1.5 rounded-full bg-[#5478FF]" />
+                <span class="w-1.5 h-1.5 rounded-full bg-brand-blue" />
                 {{ wsStats.home_team }}: {{ wsStats.home.competition }}
-                <span class="text-[#5478FF]/60">({{ wsStats.home.apps }} match)</span>
+                <span class="text-brand-blue/60">({{ wsStats.home.apps }} match)</span>
               </span>
               <span
                 v-if="wsStats.away"
-                class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-[#53CBF3]/10 text-[#0a5f80] border border-[#53CBF3]/20"
+                class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-brand-cyan/10 text-info-foreground border border-brand-cyan/20"
               >
-                <span class="w-1.5 h-1.5 rounded-full bg-[#53CBF3]" />
+                <span class="w-1.5 h-1.5 rounded-full bg-brand-cyan" />
                 {{ wsStats.away_team }}: {{ wsStats.away.competition }}
-                <span class="text-[#0a5f80]/60">({{ wsStats.away.apps }} match)</span>
+                <span class="text-info-foreground/60">({{ wsStats.away.apps }} match)</span>
               </span>
             </div>
 
@@ -4300,8 +4267,8 @@ onUnmounted(() => {
                     <span
                       class="text-sm font-bold tabular-nums w-16 text-right shrink-0"
                       :class="hv != null && av != null
-                        ? (hib ? (hv > av ? 'text-[#5478FF]' : hv < av ? 'text-muted-foreground' : 'text-foreground')
-                                : (hv < av ? 'text-[#5478FF]' : hv > av ? 'text-muted-foreground' : 'text-foreground'))
+                        ? (hib ? (hv > av ? 'text-brand-blue' : hv < av ? 'text-muted-foreground' : 'text-foreground')
+                                : (hv < av ? 'text-brand-blue' : hv > av ? 'text-muted-foreground' : 'text-foreground'))
                         : 'text-foreground'"
                     >
                       {{ hv != null ? (unit === '%' ? hv.toFixed(prec) + '%' : hv.toFixed(prec)) : '—' }}
@@ -4312,8 +4279,8 @@ onUnmounted(() => {
                       <div
                         class="h-full rounded-l-full transition-all duration-500"
                         :class="hv != null && av != null
-                          ? (hib ? (hv >= av ? 'bg-[#5478FF]' : 'bg-[#5478FF]/40') : (hv <= av ? 'bg-[#5478FF]' : 'bg-[#5478FF]/40'))
-                          : 'bg-[#5478FF]/40'"
+                          ? (hib ? (hv >= av ? 'bg-brand-blue' : 'bg-brand-blue/40') : (hv <= av ? 'bg-brand-blue' : 'bg-brand-blue/40'))
+                          : 'bg-brand-blue/40'"
                         :style="{
                           width: hv != null && av != null && (hv + av) > 0
                             ? `${(hv / (hv + av)) * 100}%`
@@ -4323,8 +4290,8 @@ onUnmounted(() => {
                       <div
                         class="h-full rounded-r-full transition-all duration-500"
                         :class="hv != null && av != null
-                          ? (hib ? (av >= hv ? 'bg-[#53CBF3]' : 'bg-[#53CBF3]/40') : (av <= hv ? 'bg-[#53CBF3]' : 'bg-[#53CBF3]/40'))
-                          : 'bg-[#53CBF3]/40'"
+                          ? (hib ? (av >= hv ? 'bg-brand-cyan' : 'bg-brand-cyan/40') : (av <= hv ? 'bg-brand-cyan' : 'bg-brand-cyan/40'))
+                          : 'bg-brand-cyan/40'"
                         :style="{
                           width: hv != null && av != null && (hv + av) > 0
                             ? `${(av / (hv + av)) * 100}%`
@@ -4337,8 +4304,8 @@ onUnmounted(() => {
                     <span
                       class="text-sm font-bold tabular-nums w-16 shrink-0"
                       :class="hv != null && av != null
-                        ? (hib ? (av > hv ? 'text-[#0a5f80]' : av < hv ? 'text-muted-foreground' : 'text-foreground')
-                                : (av < hv ? 'text-[#0a5f80]' : av > hv ? 'text-muted-foreground' : 'text-foreground'))
+                        ? (hib ? (av > hv ? 'text-info-foreground' : av < hv ? 'text-muted-foreground' : 'text-foreground')
+                                : (av < hv ? 'text-info-foreground' : av > hv ? 'text-muted-foreground' : 'text-foreground'))
                         : 'text-foreground'"
                     >
                       {{ av != null ? (unit === '%' ? av.toFixed(prec) + '%' : av.toFixed(prec)) : '—' }}
@@ -4351,12 +4318,12 @@ onUnmounted(() => {
             <!-- Team name legend -->
             <div class="flex items-center justify-between text-xs text-muted-foreground px-1">
               <span class="flex items-center gap-1.5">
-                <span class="w-3 h-2 rounded bg-[#5478FF] inline-block" />
+                <span class="w-3 h-2 rounded bg-brand-blue inline-block" />
                 {{ wsStats.home_team }}
               </span>
               <span class="flex items-center gap-1.5">
                 {{ wsStats.away_team }}
-                <span class="w-3 h-2 rounded bg-[#53CBF3] inline-block" />
+                <span class="w-3 h-2 rounded bg-brand-cyan inline-block" />
               </span>
             </div>
 

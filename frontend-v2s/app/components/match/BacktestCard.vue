@@ -133,7 +133,7 @@ function formatConf(v: number | null | undefined) {
         </div>
 
         <!-- Result badge -->
-        <span :class="['px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0', badgeClass(m.correct)]">
+        <span :class="['px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0', badgeClass(m.correct ?? null)]">
           <CheckCircle2 v-if="m.correct === true"  class="w-3.5 h-3.5" />
           <XCircle      v-else-if="m.correct === false" class="w-3.5 h-3.5" />
           <MinusCircle  v-else                          class="w-3.5 h-3.5" />

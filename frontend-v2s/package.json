@@ -7,7 +7,10 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "typecheck": "nuxi typecheck",
+    "test:e2e": "playwright test",
+    "check": "npm run typecheck && npm run test:e2e"
   },
   "dependencies": {
     "@pinia/nuxt": "^0.11.3",
@@ -27,7 +30,11 @@
   },
   "devDependencies": {
     "@nuxtjs/tailwindcss": "^6.14.0",
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^26.2.0",
+    "@vue/language-core": "^3.3.10",
     "shadcn-nuxt": "^2.4.3",
-    "tailwindcss-animate": "^1.0.7"
+    "tailwindcss-animate": "^1.0.7",
+    "vue-tsc": "^3.3.10"
   }
 }

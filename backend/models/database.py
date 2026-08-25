@@ -87,6 +87,29 @@ def ensure_production_canary_observation_schema(conn) -> str:
     return "MIGRATED" if "ADDED" in changes else "ALREADY_CURRENT"
 
 
+def ensure_canonical_redirect_schema(conn) -> str:
+    """Add the auditable merge target used to interpret historical identity."""
+    change = ensure_additive_column(
+        conn,
+        "teams_canonical",
+        "merged_into_canonical_id",
+        "INTEGER REFERENCES teams_canonical(id)",
+    )
+    try:
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_teams_canonical_merged_into
+            ON teams_canonical (merged_into_canonical_id)
+        """))
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        logger.exception("MIGRATION_FAILED creating canonical redirect index")
+        raise AdditiveMigrationError(
+            "MIGRATION_FAILED: canonical redirect index"
+        ) from exc
+    return "MIGRATED" if change == "ADDED" else "ALREADY_CURRENT"
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -153,6 +176,12 @@ class TeamCanonical(Base):
     is_national_team = Column(Boolean, nullable=False, default=False)
     confederation = Column(Text, nullable=True)
     status = Column(Text, nullable=False, default="ACTIVE")
+    merged_into_canonical_id = Column(
+        Integer,
+        ForeignKey("teams_canonical.id"),
+        nullable=True,
+        index=True,
+    )
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -2818,6 +2847,15 @@ class ScrapeJob(Base):
                 "AND status IN ('QUEUED', 'RUNNING')"
             ),
         ),
+        Index(
+            "ux_scrape_jobs_active_tier_a_whoscored",
+            "job_type",
+            unique=True,
+            sqlite_where=text(
+                "job_type = 'TIER_A_TEAM_STATS' "
+                "AND status IN ('QUEUED', 'RUNNING')"
+            ),
+        ),
     )
 
 
@@ -3421,6 +3459,7 @@ def init_db():
             ("treatment_promotion_decisions", "risk_label", "TEXT"),
         ]:
             ensure_additive_column(conn, table, col, typedef)
+        ensure_canonical_redirect_schema(conn)
         ensure_production_canary_observation_schema(conn)
         for stmt in [
             """
@@ -3507,6 +3546,12 @@ def init_db():
             WHERE job_type = 'ESPN_ALL'
               AND scope_type = 'all'
               AND scope_key = 'espn-all'
+              AND status IN ('QUEUED', 'RUNNING')
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_scrape_jobs_active_tier_a_whoscored
+            ON scrape_jobs (job_type)
+            WHERE job_type = 'TIER_A_TEAM_STATS'
               AND status IN ('QUEUED', 'RUNNING')
             """,
             """

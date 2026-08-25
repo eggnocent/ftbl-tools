@@ -4,6 +4,7 @@ import animate from 'tailwindcss-animate'
 export default {
   darkMode: ['class'],
   content: [
+    './app/**/*.{vue,js,ts}',
     './components/**/*.{vue,js,ts}',
     './layouts/**/*.vue',
     './pages/**/*.vue',
@@ -13,10 +14,31 @@ export default {
   theme: {
     extend: {
       colors: {
-        coral:    'hsl(var(--coral))',
-        cream:    'hsl(var(--cream))',
-        sky:      'hsl(var(--sky))',
-        lavender: 'hsl(var(--lavender))',
+        brand: {
+          ink:    'hsl(var(--brand-ink))',
+          navy:   'hsl(var(--brand-navy))',
+          blue:   'hsl(var(--brand-blue))',
+          cyan:   'hsl(var(--brand-cyan))',
+          yellow: 'hsl(var(--brand-yellow))',
+        },
+        success: {
+          DEFAULT:    'hsl(var(--success))',
+          foreground: 'hsl(var(--success-foreground))',
+        },
+        warning: {
+          DEFAULT:    'hsl(var(--warning))',
+          foreground: 'hsl(var(--warning-foreground))',
+        },
+        danger: {
+          DEFAULT:    'hsl(var(--danger))',
+          foreground: 'hsl(var(--danger-foreground))',
+        },
+        info: {
+          DEFAULT:    'hsl(var(--info))',
+          foreground: 'hsl(var(--info-foreground))',
+        },
+        home: 'hsl(var(--home))',
+        away: 'hsl(var(--away))',
         border:   'hsl(var(--border))',
         input:    'hsl(var(--input))',
         ring:     'hsl(var(--ring))',
@@ -50,6 +72,11 @@ export default {
       },
       fontFamily: {
         sans: ['Plus Jakarta Sans', 'sans-serif'],
+      },
+      boxShadow: {
+        surface: '0 1px 2px hsl(var(--brand-ink) / 0.04), 0 8px 24px hsl(var(--brand-ink) / 0.04)',
+        'surface-hover': '0 2px 4px hsl(var(--brand-ink) / 0.05), 0 14px 34px hsl(var(--brand-ink) / 0.09)',
+        nav: '0 16px 40px hsl(var(--brand-ink) / 0.12)',
       },
     },
   },

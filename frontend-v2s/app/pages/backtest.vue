@@ -79,7 +79,7 @@ const {
 } = useAsyncData<BacktestCandidate[]>(
   'backtest-candidates',
   () =>
-    $fetch('/predict/backtest/candidates', {
+    $fetch<BacktestCandidate[]>('/predict/backtest/candidates' as string, {
       baseURL: config.public.apiBase,
       query: {
         league: selectedLeague.value || undefined,
@@ -113,7 +113,7 @@ async function runBacktest(match: BacktestCandidate) {
 
   // Start elapsed timer
   taskTimers.value[match.id] = setInterval(() => {
-    taskStates.value[match.id].elapsed++
+    getTask(match.id).elapsed++
   }, 1000)
 
   try {
@@ -129,7 +129,8 @@ async function runBacktest(match: BacktestCandidate) {
   } catch {
     state.status = 'error'
     state.error = 'Gagal memulai backtest'
-    clearInterval(taskTimers.value[match.id])
+    const timer = taskTimers.value[match.id]
+    if (timer) clearInterval(timer)
   }
 }
 
@@ -142,11 +143,11 @@ function startPolling(matchId: number, taskId: string) {
       )
 
       if (res.status === 'done') {
-        taskStates.value[matchId].status = 'done'
+        getTask(matchId).status = 'done'
         stopPolling(matchId)
       } else if (res.status === 'error' || res.status === 'failed') {
-        taskStates.value[matchId].status = 'error'
-        taskStates.value[matchId].error = res.error ?? 'Terjadi kesalahan'
+        getTask(matchId).status = 'error'
+        getTask(matchId).error = res.error ?? 'Terjadi kesalahan'
         stopPolling(matchId)
       }
     } catch {
@@ -179,7 +180,7 @@ const {
 } = useAsyncData<BacktestSummary | null>(
   'backtest-summary',
   () =>
-    $fetch('/predict/backtest/summary', {
+    $fetch<BacktestSummary>('/predict/backtest/summary', {
       baseURL: config.public.apiBase,
       query: { league: selectedLeague.value || undefined },
     }).catch(() => null),
@@ -253,11 +254,12 @@ const overviewCards = computed(() => {
 <template>
   <div class="min-h-screen">
     <PageHeader
+      eyebrow="Analysis"
       title="Backtest"
       subtitle="Jalankan dan evaluasi prediksi pada pertandingan yang sudah selesai"
     />
 
-    <div class="p-8 space-y-6">
+    <div class="space-y-6 p-4 sm:p-6 lg:p-8">
       <!-- Filter bar -->
       <div class="flex flex-wrap items-center gap-3">
         <!-- League selector -->
@@ -281,7 +283,7 @@ const overviewCards = computed(() => {
             :class="[
               'px-4 h-8 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5',
               activeTab === 'candidates'
-                ? 'bg-[hsl(var(--coral))/10] text-[hsl(var(--coral))]'
+                ? 'bg-primary/10 text-primary'
                 : 'text-muted-foreground hover:text-foreground',
             ]"
             @click="activeTab = 'candidates'"
@@ -293,7 +295,7 @@ const overviewCards = computed(() => {
             :class="[
               'px-4 h-8 rounded-md text-sm font-medium transition-colors flex items-center gap-1.5',
               activeTab === 'summary'
-                ? 'bg-[hsl(var(--coral))/10] text-[hsl(var(--coral))]'
+                ? 'bg-primary/10 text-primary'
                 : 'text-muted-foreground hover:text-foreground',
             ]"
             @click="activeTab = 'summary'"
@@ -317,7 +319,7 @@ const overviewCards = computed(() => {
             :aria-checked="includeDone"
             :class="[
               'relative inline-flex h-5 w-9 items-center rounded-full transition-colors',
-              includeDone ? 'bg-[hsl(var(--coral))]' : 'bg-muted',
+              includeDone ? 'bg-primary' : 'bg-muted',
             ]"
             @click="includeDone = !includeDone"
           >
@@ -404,7 +406,7 @@ const overviewCards = computed(() => {
               <!-- Idle -->
               <button
                 v-if="getTask(match.id).status === 'idle'"
-                class="h-7 px-3 rounded-lg text-xs font-medium bg-[hsl(var(--coral))/10] text-[hsl(var(--coral))] hover:bg-[hsl(var(--coral))/20] transition-colors flex items-center gap-1.5"
+                class="flex h-7 items-center gap-1.5 rounded-lg bg-primary/10 px-3 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
                 @click="runBacktest(match)"
               >
                 Backtest

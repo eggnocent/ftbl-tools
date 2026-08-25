@@ -15,7 +15,10 @@ from typing import Any, Iterable
 from backend.services.team_identity_service import (
     TeamIdentityService,
     VERIFIED_STATUSES,
+    identity_team_names,
+    normalize_team_name,
 )
+from backend.services.canonical_identity_resolver import resolve_canonical_id
 from backend.services.team_stat_snapshot_service import persist_snapshot
 
 
@@ -23,6 +26,19 @@ SCHEMA_VERSION = "team_stats_canonical_v1"
 SOFASCORE_ADAPTER_VERSION = "sofascore_team_stats_v2"
 WHOSCORED_ADAPTER_VERSION = "whoscored_team_stats_v2"
 GENERIC_XG_ADAPTER_VERSION = "generic_xg_v1"
+
+
+class ProviderIdentityConflictError(ValueError):
+    """A verified provider ID arrived with a name owned by another club."""
+
+    code = "PROVIDER_IDENTITY_CONFLICT"
+
+    def __init__(self, *, context: dict[str, Any]) -> None:
+        self.context = context
+        super().__init__(
+            f"{self.code}: {context['provider']}:{context['provider_team_id']} "
+            f"is not compatible with {context['provider_team_name']}"
+        )
 
 
 def _float(value: Any) -> float | None:
@@ -131,7 +147,24 @@ def _canonical_team_id(
             .first()
         )
         if existing:
-            return int(existing.canonical_team_id)
+            canonical_id = resolve_canonical_id(db, int(existing.canonical_team_id))
+            accepted_names = identity_team_names(db, canonical_id)
+            incoming_name = normalize_team_name(provider_team_name)
+            accepted_normalized = {
+                normalize_team_name(name) for name in accepted_names if name
+            }
+            if not incoming_name or incoming_name not in accepted_normalized:
+                raise ProviderIdentityConflictError(context={
+                    "provider": provider,
+                    "provider_team_id": str(provider_team_id),
+                    "provider_team_name": provider_team_name,
+                    "canonical_team_id": canonical_id,
+                    "accepted_names": sorted(accepted_names),
+                    "league_key": league_key,
+                    "season_key": season_key,
+                    "stage_key": stage_key,
+                })
+            return canonical_id
 
     identity = TeamIdentityService(db)
     candidates = identity.resolve_team_by_name(
@@ -147,7 +180,7 @@ def _canonical_team_id(
     if len(exact_ids) != 1:
         return None
 
-    canonical_id = exact_ids.pop()
+    canonical_id = resolve_canonical_id(db, exact_ids.pop())
     if provider_team_id not in (None, ""):
         identity.link_provider_team_to_canonical(
             canonical_team_id=canonical_id,

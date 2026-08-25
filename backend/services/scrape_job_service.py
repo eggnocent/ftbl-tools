@@ -19,6 +19,7 @@ JOB_TYPES = {
     "MATCH_HISTORY_CONTEXT",
     "MATCH_MANAGER_CONTEXT",
     "TEAM_STATS_SCOPE",
+    "TIER_A_TEAM_STATS",
     "FIFA_RANKING",
     "ESPN_ALL",
 }
@@ -97,6 +98,18 @@ class ScrapeJobService:
             .first()
         )
 
+    def find_active_scrape_job_by_type(self, *, job_type: str) -> ScrapeJob | None:
+        """Return the newest provider-wide active job for a dedicated worker."""
+        return (
+            self.db.query(ScrapeJob)
+            .filter(
+                ScrapeJob.job_type == job_type,
+                ScrapeJob.status.in_(("QUEUED", "RUNNING")),
+            )
+            .order_by(ScrapeJob.created_at.desc(), ScrapeJob.id.desc())
+            .first()
+        )
+
     def fail_stale_scrape_jobs(
         self,
         *,
@@ -151,7 +164,11 @@ class ScrapeJobService:
             q = q.filter(ScrapeJob.status == status)
         if job_type:
             q = q.filter(ScrapeJob.job_type == job_type)
-        return q.order_by(ScrapeJob.created_at.desc()).limit(max(1, min(int(limit), 200))).all()
+        return (
+            q.order_by(ScrapeJob.created_at.desc(), ScrapeJob.id.desc())
+            .limit(max(1, min(int(limit), 200)))
+            .all()
+        )
 
     def mark_scrape_job_running(self, job_id: int) -> ScrapeJob:
         job = self._require(job_id)

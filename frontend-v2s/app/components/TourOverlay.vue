@@ -286,7 +286,7 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
           <div v-if="rightRect"  class="fixed bg-black/60 pointer-events-auto" :style="rightRect" @click="endTour" />
           <!-- Highlight ring around target -->
           <div
-            class="fixed pointer-events-none rounded-xl ring-2 ring-[#53CBF3] ring-offset-0 transition-all duration-300"
+            class="fixed pointer-events-none rounded-xl ring-2 ring-brand-cyan ring-offset-0 transition-all duration-300"
             :style="{
               top:    `${targetRect.top    - PADDING}px`,
               left:   `${targetRect.left   - PADDING}px`,
@@ -332,7 +332,7 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
               <!-- Progress bar -->
               <div class="h-1 bg-muted rounded-t-2xl overflow-hidden">
                 <div
-                  class="h-full bg-[#5478FF] transition-all duration-500"
+                  class="h-full bg-brand-blue transition-all duration-500"
                   :style="{ width: `${progress}%` }"
                 />
               </div>
@@ -377,7 +377,7 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
                     :key="i"
                     class="rounded-full transition-all duration-200"
                     :class="i === currentIndex
-                      ? 'w-4 h-2 bg-[#5478FF]'
+                      ? 'w-4 h-2 bg-brand-blue'
                       : 'w-2 h-2 bg-muted hover:bg-muted-foreground/40'"
                     @click="() => { /* goTo(i) */ }"
                   />
@@ -385,7 +385,7 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
 
                 <button
                   v-if="!isLast"
-                  class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-[#111FA2] text-white hover:bg-[#0d1880] transition-colors"
+                  class="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold bg-primary text-white hover:bg-brand-ink transition-colors"
                   @click="next"
                 >
                   Lanjut
@@ -413,7 +413,7 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
             <!-- Progress bar -->
             <div class="h-1 bg-muted rounded-t-2xl overflow-hidden">
               <div
-                class="h-full bg-[#5478FF] transition-all duration-500"
+                class="h-full bg-brand-blue transition-all duration-500"
                 :style="{ width: `${progress}%` }"
               />
             </div>
@@ -439,7 +439,7 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
             <!-- Header -->
             <div class="flex items-center justify-between px-5 pt-4 pb-1">
               <div class="flex items-center gap-2">
-                <MapPin class="w-3.5 h-3.5 text-[#5478FF] shrink-0" />
+                <MapPin class="w-3.5 h-3.5 text-brand-blue shrink-0" />
                 <span class="text-xs font-semibold text-muted-foreground/60 uppercase tracking-wider">
                   {{ stepLabel }}
                 </span>
@@ -478,14 +478,14 @@ const isCentered = computed(() => !targetRect.value && isReady.value)
                   :key="i"
                   class="rounded-full transition-all duration-200"
                   :class="i === currentIndex
-                    ? 'w-4 h-1.5 bg-[#5478FF]'
+                    ? 'w-4 h-1.5 bg-brand-blue'
                     : 'w-1.5 h-1.5 bg-muted'"
                 />
               </div>
 
               <button
                 v-if="!isLast"
-                class="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-[#111FA2] text-white hover:bg-[#0d1880] transition-colors"
+                class="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-primary text-white hover:bg-brand-ink transition-colors"
                 @click="next"
               >
                 Lanjut

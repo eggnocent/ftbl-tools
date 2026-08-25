@@ -38,7 +38,7 @@ logging.getLogger("uvicorn.access").addFilter(_SuppressNoisyEndpoints())
 
 
 def _cleanup_orphaned_jobs() -> None:
-    """Mark RUNNING jobs as FAILED on startup — orphaned saat server restart sebelumnya."""
+    """Fail work that an in-process worker cannot resume after a restart."""
     from datetime import datetime
     from sqlalchemy import text
     db = SessionLocal()
@@ -46,15 +46,20 @@ def _cleanup_orphaned_jobs() -> None:
         result = db.execute(text("""
             UPDATE scrape_jobs
             SET status = 'FAILED',
-                error_summary = 'orphaned: server restarted while job was running',
+                error_summary = CASE
+                    WHEN job_type = 'TIER_A_TEAM_STATS'
+                    THEN 'orphaned: server restarted; retry the Tier A scrape job'
+                    ELSE 'orphaned: server restarted while job was running'
+                END,
                 finished_at = :now,
                 updated_at = :now
             WHERE status = 'RUNNING'
+               OR (job_type = 'TIER_A_TEAM_STATS' AND status = 'QUEUED')
         """), {"now": datetime.utcnow()})
         db.commit()
         if result.rowcount:
             logging.getLogger(__name__).warning(
-                f"[Startup] {result.rowcount} orphaned RUNNING job(s) → FAILED"
+                f"[Startup] {result.rowcount} orphaned in-process job(s) → FAILED"
             )
     finally:
         db.close()

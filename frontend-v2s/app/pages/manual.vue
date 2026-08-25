@@ -211,24 +211,19 @@ const tips = [
 </script>
 
 <template>
-  <div class="max-w-4xl mx-auto px-6 py-8 space-y-10">
-    <!-- Header -->
-    <div class="flex items-start justify-between gap-4">
-      <div>
-        <h1 class="text-2xl font-bold text-foreground">Manual Book</h1>
-        <p class="text-sm text-muted-foreground mt-1">
-          Panduan lengkap alur kerja ftbl-tools — dari scrape jadwal hingga generate prediksi.
-        </p>
-      </div>
-      <!-- Walkthrough trigger -->
-      <button
-        class="shrink-0 flex items-center gap-2.5 px-5 py-3 rounded-2xl font-semibold text-sm bg-[#111FA2] text-white hover:bg-[#0d1880] active:scale-95 transition-all shadow-lg shadow-[#111FA2]/25"
-        @click="handleStartTour"
-      >
-        <Play class="w-4 h-4 fill-white" />
-        Mulai Walkthrough
-      </button>
-    </div>
+  <div class="min-h-screen bg-background">
+    <PageHeader eyebrow="Help" title="Manual Book" subtitle="Panduan lengkap workflow ftbl-tools, dari data collection hingga prediksi">
+      <template #actions>
+        <button
+          class="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-brand-ink"
+          @click="handleStartTour"
+        >
+          <Play class="size-4 fill-white" />
+          Mulai Walkthrough
+        </button>
+      </template>
+    </PageHeader>
+    <div class="mx-auto max-w-5xl space-y-10 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
 
     <!-- Quick Tips -->
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -393,6 +388,7 @@ const tips = [
           <p>Override ke Away/Draw jika home L5 ≤1 menang + lam_gap &lt; 1.0 + ph &lt; 60%</p>
         </div>
       </div>
+    </div>
     </div>
   </div>
 </template>

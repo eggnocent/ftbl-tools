@@ -106,22 +106,16 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
 </script>
 
 <template>
-  <div class="min-h-screen bg-background p-6">
-    <div class="max-w-6xl mx-auto">
-      <!-- Header -->
-      <div class="mb-6 flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <div class="flex items-center gap-3 mb-2">
-            <Cloud class="w-8 h-8 text-amber-500" />
-            <h1 class="text-3xl font-bold text-foreground">Tier B &amp; C — Sofascore</h1>
-          </div>
-          <p class="text-muted-foreground">
-            {{ coverage?.total ?? 0 }} liga · coverage evaluasi + scrape tools per liga
-          </p>
-        </div>
-        <div class="flex items-center gap-2">
+  <div class="min-h-screen bg-background">
+    <PageHeader
+      eyebrow="Data operations"
+      title="Tier B & C — Sofascore"
+      :subtitle="`${coverage?.total ?? 0} liga · coverage evaluasi dan scrape tools per liga`"
+    >
+      <template #actions>
+        <div class="flex flex-wrap items-center gap-2">
           <button
-            class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold border border-border hover:bg-muted/60 transition-colors"
+            class="ui-control"
             :disabled="pending"
             @click="refresh()"
           >
@@ -134,7 +128,7 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
               'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all',
               bulkStatus.status === 'success' ? 'bg-emerald-500/20 text-emerald-600'
                 : bulkStatus.status === 'error' ? 'bg-red-500/20 text-red-600'
-                  : 'bg-amber-500 text-white hover:bg-amber-600',
+                  : 'bg-warning text-warning-foreground hover:bg-warning/85',
             ]"
             @click="triggerBulk()"
           >
@@ -143,7 +137,9 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
             <span>Scrape All (B + C)</span>
           </button>
         </div>
-      </div>
+      </template>
+    </PageHeader>
+    <div class="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
 
       <div v-if="bulkStatus.message" class="mb-4 text-sm"
            :class="bulkStatus.status === 'error' ? 'text-red-600' : 'text-emerald-600'">
@@ -151,7 +147,7 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
       </div>
 
       <!-- Info -->
-      <div class="bg-card border border-border rounded-lg p-4 mb-6">
+      <div class="ui-surface mb-6 p-4">
         <div class="flex gap-3">
           <AlertCircle class="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div class="text-sm text-muted-foreground">
@@ -178,7 +174,7 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
         <div
           v-for="lg in coverage?.leagues ?? []"
           :key="lg.league"
-          class="bg-card border border-border rounded-lg p-4 flex flex-col gap-3"
+          class="ui-surface-interactive flex flex-col gap-3 p-4"
         >
           <!-- League Info + coverage badges -->
           <div>
@@ -233,7 +229,7 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
                 'flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-xs font-semibold transition-all',
                 btnState(lg.league, 'full') === 'success' ? 'bg-emerald-500/20 text-emerald-600'
                   : btnState(lg.league, 'full') === 'error' ? 'bg-red-500/20 text-red-600'
-                    : 'bg-[#5478FF]/10 text-[#5478FF] hover:bg-[#5478FF]/20',
+                    : 'bg-primary/10 text-primary hover:bg-primary/15',
               ]"
               @click="trigger(lg.league, 'full')"
             >

@@ -82,6 +82,7 @@ from backend.services.team_identity_service import (
 from backend.services.team_name_registry import build_team_name_anchors, stable_team_name
 from backend.core.prediction.prior_xg_resolver import native_xg_rates, resolve_prior_xg
 from backend.services.scrape_job_service import ScrapeJobService, scrape_job_to_dict
+from backend.services.scrape_executor_service import enqueue_tier_a_team_stats_job
 from backend.services.scrape_planner_service import ScrapePlannerService
 from backend.services.fifa_ranking_service import (
     audit_fifa_ranking_mapping,
@@ -2585,7 +2586,7 @@ def trigger_sofascore_team_stats(
 
 
 def _tier_league_list(tier: str) -> list[str]:
-    """Daftar liga per tier (B/C). Tier C dilayani mekanisme SAMA dgn Tier B —
+    """Daftar liga Sofascore per tier. Tier C dilayani mekanisme SAMA dgn Tier B —
     dua-duanya bersumber Sofascore; bedanya hanya ketersediaan kolom sc_*."""
     from backend.scraper.espn import TIER_B_LEAGUES, TIER_C_LEAGUES
 
@@ -2599,11 +2600,16 @@ def _tier_league_list(tier: str) -> list[str]:
 
 @router.get("/tiers/{tier}/coverage")
 def get_tier_coverage(tier: str, db: Session = Depends(get_db)):
-    """Evaluasi coverage data per liga untuk satu tier (B/C), data-driven dari DB.
+    """Evaluasi coverage data per liga untuk satu tier, data-driven dari DB.
 
-    Per liga: jumlah tim ber-TeamStats, % kolom sc_* terisi, % xG, kapan terakhir
-    di-scrape, jumlah match ber-MatchStatistics, jumlah lineup.
+    Tier A melaporkan registry, snapshot WhoScored, identitas, dan xG/xGA.
+    Tier B/C mempertahankan laporan kolom Sofascore dan match context lama.
     """
+    if (tier or "").upper() == "A":
+        from backend.services.tier_a_coverage_service import build_tier_a_coverage
+
+        return build_tier_a_coverage(db)
+
     from backend.scraper.espn import LEAGUES as _ESPN_L
 
     out = []
@@ -3660,6 +3666,81 @@ class MatchContextScrapeRequest(BaseModel):
     mode: str = "missing_only"
     dry_run: bool = False
     url: str | None = None
+
+
+class TierATeamStatsJobRequest(BaseModel):
+    league_keys: list[str] | None = None
+
+
+@router.post("/scrape/whoscored/team-stats/jobs", status_code=202)
+def queue_tier_a_team_stats_job(
+    body: TierATeamStatsJobRequest,
+    db: Session = Depends(get_db),
+):
+    """Queue one provider-wide, sequential WhoScored Tier A scrape job."""
+    from backend.core.tier_a_catalog import TIER_A_LEAGUES
+
+    catalog_keys = [league.league_key for league in TIER_A_LEAGUES]
+    requested_keys = body.league_keys
+    if requested_keys is not None and not requested_keys:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "EMPTY_TIER_A_LEAGUE_SELECTION",
+                "message": "league_keys tidak boleh kosong",
+            },
+        )
+
+    league_keys = catalog_keys if requested_keys is None else list(dict.fromkeys(requested_keys))
+    unknown_keys = [key for key in league_keys if key not in catalog_keys]
+    if unknown_keys:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "UNKNOWN_TIER_A_LEAGUE",
+                "message": "Ada league key yang tidak terdaftar di katalog Tier A",
+                "league_keys": unknown_keys,
+            },
+        )
+
+    service = ScrapeJobService(db)
+    active = service.find_active_scrape_job_by_type(job_type="TIER_A_TEAM_STATS")
+    if active is not None:
+        payload = scrape_job_to_dict(active)
+        payload["deduplicated"] = True
+        return payload
+
+    is_all = league_keys == catalog_keys
+    scope_type = "all" if is_all or len(league_keys) > 1 else "competition"
+    scope_key = (
+        "whoscored-tier-a"
+        if is_all
+        else league_keys[0]
+        if len(league_keys) == 1
+        else "whoscored-tier-a-subset"
+    )
+    try:
+        job = service.create_scrape_job(
+            "TIER_A_TEAM_STATS",
+            scope_type,
+            scope_key,
+            "force_refresh",
+            {"provider": "whoscored", "league_keys": league_keys},
+            total_items=len(league_keys),
+        )
+    except IntegrityError:
+        # The partial unique index closes the race between concurrent requests.
+        db.rollback()
+        active = service.find_active_scrape_job_by_type(job_type="TIER_A_TEAM_STATS")
+        if active is None:  # pragma: no cover - defensive database inconsistency
+            raise
+        payload = scrape_job_to_dict(active)
+        payload["deduplicated"] = True
+        return payload
+    enqueue_tier_a_team_stats_job(job.id)
+    payload = scrape_job_to_dict(job)
+    payload["deduplicated"] = False
+    return payload
 
 
 def _queue_planned_scrape_job(
@@ -5027,15 +5108,21 @@ def health_ollama_legacy(model: str = _DEFAULT_MODEL):
 
 def _get_league_tier(league_name: str, db: Session) -> str:
     """
-    Determine league tier based on last complete season data source.
-    - Tier A: WhoScored (player stats + xG)
+    Determine league tier from the Tier A registry, then legacy B/C data.
+    - Tier A: configured product membership (coverage is reported separately)
     - Tier B: Sofascore (team stats extended + xG)
     - Tier C: TSDL only (xG data, no Sofascore)
 
     Args:
         league_name: Display name like "Premier League" (stored in TeamStats.league)
     """
+    from backend.core.tier_a_catalog import get_tier_a_league_by_name
     from backend.models.database import TeamStats
+
+    # Registry membership is the product tier. Coverage is reported separately
+    # and must never make configured Tier A leagues disappear during rollover.
+    if get_tier_a_league_by_name(league_name) is not None:
+        return "A"
 
     # Get most recent season stats (fallback from current to last complete);
     # exclude sentinel backtest (ASCII "PIT" > "2026" → kepilih duluan di desc).
@@ -5053,14 +5140,11 @@ def _get_league_tier(league_name: str, db: Session) -> str:
     def _pos(v) -> bool:
         return v is not None and float(v) > 0
 
-    has_whoscored = _pos(latest_stats.ws_xg_per_match) or _pos(latest_stats.ws_xga_per_match)
     has_sofascore = _pos(latest_stats.sc_xg_per_match) or _pos(latest_stats.sc_shots_off_target_pm)
     has_tsdl = _pos(latest_stats.xg_per_match)
 
-    # Tier classification (priority: WhoScored > Sofascore > TSDL)
-    if has_whoscored:
-        return 'A'  # WhoScored = Tier A
-
+    # Tier A cannot be inferred from a stray provider-shaped row: the catalog
+    # above is the only authority for premium membership.
     if has_sofascore:
         return 'B'  # Sofascore = Tier B
 
@@ -5622,34 +5706,14 @@ def get_whoscored_match_context_status(
     return {"task_id": latest_key[0], **latest_key[1]}
 
 
-# ─── WhoScored league stage IDs (season 2025-2026) ───────────────────────────
-# Format: league_key → (stage_id, region_id, tournament_id, season_id)
-# Resolved & adapter-validated 2026-06-28 (apps = musim penuh selesai).
-# CATATAN: tournament_id = SEO id; stage_id yang menentukan data (region/tour cuma prefix).
-# Liga ber-playoff (eng.2/ita.2/esp.2): stage_id = REGULER (discover_team_stats_stage bisa
-# salah ambil stage playoff → jangan andalkan auto-discover untuk liga ini).
+# ─── Legacy WhoScored presets outside the Tier A catalog ────────────────────
+# Tier A must never be added here: its season/stage IDs are resolved dynamically
+# by tier_a_whoscored_service from stable region/tournament locators.
 _WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
     #           (stage_id, region_id, tournament_id, season_id)
-    "eng.1":      (24533, 252,   2, 10743),   # Premier League 25/26
-    "esp.1":      (24622, 206,   4, 10803),   # La Liga 25/26 (SEO tour 4; 87 lama tak perlu)
-    "ita.1":      (24500, 108,   5, 10732),   # Serie A 25/26
-    "ger.1":      (24478,  81,   3, 10720),   # Bundesliga 25/26
-    "fra.1":      (24609,  74,  22, 10792),   # Ligue 1 25/26
-    "eng.2":      (24580, 252,   7, 10784),   # Championship 25/26 (REGULER; playoff=25405)
     "esp.2":      (24623, 206,  63, 10804),   # La Liga 2 25/26 (REGULER; playoff=25512)
     "ita.2":      (24726, 108,  19, 10866),   # Serie B 25/26 (REGULER; playoff=25453/25454)
-    "ger.2":      (24479,  81,   6, 10721),   # 2. Bundesliga 25/26
     "ger.3":      (24481,  81, 308, 10723),   # 3. Liga 25/26
-    "sco.1":      (24550, 253,  20, 10760),   # Scottish Premiership 25/26 (REGULER; 12 tim, xG confirmed 2026-07-04)
-    "bel.1":      (24549,  22,  18, 10759),   # Belgium Pro League 25/26 (Jupiler REGULER; 16 tim, xG confirmed 2026-07-04)
-    "ned.1":      (24542, 155,  13, 10752),   # Eredivisie 25/26 (18 tim, xG confirmed 2026-07-04)
-    "por.1":      (24568, 177,  21, 10774),   # Primeira Liga 25/26 (18 tim, xG confirmed 2026-07-04)
-    "rus.1":      (24555, 182,  77, 10764),   # Russian Premier League 25/26 (16 tim, xG confirmed 2026-07-04)
-    "tur.1":      (24627, 225,  17, 10807),   # Süper Lig 25/26 (18 tim, xG confirmed 2026-07-04)
-    "usa.1":      (24960, 233,  85, 10957),   # MLS 2026 (kalender; 30 tim, xG confirmed 2026-07-04)
-    "eng.3":      (24581, 252,   8, 10785),   # League One 25/26 (24 tim, xG confirmed 2026-07-04)
-    "eng.4":      (24582, 252,   9, 10786),   # League Two 25/26 (24 tim, xG confirmed 2026-07-04)
-    "bra.1":      (25039,  31,  95, 10980),   # Brasileirão Série A 2026 (kalender; 20 tim, xG confirmed 2026-07-04)
     # FIFA World Cup 2026 — stage 25505 = group-stage aggregate (48 tim, satu tabel).
     # stage_id BISA bergeser saat turnamen lanjut ke knockout; endpoint auto-discover
     # stage baru via discover_team_stats_stage() bila stage stale (redirect).
@@ -5659,26 +5723,9 @@ _WS_LEAGUE_MAP: dict[str, tuple[int, int, int, int]] = {
 # Competition display name + season string per league key (untuk metadata record).
 _WS_LEAGUE_META: dict[str, tuple[str, str]] = {
     # competition name HARUS == TeamStats.league (dipakai filter persist club)
-    "eng.1":      ("Premier League", "2025-2026"),
-    "esp.1":      ("La Liga",        "2025-2026"),
-    "ita.1":      ("Serie A",        "2025-2026"),
-    "ger.1":      ("Bundesliga",     "2025-2026"),
-    "fra.1":      ("Ligue 1",        "2025-2026"),
-    "eng.2":      ("Championship",   "2025-2026"),
     "esp.2":      ("La Liga 2",      "2025-2026"),
     "ita.2":      ("Serie B",        "2025-2026"),
-    "ger.2":      ("2. Bundesliga",  "2025-2026"),
     "ger.3":      ("3. Liga",        "2025-2026"),
-    "sco.1":      ("Scottish Premiership", "2025-2026"),
-    "bel.1":      ("Pro League",     "2025-2026"),
-    "ned.1":      ("Eredivisie",     "2025-2026"),
-    "por.1":      ("Primeira Liga",  "2025-2026"),
-    "rus.1":      ("Russian Premier League", "2025-2026"),
-    "tur.1":      ("Süper Lig",      "2025-2026"),
-    "usa.1":      ("MLS",            "2026"),
-    "eng.3":      ("League One",     "2025-2026"),
-    "eng.4":      ("League Two",     "2025-2026"),
-    "bra.1":      ("Brasileirão Série A", "2026"),
     "fifa.world": ("FIFA World Cup", "2026"),
 }
 
@@ -5809,7 +5856,14 @@ def _ws_match_score(a: str, b: str) -> float:
     return ratio
 
 
-def _save_whoscored_team_stats_club(db, records, league_display: str, season: str):
+def _save_whoscored_team_stats_club(
+    db,
+    records,
+    league_display: str,
+    season: str,
+    *,
+    commit: bool = True,
+):
     """
     Persist xG/xGA WhoScored ke kolom ws_* TeamStats untuk liga KLUB (bukan NT).
     UPDATE-ONLY (tidak buat baris baru — lindungi read-path season-versioned). Match
@@ -5825,14 +5879,51 @@ def _save_whoscored_team_stats_club(db, records, league_display: str, season: st
                        f"→ tak ada yang di-update (scrape base stats dulu)")
         return {"saved_teams": 0, "updated_rows": 0, "unmatched": "ALL (no rows)"}
 
-    norm_index = {ts: _ws_norm_team(ts.team_name) for ts in rows}
     overall = [r for r in records if r.get("scope") == "Overall" and r.get("xga_pm") is not None]
-    saved, unmatched, matched_log = 0, [], []
+    # Snapshot persistence resolves identity from the stable WhoScored team ID.
+    # Keep the legacy TeamStats writer on that same seam: name matching still
+    # locates the compatibility row, but a verified provider ID is authoritative
+    # for its canonical identity.  Without this, e.g. WhoScored Barcelona (65)
+    # updated a row that still pointed at Barcelona SC (Ecuador).
+    provider_ids = {
+        str(r.get("team_id") or r.get("teamId"))
+        for r in overall
+        if r.get("team_id") not in (None, "") or r.get("teamId") not in (None, "")
+    }
+    canonical_by_provider_id: dict[str, int] = {}
+    if provider_ids:
+        verified = (
+            db.query(TeamProviderId)
+            .join(TeamCanonical, TeamCanonical.id == TeamProviderId.canonical_team_id)
+            .filter(
+                TeamProviderId.provider == "whoscored",
+                TeamProviderId.provider_team_id.in_(provider_ids),
+                TeamProviderId.status.in_(VERIFIED_STATUSES),
+                TeamCanonical.status != "MERGED",
+            )
+            .all()
+        )
+        canonical_by_provider_id = {
+            str(mapping.provider_team_id): int(mapping.canonical_team_id)
+            for mapping in verified
+        }
+
+    norm_index = {ts: _ws_norm_team(ts.team_name) for ts in rows}
+    saved, unmatched, matched_log, identity_repairs = 0, [], [], []
     used_ids = set()
 
     def _apply(r, ts, ratio):
         nonlocal saved
         used_ids.add(ts.id)
+        canonical_id = r.get("_canonical_team_id")
+        if canonical_id is not None and ts.canonical_team_id != canonical_id:
+            identity_repairs.append({
+                "team_name": ts.team_name,
+                "old_canonical_team_id": ts.canonical_team_id,
+                "canonical_team_id": canonical_id,
+                "provider_team_id": r.get("_provider_team_id"),
+            })
+            ts.canonical_team_id = canonical_id
         ts.ws_xg_per_match   = round(r["xg_pm"], 4) if r.get("xg_pm") is not None else None
         ts.ws_xga_per_match  = round(r["xga_pm"], 4)
         ts.ws_xg_apps        = int(r["apps"]) if r.get("apps") else None
@@ -5847,7 +5938,15 @@ def _save_whoscored_team_stats_club(db, records, league_display: str, season: st
         if not ws_name:
             continue
         ws_name = _WS_CLUB_NAME_MAP.get(ws_name, ws_name)  # alias short-form → ESPN
-        r = {**r, "_ws_name": ws_name, "_wn": _ws_norm_team(ws_name)}
+        provider_team_id = r.get("team_id") or r.get("teamId")
+        provider_team_id = str(provider_team_id) if provider_team_id not in (None, "") else None
+        r = {
+            **r,
+            "_ws_name": ws_name,
+            "_wn": _ws_norm_team(ws_name),
+            "_provider_team_id": provider_team_id,
+            "_canonical_team_id": canonical_by_provider_id.get(provider_team_id),
+        }
         recs.append(r)
 
     # ── Fase 1: EXACT norm-equality dulu (kunci) — cegah containment nyerobot
@@ -5874,10 +5973,27 @@ def _save_whoscored_team_stats_club(db, records, league_display: str, season: st
             unmatched.append(f"{r['_ws_name']}({best_ratio:.2f})")
             continue
         _apply(r, best, best_ratio)
-    db.commit()
+    if commit:
+        db.commit()
     logger.info(f"[WS-STATS/club] '{league_display}' {season}: {saved}/{len(overall)} tim ke-update "
-                f"| unmatched={unmatched}")
-    return {"saved_teams": saved, "updated_rows": saved, "unmatched": unmatched, "matched": matched_log}
+                f"| unmatched={unmatched} | identity_repairs={len(identity_repairs)}")
+    return {
+        "saved_teams": saved,
+        "updated_rows": saved,
+        "unmatched": unmatched,
+        "matched": matched_log,
+        "identity_repairs": identity_repairs,
+    }
+
+
+# The compatibility names remain public for older callers/tests, but their
+# implementation now lives beside the one-league runner used by API and worker.
+from backend.services.tier_a_team_stats_runner import (
+    normalize_team_name as _ws_norm_team,
+    run_tier_a_team_stats,
+    save_whoscored_team_stats_club as _save_whoscored_team_stats_club,
+    team_name_match_score as _ws_match_score,
+)
 
 
 @router.post("/scrape/whoscored/team-stats")
@@ -5894,26 +6010,7 @@ def scrape_whoscored_team_stats(
     persist: bool = False,
     db: Session = Depends(get_db),
 ):
-    """
-    Scrape team stats dari WhoScored untuk satu liga.
-
-    Default `persist=False` → shadow only (return records, tak nulis DB).
-    `persist=true` → simpan xG/xGA ke kolom TERPISAH ws_xg_per_match/ws_xga_per_match
-    di TeamStats (lihat _save_whoscored_team_stats). Butuh `competition` name resolvable
-    (preset `league` mengisinya otomatis: mis. fifa.world → 'FIFA World Cup').
-
-    Gunakan `league` (misal 'eng.1' / 'fifa.world') untuk preset, ATAU berikan
-    stage_id/region_id/tournament_id/season_id manual.
-
-    Return: list of per-team records (tidak disimpan ke DB — shadow only).
-
-    Catatan:
-    - Overall scope: summary + defensive + offensive + xg + xga
-    - Home/Away scope: summary only (WhoScored Angular tab-reset behavior)
-    - Waktu scrape: ~60-90 detik (3 scope × navigate + tab clicks)
-    - WC (`fifa.world`): bila stage_id stale (redirect saat turnamen lanjut),
-      endpoint auto-discover stage baru lalu retry sekali.
-    """
+    """Scrape WhoScored with season-safe Tier A identity and atomic writes."""
     import re as _re
     import time as _time
     from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
@@ -5922,26 +6019,121 @@ def scrape_whoscored_team_stats(
         discover_team_stats_stage,
         close_session as _close_session,
     )
+    from backend.core.tier_a_catalog import get_tier_a_league_by_key
+    from backend.services.tier_a_whoscored_service import (
+        TierAWhoScoredError,
+        resolve_stage,
+        validate_tier_a_records,
+    )
 
-    if league:
+    def _raise_tier_a(error: TierAWhoScoredError):
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=error.detail(),
+        ) from error
+
+    tier_a_league = get_tier_a_league_by_key(league) if league else None
+
+    if tier_a_league is not None:
+        overrides = {
+            "stage_id": stage_id,
+            "region_id": region_id,
+            "tournament_id": tournament_id,
+            "season_id": season_id,
+            "competition": competition or None,
+            "season": season or None,
+        }
+        override_fields = [name for name, value in overrides.items() if value is not None]
+        if override_fields:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "TIER_A_OVERRIDE_NOT_ALLOWED",
+                    "message": (
+                        "Identitas provider Tier A ditentukan oleh resolver; "
+                        "request hanya boleh mengatur scopes/include_xg_venue/persist."
+                    ),
+                    "league_key": league,
+                    "override_fields": override_fields,
+                },
+            )
+        scope_list = [
+            value.strip()
+            for value in scopes.split(",")
+            if value.strip() in ("Overall", "Home", "Away")
+        ] or ["Overall", "Home", "Away"]
+        try:
+            return run_tier_a_team_stats(
+                db,
+                league,
+                scopes=tuple(scope_list),
+                include_xg_venue=include_xg_venue,
+                persist=persist,
+            )
+        except TierAWhoScoredError as error:
+            _raise_tier_a(error)
+
+    resolved = None
+    target_season = None
+    provider_season = None
+    discovery_source = "manual"
+
+    if tier_a_league is not None:
+        overrides = {
+            "stage_id": stage_id,
+            "region_id": region_id,
+            "tournament_id": tournament_id,
+            "season_id": season_id,
+            "competition": competition or None,
+            "season": season or None,
+        }
+        override_fields = [name for name, value in overrides.items() if value is not None]
+        if override_fields:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "TIER_A_OVERRIDE_NOT_ALLOWED",
+                    "message": (
+                        "Identitas provider Tier A ditentukan oleh resolver; "
+                        "request hanya boleh mengatur scopes/include_xg_venue/persist."
+                    ),
+                    "league_key": league,
+                    "override_fields": override_fields,
+                },
+            )
+        target_season = canonical_season(tier_a_league.name)
+        try:
+            resolved = resolve_stage(db, league, target_season)
+        except TierAWhoScoredError as error:
+            _raise_tier_a(error)
+        stage_id = resolved.stage_id
+        region_id = resolved.region_id
+        tournament_id = resolved.tournament_id
+        season_id = resolved.season_id
+        competition = resolved.competition
+        season = resolved.target_season
+        provider_season = resolved.provider_season
+        discovery_source = resolved.discovery_source
+    elif league:
         if league not in _WS_LEAGUE_MAP:
             raise HTTPException(
                 400,
-                detail=f"League '{league}' tidak ada di _WS_LEAGUE_MAP. "
-                       f"Tersedia: {list(_WS_LEAGUE_MAP.keys())} "
-                       f"atau gunakan stage_id manual."
+                detail=(
+                    f"League '{league}' tidak tersedia. Gunakan katalog Tier A, "
+                    f"legacy preset {list(_WS_LEAGUE_MAP.keys())}, atau stage_id manual."
+                ),
             )
         sid, rid, tid, ssid = _WS_LEAGUE_MAP[league]
-        # Preset menang untuk semua komponen — manual override hanya berlaku saat
-        # `league` tidak diberikan. (Dulu default param truthy 252/2/9618 bikin
-        # region/tournament/season tidak pernah ke-override → preset selain eng.1 salah.)
-        stage_id      = stage_id or sid
-        region_id     = region_id if region_id is not None else rid
+        stage_id = stage_id or sid
+        region_id = region_id if region_id is not None else rid
         tournament_id = tournament_id if tournament_id is not None else tid
-        season_id     = season_id if season_id is not None else ssid
-        _comp, _seas = _WS_LEAGUE_META.get(league, (league, "unknown"))
-        if not competition: competition = _comp
-        if not season:      season      = _seas
+        season_id = season_id if season_id is not None else ssid
+        preset_competition, preset_season = _WS_LEAGUE_META.get(league, (league, "unknown"))
+        competition = competition or preset_competition
+        season = season or preset_season
+        target_season = season
+        provider_season = season
+        discovery_source = "legacy_preset"
 
     if not stage_id:
         raise HTTPException(400, detail="Berikan 'league' atau 'stage_id'")
@@ -5949,6 +6141,8 @@ def scrape_whoscored_team_stats(
     if region_id is None:     region_id     = 252
     if tournament_id is None: tournament_id = 2
     if season_id is None:     season_id     = 9618
+    target_season = target_season or season or None
+    provider_season = provider_season or season or None
 
     scope_list = [s.strip() for s in scopes.split(",") if s.strip() in ("Overall", "Home", "Away")]
     if not scope_list:
@@ -5966,16 +6160,15 @@ def scrape_whoscored_team_stats(
         )
 
     def _fetch_xga_retry(_stage: int, attempts: int = 5) -> list[dict]:
-        """Fetch + retry saat tab xGA gagal ke-capture (flaky di page lambat →
-        summary/xg ada tapi xga KOSONG; ini BUKAN ChallengeError jadi jalur stale
-        tak menolongnya). Deteksi: xga_pm None utk SEMUA tim Overall → ulang dgn
-        sesi fresh (close+reinit). Liga yang genuine tanpa xG (mis. Greece) mentok
-        setelah `attempts` lalu return apa adanya (persist 0 → di-warn di response)."""
+        """Retry a fresh session until every Overall row contains xG and xGA."""
         last: list[dict] = []
         for i in range(attempts):
             last = _build_adapter(_stage).fetch(close_after=False, include_xg_venue=include_xg_venue)
             overall = [r for r in last if r.get("scope") == "Overall"]
-            if not overall or any(r.get("xga_pm") is not None for r in overall):
+            if not overall or all(
+                r.get("xg_pm") is not None and r.get("xga_pm") is not None
+                for r in overall
+            ):
                 return last
             if i < attempts - 1:
                 logger.warning(
@@ -5989,37 +6182,76 @@ def scrape_whoscored_team_stats(
     try:
         records = _fetch_xga_retry(stage_id)
     except WhoScoredChallengeError as e:
-        # stage_id mungkin stale (turnamen live → stage rollover). Coba discover ulang.
-        disc_url = None
-        try:
-            disc_url = discover_team_stats_stage(region_id, tournament_id, season_id)
-        except WhoScoredChallengeError:
-            disc_url = None
-        m = _re.search(r"/stages/(\d+)/", disc_url or "", _re.I)
-        if m and int(m.group(1)) != stage_id:
-            new_stage = int(m.group(1))
-            logger.info(
-                f"[WS-STATS] stage {stage_id} stale untuk league='{league}' → "
-                f"discover stage baru {new_stage}, retry"
-            )
+        if resolved is not None:
             try:
-                records = _fetch_xga_retry(new_stage)
-                stage_id = new_stage
-            except WhoScoredChallengeError as e2:
-                raise HTTPException(503, detail=f"WhoScored challenge (post-discover): {e2}")
+                resolved = resolve_stage(
+                    db,
+                    resolved.league_key,
+                    resolved.target_season,
+                    force_discovery=True,
+                )
+                stage_id = resolved.stage_id
+                region_id = resolved.region_id
+                tournament_id = resolved.tournament_id
+                season_id = resolved.season_id
+                provider_season = resolved.provider_season
+                discovery_source = resolved.discovery_source
+                records = _fetch_xga_retry(stage_id)
+            except TierAWhoScoredError as error:
+                _raise_tier_a(error)
+            except WhoScoredChallengeError as post_discovery_error:
+                _raise_tier_a(TierAWhoScoredError(
+                    "PROVIDER_CHALLENGE",
+                    "WhoScored challenge tetap aktif setelah discovery ulang.",
+                    status_code=503,
+                    context={
+                        "league_key": league,
+                        "target_season": target_season,
+                        "provider_season": provider_season,
+                        "stage_id": stage_id,
+                        "season_id": season_id,
+                        "provider_error": str(post_discovery_error),
+                    },
+                ))
         else:
-            raise HTTPException(503, detail=f"WhoScored challenge: {e}")
+            # Legacy/manual compatibility: only stage discovery is possible when
+            # callers explicitly own the season ID.
+            disc_url = None
+            try:
+                disc_url = discover_team_stats_stage(region_id, tournament_id, season_id)
+            except WhoScoredChallengeError:
+                pass
+            match = _re.search(r"/stages/(\d+)/", disc_url or "", _re.I)
+            if match and int(match.group(1)) != stage_id:
+                stage_id = int(match.group(1))
+                try:
+                    records = _fetch_xga_retry(stage_id)
+                except WhoScoredChallengeError as post_discovery_error:
+                    raise HTTPException(
+                        503,
+                        detail=f"WhoScored challenge (post-discover): {post_discovery_error}",
+                    )
+            else:
+                raise HTTPException(503, detail=f"WhoScored challenge: {e}")
 
     overall_records = [
         record
         for record in records
         if record.get("scope") == "Overall" and (record.get("team_name") or "").strip()
     ]
-    if not records or (("Overall" in scope_list or persist) and not overall_records):
+    if resolved is None and (
+        not records or (("Overall" in scope_list or persist) and not overall_records)
+    ):
         raise HTTPException(
             status_code=502,
             detail="WhoScored returned no usable Overall team stats; refusing false success",
         )
+
+    if resolved is not None:
+        try:
+            overall_records = validate_tier_a_records(records, resolved)
+        except TierAWhoScoredError as error:
+            _raise_tier_a(error)
 
     persist_result = None
     if persist:
@@ -6030,6 +6262,87 @@ def scrape_whoscored_team_stats(
             )
         if competition in ESPN_NT_COMPETITIONS:
             persist_result = _save_whoscored_team_stats(db, records, competition)
+        elif resolved is not None:
+            from uuid import uuid4
+            from backend.services.team_stat_ingestion_service import (
+                persist_whoscored_snapshots,
+            )
+
+            n_teams = len(overall_records)
+            try:
+                persist_result = _save_whoscored_team_stats_club(
+                    db,
+                    records,
+                    competition,
+                    season,
+                    commit=False,
+                )
+                saved_teams = int(persist_result.get("saved_teams") or 0)
+                unmatched = persist_result.get("unmatched") or []
+                if saved_teams != n_teams or unmatched:
+                    raise TierAWhoScoredError(
+                        "TEAM_PERSIST_COUNT_MISMATCH",
+                        "Jumlah TeamStats tersimpan tidak sama dengan tim dari provider.",
+                        status_code=502,
+                        context={
+                            "league_key": league,
+                            "target_season": target_season,
+                            "provider_season": provider_season,
+                            "stage_id": stage_id,
+                            "season_id": season_id,
+                            "n_teams": n_teams,
+                            "saved_teams": saved_teams,
+                            "unmatched": unmatched,
+                        },
+                    )
+                snapshot_result = persist_whoscored_snapshots(
+                    db,
+                    records,
+                    competition=competition,
+                    season=season,
+                    stage_key=str(stage_id),
+                    ingestion_run_id=f"whoscored:{league}:{uuid4().hex}",
+                )
+                snapshot_count = int(snapshot_result.get("persisted") or 0)
+                if snapshot_count != len(records):
+                    raise TierAWhoScoredError(
+                        "SNAPSHOT_COUNT_MISMATCH",
+                        "Jumlah canonical snapshot tidak sama dengan record provider.",
+                        status_code=502,
+                        context={
+                            "league_key": league,
+                            "target_season": target_season,
+                            "provider_season": provider_season,
+                            "stage_id": stage_id,
+                            "season_id": season_id,
+                            "n_teams": n_teams,
+                            "saved_teams": saved_teams,
+                            "unmatched": unmatched,
+                            "n_records": len(records),
+                            "snapshot_count": snapshot_count,
+                        },
+                    )
+                persist_result["snapshots"] = snapshot_result
+                db.commit()
+            except TierAWhoScoredError as error:
+                db.rollback()
+                _raise_tier_a(error)
+            except Exception as persistence_error:
+                db.rollback()
+                _raise_tier_a(TierAWhoScoredError(
+                    "PROVIDER_STATS_PERSIST_FAILED",
+                    "Transaksi TeamStats dan canonical snapshot gagal.",
+                    status_code=500,
+                    context={
+                        "league_key": league,
+                        "target_season": target_season,
+                        "provider_season": provider_season,
+                        "stage_id": stage_id,
+                        "season_id": season_id,
+                        "n_teams": n_teams,
+                        "provider_error": str(persistence_error),
+                    },
+                ))
         else:
             if not season:
                 raise HTTPException(
@@ -6038,46 +6351,33 @@ def scrape_whoscored_team_stats(
                 )
             persist_result = _save_whoscored_team_stats_club(db, records, competition, season)
 
-        # Append-only canonical dual-write. The legacy TeamStats transaction above
-        # has already committed, so this failure is isolated and cannot remove the
-        # compatibility data used by production.
-        try:
-            from uuid import uuid4
-            from backend.services.team_stat_ingestion_service import (
-                persist_whoscored_snapshots,
-            )
-
-            snapshot_result = persist_whoscored_snapshots(
-                db,
-                records,
-                competition=competition,
-                season=season or "unknown",
-                stage_key=str(stage_id or ""),
-                ingestion_run_id=f"whoscored:{competition}:{uuid4().hex}",
-            )
-            db.commit()
-            if isinstance(persist_result, dict):
-                persist_result["snapshots"] = snapshot_result
-            logger.info(
-                "[WS-STATS/Snapshot] %s: %d snapshots, %d identity-unmapped",
-                competition,
-                snapshot_result["persisted"],
-                len(snapshot_result["unmapped"]),
-            )
-        except Exception as snapshot_error:
-            db.rollback()
-            logger.warning(
-                "[WS-STATS/Snapshot] dual-write failed for %s (legacy already committed): %s",
-                competition,
-                snapshot_error,
-            )
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    "WhoScored legacy stats tersimpan, tetapi canonical "
-                    f"snapshot gagal untuk {competition}"
-                ),
-            ) from snapshot_error
+        if resolved is None:
+            # Compatibility path for manual and legacy non-Tier-A presets.
+            try:
+                from uuid import uuid4
+                from backend.services.team_stat_ingestion_service import (
+                    persist_whoscored_snapshots,
+                )
+                snapshot_result = persist_whoscored_snapshots(
+                    db,
+                    records,
+                    competition=competition,
+                    season=season or "unknown",
+                    stage_key=str(stage_id or ""),
+                    ingestion_run_id=f"whoscored:{competition}:{uuid4().hex}",
+                )
+                db.commit()
+                if isinstance(persist_result, dict):
+                    persist_result["snapshots"] = snapshot_result
+            except Exception as snapshot_error:
+                db.rollback()
+                raise HTTPException(
+                    status_code=500,
+                    detail=(
+                        "WhoScored legacy stats tersimpan, tetapi canonical "
+                        f"snapshot gagal untuk {competition}"
+                    ),
+                ) from snapshot_error
 
     _n_overall = len([r for r in records if r["scope"] == "Overall"])
     _n_xga = len([r for r in records if r["scope"] == "Overall" and r.get("xga_pm") is not None])
@@ -6091,10 +6391,15 @@ def scrape_whoscored_team_stats(
 
     return {
         "ok": True,
+        "status": "success",
         "league": league,
         "stage_id": stage_id,
+        "season_id": season_id,
         "competition": competition,
         "season": season,
+        "target_season": target_season,
+        "provider_season": provider_season,
+        "discovery_source": discovery_source,
         "scopes": scope_list,
         "n_teams": _n_overall,
         "n_teams_xga": _n_xga,

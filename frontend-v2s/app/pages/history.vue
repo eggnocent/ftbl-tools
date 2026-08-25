@@ -47,7 +47,7 @@ async function fetchHistory() {
 
     // Open first group by default
     openGroups.value = new Set()
-    if (data?.length) openGroups.value.add(data[0].date)
+    if (data?.length) openGroups.value.add(data[0]!.date)
   } catch (_) {
     groups.value = []
   } finally {
@@ -188,9 +188,9 @@ const progressPct = computed(() =>
 
 <template>
   <div class="min-h-screen bg-background">
-    <PageHeader title="Riwayat Prediksi" subtitle="Daftar prediksi yang telah dijalankan" />
+    <PageHeader eyebrow="Analysis" title="Riwayat Prediksi" subtitle="Audit seluruh prediksi yang telah dijalankan" />
 
-    <div class="p-8 space-y-6">
+    <div class="space-y-6 p-4 sm:p-6 lg:p-8">
       <!-- Toolbar -->
       <div class="flex flex-wrap items-center justify-between gap-4">
         <!-- Day filter pills -->
@@ -204,7 +204,7 @@ const progressPct = computed(() =>
             :class="[
               'px-3 py-1.5 rounded-full text-sm font-medium transition-colors',
               days === d
-                ? 'bg-[hsl(var(--coral))] text-white'
+                ? 'bg-primary text-white'
                 : 'bg-muted text-muted-foreground hover:bg-muted/80',
             ]"
             @click="days = d"
@@ -220,7 +220,7 @@ const progressPct = computed(() =>
             'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
             queueRunning || !totalToday
               ? 'bg-muted text-muted-foreground cursor-not-allowed'
-              : 'bg-[hsl(var(--lavender))]/20 text-[hsl(var(--lavender))] hover:bg-[hsl(var(--lavender))]/30',
+              : 'bg-primary/10 text-primary hover:bg-primary/15',
           ]"
           @click="enqueueToday"
         >
@@ -241,7 +241,7 @@ const progressPct = computed(() =>
         </div>
         <div class="h-2 bg-muted rounded-full overflow-hidden">
           <div
-            class="h-full bg-[hsl(var(--lavender))] rounded-full transition-all duration-500"
+            class="h-full rounded-full bg-primary transition-all duration-500"
             :style="{ width: progressPct + '%' }"
           />
         </div>
@@ -282,7 +282,7 @@ const progressPct = computed(() =>
             <div class="flex items-center gap-3">
               <span
                 v-if="isToday(group.date)"
-                class="px-2 py-0.5 rounded-full text-xs font-semibold bg-[hsl(var(--coral))]/20 text-[hsl(var(--coral))]"
+                class="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary"
               >
                 Hari Ini
               </span>

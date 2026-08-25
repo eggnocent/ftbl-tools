@@ -16,8 +16,8 @@ const TYPE_LABELS: Record<string, string> = {
 }
 
 const OUTCOME_STYLES: Record<string, { pill: string; dot: string }> = {
-  'home':  { pill: 'bg-[#5478FF]/15 text-[#111FA2] ring-[#5478FF]/20', dot: 'bg-[#5478FF]' },
-  'away':  { pill: 'bg-[#53CBF3]/20 text-[#0a5f80] ring-[#53CBF3]/30', dot: 'bg-[#53CBF3]' },
+  'home':  { pill: 'bg-home/10 text-primary ring-home/20', dot: 'bg-home' },
+  'away':  { pill: 'bg-away/10 text-info-foreground ring-away/25', dot: 'bg-away' },
   'draw':  { pill: 'bg-muted/60 text-muted-foreground ring-border',     dot: 'bg-muted-foreground' },
   'over':  { pill: 'bg-emerald-50 text-emerald-700 ring-emerald-200',   dot: 'bg-emerald-400' },
   'under': { pill: 'bg-rose-50 text-rose-600 ring-rose-200',            dot: 'bg-rose-400' },
@@ -46,7 +46,7 @@ const predictionLabel = computed(() => {
     :class="[
       'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold ring-1',
       style.pill,
-      isValueBet ? 'ring-[#FFDE42] bg-[#FFDE42]/10 text-[#111FA2]' : '',
+      isValueBet ? 'bg-brand-yellow/12 text-brand-ink ring-brand-yellow' : '',
     ]"
   >
     <span :class="['w-1.5 h-1.5 rounded-full shrink-0', style.dot]" />
@@ -54,7 +54,7 @@ const predictionLabel = computed(() => {
     <span>{{ predictionLabel }}{{ formattedLine }}</span>
     <span
       v-if="isValueBet"
-      class="ml-0.5 px-1 rounded text-[9px] font-black bg-[#FFDE42] text-[#111FA2] leading-4 uppercase"
+      class="ml-0.5 rounded bg-brand-yellow px-1 text-[9px] font-black uppercase leading-4 text-brand-ink"
     >
       VAL
     </span>

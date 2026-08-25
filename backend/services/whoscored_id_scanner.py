@@ -467,6 +467,74 @@ class WhoscoredIdScanner:
             audit=audit,
         )
 
+    def discover_stages(self, seed: LeagueScanSeed) -> list[StageCandidate]:
+        """Discover all provider-emitted stages without persisting a selection."""
+        return asyncio.run(self._discover_stages_async(seed))
+
+    async def _discover_stages_async(self, seed: LeagueScanSeed) -> list[StageCandidate]:
+        if not seed.seed_url:
+            raise ValueError("seed_url is required for WhoScored stage discovery")
+
+        from playwright.async_api import async_playwright
+
+        captured: list[ScanPayload] = []
+        async with async_playwright() as p:
+            browser = await p.firefox.launch(headless=self.headless)
+            context = await browser.new_context(
+                user_agent=_UA,
+                viewport={"width": 1366, "height": 768},
+                locale="en-US",
+                extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
+            )
+            await _load_saved_cookies(context)
+            page = await context.new_page()
+
+            async def on_response(response):
+                if len(captured) >= self.max_network_items:
+                    return
+                url = response.url
+                if "whoscored.com" not in url.lower():
+                    return
+                content_type = response.headers.get("content-type", "")
+                if not _interesting_network_url(url, content_type):
+                    return
+                try:
+                    response_text = await response.text()
+                except Exception:
+                    return
+                data: Any | None = None
+                if "json" in content_type or _looks_like_json(response_text):
+                    try:
+                        data = json.loads(response_text)
+                    except Exception:
+                        data = None
+                captured.append(ScanPayload(
+                    url=url,
+                    status=response.status,
+                    source="network",
+                    content_type=content_type,
+                    data=data,
+                    text_excerpt=response_text[:200_000],
+                ))
+
+            page.on("response", on_response)
+            try:
+                await page.goto(_BASE + "/", wait_until="domcontentloaded", timeout=60_000)
+                await asyncio.sleep(1.5)
+                await _dismiss_overlays(page)
+                await page.goto(seed.seed_url, wait_until="domcontentloaded", timeout=60_000)
+                await asyncio.sleep(self.page_wait_s)
+                await _dismiss_overlays(page)
+                snapshots = [await _snapshot_page(page, "seed_page")]
+                return _discover_stages(seed, snapshots, captured)
+            finally:
+                try:
+                    page.remove_listener("response", on_response)
+                except Exception:
+                    pass
+                await context.close()
+                await browser.close()
+
     async def _scan_league_async(self, seed: LeagueScanSeed) -> dict[str, Any]:
         if not seed.seed_url:
             raise ValueError("seed_url is required for WhoScored ID scan")

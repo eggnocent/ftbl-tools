@@ -32,6 +32,7 @@ export const useCartStore = defineStore('cart', () => {
   const items = ref<CartItem[]>([])
   const isGenerating = ref(false)
   const queue = ref<QueueState | null>(null)
+  const error = ref<string | null>(null)
 
   let pollInterval: ReturnType<typeof setInterval> | null = null
 
@@ -67,6 +68,7 @@ export const useCartStore = defineStore('cart', () => {
   const clear = () => {
     items.value = []
     queue.value = null
+    error.value = null
     stopPolling()
     isGenerating.value = false
   }
@@ -79,14 +81,22 @@ export const useCartStore = defineStore('cart', () => {
   }
 
   const generate = async () => {
+    if (!items.value.length || isGenerating.value) return
     isGenerating.value = true
     queue.value = null
+    error.value = null
 
-    await $fetch('/queue/enqueue', {
-      baseURL: config.public.apiBase,
-      method: 'POST',
-      body: { match_ids: items.value.map(i => i.id) },
-    })
+    try {
+      await $fetch('/queue/enqueue', {
+        baseURL: config.public.apiBase,
+        method: 'POST',
+        body: { match_ids: items.value.map(i => i.id) },
+      })
+    } catch (cause: unknown) {
+      error.value = cause instanceof Error ? cause.message : 'Gagal memulai prediction queue'
+      isGenerating.value = false
+      return
+    }
 
     pollInterval = setInterval(async () => {
       try {
@@ -108,6 +118,7 @@ export const useCartStore = defineStore('cart', () => {
     items,
     isGenerating,
     queue,
+    error,
     count,
     ids,
     doneCount,

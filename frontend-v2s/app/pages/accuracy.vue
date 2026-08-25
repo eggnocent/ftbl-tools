@@ -409,9 +409,9 @@ const leagueBarOptions = {
 
 <template>
   <div class="min-h-screen bg-background">
-    <PageHeader title="Akurasi Prediksi" subtitle="Evaluasi performa model prediksi" />
+    <PageHeader eyebrow="Analysis" title="Akurasi Prediksi" subtitle="Evaluasi performa dan kalibrasi model prediksi" />
 
-    <div class="p-6 space-y-6">
+    <div class="space-y-6 p-4 sm:p-6 lg:p-8">
 
       <!-- Empty / loading state -->
       <div v-if="isEmpty" class="bg-card rounded-2xl border border-border p-16 text-center text-muted-foreground">

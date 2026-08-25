@@ -1,7 +1,9 @@
 import re
 import time
 import logging
+import json
 from datetime import datetime, date, timedelta, timezone, UTC
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 _WIB = ZoneInfo("Asia/Jakarta")
@@ -253,14 +255,13 @@ LEAGUES = {
 # Nama = nama kanonik yang dipakai TeamStats — alias dict lain utk slug sama
 # (mis. "Japanese J.League"→jpn.1) sengaja TIDAK ikut: dulu alias ganda bikin
 # 1 slug ke-scrape 2× per refresh dan fixture pecah ke dua label liga.
-TIER_A_LEAGUES = [
-    # Tier A — WhoScored xG (17)
-    "Premier League", "Championship", "League One", "League Two",
-    "La Liga", "Serie A", "Bundesliga", "2. Bundesliga", "Ligue 1",
-    "Eredivisie", "Primeira Liga", "Pro League", "Süper Lig",
-    "Russian Premier League", "Scottish Premiership", "Brasileirão Série A",
-    "MLS",
-]
+# Compatibility re-export. Both this leaf scraper module and the typed catalog
+# interface read the same declarative registry, so existing imports retain the
+# historical list-of-names shape without creating a core↔scraper dependency.
+_TIER_A_CATALOG_PATH = Path(__file__).resolve().parents[1] / "tier_a_leagues.json"
+with _TIER_A_CATALOG_PATH.open(encoding="utf-8") as _tier_a_catalog_file:
+    _TIER_A_CATALOG_RECORDS = json.load(_tier_a_catalog_file)
+TIER_A_LEAGUES = [record["name"] for record in _TIER_A_CATALOG_RECORDS]
 TIER_B_LEAGUES = [
     # Tier B — Sofascore stats (33)
     "Liga Profesional", "A-League Men", "Austrian Bundesliga",
@@ -920,7 +921,7 @@ _CALENDAR_YEAR_LEAGUES = {
     "Argentine Liga Profesional de Fútbol", "Argentine Nacional B",
     "Liga Profesional",        # nama kanonik arg.1 (dipakai TIERED_LEAGUES)
     "Brazilian Serie A", "Brazilian Serie B",
-    "Brasileirão Série A", "Brasileirão Série B",   # nama display Sofascore
+    "Brasileirão Série B",   # nama display Sofascore
     "Copa Argentina",
     "Chilean Primera División", "Colombian Primera A", "Colombian Primera B",
     "Liga BetPlay",            # nama kanonik col.1 (dipakai TIERED_LEAGUES)
@@ -934,9 +935,13 @@ _CALENDAR_YEAR_LEAGUES = {
     "Singaporean Premier League",
     "I-League", "Indian I-League", "Indian Super League",
     # North & Central America (calendar year)
-    "MLS", "Mexican Liga BBVA MX", "Mexican Liga de Expansión MX",
+    "Mexican Liga BBVA MX", "Mexican Liga de Expansión MX",
     "Costa Rican Primera Division", "Salvadoran Primera Division",
     "Jamaican Premier League", "Concacaf League",
+} | {
+    record["name"]
+    for record in _TIER_A_CATALOG_RECORDS
+    if record["season_mode"] == "calendar"
 }
 
 

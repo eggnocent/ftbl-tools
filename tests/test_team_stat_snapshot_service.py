@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.models.database import (
     Base,
     TeamCanonical,
+    TeamProviderId,
     TeamStatSnapshot,
     TeamStatValue,
 )
@@ -150,6 +151,56 @@ def test_pit_query_requires_known_pre_kickoff_coverage(session):
         decision_at=now,
         kickoff_at=now + timedelta(hours=2),
     ).id == eligible.id
+
+
+def test_query_uses_current_provider_mapping_before_stored_snapshot_identity(session):
+    charleroi = TeamCanonical(canonical_name="Royal Charleroi SC")
+    antwerp = TeamCanonical(canonical_name="Royal Antwerp FC")
+    session.add_all([charleroi, antwerp])
+    session.flush()
+    session.add(TeamProviderId(
+        canonical_team_id=antwerp.id,
+        provider="sofascore",
+        provider_team_id="2889",
+        provider_team_name="Royal Antwerp FC",
+        status="AUTO_VERIFIED",
+    ))
+    session.commit()
+    kwargs = _snapshot_kwargs(charleroi.id, datetime.utcnow())
+    kwargs.update(
+        provider_team_id="2889",
+        provider_team_name="Royal Antwerp FC",
+    )
+    snapshot = persist_snapshot(session, **kwargs)
+
+    assert query_snapshots(session, canonical_team_id=charleroi.id) == []
+    assert [row.id for row in query_snapshots(
+        session,
+        canonical_team_id=antwerp.id,
+    )] == [snapshot.id]
+
+
+def test_query_follows_stored_canonical_redirect_without_mutating_snapshot(session):
+    current = TeamCanonical(canonical_name="Current")
+    session.add(current)
+    session.flush()
+    old = TeamCanonical(
+        canonical_name="Old",
+        status="MERGED",
+        merged_into_canonical_id=current.id,
+    )
+    session.add(old)
+    session.commit()
+    kwargs = _snapshot_kwargs(old.id, datetime.utcnow())
+    kwargs.update(provider_team_id=None, provider_team_name="Old")
+    snapshot = persist_snapshot(session, **kwargs)
+
+    assert [row.id for row in query_snapshots(
+        session,
+        canonical_team_id=current.id,
+    )] == [snapshot.id]
+    session.refresh(snapshot)
+    assert snapshot.canonical_team_id == old.id
 
 
 def test_pit_query_rejects_snapshot_scraped_after_decision(session):

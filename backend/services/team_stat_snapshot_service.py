@@ -10,15 +10,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Sequence
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from backend.models.database import (
     SourceArbitrationEvalSnapshot,
+    TeamProviderId,
     TeamStatSnapshot,
     TeamStatValue,
 )
+from backend.services.canonical_identity_resolver import equivalent_canonical_ids
+from backend.services.team_identity_service import VERIFIED_STATUSES
 
 
 class SnapshotConflictError(ValueError):
@@ -466,7 +469,23 @@ def query_snapshots(
 
     query = db.query(TeamStatSnapshot)
     if canonical_team_id is not None:
-        query = query.filter(TeamStatSnapshot.canonical_team_id == canonical_team_id)
+        equivalent_ids = equivalent_canonical_ids(db, canonical_team_id)
+        current_mapping = aliased(TeamProviderId)
+        query = query.outerjoin(
+            current_mapping,
+            and_(
+                current_mapping.provider == TeamStatSnapshot.provider,
+                current_mapping.provider_team_id
+                == TeamStatSnapshot.provider_team_id,
+                current_mapping.status.in_(VERIFIED_STATUSES),
+            ),
+        ).filter(or_(
+            current_mapping.canonical_team_id.in_(equivalent_ids),
+            and_(
+                current_mapping.id.is_(None),
+                TeamStatSnapshot.canonical_team_id.in_(equivalent_ids),
+            ),
+        ))
     if provider is not None:
         query = query.filter(TeamStatSnapshot.provider == provider.lower())
     if providers is not None:

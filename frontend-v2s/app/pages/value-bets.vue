@@ -126,36 +126,26 @@ const grouped = computed(() => {
 
 <template>
   <div class="min-h-screen bg-background">
-    <PageHeader title="Value Bets" subtitle="Prediksi dengan edge positif vs implied probability" />
+    <PageHeader eyebrow="Workspace" title="Value Bets" subtitle="Prediksi dengan edge positif terhadap implied probability pasar" />
 
-    <div class="p-6 space-y-6">
+    <div class="space-y-6 p-4 sm:p-6 lg:p-8">
 
       <!-- ── Summary cards ── -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="bg-card rounded-2xl border border-border p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Total Value Bets</p>
-          <p class="text-4xl font-bold text-foreground mt-3 tabular-nums">{{ total.toLocaleString('id-ID') }}</p>
-          <p class="text-xs text-muted-foreground mt-2">edge ≥ {{ minEdge }}%</p>
-        </div>
-        <div class="bg-card rounded-2xl border border-border p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Upcoming</p>
-          <p class="text-4xl font-bold text-green-400 mt-3 tabular-nums">{{ scheduled.length }}</p>
-          <p class="text-xs text-muted-foreground mt-2">belum dimainkan</p>
-        </div>
-        <div class="bg-card rounded-2xl border border-border p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Sudah Selesai</p>
-          <p class="text-4xl font-bold text-foreground mt-3 tabular-nums">{{ finished.length }}</p>
-          <p class="text-xs text-muted-foreground mt-2">historical</p>
-        </div>
-        <div class="bg-card rounded-2xl border border-border p-5">
-          <p class="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Rata-rata Edge</p>
-          <p class="text-4xl font-bold text-amber-400 mt-3 tabular-nums">{{ avgEdge ?? '—' }}%</p>
-          <p class="text-xs text-muted-foreground mt-2">dari semua value bet</p>
-        </div>
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <MetricCard label="Total value bets" :value="total.toLocaleString('id-ID')" :detail="`edge ≥ ${minEdge}%`" tone="brand">
+          <template #icon><TrendingUp class="size-4" /></template>
+        </MetricCard>
+        <MetricCard label="Upcoming" :value="scheduled.length" detail="belum dimainkan" tone="success">
+          <template #icon><CheckCircle2 class="size-4" /></template>
+        </MetricCard>
+        <MetricCard label="Sudah selesai" :value="finished.length" detail="historical" />
+        <MetricCard label="Rata-rata edge" :value="`${avgEdge ?? '—'}%`" detail="dari semua value bet" tone="warning">
+          <template #icon><Flame class="size-4" /></template>
+        </MetricCard>
       </div>
 
       <!-- ── Filters ── -->
-      <div class="bg-card rounded-2xl border border-border p-4 flex flex-wrap items-center gap-4">
+      <div class="ui-surface flex flex-wrap items-center gap-4 p-4">
         <Filter class="w-4 h-4 text-muted-foreground shrink-0" />
 
         <!-- Status filter -->
@@ -181,7 +171,7 @@ const grouped = computed(() => {
           <input
             v-model.number="minEdge"
             type="range" min="0" max="30" step="1"
-            class="w-28 accent-[#5478FF]"
+            class="w-28 accent-primary"
           />
           <span class="text-sm font-semibold tabular-nums w-10">{{ minEdge }}%</span>
         </div>
@@ -193,10 +183,10 @@ const grouped = computed(() => {
       </div>
 
       <!-- ── No data ── -->
-      <div v-if="!loading && !items.length" class="bg-card rounded-2xl border border-border p-16 text-center text-muted-foreground">
-        <TrendingUp class="w-10 h-10 mx-auto mb-3 opacity-40" />
-        <p>Tidak ada value bet dengan kriteria ini</p>
-        <p class="text-xs mt-2">Coba kurangi min edge atau ubah filter status</p>
+      <div v-if="!loading && !items.length" class="ui-surface">
+        <EmptyState title="Tidak ada value bet" description="Coba kurangi minimum edge atau ubah filter status.">
+          <template #icon><TrendingUp class="size-6" /></template>
+        </EmptyState>
       </div>
 
       <!-- ── Grouped by league ── -->
@@ -204,7 +194,7 @@ const grouped = computed(() => {
         <div
           v-for="group in grouped"
           :key="group.league"
-          class="bg-card rounded-2xl border border-border overflow-hidden"
+          class="ui-surface overflow-hidden"
         >
           <!-- League header -->
           <div class="px-5 py-3 border-b border-border bg-muted/20 flex items-center justify-between">
@@ -218,7 +208,7 @@ const grouped = computed(() => {
 
           <!-- Bets table -->
           <div class="overflow-x-auto">
-            <table class="w-full text-sm">
+            <table class="min-w-[920px] w-full text-sm">
               <thead>
                 <tr class="text-xs font-semibold uppercase tracking-wider text-muted-foreground bg-muted/10">
                   <th class="text-left px-5 py-2.5">Pertandingan</th>

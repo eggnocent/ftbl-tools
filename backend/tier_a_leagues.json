@@ -1,0 +1,19 @@
+[
+  {"league_key": "eng.1", "name": "Premier League", "country": "England", "continent": "europe", "season_mode": "split"},
+  {"league_key": "eng.2", "name": "Championship", "country": "England", "continent": "europe", "season_mode": "split"},
+  {"league_key": "eng.3", "name": "League One", "country": "England", "continent": "europe", "season_mode": "split"},
+  {"league_key": "eng.4", "name": "League Two", "country": "England", "continent": "europe", "season_mode": "split"},
+  {"league_key": "esp.1", "name": "La Liga", "country": "Spain", "continent": "europe", "season_mode": "split"},
+  {"league_key": "ita.1", "name": "Serie A", "country": "Italy", "continent": "europe", "season_mode": "split"},
+  {"league_key": "ger.1", "name": "Bundesliga", "country": "Germany", "continent": "europe", "season_mode": "split"},
+  {"league_key": "ger.2", "name": "2. Bundesliga", "country": "Germany", "continent": "europe", "season_mode": "split"},
+  {"league_key": "fra.1", "name": "Ligue 1", "country": "France", "continent": "europe", "season_mode": "split"},
+  {"league_key": "ned.1", "name": "Eredivisie", "country": "Netherlands", "continent": "europe", "season_mode": "split"},
+  {"league_key": "por.1", "name": "Primeira Liga", "country": "Portugal", "continent": "europe", "season_mode": "split"},
+  {"league_key": "bel.1", "name": "Pro League", "country": "Belgium", "continent": "europe", "season_mode": "split"},
+  {"league_key": "tur.1", "name": "Süper Lig", "country": "Turkey", "continent": "europe", "season_mode": "split"},
+  {"league_key": "rus.1", "name": "Russian Premier League", "country": "Russia", "continent": "europe", "season_mode": "split"},
+  {"league_key": "sco.1", "name": "Scottish Premiership", "country": "Scotland", "continent": "europe", "season_mode": "split"},
+  {"league_key": "bra.1", "name": "Brasileirão Série A", "country": "Brazil", "continent": "americas", "season_mode": "calendar"},
+  {"league_key": "usa.1", "name": "MLS", "country": "USA", "continent": "americas", "season_mode": "calendar"}
+]

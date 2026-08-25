@@ -76,7 +76,7 @@ const pages = computed<(number | '...')[]>(() => {
         :class="[
           'w-8 h-8 rounded-lg text-sm flex items-center justify-center transition-colors',
           p === page
-            ? 'bg-[#FF8F8F]/10 text-[#FF8F8F] font-semibold'
+            ? 'bg-primary text-white font-semibold shadow-sm'
             : 'text-muted-foreground hover:bg-muted',
         ]"
         @click="goTo(p)"

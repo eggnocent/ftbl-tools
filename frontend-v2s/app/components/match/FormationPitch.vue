@@ -58,7 +58,7 @@ function playerY(colIdx: number, total: number): number {
 // Nama belakang
 function shortName(fullName: string): string {
   const parts = fullName.trim().split(' ')
-  return parts.length > 1 ? parts[parts.length - 1] : fullName
+  return parts.length > 1 ? (parts[parts.length - 1] ?? fullName) : fullName
 }
 </script>
 
@@ -135,7 +135,7 @@ function shortName(fullName: string): string {
             :class="[
               'w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white',
               'shadow-[0_2px_6px_rgba(0,0,0,0.55)] border-2 border-white/80',
-              homeDotClass ?? 'bg-[#5478FF]',
+              homeDotClass ?? 'bg-brand-blue',
             ]"
           >{{ player.number ?? '' }}</div>
           <span
@@ -162,7 +162,7 @@ function shortName(fullName: string): string {
             :class="[
               'w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold text-white',
               'shadow-[0_2px_6px_rgba(0,0,0,0.55)] border-2 border-white/80',
-              awayDotClass ?? 'bg-[#53CBF3]',
+              awayDotClass ?? 'bg-brand-cyan',
             ]"
           >{{ player.number ?? '' }}</div>
           <span

@@ -4,7 +4,6 @@ import {
   Search,
   X,
   ChevronDown,
-  ShoppingCart,
   SlidersHorizontal,
   Loader2,
   Database,
@@ -16,15 +15,10 @@ import {
   CheckCircle2,
   Flame,
   Activity,
-  Trash2,
-  ExternalLink,
-  CircleDot,
-  XCircle,
   Users,
   BarChart2,
   Cloud,
 } from 'lucide-vue-next'
-import { useCartStore } from '~/stores/cart'
 import type { MatchParams } from '~/composables/useMatches'
 import { useFlatLeagues, useLeaguesByTier } from '~/composables/useLeagues'
 
@@ -66,46 +60,10 @@ const CONTINENTS = [
   { label: 'Afrika',  value: 'africa'   },
 ]
 
-const TIER_A_STATS_LEAGUES = [
-  { id: 'eng.1', name: 'Premier League' },
-  { id: 'eng.2', name: 'Championship' },
-  { id: 'eng.3', name: 'League One' },
-  { id: 'eng.4', name: 'League Two' },
-  { id: 'esp.1', name: 'La Liga' },
-  { id: 'ita.1', name: 'Serie A' },
-  { id: 'ger.1', name: 'Bundesliga' },
-  { id: 'ger.2', name: '2. Bundesliga' },
-  { id: 'fra.1', name: 'Ligue 1' },
-  { id: 'ned.1', name: 'Eredivisie' },
-  { id: 'por.1', name: 'Primeira Liga' },
-  { id: 'bel.1', name: 'Pro League' },
-  { id: 'tur.1', name: 'Süper Lig' },
-  { id: 'rus.1', name: 'Russian Premier League' },
-  { id: 'sco.1', name: 'Scottish Premiership' },
-  { id: 'bra.1', name: 'Brasileirão Série A' },
-  { id: 'usa.1', name: 'MLS' },
-] as const
-
 // ─── Route + State ───────────────────────────────────────────────────────────
 
 const route  = useRoute()
-const router = useRouter()
 const config = useRuntimeConfig()
-const cartStore = useCartStore()
-const cartOpen   = ref(false)
-
-// tutup cart saat generate selesai
-watch(() => cartStore.isGenerating, (v) => { if (!v && cartStore.queue) cartOpen.value = true })
-
-function queueStatusForMatch(matchId: number) {
-  return cartStore.queue?.items.find(i => i.match_id === matchId)?.status ?? null
-}
-
-function formatMatchDate(d: string) {
-  try {
-    return new Date(d).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-  } catch { return d }
-}
 
 const leagueFromQuery = computed(() => {
   const q = route.query.league
@@ -114,14 +72,27 @@ const leagueFromQuery = computed(() => {
 
 const flatLeagues = useFlatLeagues()
 const { refresh: refreshLeagues } = useLeaguesByTier()
+const {
+  data: tierACoverage,
+  pending: tierACoveragePending,
+  error: tierACoverageError,
+  refresh: refreshTierACoverage,
+} = useTierACoverage()
+const tierAStatsLeagues = computed(() => tierACoverage.value?.leagues ?? [])
+const {
+  job: tierAStatsJob,
+  active: scrapingTierAStats,
+  queueing: queueingTierAStats,
+  error: tierAStatsJobError,
+  retryLeagueKeys: tierARetryLeagueKeys,
+  queueAll: queueAllTierAStats,
+  cancel: cancelTierAStats,
+  retryFailed: retryFailedTierAStats,
+} = useTierAScrapeJob()
 const activeLeagueName = computed(() => {
   if (!leagueFromQuery.value) return null
   return flatLeagues.value.find(l => l.id === leagueFromQuery.value)?.name ?? leagueFromQuery.value
 })
-
-function clearLeagueFilter() {
-  router.push({ query: { ...route.query, league: undefined } })
-}
 
 // NT competitions — show Scrape xG/xA button when one of these is active
 const NT_SLUGS = new Set([
@@ -141,8 +112,8 @@ const selectedHourIndex = ref(0)
 const page              = ref(1)
 
 // Derived filter values
-const currentDayRange = computed(() => DAY_RANGES[selectedDayIndex.value])
-const currentHour     = computed(() => HOUR_OPTIONS[selectedHourIndex.value])
+const currentDayRange = computed(() => DAY_RANGES[selectedDayIndex.value] ?? DAY_RANGES[4]!)
+const currentHour     = computed(() => HOUR_OPTIONS[selectedHourIndex.value] ?? HOUR_OPTIONS[0]!)
 const hourIsFiltered  = computed(() => selectedHourIndex.value > 0)
 
 // Reset page on filter change
@@ -218,7 +189,7 @@ const groupedMatches = computed(() => {
       seen.set(day, groups.length)
       groups.push({ label: formatGroupLabel(match.match_date), matches: [] })
     }
-    groups[seen.get(day)!].matches.push(match)
+    groups[seen.get(day)!]!.matches.push(match)
   }
   return groups
 })
@@ -465,51 +436,46 @@ async function handleScrapeNTAll() {
   }
 }
 
-const scrapingTierAStats = ref(false)
-const tierAStatsDone = ref(0)
-const tierAStatsFailed = ref(0)
-const tierAStatsCurrent = ref<string | null>(null)
-const tierAStatsTotal = TIER_A_STATS_LEAGUES.length
-const tierAStatsProgressPct = computed(() => Math.min(100, Math.round((tierAStatsDone.value / tierAStatsTotal) * 100)))
+const tierAStatsDone = computed(() => tierAStatsJob.value?.processed_items ?? 0)
+const tierAStatsFailed = computed(() => tierAStatsJob.value?.failed_count ?? 0)
+const tierAStatsFailures = computed(() => (
+  tierAStatsJob.value?.result_json?.items
+    ?.filter(item => item.status === 'FAILED')
+    .map(item => ({
+      league: tierAStatsLeagues.value.find(league => league.league_key === item.league_key)?.name ?? item.league_key,
+      code: item.code ?? 'FAILED',
+      message: item.message ?? 'Scrape gagal',
+    })) ?? []
+))
+const tierAStatsTotal = computed(() => (
+  tierAStatsJob.value?.total_items ?? tierAStatsLeagues.value.length
+))
+const tierAStatsProgressPct = computed(() => tierAStatsJob.value?.progress_percent ?? 0)
+const tierAStatsCurrent = computed(() => {
+  if (!scrapingTierAStats.value) return null
+  const leagueKey = tierAStatsJob.value?.payload_json?.league_keys?.[tierAStatsDone.value]
+  return tierAStatsLeagues.value.find(league => league.league_key === leagueKey)?.name ?? leagueKey ?? null
+})
 
 async function handleScrapeTierAStats() {
-  if (scrapingTierAStats.value) return
-  scrapingTierAStats.value = true
+  if (
+    scrapingTierAStats.value
+    || queueingTierAStats.value
+    || tierACoveragePending.value
+    || tierACoverageError.value
+    || tierAStatsTotal.value === 0
+  ) return
   statsMenuOpen.value = false
-  tierAStatsDone.value = 0
-  tierAStatsFailed.value = 0
-  tierAStatsCurrent.value = null
-  scrapeMessage.value = `Scraping WhoScored team stats Tier A (0/${tierAStatsTotal})...`
-
-  for (const league of TIER_A_STATS_LEAGUES) {
-    tierAStatsCurrent.value = league.name
-    scrapeMessage.value = `Scraping Tier A: ${league.name} (${tierAStatsDone.value}/${tierAStatsTotal})...`
-    try {
-      const res = await $fetch<{ warning?: string | null; persisted?: { saved_teams?: number } | null }>(
-        '/scrape/whoscored/team-stats',
-        {
-          baseURL: config.public.apiBase,
-          method: 'POST',
-          query: { league: league.id, persist: 'true' },
-        },
-      )
-      if (res.warning) {
-        tierAStatsFailed.value += 1
-      }
-    } catch {
-      tierAStatsFailed.value += 1
-    } finally {
-      tierAStatsDone.value += 1
-    }
+  scrapeMessage.value = `Membuat background job WhoScored untuk ${tierAStatsLeagues.value.length} liga...`
+  try {
+    const queued = await queueAllTierAStats()
+    scrapeMessage.value = queued?.deduplicated
+      ? `Job Tier A #${queued.id} sudah aktif; monitoring dilanjutkan.`
+      : `Job Tier A #${queued?.id} berhasil diantrekan.`
+  } catch {
+    scrapeMessage.value = tierAStatsJobError.value ?? 'Gagal membuat job Tier A'
   }
-
-  tierAStatsCurrent.value = null
-  scrapingTierAStats.value = false
-  scrapeMessage.value = tierAStatsFailed.value
-    ? `Tier A selesai sebagian: ${tierAStatsFailed.value}/${tierAStatsTotal} liga perlu dicek ulang`
-    : `Tier A selesai: ${tierAStatsTotal}/${tierAStatsTotal} liga berhasil diproses`
-  scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 7000)
-  await refreshLeagues()
+  scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
 }
 
 const scrapingTierB = ref(false)
@@ -674,9 +640,9 @@ function toggleSearch() {
 }
 
 function statusActiveClass(val: string) {
-  if (val === 'scheduled') return 'bg-[#5478FF] text-white border-[#5478FF] font-semibold'
-  if (val === 'finished')  return 'bg-[#111FA2] text-white border-[#111FA2] font-semibold'
-  return 'bg-[#53CBF3] text-[#0a3d52] border-[#53CBF3] font-semibold'
+  if (val === 'scheduled') return 'bg-brand-blue text-white border-brand-blue font-semibold'
+  if (val === 'finished')  return 'bg-primary text-white border-primary font-semibold'
+  return 'bg-brand-cyan text-info-foreground border-brand-cyan font-semibold'
 }
 
 // Active filter count (for indicator dot on Tools button)
@@ -688,152 +654,20 @@ const activeFilterCount = computed(() => {
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col">
+  <div class="flex min-h-screen w-full min-w-0 max-w-full flex-col overflow-x-hidden">
 
     <!-- ── Sticky Toolbar ─────────────────────────────────────────────────── -->
-    <div class="sticky top-0 z-30 bg-card/95 backdrop-blur border-b border-border">
+    <div class="sticky top-0 z-30 border-b border-border bg-card/95 shadow-[0_1px_0_hsl(var(--border))] backdrop-blur-xl">
 
       <!-- Top row: title + actions -->
-      <div class="px-6 pt-5 pb-3 flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3 px-4 pb-3 pt-5 sm:px-6">
         <!-- Title -->
-        <div class="flex-1 min-w-0">
-          <h1 class="text-xl font-bold text-foreground leading-none">Dashboard</h1>
-          <p class="text-xs text-muted-foreground mt-0.5">
+        <div class="w-full min-w-0 sm:flex-1">
+          <p class="ui-label mb-1 text-primary">Match workspace</p>
+          <h1 class="text-2xl font-extrabold leading-none tracking-[-0.04em] text-foreground">Dashboard</h1>
+          <p class="mt-1 text-xs text-muted-foreground">
             {{ activeLeagueName ?? 'Pertandingan mendatang & hasil terkini' }}
           </p>
-        </div>
-
-        <!-- Cart dropdown -->
-        <div v-if="cartStore.count > 0 || cartStore.queue" class="relative">
-          <!-- Toggle button -->
-          <button
-            :class="[
-              'relative flex items-center gap-2 h-9 px-4 rounded-xl text-sm font-bold transition-all shadow-sm',
-              cartOpen
-                ? 'bg-[#FFDE42]/80 text-[#111FA2]'
-                : 'bg-[#FFDE42] text-[#111FA2] hover:bg-[#f5d100]',
-            ]"
-            @click="cartOpen = !cartOpen"
-          >
-            <Loader2 v-if="cartStore.isGenerating" class="w-4 h-4 animate-spin" />
-            <ShoppingCart v-else class="w-4 h-4" />
-            <span>
-              {{ cartStore.isGenerating
-                ? `${cartStore.progress.done}/${cartStore.progress.total}`
-                : `Predict (${cartStore.count})`
-              }}
-            </span>
-            <ChevronDown :class="['w-3.5 h-3.5 transition-transform', cartOpen ? 'rotate-180' : '']" />
-          </button>
-
-          <!-- Panel -->
-          <Transition
-            enter-active-class="transition-all duration-150 origin-top-right"
-            enter-from-class="opacity-0 scale-95"
-            enter-to-class="opacity-100 scale-100"
-            leave-active-class="transition-all duration-100 origin-top-right"
-            leave-from-class="opacity-100 scale-100"
-            leave-to-class="opacity-0 scale-95"
-          >
-            <div
-              v-if="cartOpen"
-              class="absolute right-0 top-full mt-2 w-80 bg-card border border-border rounded-2xl shadow-xl z-50 overflow-hidden"
-            >
-              <!-- Header -->
-              <div class="px-4 py-3 border-b border-border flex items-center justify-between bg-muted/30">
-                <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Queue Predict ({{ cartStore.count }})
-                </p>
-                <button
-                  v-if="!cartStore.isGenerating"
-                  class="text-xs text-muted-foreground hover:text-rose-500 transition-colors"
-                  @click="cartStore.clear(); cartOpen = false"
-                >
-                  Kosongkan
-                </button>
-              </div>
-
-              <!-- Match list -->
-              <div class="max-h-72 overflow-y-auto divide-y divide-border">
-                <div
-                  v-for="item in cartStore.items"
-                  :key="item.id"
-                  class="flex items-center gap-2 px-4 py-2.5"
-                >
-                  <!-- Status icon saat generating -->
-                  <div class="shrink-0 w-4">
-                    <Loader2
-                      v-if="queueStatusForMatch(item.id) === 'processing'"
-                      class="w-4 h-4 text-[#5478FF] animate-spin"
-                    />
-                    <CheckCircle2
-                      v-else-if="queueStatusForMatch(item.id) === 'done'"
-                      class="w-4 h-4 text-emerald-500"
-                    />
-                    <XCircle
-                      v-else-if="queueStatusForMatch(item.id) === 'error'"
-                      class="w-4 h-4 text-rose-400"
-                    />
-                    <CircleDot
-                      v-else-if="cartStore.isGenerating"
-                      class="w-4 h-4 text-muted-foreground/40"
-                    />
-                  </div>
-
-                  <!-- Match info -->
-                  <div class="flex-1 min-w-0">
-                    <p class="text-xs font-semibold text-foreground truncate leading-tight">
-                      {{ item.home_team }} vs {{ item.away_team }}
-                    </p>
-                    <p class="text-[10px] text-muted-foreground/70 truncate">
-                      {{ item.league }} · {{ formatMatchDate(item.match_date) }}
-                    </p>
-                    <p
-                      v-if="cartStore.queue?.items.find(q => q.match_id === item.id)?.analysis_only"
-                      class="text-[10px] font-medium text-amber-600"
-                    >
-                      Analisis saja — bukan prediksi prematch
-                    </p>
-                  </div>
-
-                  <!-- Actions -->
-                  <div class="flex items-center gap-1 shrink-0">
-                    <NuxtLink
-                      :to="`/matches/${item.id}`"
-                      class="p-1 rounded-lg text-muted-foreground hover:text-[#5478FF] hover:bg-[#5478FF]/10 transition-colors"
-                      title="Detail match"
-                    >
-                      <ExternalLink class="w-3.5 h-3.5" />
-                    </NuxtLink>
-                    <button
-                      v-if="!cartStore.isGenerating"
-                      class="p-1 rounded-lg text-muted-foreground hover:text-rose-500 hover:bg-rose-50 transition-colors"
-                      title="Hapus dari queue"
-                      @click="cartStore.remove(item.id)"
-                    >
-                      <Trash2 class="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Footer: Generate button -->
-              <div class="px-4 py-3 border-t border-border bg-muted/20">
-                <button
-                  class="w-full flex items-center justify-center gap-2 h-9 rounded-xl text-sm font-bold bg-[#111FA2] text-white hover:bg-[#0d1880] transition-colors disabled:opacity-50"
-                  :disabled="cartStore.isGenerating"
-                  @click="cartStore.generate()"
-                >
-                  <Loader2 v-if="cartStore.isGenerating" class="w-4 h-4 animate-spin" />
-                  <Zap v-else class="w-4 h-4" />
-                  {{ cartStore.isGenerating
-                    ? `Generating ${cartStore.progress.done}/${cartStore.progress.total}…`
-                    : `Generate ${cartStore.count} Prediksi`
-                  }}
-                </button>
-              </div>
-            </div>
-          </Transition>
         </div>
 
         <!-- Search -->
@@ -851,7 +685,7 @@ const activeFilterCount = computed(() => {
               v-model="teamSearch"
               type="text"
               placeholder="Cari tim..."
-              class="h-9 rounded-l-xl border border-r-0 border-border bg-background text-sm px-3 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#53CBF3] w-44"
+              class="h-9 rounded-l-xl border border-r-0 border-border bg-background text-sm px-3 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-cyan w-44"
               autofocus
             />
           </Transition>
@@ -859,7 +693,7 @@ const activeFilterCount = computed(() => {
             :class="[
               'h-9 px-3 border border-border transition-colors',
               searchOpen
-                ? 'rounded-r-xl bg-[#53CBF3]/20 text-[#0a5f80] border-[#53CBF3]'
+                ? 'rounded-r-xl bg-brand-cyan/20 text-info-foreground border-brand-cyan'
                 : 'rounded-xl bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
             ]"
             @click="toggleSearch"
@@ -887,7 +721,7 @@ const activeFilterCount = computed(() => {
             <!-- Active filter indicator -->
             <span
               v-if="activeFilterCount > 0"
-              class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#5478FF] text-white text-[9px] font-bold flex items-center justify-center"
+              class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-brand-blue text-white text-[9px] font-bold flex items-center justify-center"
             >
               {{ activeFilterCount }}
             </span>
@@ -914,7 +748,7 @@ const activeFilterCount = computed(() => {
                   :disabled="scraping"
                   @click="statsMenuOpen = false; handleRefreshEspn()"
                 >
-                  <RefreshCw :class="['w-4 h-4 text-[#5478FF]', scraping ? 'animate-spin' : '']" />
+                  <RefreshCw :class="['w-4 h-4 text-brand-blue', scraping ? 'animate-spin' : '']" />
                   <span>Refresh ESPN</span>
                   <span v-if="scraping" class="ml-auto text-xs text-red-400">...</span>
                 </button>
@@ -965,13 +799,16 @@ const activeFilterCount = computed(() => {
                 </button>
                 <button
                   class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-emerald-800 hover:bg-emerald-50 transition-colors disabled:opacity-40"
-                  :disabled="scrapingTierAStats"
+                  :disabled="scrapingTierAStats || queueingTierAStats || tierACoveragePending || !!tierACoverageError || tierAStatsTotal === 0"
                   @click="handleScrapeTierAStats"
                 >
-                  <TrendingUp :class="['w-3.5 h-3.5 text-emerald-500', scrapingTierAStats ? 'animate-pulse' : '']" />
+                  <TrendingUp :class="['w-3.5 h-3.5 text-emerald-500', scrapingTierAStats || queueingTierAStats || tierACoveragePending ? 'animate-pulse' : '']" />
                   Tier A (WhoScored)
-                  <Loader2 v-if="scrapingTierAStats" class="w-3.5 h-3.5 animate-spin ml-auto" />
+                  <Loader2 v-if="scrapingTierAStats || queueingTierAStats || tierACoveragePending" class="w-3.5 h-3.5 animate-spin ml-auto" />
                 </button>
+                <p v-if="tierACoverageError" class="px-3 pb-2 text-[10px] font-medium text-red-600">
+                  Registry Tier A gagal dimuat; bulk scrape dinonaktifkan.
+                </p>
                 <div v-if="scrapingTierAStats || tierAStatsDone > 0" class="px-3 pt-1 pb-2">
                   <div class="mb-1 flex items-center justify-between text-[10px] font-medium text-emerald-700">
                     <span>
@@ -995,6 +832,31 @@ const activeFilterCount = computed(() => {
                       ]"
                       :style="{ width: `${tierAStatsProgressPct}%` }"
                     />
+                  </div>
+                  <ul
+                    v-if="tierAStatsFailures.length"
+                    class="mt-2 space-y-1 text-[10px] text-rose-700"
+                    data-testid="tier-a-scrape-failures"
+                  >
+                    <li v-for="failure in tierAStatsFailures" :key="`${failure.league}:${failure.code}`">
+                      <strong>{{ failure.league }}</strong> · {{ failure.code }} — {{ failure.message }}
+                    </li>
+                  </ul>
+                  <div class="mt-2 flex gap-2">
+                    <button
+                      v-if="scrapingTierAStats"
+                      class="rounded-lg border border-rose-200 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-50"
+                      @click="cancelTierAStats"
+                    >
+                      Batalkan job
+                    </button>
+                    <button
+                      v-else-if="tierARetryLeagueKeys.length"
+                      class="rounded-lg border border-amber-200 px-2 py-1 text-[10px] font-semibold text-amber-700 hover:bg-amber-50"
+                      @click="retryFailedTierAStats"
+                    >
+                      Retry {{ tierARetryLeagueKeys.length }} liga
+                    </button>
                   </div>
                 </div>
                 <button
@@ -1055,17 +917,17 @@ const activeFilterCount = computed(() => {
       </div>
 
       <!-- Filter row -->
-      <div data-tour="filter-bar" class="px-6 pb-3 flex items-center gap-2 flex-wrap">
+      <div data-tour="filter-bar" class="flex min-w-0 flex-wrap items-center gap-2 overflow-visible px-4 pb-3 sm:px-6">
 
         <!-- Primary: Day range tabs -->
-        <div class="flex items-center gap-0.5 bg-muted/50 rounded-xl p-1">
+        <div class="flex w-full max-w-full items-center gap-0.5 overflow-x-auto rounded-xl bg-muted/60 p-1 sm:w-auto">
           <button
             v-for="(range, i) in DAY_RANGES"
             :key="range.label"
             :class="[
-              'px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap',
+              'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:px-3.5 sm:text-sm',
               selectedDayIndex === i
-                ? 'bg-[#111FA2] text-white shadow-sm'
+                ? 'bg-primary text-white shadow-sm'
                 : 'text-muted-foreground hover:text-foreground hover:bg-background/80',
             ]"
             @click="selectedDayIndex = i"
@@ -1074,15 +936,15 @@ const activeFilterCount = computed(() => {
           </button>
         </div>
 
-        <div class="w-px h-5 bg-border" />
+        <div class="hidden h-5 w-px shrink-0 bg-border sm:block" />
 
         <!-- Primary: Status pills -->
-        <div class="flex items-center gap-1">
+        <div class="flex w-full shrink-0 items-center gap-1 overflow-x-auto sm:w-auto">
           <button
             v-for="opt in STATUS_OPTIONS"
             :key="opt.value"
             :class="[
-              'px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all border',
+              'rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all sm:px-3.5 sm:text-sm',
               status === opt.value
                 ? statusActiveClass(opt.value)
                 : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/60',
@@ -1090,20 +952,6 @@ const activeFilterCount = computed(() => {
             @click="status = opt.value"
           >
             {{ opt.label }}
-          </button>
-        </div>
-
-        <!-- Active league badge -->
-        <div
-          v-if="activeLeagueName"
-          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#5478FF]/10 border border-[#5478FF]/30 text-[#111FA2] text-xs font-semibold"
-        >
-          <span class="truncate max-w-[130px]">{{ activeLeagueName }}</span>
-          <button
-            class="p-0.5 rounded hover:bg-[#5478FF]/20 transition-colors shrink-0"
-            @click="clearLeagueFilter"
-          >
-            <X class="w-3 h-3" />
           </button>
         </div>
 
@@ -1127,7 +975,9 @@ const activeFilterCount = computed(() => {
           </button>
         </template>
 
-        <div class="flex-1" />
+        <LeagueFilter />
+
+        <div class="hidden flex-1 sm:block" />
 
         <button
           v-if="canScrapeMatchWindow"
@@ -1150,7 +1000,7 @@ const activeFilterCount = computed(() => {
             :class="[
               'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-semibold border transition-all',
               hourIsFiltered
-                ? 'bg-[#FFDE42]/20 border-[#FFDE42]/50 text-[#111FA2]'
+                ? 'bg-brand-yellow/20 border-brand-yellow/50 text-brand-ink'
                 : hourMenuOpen
                   ? 'bg-muted/60 border-border text-foreground'
                   : 'border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/60',
@@ -1180,7 +1030,7 @@ const activeFilterCount = computed(() => {
                 :class="[
                   'w-full text-left px-4 py-2 text-sm transition-colors',
                   selectedHourIndex === i
-                    ? 'bg-[#FFDE42]/20 text-[#111FA2] font-semibold'
+                    ? 'bg-brand-yellow/20 text-brand-ink font-semibold'
                     : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
                 ]"
                 @click="selectedHourIndex = i; hourMenuOpen = false"
@@ -1201,36 +1051,36 @@ const activeFilterCount = computed(() => {
         leave-from-class="opacity-100 max-h-10"
         leave-to-class="opacity-0 max-h-0"
       >
-        <div v-if="scrapeMessage" class="overflow-hidden border-t border-[#5478FF]/20 bg-[#5478FF]/5 px-6 py-2">
-          <p class="text-xs font-medium text-[#111FA2]">{{ scrapeMessage }}</p>
+        <div v-if="scrapeMessage" class="overflow-hidden border-t border-primary/15 bg-primary/5 px-4 py-2.5 sm:px-6">
+          <p class="text-xs font-semibold text-primary">{{ scrapeMessage }}</p>
         </div>
       </Transition>
     </div>
 
     <!-- ── Content ─────────────────────────────────────────────────────────── -->
-    <div class="flex-1 p-6">
+    <div class="flex-1 p-4 sm:p-6">
 
       <!-- Summary strip -->
-      <div v-if="!pending && summaryStats.total > 0" class="flex items-center gap-3 mb-5 flex-wrap">
-        <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-card border border-border text-xs font-medium text-muted-foreground">
-          <TrendingUp class="w-3.5 h-3.5 text-[#5478FF]" />
+      <div v-if="!pending && summaryStats.total > 0" class="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-2 shadow-surface">
+        <div class="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-muted-foreground">
+          <TrendingUp class="w-3.5 h-3.5 text-brand-blue" />
           <span class="tabular-nums font-bold text-foreground">{{ summaryStats.total }}</span>
           pertandingan
         </div>
 
         <div
           v-if="summaryStats.live > 0"
-          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#FFDE42]/15 border border-[#FFDE42]/40 text-xs font-medium text-[#111FA2]"
+          class="flex items-center gap-2 rounded-xl border border-brand-yellow/40 bg-brand-yellow/15 px-3 py-2 text-xs font-medium text-brand-ink"
         >
           <span class="relative flex h-2 w-2">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#111FA2] opacity-60" />
-            <span class="relative inline-flex rounded-full h-2 w-2 bg-[#111FA2]" />
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-60" />
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-primary" />
           </span>
           <span class="font-bold tabular-nums">{{ summaryStats.live }}</span> Live
         </div>
 
-        <div class="flex items-center gap-2 px-3 py-2 rounded-xl bg-card border border-border text-xs font-medium text-muted-foreground">
-          <CheckCircle2 class="w-3.5 h-3.5 text-[#53CBF3]" />
+        <div class="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-muted-foreground">
+          <CheckCircle2 class="w-3.5 h-3.5 text-brand-cyan" />
           <span class="tabular-nums font-bold text-foreground">{{ summaryStats.withPred }}</span>
           ada prediksi
         </div>
@@ -1247,7 +1097,7 @@ const activeFilterCount = computed(() => {
         <!-- Team search result indicator -->
         <div
           v-if="teamSearch && filteredMatches.length !== summaryStats.total"
-          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#53CBF3]/10 border border-[#53CBF3]/30 text-xs font-medium text-[#0a5f80]"
+          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-brand-cyan/10 border border-brand-cyan/30 text-xs font-medium text-info-foreground"
         >
           <Search class="w-3.5 h-3.5" />
           <span class="tabular-nums font-bold">{{ filteredMatches.length }}</span>
@@ -1264,7 +1114,7 @@ const activeFilterCount = computed(() => {
             <div class="h-2.5 w-24 rounded-full bg-muted/60 animate-pulse" />
             <div class="flex-1 h-px bg-border" />
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             <div
               v-for="i in 8"
               :key="i"
@@ -1294,26 +1144,23 @@ const activeFilterCount = computed(() => {
       </div>
 
       <!-- Empty state -->
-      <div
+      <EmptyState
         v-else-if="filteredMatches.length === 0"
-        class="flex flex-col items-center justify-center py-32 gap-5"
+        title="Tidak ada pertandingan"
+        description="Coba ubah rentang waktu, status, atau liga. Anda juga dapat menyegarkan fixture dari ESPN."
       >
-        <div class="w-20 h-20 rounded-3xl bg-[#FFDE42]/20 border border-[#FFDE42]/40 flex items-center justify-center">
-          <span class="text-3xl">⚽</span>
-        </div>
-        <div class="text-center">
-          <p class="font-semibold text-foreground">Tidak ada pertandingan</p>
-          <p class="text-sm text-muted-foreground mt-1">Coba ubah filter atau refresh data ESPN</p>
-        </div>
-        <button
-          class="flex items-center gap-2 h-10 px-5 rounded-xl text-sm font-semibold bg-[#111FA2] text-white hover:bg-[#0d1880] transition-all shadow-sm disabled:opacity-50"
-          :disabled="scraping"
-          @click="handleRefreshEspn"
-        >
-          <RefreshCw :class="['w-4 h-4', scraping ? 'animate-spin' : '']" />
-          Refresh ESPN
-        </button>
-      </div>
+        <template #icon><Activity class="size-7" /></template>
+        <template #action>
+          <button
+            class="flex h-10 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-brand-ink disabled:opacity-50"
+            :disabled="scraping"
+            @click="handleRefreshEspn"
+          >
+            <RefreshCw :class="['size-4', scraping ? 'animate-spin' : '']" />
+            Refresh ESPN
+          </button>
+        </template>
+      </EmptyState>
 
       <!-- Match grid grouped by date -->
       <div v-else class="space-y-6">
@@ -1323,7 +1170,7 @@ const activeFilterCount = computed(() => {
             <span class="text-xs text-muted-foreground/60 font-medium">{{ group.matches.length }} pertandingan</span>
             <div class="flex-1 h-px bg-border" />
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             <div
               v-for="(match, mIdx) in group.matches"
               :key="match.id"

@@ -11,12 +11,20 @@ from __future__ import annotations
 import argparse
 import json
 
-from backend.models.database import SessionLocal, TeamCanonical, TeamProviderId, init_db
+from sqlalchemy import or_
+
+from backend.models.database import (
+    SessionLocal,
+    TeamCanonical,
+    TeamProviderId,
+    TeamStats,
+    init_db,
+)
 from backend.services.team_identity_merge import merge_canonical_entities
 
 
 # survivor_id, loser_id, reason
-MERGE_PAIRS: tuple[tuple[int, int, str], ...] = (
+_LEGACY_MERGE_PAIRS: tuple[tuple[int, int, str], ...] = (
     (276, 1445, "AC Milan <- Milan FotMob-only duplicate"),
     (1579, 1180, "AS Roma <- Roma provider duplicate"),
     (1578, 833, "Internazionale <- Inter provider duplicate"),
@@ -40,6 +48,17 @@ MERGE_PAIRS: tuple[tuple[int, int, str], ...] = (
     (1634, 808, "Heart of Midlothian <- Hearts WhoScored duplicate"),
     (1862, 378, "Athletico-PR <- Athletico Paranaense WhoScored duplicate"),
 )
+
+
+WHOSCORED_TEAM_STATS_MERGE_PAIRS: tuple[tuple[int, int, str], ...] = (
+    (1586, 899, "Le Havre AC <- Le Havre legacy identity"),
+    (1587, 400, "AJ Auxerre <- Auxerre legacy identity"),
+    (1031, 2362, "Nizhny Novgorod <- Pari Nizhny Novgorod duplicate"),
+    (1627, 2343, "Royal Charleroi SC <- RC Sporting Charleroi duplicate"),
+)
+
+
+MERGE_PAIRS = _LEGACY_MERGE_PAIRS + WHOSCORED_TEAM_STATS_MERGE_PAIRS
 
 
 # provider, provider_team_id, canonical_team_id, target_status, reason
@@ -86,6 +105,17 @@ FORCE_REASSIGN_PROVIDER_ROWS: tuple[tuple[str, str, int, str, str], ...] = (
 )
 
 
+# league, TeamStats.team_name, canonical_team_id, reason
+#
+# These are cross-club false attachments, not duplicate canonical entities, so
+# merging would be destructive (Barcelona SC and FC Barcelona are real, separate
+# clubs).  Repair only the scoped legacy references.
+TEAM_STATS_CANONICAL_FIXES: tuple[tuple[str, str, int, str], ...] = (
+    ("La Liga", "Barcelona", 418,
+     "La Liga Barcelona is FC Barcelona; never Barcelona SC Ecuador"),
+)
+
+
 def _team_label(db, canonical_id: int) -> str:
     team = db.query(TeamCanonical).filter(TeamCanonical.id == int(canonical_id)).first()
     if not team:
@@ -93,23 +123,35 @@ def _team_label(db, canonical_id: int) -> str:
     return f"{team.id}:{team.canonical_name} [{team.status}]"
 
 
-def run(*, apply: bool = False) -> dict:
+def run(*, apply: bool = False, whoscored_stats_only: bool = False) -> dict:
     init_db()
     db = SessionLocal()
     result = {
         "apply": apply,
+        "whoscored_stats_only": whoscored_stats_only,
         "promoted": [],
         "promotion_skipped": [],
         "upserted": [],
         "upsert_skipped": [],
         "force_reassigned": [],
         "force_reassign_skipped": [],
+        "team_stats_fixed": [],
+        "team_stats_fix_skipped": [],
         "merged": [],
         "merge_skipped": [],
-        "stats": {"aliases": 0, "providers": 0, "refs": 0},
+        "stats": {"aliases": 0, "providers": 0, "refs": 0, "team_stats_fixed": 0},
     }
     try:
-        for provider, provider_id, canonical_id, status, reason in PROMOTE_PROVIDER_ROWS:
+        promote_rows = () if whoscored_stats_only else PROMOTE_PROVIDER_ROWS
+        provider_upserts = () if whoscored_stats_only else UPSERT_PROVIDER_ROWS
+        provider_reassignments = () if whoscored_stats_only else FORCE_REASSIGN_PROVIDER_ROWS
+        merge_pairs = (
+            WHOSCORED_TEAM_STATS_MERGE_PAIRS
+            if whoscored_stats_only
+            else MERGE_PAIRS
+        )
+
+        for provider, provider_id, canonical_id, status, reason in promote_rows:
             row = db.query(TeamProviderId).filter(
                 TeamProviderId.provider == provider,
                 TeamProviderId.provider_team_id == str(provider_id),
@@ -137,7 +179,7 @@ def run(*, apply: bool = False) -> dict:
                 row.source = f"tier_a_identity_fix:{reason}"
             result["promoted"].append(payload)
 
-        for provider, provider_id, canonical_id, provider_name, reason in FORCE_REASSIGN_PROVIDER_ROWS:
+        for provider, provider_id, canonical_id, provider_name, reason in provider_reassignments:
             row = db.query(TeamProviderId).filter(
                 TeamProviderId.provider == provider,
                 TeamProviderId.provider_team_id == str(provider_id),
@@ -162,7 +204,7 @@ def run(*, apply: bool = False) -> dict:
                 row.source = f"tier_a_identity_fix:{reason}"
             result["force_reassigned"].append(payload)
 
-        for provider, provider_id, canonical_id, provider_name, reason in UPSERT_PROVIDER_ROWS:
+        for provider, provider_id, canonical_id, provider_name, reason in provider_upserts:
             row = db.query(TeamProviderId).filter(
                 TeamProviderId.provider == provider,
                 TeamProviderId.provider_team_id == str(provider_id),
@@ -202,7 +244,44 @@ def run(*, apply: bool = False) -> dict:
                 ))
             result["upserted"].append(payload)
 
-        for survivor_id, loser_id, reason in MERGE_PAIRS:
+        for league, team_name, canonical_id, reason in TEAM_STATS_CANONICAL_FIXES:
+            target = db.query(TeamCanonical).filter(
+                TeamCanonical.id == int(canonical_id),
+                TeamCanonical.status != "MERGED",
+            ).first()
+            payload = {
+                "league": league,
+                "team_name": team_name,
+                "canonical_team_id": int(canonical_id),
+                "reason": reason,
+            }
+            if target is None:
+                result["team_stats_fix_skipped"].append({
+                    **payload,
+                    "skip_reason": "canonical_target_missing_or_merged",
+                })
+                continue
+            rows = db.query(TeamStats).filter(
+                TeamStats.league == league,
+                TeamStats.team_name == team_name,
+                or_(
+                    TeamStats.canonical_team_id.is_(None),
+                    TeamStats.canonical_team_id != int(canonical_id),
+                ),
+            ).all()
+            payload["row_ids"] = [int(row.id) for row in rows]
+            payload["old_canonical_team_ids"] = sorted({
+                int(row.canonical_team_id)
+                for row in rows
+                if row.canonical_team_id is not None
+            })
+            if apply:
+                for row in rows:
+                    row.canonical_team_id = int(canonical_id)
+            result["team_stats_fixed"].append(payload)
+            result["stats"]["team_stats_fixed"] += len(rows)
+
+        for survivor_id, loser_id, reason in merge_pairs:
             survivor = db.query(TeamCanonical).filter(TeamCanonical.id == survivor_id).first()
             loser = db.query(TeamCanonical).filter(TeamCanonical.id == loser_id).first()
             payload = {
@@ -241,8 +320,17 @@ def run(*, apply: bool = False) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fix obvious Tier A identity alias splits")
     parser.add_argument("--apply", action="store_true", help="Write changes; default is dry-run")
+    parser.add_argument(
+        "--whoscored-stats-only",
+        action="store_true",
+        help="Apply only the WhoScored TeamStats identity reconciliation",
+    )
     args = parser.parse_args()
-    print(json.dumps(run(apply=args.apply), indent=2, ensure_ascii=False))
+    print(json.dumps(
+        run(apply=args.apply, whoscored_stats_only=args.whoscored_stats_only),
+        indent=2,
+        ensure_ascii=False,
+    ))
 
 
 if __name__ == "__main__":

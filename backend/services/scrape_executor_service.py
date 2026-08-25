@@ -37,12 +37,20 @@ from backend.services.fotmob_player_stats_service import (
 from backend.services.fotmob_manager_profile_service import scrape_manager_context_for_match
 from backend.services.fifa_ranking_service import scrape_fifa_ranking_men
 from backend.services.whoscored_match_context_service import scrape_whoscored_match_context_for_match
+from backend.services.tier_a_whoscored_service import TierAWhoScoredError
+from backend.services.tier_a_team_stats_runner import run_tier_a_team_stats
 
 _EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrape-job")
+_TIER_A_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tier-a-stats")
 
 
 def enqueue_scrape_job(job_id: int) -> None:
     _EXECUTOR.submit(execute_scrape_job, job_id)
+
+
+def enqueue_tier_a_team_stats_job(job_id: int) -> None:
+    """Queue Tier A work separately so it cannot starve generic scrape jobs."""
+    _TIER_A_EXECUTOR.submit(execute_scrape_job, job_id)
 
 
 def execute_scrape_job(job_id: int) -> dict[str, Any]:
@@ -59,6 +67,8 @@ def execute_scrape_job(job_id: int) -> dict[str, Any]:
         if job.status == "QUEUED":
             service.mark_scrape_job_running(job_id)
         db.refresh(job)
+        if job.job_type == "TIER_A_TEAM_STATS":
+            return execute_tier_a_team_stats_job(job)
         if job.job_type in {"TEAM_STATS", "TEAM_STATS_SCOPE"}:
             return execute_team_stats_scope_job(job)
         if job.job_type == "MATCH_LINEUP":
@@ -82,6 +92,154 @@ def execute_scrape_job(job_id: int) -> dict[str, Any]:
         except Exception:
             pass
         return {"status": "FAILED", "error": str(exc)}
+    finally:
+        db.close()
+
+
+_TIER_A_PROVIDER_ABORT_CODES = {
+    "PROVIDER_CHALLENGE",
+    "PROVIDER_DISCOVERY_UNAVAILABLE",
+    "PROVIDER_TRANSPORT_UNAVAILABLE",
+}
+_TIER_A_SUMMARY_FIELDS = (
+    "league_key",
+    "competition",
+    "target_season",
+    "provider_season",
+    "stage_id",
+    "season_id",
+    "n_teams",
+    "expected_teams",
+    "saved_teams",
+    "snapshot_count",
+    "identity_unmapped",
+    "discovery_source",
+)
+
+
+def _compact_tier_a_success(league_key: str, result: dict[str, Any]) -> dict[str, Any]:
+    summary = {
+        field: result[field]
+        for field in _TIER_A_SUMMARY_FIELDS
+        if field in result
+    }
+    summary["league_key"] = league_key
+    summary["status"] = "SUCCESS"
+    return summary
+
+
+def _compact_tier_a_error(
+    league_key: str,
+    error: TierAWhoScoredError,
+) -> dict[str, Any]:
+    summary = {
+        field: error.context[field]
+        for field in _TIER_A_SUMMARY_FIELDS
+        if field in error.context
+    }
+    return {
+        **summary,
+        "league_key": league_key,
+        "status": "FAILED",
+        "code": error.code,
+        "message": error.message,
+    }
+
+
+def _finish_tier_a_job(
+    service: ScrapeJobService,
+    job_id: int,
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
+    result = {"provider": "whoscored", "items": results}
+    failures = [item for item in results if item["status"] == "FAILED"]
+    successes = [item for item in results if item["status"] == "SUCCESS"]
+    if failures and successes:
+        service.mark_scrape_job_partial(
+            job_id,
+            result=result,
+            error_summary=f"{len(failures)} league(s) failed",
+        )
+        return {"status": "PARTIAL_SUCCESS", **result}
+    if failures:
+        service.mark_scrape_job_failed(
+            job_id,
+            result=result,
+            error_summary=f"{len(failures)} league(s) failed",
+        )
+        return {"status": "FAILED", **result}
+    service.mark_scrape_job_success(job_id, result=result)
+    return {"status": "SUCCESS", **result}
+
+
+def execute_tier_a_team_stats_job(job: ScrapeJob) -> dict[str, Any]:
+    """Run WhoScored leagues one at a time and checkpoint every outcome."""
+    db = SessionLocal()
+    service = ScrapeJobService(db)
+    try:
+        league_keys = list((job.payload_json or {}).get("league_keys") or [])
+        if job.total_items != len(league_keys):
+            service.update_scrape_job_progress(job.id, total_items=len(league_keys))
+        results: list[dict[str, Any]] = []
+        for index, league_key in enumerate(league_keys):
+            current = service.get_scrape_job(job.id)
+            if current is None or current.status == "CANCELLED":
+                return {"status": "CANCELLED", "provider": "whoscored", "items": results}
+
+            try:
+                run_result = run_tier_a_team_stats(db, league_key)
+                outcome = _compact_tier_a_success(league_key, run_result)
+            except TierAWhoScoredError as error:
+                outcome = _compact_tier_a_error(league_key, error)
+            except Exception as error:  # pragma: no cover - defensive provider boundary
+                logger.exception("Tier A WhoScored scrape failed for %s", league_key)
+                outcome = {
+                    "league_key": league_key,
+                    "status": "FAILED",
+                    "code": "UNEXPECTED_SCRAPE_ERROR",
+                    "message": str(error),
+                }
+
+            # A cancellation can arrive while the current provider request is in flight.
+            current = service.get_scrape_job(job.id)
+            if current is None or current.status == "CANCELLED":
+                return {"status": "CANCELLED", "provider": "whoscored", "items": results}
+
+            results.append(outcome)
+            service.update_scrape_job_progress(
+                job.id,
+                processed_delta=1,
+                success_delta=1 if outcome["status"] == "SUCCESS" else 0,
+                failed_delta=1 if outcome["status"] == "FAILED" else 0,
+                result={"provider": "whoscored", "items": results},
+                error_summary=(
+                    f"{outcome.get('code')}: {outcome.get('message')}"
+                    if outcome["status"] == "FAILED"
+                    else None
+                ),
+            )
+
+            if outcome.get("code") in _TIER_A_PROVIDER_ABORT_CODES:
+                remaining = league_keys[index + 1 :]
+                skipped = [
+                    {
+                        "league_key": key,
+                        "status": "SKIPPED_PROVIDER_ABORT",
+                        "reason": outcome["code"],
+                    }
+                    for key in remaining
+                ]
+                if skipped:
+                    results.extend(skipped)
+                    service.update_scrape_job_progress(
+                        job.id,
+                        processed_delta=len(skipped),
+                        skipped_delta=len(skipped),
+                        result={"provider": "whoscored", "items": results},
+                    )
+                break
+
+        return _finish_tier_a_job(service, job.id, results)
     finally:
         db.close()
 
