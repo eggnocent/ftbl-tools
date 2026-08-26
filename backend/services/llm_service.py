@@ -21,7 +21,10 @@ from backend.core.config import (
     _DOMESTIC_CUPS,
     _NT_COMPETITIONS,
 )
-from backend.core.math.ensemble import _compute_ensemble_markets
+from backend.core.math.ensemble import (
+    _compute_ensemble_markets,
+    compact_market_probabilities,
+)
 from backend.core.math.knockout import knockout_lambda_factor
 from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.prediction.offensive_efficiency import evaluate_offensive_efficiency
@@ -3381,9 +3384,27 @@ def predict_match(
                 f"(factor={_knockout_factor:.3f}, leader={_aggregate.get('leader')}, "
                 f"{match_league})"
             )
+    _is_nt_match = bool(match_league and match_league in _NT_COMPETITIONS)
+    _domestic_cup_market_context = {
+        "var_home": var_home,
+        "var_away": var_away,
+        "n_matches": _n_min_matches,
+        "is_cup": _is_cup_match,
+        "is_nt": _is_nt_match,
+        "match_league": match_league,
+    }
     _domestic_cup_policy = None
     if domestic_cup_policy_context:
         _policy_captured_at = domestic_cup_policy_context.get("captured_at")
+        _policy_input_scope = copy.deepcopy(
+            domestic_cup_policy_context.get("input_scope") or {}
+        )
+        _policy_match_state = copy.deepcopy(
+            domestic_cup_policy_context.get("match_state") or {}
+        )
+        if historical_evidence_strict:
+            _policy_input_scope["evidence_mode"] = "RECONSTRUCTED"
+            _policy_match_state["evidence_mode"] = "RECONSTRUCTED"
         try:
             if isinstance(_policy_captured_at, str):
                 _policy_captured_at = datetime.fromisoformat(_policy_captured_at)
@@ -3396,8 +3417,8 @@ def predict_match(
                 match_id=int(match_id or 0),
                 kickoff_at=kickoff_at,
                 captured_at=_policy_captured_at,
-                input_scope=domestic_cup_policy_context.get("input_scope") or {},
-                match_state=domestic_cup_policy_context.get("match_state") or {},
+                input_scope=_policy_input_scope,
+                match_state=_policy_match_state,
                 pre_match_state_lambda=_pre_match_state_lambda,
                 legacy_published_lambda={"home": lam_home, "away": lam_away},
                 strength_artifact=(
@@ -3409,6 +3430,7 @@ def predict_match(
                 rollout_authority=(
                     domestic_cup_policy_context.get("rollout_authority") or {}
                 ),
+                market_model_context=_domestic_cup_market_context,
             )
             _domestic_cup_policy = _policy_decision.to_dict()
             lam_home = float(_policy_decision.published_lambda["home"])
@@ -3438,8 +3460,8 @@ def predict_match(
                 match_id=int(match_id or 0),
                 kickoff_at=kickoff_at,
                 captured_at=_policy_captured_at,
-                input_scope=domestic_cup_policy_context.get("input_scope") or {},
-                match_state=domestic_cup_policy_context.get("match_state") or {},
+                input_scope=_policy_input_scope,
+                match_state=_policy_match_state,
                 legacy_published_lambda={"home": lam_home, "away": lam_away},
                 strength_artifact=(
                     domestic_cup_policy_context.get("strength_artifact") or {}
@@ -3450,14 +3472,73 @@ def predict_match(
                 rollout_authority=(
                     domestic_cup_policy_context.get("rollout_authority") or {}
                 ),
+                market_model_context=_domestic_cup_market_context,
             ).to_dict()
-    _is_nt_match = bool(match_league and match_league in _NT_COMPETITIONS)
     poisson_data = _compute_ensemble_markets(
         lam_home, lam_away, var_home, var_away,
         is_cup=_is_cup_match, n_matches=_n_min_matches,
         is_nt=_is_nt_match,
         match_league=match_league,
     )
+    if _domestic_cup_policy is not None:
+        _published_policy_probabilities = compact_market_probabilities(
+            poisson_data,
+            market_context=_domestic_cup_market_context,
+        ) or {}
+        _effective_key = str(
+            _domestic_cup_policy.get("effective_arm") or "CONTROL"
+        ).casefold()
+        _expected_policy_probabilities = dict(
+            (_domestic_cup_policy.get("candidate_probabilities") or {}).get(
+                _effective_key
+            ) or {}
+        )
+        _probability_keys = ("p1x2", "btts", "over_2_5")
+        _publication_mismatch = any(
+            _published_policy_probabilities.get(key)
+            != _expected_policy_probabilities.get(key)
+            for key in _probability_keys
+        )
+        if _publication_mismatch:
+            logger.error(
+                "[DomesticCupPolicy] probability boundary mismatch for arm=%s; "
+                "forcing legacy CONTROL",
+                _domestic_cup_policy.get("effective_arm"),
+            )
+            _reason_codes = list(_domestic_cup_policy.get("reason_codes") or [])
+            _reason_codes.append("DOMESTIC_CUP_POLICY_PROBABILITY_BOUNDARY_MISMATCH")
+            _domestic_cup_policy["reason_codes"] = list(dict.fromkeys(_reason_codes))
+            if _effective_key != "control":
+                _legacy_pair = dict(
+                    _domestic_cup_policy.get("legacy_published_lambda") or {}
+                )
+                lam_home = float(_legacy_pair.get("home", lam_home))
+                lam_away = float(_legacy_pair.get("away", lam_away))
+                poisson_data = _compute_ensemble_markets(
+                    lam_home, lam_away, var_home, var_away,
+                    is_cup=_is_cup_match, n_matches=_n_min_matches,
+                    is_nt=_is_nt_match, match_league=match_league,
+                )
+                _published_policy_probabilities = compact_market_probabilities(
+                    poisson_data,
+                    market_context=_domestic_cup_market_context,
+                ) or {}
+            _domestic_cup_policy.update({
+                "status": "CONTROL_FALLBACK",
+                "effective_arm": "CONTROL",
+                "assignment": {
+                    "strength": False,
+                    "match_state": False,
+                    "joint": False,
+                },
+                "published_lambda": {"home": lam_home, "away": lam_away},
+                "applied_components": [],
+                "production_effect": "NONE",
+                "used_for_final_prediction": False,
+            })
+        _domestic_cup_policy["published_probabilities"] = (
+            _published_policy_probabilities
+        )
     # Flag sumber λ DC ("league"/"nt") utk gate hilir — market_service pakai
     # "nt" sebagai syarat NT x-confed override (Poisson terkoreksi > LLM di situ).
     if _dc_w > 0 and _dc_lh and _dc_la:

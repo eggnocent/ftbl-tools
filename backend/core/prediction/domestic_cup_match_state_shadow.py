@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping
 
+from backend.core.math.ensemble import compact_market_probabilities
 from backend.core.math.poisson import _compute_poisson_markets
 from backend.core.prediction.domestic_cup_policy import _state_candidate
 
@@ -88,17 +89,15 @@ def _effect_pair(value: Any) -> tuple[float, float] | None:
 
 
 def compact_probabilities(markets: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(markets, Mapping):
+    compact = compact_market_probabilities(markets)
+    if compact is None:
         return None
-    p1x2 = markets.get("p1x2")
-    btts = markets.get("p_btts")
-    totals = markets.get("ou_table")
-    if not isinstance(p1x2, Mapping):
-        return None
+    # Preserve the legacy shadow payload shape; Phase 4 policy consumers use
+    # the richer shared projection directly.
     return {
-        "p1x2": deepcopy(dict(p1x2)),
-        "btts": deepcopy(dict(btts)) if isinstance(btts, Mapping) else None,
-        "over_2_5": totals.get("2.5") if isinstance(totals, Mapping) else None,
+        "p1x2": deepcopy(compact["p1x2"]),
+        "btts": deepcopy(compact["btts"]),
+        "over_2_5": compact["over_2_5"],
     }
 
 

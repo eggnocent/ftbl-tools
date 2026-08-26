@@ -2898,9 +2898,6 @@ class PredictionService:
             and isinstance(_domestic_cup_policy, dict)
         ):
             try:
-                from backend.core.prediction.domestic_cup_match_state_shadow import (
-                    compact_probabilities,
-                )
                 from backend.services.domestic_cup_policy_service import (
                     persist_policy_decision,
                 )
@@ -2909,9 +2906,6 @@ class PredictionService:
                     prediction_id=llm_budget_id,
                     match=match,
                     decision=_domestic_cup_policy,
-                    published_probabilities=(
-                        compact_probabilities(result.get("poisson_probs")) or {}
-                    ),
                 )
             except Exception as _cup_policy_persist_err:
                 self.db.rollback()

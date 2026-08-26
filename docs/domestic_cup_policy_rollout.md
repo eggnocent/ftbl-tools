@@ -1,7 +1,8 @@
 # Domestic Cup Policy — Phase 4 Rollout
 
 Phase 4 menyatukan normalisasi kekuatan lintas divisi dan kondisi pertandingan
-cup ke satu policy kanonis. Default deployment tetap `SHADOW`: candidate selalu
+cup ke satu policy kanonis. Runtime saat ini memakai `domestic_cup_policy_v2`.
+Default deployment tetap `SHADOW`: candidate selalu
 dihitung dan dibekukan, tetapi lambda/market produksi tetap memakai `CONTROL`
 (perilaku legacy) sampai operator memberikan authority yang didukung evidence
 run immutable.
@@ -9,13 +10,25 @@ run immutable.
 ## Batas keselamatan
 
 - Hanya domestic cup yang terdaftar di registry provider-neutral yang berlaku.
-- Hanya capture pre-kickoff `FORWARD_PIT` yang dapat menerima treatment.
+- Hanya capture pre-kickoff dengan `input_scope.evidence_mode` dan
+  `match_state.evidence_mode` yang bernilai persis `FORWARD_PIT` yang dapat
+  menerima treatment. Nilai hilang, reconstructed, atau label lain ditolak.
+- Backtest dan generate sesudah kickoff memaksa kedua evidence mode menjadi
+  `RECONSTRUCTED`. Candidate tetap dihitung untuk diagnosis, semua assignment
+  dimatikan, dan hasil eksperimen tidak ditulis ke ledger produksi.
 - Evidence hasil wajib memakai skor regulation eksplisit dari provider;
   `Match.home_score`/`away_score` tidak pernah ditebak sebagai skor 90 menit.
 - Settlement hanya menerima observation `FORWARD_PIT`; skor reconstructed
   diabaikan dan konflik skor regulation antar-provider ditolak.
 - Policy membuat empat candidate dari input yang sama: `CONTROL`, `STRENGTH`,
   `MATCH_STATE`, dan `JOINT`.
+- Probabilitas setiap candidate dihitung oleh ensemble produksi yang sama
+  (Poisson/Negative Binomial + Dixon-Coles), memakai variance, jumlah laga,
+  tipe kompetisi, dan liga yang sama. Konteks yang hilang/tidak cocok menutup
+  gate dengan `DOMESTIC_CUP_MARKET_MODEL_CONTEXT_REQUIRED`.
+- Setelah publikasi, boundary check membandingkan `p1x2`, BTTS, dan O/U 2.5
+  candidate terpilih dengan output ensemble aktual. Mismatch memaksa
+  `CONTROL_FALLBACK` dan tidak pernah menjadi evidence rollout yang valid.
 - Urutan `JOINT` adalah strength terhadap lambda pre-state, lalu match-state.
 - Dua component individual tidak boleh aktif bersamaan tanpa authority `JOINT`.
 - Canary assignment stabil berdasarkan match ID, terpisah per component, dan
@@ -48,6 +61,39 @@ venv/bin/python -m backend.tools.migrate_domestic_cup_policy \
 
 Migration idempotent dan dicatat dengan checksum di `schema_migrations`.
 Checksum mismatch atau schema parsial menghentikan proses.
+
+Migration `20260826_003` adalah artefak historis policy v1 dan checksum-nya
+sengaja dibekukan. Upgrade runtime ke v2 tidak mengubah atau menjalankan ulang
+manifest migration tersebut.
+
+## Upgrade dan rebase policy v2
+
+Decision, result, evidence run, dan rollout event v1 tidak dihapus. Gate,
+authority, status, settlement, dan health v2 hanya membaca baris dengan versi
+serta checksum v2 yang persis cocok. Health melaporkan arsip yang dikecualikan
+melalui `excluded_legacy_evidence`.
+
+Sesudah deploy v2, buat evidence report v2 baru dan rebase ketiga authority ke
+`SHADOW`. Perintah berikut bersifat append-only; jalankan tanpa `--apply` lebih
+dahulu bila ingin memeriksa plan.
+
+```bash
+venv/bin/python -m backend.tools.run_domestic_cup_evidence_cycle \
+  --db football.db --apply
+
+venv/bin/python -m backend.tools.manage_domestic_cup_rollout \
+  --db football.db --component strength --target SHADOW \
+  --reason "rebase authority to domestic cup policy v2" --actor operator --apply
+venv/bin/python -m backend.tools.manage_domestic_cup_rollout \
+  --db football.db --component match_state --target SHADOW \
+  --reason "rebase authority to domestic cup policy v2" --actor operator --apply
+venv/bin/python -m backend.tools.manage_domestic_cup_rollout \
+  --db football.db --component joint --target SHADOW \
+  --reason "rebase authority to domestic cup policy v2" --actor operator --apply
+```
+
+Jangan memakai evidence run v1 untuk promotion v2; checksum gate akan menolak
+transisi tersebut.
 
 ## Evidence cycle
 
@@ -119,8 +165,9 @@ authority persisten juga merefleksikan keputusan operator.
   `domestic_cup_policy`.
 - `GET /api/matches/{id}/domestic-cup-policy` menampilkan frozen decision,
   candidate, state, scope, artifact, evidence gate, dan current authority.
-- `GET /api/domestic-cup/health` menampilkan kill switch, authority terkini,
-  evidence run terbaru, serta jumlah decision/settlement.
+- `GET /api/domestic-cup/health` menampilkan kill switch, authority v2 terkini,
+  evidence run v2 terbaru, jumlah decision/settlement v2, serta ringkasan arsip
+  legacy yang dikecualikan.
 - Match detail frontend menampilkan kartu operator hanya untuk domestic cup dan
   selalu menyebutkan apakah policy benar-benar memengaruhi produksi.
 

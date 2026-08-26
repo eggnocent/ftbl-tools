@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import hashlib
+import json
 import os
 import sys
 
@@ -18,7 +20,14 @@ from backend.core.prediction.domestic_cup_policy import (
     DOMESTIC_CUP_POLICY_VERSION,
     evaluate_domestic_cup_policy,
 )
-from backend.models.database import Base, Match, TeamCanonical, TeamStats, get_db
+from backend.models.database import (
+    Base,
+    DomesticCupEvidenceRun,
+    Match,
+    TeamCanonical,
+    TeamStats,
+    get_db,
+)
 from backend.services.domestic_cup_policy_service import persist_policy_decision
 
 
@@ -116,6 +125,24 @@ def test_match_detail_and_readiness_expose_same_policy_status():
         db.close()
 
 
+def test_finished_match_without_frozen_decision_is_reconstructed_not_forward():
+    api, db = _client()
+    try:
+        match = _seed_cross_division_match(db)
+        match.status = "finished"
+        match.match_date = NOW - timedelta(days=1)
+        db.commit()
+
+        payload = api.get("/api/matches/49185/domestic-cup-policy").json()
+
+        assert payload["status"] == "SHADOW_BLOCKED"
+        assert payload["input_scope"]["evidence_mode"] == "RECONSTRUCTED"
+        assert payload["match_state"]["evidence_mode"] == "RECONSTRUCTED"
+        assert "DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC" in payload["reason_codes"]
+    finally:
+        db.close()
+
+
 def test_persisted_policy_decision_is_the_match_authority_view():
     api, db = _client()
     try:
@@ -143,6 +170,14 @@ def test_persisted_policy_decision_is_the_match_authority_view():
             },
             match_state_artifact={},
             rollout_authority={},
+            market_model_context={
+                "var_home": None,
+                "var_away": None,
+                "n_matches": 2,
+                "is_cup": True,
+                "is_nt": False,
+                "match_league": match.league,
+            },
         )
         persist_policy_decision(
             db,
@@ -178,5 +213,105 @@ def test_domestic_cup_health_is_read_only_and_reports_ledger_counts():
         assert set(payload["rollout_authority"]) == {
             "strength", "match_state", "joint",
         }
+    finally:
+        db.close()
+
+
+def test_domestic_cup_health_ignores_newer_legacy_evidence_run():
+    api, db = _client()
+    try:
+        match = _seed_cross_division_match(db)
+        legacy_decision = evaluate_domestic_cup_policy(
+            match_id=match.id,
+            kickoff_at=match.match_date,
+            captured_at=NOW,
+            input_scope={
+                "domestic_cup": True,
+                "mode": "active",
+                "evidence_mode": "FORWARD_PIT",
+                "match_competition": match.league,
+                "season_key": match.season,
+                "home": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 3},
+                "away": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 2},
+            },
+            match_state={},
+            pre_match_state_lambda={"home": 1.1, "away": 1.0},
+            legacy_published_lambda={"home": 1.1, "away": 1.0},
+            strength_artifact={
+                "status": "RESEARCH_ONLY",
+                "coefficient_version": "strength-test-v1",
+                "beta_per_level": 0.2,
+            },
+            match_state_artifact={},
+            rollout_authority={},
+            market_model_context={
+                "var_home": None,
+                "var_away": None,
+                "n_matches": 2,
+                "is_cup": True,
+                "is_nt": False,
+                "match_league": match.league,
+            },
+        ).to_dict()
+        legacy_decision["policy_version"] = "domestic_cup_policy_v1"
+        legacy_decision["policy_checksum"] = "0" * 64
+        persist_policy_decision(
+            db,
+            prediction_id="legacy-health-decision",
+            match=match,
+            decision=legacy_decision,
+        )
+        current_report = {"components": {}, "source": "current-v2"}
+        legacy_report = {"components": {}, "source": "legacy-v1"}
+        db.add_all([
+            DomesticCupEvidenceRun(
+                run_id="current-v2-run",
+                cycle_key="current-v2-cycle",
+                policy_version=DOMESTIC_CUP_POLICY_VERSION,
+                policy_checksum=DOMESTIC_CUP_POLICY_CHECKSUM,
+                status="CANARY_READY",
+                report_json=current_report,
+                report_checksum=hashlib.sha256(json.dumps(
+                    current_report, sort_keys=True, separators=(",", ":"),
+                ).encode()).hexdigest(),
+                gate_json={},
+                reason_codes_json=[],
+                started_at=NOW,
+                finished_at=NOW,
+            ),
+            DomesticCupEvidenceRun(
+                run_id="newer-legacy-v1-run",
+                cycle_key="newer-legacy-v1-cycle",
+                policy_version="domestic_cup_policy_v1",
+                policy_checksum="0" * 64,
+                status="SHADOW_BLOCKED",
+                report_json=legacy_report,
+                report_checksum=hashlib.sha256(json.dumps(
+                    legacy_report, sort_keys=True, separators=(",", ":"),
+                ).encode()).hexdigest(),
+                gate_json={},
+                reason_codes_json=["LEGACY_ONLY"],
+                started_at=NOW + timedelta(minutes=1),
+                finished_at=NOW + timedelta(minutes=1),
+            ),
+        ])
+        db.commit()
+
+        payload = api.get("/api/domestic-cup/health").json()
+
+        assert payload["status"] == "SHADOW_READY"
+        assert payload["latest_evidence"]["run_id"] == "current-v2-run"
+        assert payload["latest_evidence"]["policy_version"] == (
+            DOMESTIC_CUP_POLICY_VERSION
+        )
+        assert payload["ledger"]["decisions"] == 0
+        assert payload["excluded_legacy_evidence"]["decisions"] == 1
+        assert payload["excluded_legacy_evidence"]["evidence_runs"] == 1
+
+        match_payload = api.get(
+            "/api/matches/49185/domestic-cup-policy"
+        ).json()
+        assert match_payload["decision_id"] is None
+        assert match_payload["policy_version"] == DOMESTIC_CUP_POLICY_VERSION
     finally:
         db.close()

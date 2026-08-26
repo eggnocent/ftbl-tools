@@ -13,7 +13,11 @@ from backend.core.prediction.domestic_cup_policy import (
     DOMESTIC_CUP_POLICY_CHECKSUM,
     DOMESTIC_CUP_POLICY_VERSION,
 )
-from backend.models.database import Base, DomesticCupEvidenceRun
+from backend.models.database import (
+    Base,
+    DomesticCupEvidenceRun,
+    DomesticCupRolloutEvent,
+)
 from backend.services.domestic_cup_policy_service import (
     apply_rollout_change,
     load_rollout_authority,
@@ -123,6 +127,83 @@ def test_demotion_never_requires_evidence():
 
     assert event.target_state == "KILLED"
     assert load_rollout_authority(db)["joint"]["state"] == "KILLED"
+
+
+def test_legacy_rollout_authority_is_quarantined_from_current_policy():
+    db = _db()
+    db.add(DomesticCupRolloutEvent(
+        event_id="legacy-full-strength",
+        component="strength",
+        previous_state="CANARY",
+        target_state="FULL",
+        canary_percent=0.0,
+        evidence_run_id=None,
+        evidence_checksum=None,
+        policy_checksum="0" * 64,
+        artifact_versions_json={"strength": "legacy-strength-v1"},
+        operator_reason="historical v1 rollout",
+        actor="legacy-operator",
+        automatic=False,
+        created_at=datetime(2026, 8, 26, 12, 0),
+    ))
+    db.commit()
+
+    authority = load_rollout_authority(db)
+
+    assert authority["strength"]["state"] == "SHADOW"
+    assert authority["strength"]["policy_checksum"] == (
+        DOMESTIC_CUP_POLICY_CHECKSUM
+    )
+    assert authority["strength"]["event_id"] is None
+
+
+def test_v2_rollout_event_identity_cannot_collide_with_legacy_policy_event():
+    db = _db()
+    identity_material = {
+        "component": "strength",
+        "previous_state": "SHADOW",
+        "target_state": "SHADOW",
+        "canary_percent": 0.0,
+        "evidence_run_id": None,
+        "evidence_checksum": None,
+        "artifact_versions": {},
+        "operator_reason": "policy rebase",
+        "actor": "operator",
+        "automatic": False,
+    }
+    legacy_event_id = hashlib.sha256(json.dumps(
+        identity_material, sort_keys=True, separators=(",", ":"), default=str,
+    ).encode()).hexdigest()
+    db.add(DomesticCupRolloutEvent(
+        event_id=legacy_event_id,
+        component="strength",
+        previous_state="SHADOW",
+        target_state="SHADOW",
+        canary_percent=0.0,
+        evidence_run_id=None,
+        evidence_checksum=None,
+        policy_checksum="0" * 64,
+        artifact_versions_json={},
+        operator_reason="policy rebase",
+        actor="operator",
+        automatic=False,
+        created_at=datetime(2026, 8, 26, 12, 0),
+    ))
+    db.commit()
+
+    event = apply_rollout_change(
+        db,
+        component="strength",
+        target_state="SHADOW",
+        canary_percent=0,
+        evidence_run_id=None,
+        operator_reason="policy rebase",
+        actor="operator",
+    )
+
+    assert event.policy_checksum == DOMESTIC_CUP_POLICY_CHECKSUM
+    assert event.event_id != legacy_event_id
+    assert db.query(DomesticCupRolloutEvent).count() == 2
 
 
 def test_automatic_kill_keeps_the_triggering_evidence_link():

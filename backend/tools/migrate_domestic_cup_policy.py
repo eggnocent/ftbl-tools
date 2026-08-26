@@ -12,10 +12,6 @@ from typing import Any
 
 from sqlalchemy import create_engine, inspect, text
 
-from backend.core.prediction.domestic_cup_policy import (
-    DOMESTIC_CUP_POLICY_CHECKSUM,
-    DOMESTIC_CUP_POLICY_VERSION,
-)
 from backend.models.database import (
     DomesticCupEvidenceRun,
     DomesticCupPolicyDecisionRow,
@@ -31,6 +27,12 @@ from backend.tools.migrate_domestic_cup_match_state import (
 
 MIGRATION_VERSION = "20260826_003"
 MIGRATION_NAME = "domestic_cup_policy_rollout"
+# Migration 003 is an immutable historical schema artifact.  Its manifest and
+# seed identities must not drift when the runtime policy advances to v2.
+SCHEMA_POLICY_VERSION = "domestic_cup_policy_v1"
+SCHEMA_POLICY_CHECKSUM = (
+    "2ef8f0be740541231f1fbb5ea9494b25807381895667d0c0de97e132fbecf322"
+)
 _MODELS = (
     DomesticCupPolicyDecisionRow,
     DomesticCupPolicyResult,
@@ -50,8 +52,8 @@ _TRIGGERS = tuple(
 _MANIFEST = {
     "version": MIGRATION_VERSION,
     "name": MIGRATION_NAME,
-    "policy_version": DOMESTIC_CUP_POLICY_VERSION,
-    "policy_checksum": DOMESTIC_CUP_POLICY_CHECKSUM,
+    "policy_version": SCHEMA_POLICY_VERSION,
+    "policy_checksum": SCHEMA_POLICY_CHECKSUM,
     "tables": {
         model.__tablename__: {
             "columns": [column.name for column in model.__table__.columns],
@@ -89,7 +91,7 @@ def _triggers(connection) -> set[str]:
 
 def _seed_event_id(component: str) -> str:
     return hashlib.sha256(
-        f"{DOMESTIC_CUP_POLICY_VERSION}:seed:{component}".encode()
+        f"{SCHEMA_POLICY_VERSION}:seed:{component}".encode()
     ).hexdigest()
 
 
@@ -216,7 +218,7 @@ def _seed_shadow_authority(connection) -> None:
             canary_percent=0.0,
             evidence_run_id=None,
             evidence_checksum=None,
-            policy_checksum=DOMESTIC_CUP_POLICY_CHECKSUM,
+            policy_checksum=SCHEMA_POLICY_CHECKSUM,
             artifact_versions_json={},
             operator_reason="Phase 4 safe default: insufficient forward evidence",
             actor="migration",

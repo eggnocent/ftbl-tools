@@ -38,6 +38,7 @@ def _decision():
         input_scope={
             "domestic_cup": True,
             "mode": "active",
+            "evidence_mode": "FORWARD_PIT",
             "match_competition": "Copa do Brasil",
             "season_key": "2026",
             "home": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 1},
@@ -63,6 +64,14 @@ def _decision():
             "neutral_log_effects": {"HOME": {"home": 0.0, "away": 0.0}},
         },
         rollout_authority={},
+        market_model_context={
+            "var_home": None,
+            "var_away": None,
+            "n_matches": 2,
+            "is_cup": True,
+            "is_nt": False,
+            "match_league": "Copa do Brasil",
+        },
     )
 
 

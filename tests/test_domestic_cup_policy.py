@@ -19,6 +19,7 @@ def _input_scope() -> dict:
     return {
         "domestic_cup": True,
         "mode": "active",
+        "evidence_mode": "FORWARD_PIT",
         "match_competition": "Copa do Brasil",
         "season_key": "2026",
         "home": {
@@ -68,6 +69,18 @@ def _state_artifact() -> dict:
     }
 
 
+def _market_model_context(**overrides) -> dict:
+    return {
+        "var_home": None,
+        "var_away": None,
+        "n_matches": 2,
+        "is_cup": True,
+        "is_nt": False,
+        "match_league": "Copa do Brasil",
+        **overrides,
+    }
+
+
 def test_shadow_authority_preserves_legacy_published_lambda_exactly():
     decision = evaluate_domestic_cup_policy(
         match_id=49185,
@@ -84,6 +97,7 @@ def test_shadow_authority_preserves_legacy_published_lambda_exactly():
             "match_state": {"state": "SHADOW"},
             "joint": {"state": "SHADOW"},
         },
+        market_model_context=_market_model_context(),
     )
 
     assert decision.effective_arm == "CONTROL"
@@ -92,6 +106,35 @@ def test_shadow_authority_preserves_legacy_published_lambda_exactly():
     assert decision.used_for_final_prediction is False
     assert decision.candidate_lambdas["strength"] == {"home": 1.466, "away": 0.655}
     assert decision.candidate_lambdas["match_state"] == {"home": 1.577, "away": 0.951}
+
+
+def test_candidate_probabilities_use_the_production_dixon_coles_engine():
+    decision = evaluate_domestic_cup_policy(
+        match_id=49185,
+        kickoff_at=NOW + timedelta(days=1),
+        captured_at=NOW,
+        input_scope=_input_scope(),
+        match_state=_match_state(),
+        pre_match_state_lambda={"home": 1.5, "away": 1.0},
+        legacy_published_lambda={"home": 1.2, "away": 0.8},
+        strength_artifact=_strength_artifact(),
+        match_state_artifact=_state_artifact(),
+        rollout_authority={
+            "strength": {"state": "SHADOW"},
+            "match_state": {"state": "SHADOW"},
+            "joint": {"state": "SHADOW"},
+        },
+        market_model_context=_market_model_context(),
+    )
+
+    control = decision.candidate_probabilities["control"]
+    strength = decision.candidate_probabilities["strength"]
+    assert control["p1x2"] == {"home": 46.5, "draw": 27.7, "away": 25.8}
+    assert control["btts"] == {"yes": 37.3, "no": 62.7}
+    assert control["over_2_5"] == 33.3
+    assert control["market_model"]["model_used"] == "Poisson+DixonColes"
+    assert control["market_model"]["dc_rho_effective"] == 0.0886
+    assert strength["p1x2"] == {"home": 57.9, "draw": 24.5, "away": 17.6}
 
 
 def test_authorized_strength_canary_publishes_only_stable_assigned_cohort():
@@ -107,7 +150,7 @@ def test_authorized_strength_canary_publishes_only_stable_assigned_cohort():
     }
 
     assigned = evaluate_domestic_cup_policy(
-        match_id=49017,
+        match_id=49015,
         kickoff_at=NOW + timedelta(days=1),
         captured_at=NOW,
         input_scope=_input_scope(),
@@ -117,6 +160,7 @@ def test_authorized_strength_canary_publishes_only_stable_assigned_cohort():
         strength_artifact=_strength_artifact(),
         match_state_artifact=_state_artifact(),
         rollout_authority=authority,
+        market_model_context=_market_model_context(),
     )
     control = evaluate_domestic_cup_policy(
         match_id=49185,
@@ -129,6 +173,7 @@ def test_authorized_strength_canary_publishes_only_stable_assigned_cohort():
         strength_artifact=_strength_artifact(),
         match_state_artifact=_state_artifact(),
         rollout_authority=authority,
+        market_model_context=_market_model_context(),
     )
 
     assert assigned.effective_arm == "STRENGTH"
@@ -140,9 +185,39 @@ def test_authorized_strength_canary_publishes_only_stable_assigned_cohort():
     assert control.published_lambda == {"home": 1.2, "away": 0.8}
 
 
+def test_full_authority_fails_closed_without_exact_production_market_context():
+    decision = evaluate_domestic_cup_policy(
+        match_id=49185,
+        kickoff_at=NOW + timedelta(days=1),
+        captured_at=NOW,
+        input_scope=_input_scope(),
+        match_state=_match_state(),
+        pre_match_state_lambda={"home": 1.5, "away": 1.0},
+        legacy_published_lambda={"home": 1.2, "away": 0.8},
+        strength_artifact=_strength_artifact(),
+        match_state_artifact=_state_artifact(),
+        rollout_authority={
+            "strength": {
+                "state": "FULL",
+                "policy_checksum": DOMESTIC_CUP_POLICY_CHECKSUM,
+                "artifact_versions": {"strength": "strength-test-v1"},
+            },
+            "match_state": {"state": "SHADOW"},
+            "joint": {"state": "SHADOW"},
+        },
+    )
+
+    assert decision.effective_arm == "CONTROL"
+    assert decision.status == "SHADOW_BLOCKED"
+    assert decision.assignment["strength"] is False
+    assert decision.candidate_lambdas["strength"] is not None
+    assert decision.candidate_probabilities["strength"] is None
+    assert "DOMESTIC_CUP_MARKET_MODEL_CONTEXT_REQUIRED" in decision.reason_codes
+
+
 def test_joint_candidate_applies_strength_before_replacing_legacy_match_state():
     decision = evaluate_domestic_cup_policy(
-        match_id=49008,
+        match_id=49000,
         kickoff_at=NOW + timedelta(days=1),
         captured_at=NOW,
         input_scope=_input_scope(),
@@ -164,6 +239,7 @@ def test_joint_candidate_applies_strength_before_replacing_legacy_match_state():
                 },
             },
         },
+        market_model_context=_market_model_context(),
     )
 
     assert decision.candidate_lambdas["joint"] == {"home": 1.926, "away": 0.779}
@@ -194,11 +270,76 @@ def test_full_authority_fails_closed_for_reconstructed_state_evidence():
             },
             "joint": {"state": "SHADOW"},
         },
+        market_model_context=_market_model_context(),
     )
 
     assert decision.effective_arm == "CONTROL"
     assert decision.published_lambda == {"home": 1.2, "away": 0.8}
     assert "DOMESTIC_CUP_MATCH_STATE_FORWARD_EVIDENCE_REQUIRED" in decision.reason_codes
+
+
+def test_full_strength_authority_fails_closed_when_scope_evidence_mode_is_missing():
+    scope = _input_scope()
+    scope.pop("evidence_mode")
+    decision = evaluate_domestic_cup_policy(
+        match_id=49185,
+        kickoff_at=NOW + timedelta(days=1),
+        captured_at=NOW,
+        input_scope=scope,
+        match_state=_match_state(),
+        pre_match_state_lambda={"home": 1.5, "away": 1.0},
+        legacy_published_lambda={"home": 1.2, "away": 0.8},
+        strength_artifact=_strength_artifact(),
+        match_state_artifact=_state_artifact(),
+        rollout_authority={
+            "strength": {
+                "state": "FULL",
+                "policy_checksum": DOMESTIC_CUP_POLICY_CHECKSUM,
+                "artifact_versions": {"strength": "strength-test-v1"},
+            },
+            "match_state": {"state": "SHADOW"},
+            "joint": {"state": "SHADOW"},
+        },
+        market_model_context=_market_model_context(),
+    )
+
+    assert decision.effective_arm == "CONTROL"
+    assert decision.used_for_final_prediction is False
+    assert "DOMESTIC_CUP_STRENGTH_FORWARD_EVIDENCE_REQUIRED" in decision.reason_codes
+
+
+def test_reconstructed_post_kickoff_candidate_is_diagnostic_and_shadow_blocked():
+    scope = _input_scope()
+    scope["evidence_mode"] = "RECONSTRUCTED"
+    state = _match_state()
+    state["evidence_mode"] = "RECONSTRUCTED"
+    decision = evaluate_domestic_cup_policy(
+        match_id=49183,
+        kickoff_at=NOW,
+        captured_at=NOW,
+        input_scope=scope,
+        match_state=state,
+        pre_match_state_lambda={"home": 1.5, "away": 1.0},
+        legacy_published_lambda={"home": 1.2, "away": 0.8},
+        strength_artifact=_strength_artifact(),
+        match_state_artifact=_state_artifact(),
+        rollout_authority={
+            "strength": {"state": "SHADOW"},
+            "match_state": {"state": "SHADOW"},
+            "joint": {"state": "SHADOW"},
+        },
+        market_model_context=_market_model_context(),
+    )
+
+    assert decision.candidate_lambdas["strength"] is not None
+    assert decision.status == "SHADOW_BLOCKED"
+    assert decision.effective_arm == "CONTROL"
+    assert decision.assignment == {
+        "strength": False,
+        "match_state": False,
+        "joint": False,
+    }
+    assert "DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC" in decision.reason_codes
 
 
 def test_inconsistent_individual_full_authorities_fail_closed_without_joint_gate():
@@ -225,6 +366,7 @@ def test_inconsistent_individual_full_authorities_fail_closed_without_joint_gate
             },
             "joint": {"state": "SHADOW"},
         },
+        market_model_context=_market_model_context(),
     )
 
     assert decision.effective_arm == "CONTROL"
@@ -278,6 +420,119 @@ def test_predict_match_shadow_integration_has_golden_production_parity():
     assert treatment["poisson_probs"]["lambda_away"] == baseline["poisson_probs"]["lambda_away"]
     assert treatment["poisson_probs"]["p1x2_exact"] == baseline["poisson_probs"]["p1x2_exact"]
     assert treatment["poisson_probs"]["domestic_cup_policy"]["effective_arm"] == "CONTROL"
+
+
+def test_predict_match_policy_probabilities_match_the_published_nb_ensemble():
+    from backend.services.llm_service import predict_match
+
+    home = {
+        "league": "Brazil Serie A",
+        "xg_home_pm": 1.4,
+        "xg_per_match": 1.4,
+        "var_goals_home": 2.4,
+        "matches_played": 20,
+    }
+    away = {
+        "league": "Brazil Serie B",
+        "xg_away_pm": 1.1,
+        "xg_per_match": 1.1,
+        "var_goals_away": 1.8,
+        "matches_played": 20,
+    }
+    with patch(
+        "backend.services.llm_service._react_predict",
+        side_effect=lambda **_kwargs: (
+            {"1x2": {"prediction": "Home"}},
+            {"turn1": "", "turn2": ""},
+        ),
+    ):
+        prediction = predict_match(
+            "Home",
+            "Away",
+            home,
+            away,
+            [],
+            prediction_id="phase4-market-parity",
+            match_id=49185,
+            use_llm_turn1=False,
+            match_league="Copa do Brasil",
+            cup_context={"competition_type": "domestic", "single_match": True},
+            prediction_as_of=NOW.isoformat(),
+            kickoff_at=NOW + timedelta(days=1),
+            domestic_cup_policy_context={
+                "input_scope": _input_scope(),
+                "match_state": _match_state(),
+                "strength_artifact": _strength_artifact(),
+                "match_state_artifact": _state_artifact(),
+                "rollout_authority": {
+                    "strength": {"state": "SHADOW"},
+                    "match_state": {"state": "SHADOW"},
+                    "joint": {"state": "SHADOW"},
+                },
+                "captured_at": NOW,
+            },
+        )
+
+    markets = prediction["poisson_probs"]
+    control = markets["domestic_cup_policy"]["candidate_probabilities"]["control"]
+    assert control["market_model"]["model_used"] == "NegBinomial+DixonColes"
+    assert control["p1x2"] == markets["p1x2"]
+    assert control["btts"] == markets["p_btts"]
+    assert control["over_2_5"] == markets["ou_table"]["2.5"]
+    assert markets["domestic_cup_policy"]["published_probabilities"] == control
+
+
+def test_historical_predict_match_keeps_candidates_but_marks_all_policy_evidence_reconstructed():
+    from backend.services.llm_service import predict_match
+
+    input_scope = _input_scope()
+    input_scope["match_competition"] = "Carabao Cup"
+    with patch(
+        "backend.services.llm_service._react_predict",
+        side_effect=lambda **_kwargs: (
+            {"1x2": {"prediction": "Home"}},
+            {"turn1": "", "turn2": ""},
+        ),
+    ):
+        prediction = predict_match(
+            "Barnsley",
+            "Crewe Alexandra",
+            {"league": "League One", "xg_home_pm": 1.4, "xg_per_match": 1.4},
+            {"league": "League Two", "xg_away_pm": 1.1, "xg_per_match": 1.1},
+            [],
+            prediction_id="phase4-reconstructed-diagnostic",
+            match_id=49183,
+            use_llm_turn1=False,
+            match_league="Carabao Cup",
+            cup_context={"competition_type": "domestic", "single_match": True},
+            prediction_as_of=NOW.isoformat(),
+            kickoff_at=NOW,
+            historical_evidence_strict=True,
+            domestic_cup_policy_context={
+                "input_scope": input_scope,
+                "match_state": _match_state(),
+                "strength_artifact": _strength_artifact(),
+                "match_state_artifact": _state_artifact(),
+                "rollout_authority": {
+                    "strength": {"state": "SHADOW"},
+                    "match_state": {"state": "SHADOW"},
+                    "joint": {"state": "SHADOW"},
+                },
+                "captured_at": NOW,
+            },
+        )
+
+    decision = prediction["poisson_probs"]["domestic_cup_policy"]
+    assert decision["input_scope"]["evidence_mode"] == "RECONSTRUCTED"
+    assert decision["match_state"]["evidence_mode"] == "RECONSTRUCTED"
+    assert decision["candidate_lambdas"]["strength"] is not None
+    assert decision["status"] == "SHADOW_BLOCKED"
+    assert decision["effective_arm"] == "CONTROL"
+    assert decision["assignment"] == {
+        "strength": False,
+        "match_state": False,
+        "joint": False,
+    }
 
 
 def test_predict_match_policy_exception_emits_complete_auditable_control_decision():

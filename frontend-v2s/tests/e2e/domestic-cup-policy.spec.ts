@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 const policy = {
   applicable: true,
   decision_id: null,
-  policy_version: 'domestic_cup_policy_v1',
+  policy_version: 'domestic_cup_policy_v2',
   policy_checksum: 'checksum-test',
   status: 'SHADOW_BLOCKED',
   effective_arm: 'CONTROL',
@@ -54,10 +54,8 @@ const policy = {
   },
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/leagues', route => route.fulfill({ json: [] }))
-  await page.route('**/api/scrape/jobs?**', route => route.fulfill({ json: { items: [] } }))
-  await page.route('**/api/matches/49185', route => route.fulfill({ json: {
+function matchPayload(domesticCupPolicy = policy) {
+  return {
     id: 49185,
     home_team: 'Blackpool',
     away_team: 'Lincoln City',
@@ -66,8 +64,16 @@ test.beforeEach(async ({ page }) => {
     status: 'scheduled',
     predictions: [],
     prediction_readiness: null,
-    domestic_cup_policy: policy,
-  } }))
+    domestic_cup_policy: domesticCupPolicy,
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/leagues', route => route.fulfill({ json: [] }))
+  await page.route('**/api/scrape/jobs?**', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/matches/49185', route => route.fulfill({
+    json: matchPayload(),
+  }))
   await page.route('**/api/standings**', route => route.fulfill({ json: [] }))
   await page.route('**/api/seasons**', route => route.fulfill({ json: {
     seasons: ['2026-2027'],
@@ -94,4 +100,22 @@ test('match detail explains the cross-division cup policy without implying produ
     scroll: document.documentElement.scrollWidth,
   }))
   expect(width.scroll).toBeLessThanOrEqual(width.client + 1)
+})
+
+test('historical cup analysis is labelled as reconstructed diagnostic evidence', async ({ page }) => {
+  const reconstructedPolicy = {
+    ...policy,
+    input_scope: { ...policy.input_scope, evidence_mode: 'RECONSTRUCTED' },
+    match_state: { ...policy.match_state, evidence_mode: 'RECONSTRUCTED' },
+    reason_codes: ['DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC'],
+  }
+  await page.route('**/api/matches/49185', route => route.fulfill({
+    json: matchPayload(reconstructedPolicy),
+  }))
+
+  await page.goto('/matches/49185')
+
+  const card = page.getByTestId('domestic-cup-policy-card')
+  await expect(card).toContainText('Data historis hanya untuk diagnosis')
+  await expect(card).toContainText('Tidak mengubah output produksi')
 })

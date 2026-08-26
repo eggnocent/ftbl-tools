@@ -101,6 +101,14 @@ const reasonLabels: Record<string, string> = {
   MATCH_STATE_HISTORICAL_SAMPLE_GATE_FAILED: 'Sampel match-state belum cukup',
   DOMESTIC_CUP_POLICY_SHADOW_NO_PRODUCTION_EFFECT: 'Shadow tidak memengaruhi produksi',
   DOMESTIC_CUP_POLICY_PRE_KICKOFF_REQUIRED: 'Capture pre-kickoff wajib',
+  DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC: 'Data historis hanya untuk diagnosis',
+  DOMESTIC_CUP_STRENGTH_FORWARD_EVIDENCE_REQUIRED: 'Scope strength wajib berasal dari bukti forward',
+  DOMESTIC_CUP_MATCH_STATE_FORWARD_EVIDENCE_REQUIRED: 'Match-state wajib berasal dari bukti forward',
+  DOMESTIC_CUP_JOINT_FORWARD_EVIDENCE_REQUIRED: 'Joint policy wajib memakai bukti forward lengkap',
+  DOMESTIC_CUP_MARKET_MODEL_CONTEXT_REQUIRED: 'Konteks ensemble produksi tidak lengkap atau tidak cocok',
+  DOMESTIC_CUP_POLICY_PROBABILITY_BOUNDARY_MISMATCH: 'Probabilitas policy berbeda dari output produksi',
+  PUBLISHED_PROBABILITY_MISMATCH: 'Probabilitas tersimpan tidak cocok dengan arm terpilih',
+  POLICY_OR_ARTIFACT_VERSION_DRIFT: 'Versi policy atau artifact tidak cocok',
 }
 
 const visibleReasons = computed(() => (props.policy.reason_codes ?? []).slice(0, 4))

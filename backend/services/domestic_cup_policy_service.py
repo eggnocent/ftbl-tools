@@ -221,6 +221,10 @@ def settle_policy_decisions(
         .filter(
             DomesticCupPolicyResult.id.is_(None),
             Match.status == "finished",
+            DomesticCupPolicyDecisionRow.policy_version
+            == DOMESTIC_CUP_POLICY_VERSION,
+            DomesticCupPolicyDecisionRow.policy_checksum
+            == DOMESTIC_CUP_POLICY_CHECKSUM,
         )
     )
     if match_id is not None:
@@ -283,6 +287,7 @@ def load_rollout_authority(db: Session) -> dict[str, dict[str, Any]]:
     for component in _ROLLOUT_COMPONENTS:
         row = db.query(DomesticCupRolloutEvent).filter(
             DomesticCupRolloutEvent.component == component,
+            DomesticCupRolloutEvent.policy_checksum == DOMESTIC_CUP_POLICY_CHECKSUM,
         ).order_by(
             DomesticCupRolloutEvent.created_at.desc(),
             DomesticCupRolloutEvent.id.desc(),
@@ -462,6 +467,7 @@ def apply_rollout_change(
             "operator_reason", "actor", "automatic",
         )
     }
+    identity_material["policy_checksum"] = DOMESTIC_CUP_POLICY_CHECKSUM
     event_id = hashlib.sha256(json.dumps(
         identity_material, sort_keys=True, separators=(",", ":"), default=str,
     ).encode()).hexdigest()
@@ -533,6 +539,8 @@ def latest_policy_decision_payload(
 ) -> dict[str, Any] | None:
     row = db.query(DomesticCupPolicyDecisionRow).filter(
         DomesticCupPolicyDecisionRow.match_id == int(match_id),
+        DomesticCupPolicyDecisionRow.policy_version == DOMESTIC_CUP_POLICY_VERSION,
+        DomesticCupPolicyDecisionRow.policy_checksum == DOMESTIC_CUP_POLICY_CHECKSUM,
     ).order_by(
         DomesticCupPolicyDecisionRow.captured_at.desc(),
         DomesticCupPolicyDecisionRow.id.desc(),
@@ -541,7 +549,10 @@ def latest_policy_decision_payload(
 
 
 def _latest_evidence_payload(db: Session) -> dict[str, Any] | None:
-    row = db.query(DomesticCupEvidenceRun).order_by(
+    row = db.query(DomesticCupEvidenceRun).filter(
+        DomesticCupEvidenceRun.policy_version == DOMESTIC_CUP_POLICY_VERSION,
+        DomesticCupEvidenceRun.policy_checksum == DOMESTIC_CUP_POLICY_CHECKSUM,
+    ).order_by(
         DomesticCupEvidenceRun.finished_at.desc(),
         DomesticCupEvidenceRun.id.desc(),
     ).first()
@@ -559,6 +570,58 @@ def _latest_evidence_payload(db: Session) -> dict[str, Any] | None:
         "finished_at": row.finished_at.isoformat() if row.finished_at else None,
         "report": dict(row.report_json or {}),
     }
+
+
+def _current_policy_ledger(db: Session) -> tuple[dict[str, int], dict[str, Any]]:
+    current_filter = (
+        DomesticCupPolicyDecisionRow.policy_version == DOMESTIC_CUP_POLICY_VERSION,
+        DomesticCupPolicyDecisionRow.policy_checksum == DOMESTIC_CUP_POLICY_CHECKSUM,
+    )
+    decisions = db.query(DomesticCupPolicyDecisionRow).filter(*current_filter).count()
+    settled = (
+        db.query(DomesticCupPolicyResult)
+        .join(
+            DomesticCupPolicyDecisionRow,
+            DomesticCupPolicyDecisionRow.id == DomesticCupPolicyResult.decision_id,
+        )
+        .filter(*current_filter)
+        .count()
+    )
+    legacy_decisions = db.query(DomesticCupPolicyDecisionRow).filter(
+        (DomesticCupPolicyDecisionRow.policy_version != DOMESTIC_CUP_POLICY_VERSION)
+        | (DomesticCupPolicyDecisionRow.policy_checksum != DOMESTIC_CUP_POLICY_CHECKSUM)
+    ).all()
+    legacy_ids = [row.id for row in legacy_decisions]
+    legacy_results = (
+        db.query(DomesticCupPolicyResult).filter(
+            DomesticCupPolicyResult.decision_id.in_(legacy_ids),
+        ).count()
+        if legacy_ids else 0
+    )
+    legacy_evidence = db.query(DomesticCupEvidenceRun).filter(
+        (DomesticCupEvidenceRun.policy_version != DOMESTIC_CUP_POLICY_VERSION)
+        | (DomesticCupEvidenceRun.policy_checksum != DOMESTIC_CUP_POLICY_CHECKSUM)
+    ).all()
+    legacy_rollouts = db.query(DomesticCupRolloutEvent).filter(
+        DomesticCupRolloutEvent.policy_checksum != DOMESTIC_CUP_POLICY_CHECKSUM,
+    ).count()
+    legacy_versions = {
+        str(row.policy_version) for row in (*legacy_decisions, *legacy_evidence)
+    }
+    return (
+        {
+            "decisions": decisions,
+            "settled_results": settled,
+            "unsettled_decisions": max(0, decisions - settled),
+        },
+        {
+            "decisions": len(legacy_decisions),
+            "settled_results": legacy_results,
+            "evidence_runs": len(legacy_evidence),
+            "rollout_events": legacy_rollouts,
+            "policy_versions": sorted(legacy_versions),
+        },
+    )
 
 
 def _component_status(
@@ -670,7 +733,6 @@ def build_domestic_cup_policy_status(
     scope = resolve_prediction_input_scope(
         match, context, default_season=match.season,
     ).to_dict()
-    scope["evidence_mode"] = "FORWARD_PIT"
     latest = latest_policy_decision_payload(db, match.id)
     if latest is not None:
         return {
@@ -680,6 +742,17 @@ def build_domestic_cup_policy_status(
             "latest_evidence": evidence,
             "rollout_authority": authority,
         }
+    historical_without_capture = bool(
+        str(match.status or "").casefold() == "finished"
+        or (match.match_date is not None and match.match_date <= now)
+    )
+    synthetic_evidence_mode = (
+        "RECONSTRUCTED" if historical_without_capture else "FORWARD_PIT"
+    )
+    scope["evidence_mode"] = synthetic_evidence_mode
+    state_payload = state.to_dict() if state else None
+    if state_payload is not None and historical_without_capture:
+        state_payload["evidence_mode"] = "RECONSTRUCTED"
     artifact_reasons = list(dict.fromkeys(
         list(strength_artifact.get("reason_codes") or [])
         + list(match_state_artifact.get("reason_codes") or [])
@@ -699,11 +772,15 @@ def build_domestic_cup_policy_status(
         "used_for_final_prediction": False,
         "reason_codes": list(dict.fromkeys([
             "NO_POLICY_DECISION_CAPTURED",
+            *(
+                ["DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC"]
+                if historical_without_capture else []
+            ),
             *(evidence.get("reason_codes") if evidence else ["NO_FORWARD_EVIDENCE_RUN"]),
             *artifact_reasons,
         ])),
         "input_scope": scope,
-        "match_state": state.to_dict() if state else None,
+        "match_state": state_payload,
         "candidate_lambdas": {},
         "published_lambda": {},
         "components": components,
@@ -714,8 +791,7 @@ def build_domestic_cup_policy_status(
 
 def build_domestic_cup_policy_health(db: Session) -> dict[str, Any]:
     """Return read-only policy, evidence, and immutable-ledger health."""
-    decisions = db.query(DomesticCupPolicyDecisionRow).count()
-    settled = db.query(DomesticCupPolicyResult).count()
+    ledger, excluded_legacy_evidence = _current_policy_ledger(db)
     authority = load_rollout_authority(db)
     evidence = _latest_evidence_payload(db)
     kill_switch = os.getenv("DOMESTIC_CUP_KILL_SWITCH", "0").strip().lower() in {
@@ -742,11 +818,8 @@ def build_domestic_cup_policy_health(db: Session) -> dict[str, Any]:
         "kill_switch_active": kill_switch,
         "rollout_authority": authority,
         "latest_evidence": evidence,
-        "ledger": {
-            "decisions": decisions,
-            "settled_results": settled,
-            "unsettled_decisions": max(0, decisions - settled),
-        },
+        "ledger": ledger,
+        "excluded_legacy_evidence": excluded_legacy_evidence,
     }
 
 

@@ -212,7 +212,10 @@ Detail kontrak dan prosedur operasi tersedia di
 Phase 4 menyatukan strength-gap dan match-state melalui satu policy dengan
 ledger decision/result/evidence/rollout append-only. Deployment awal tetap
 `SHADOW`; tidak ada auto-promotion dan authority yang hilang/drift selalu jatuh
-ke `CONTROL`.
+ke `CONTROL`. Policy v2 hanya mengizinkan capture pre-kickoff `FORWARD_PIT`,
+menghitung seluruh candidate dengan ensemble produksi yang sama, menandai
+backtest historis sebagai `RECONSTRUCTED`, dan mengisolasi evidence/authority v1
+dari gate rollout v2.
 
 ```bash
 # Schema + seed authority SHADOW

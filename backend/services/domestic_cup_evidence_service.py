@@ -48,6 +48,12 @@ def _evidence_rows(db: Session) -> list[dict[str, Any]]:
             DomesticCupPolicyResult,
             DomesticCupPolicyResult.decision_id == DomesticCupPolicyDecisionRow.id,
         )
+        .filter(
+            DomesticCupPolicyDecisionRow.policy_version
+            == DOMESTIC_CUP_POLICY_VERSION,
+            DomesticCupPolicyDecisionRow.policy_checksum
+            == DOMESTIC_CUP_POLICY_CHECKSUM,
+        )
         .order_by(
             DomesticCupPolicyDecisionRow.captured_at,
             DomesticCupPolicyDecisionRow.id,
@@ -79,7 +85,12 @@ def _evidence_rows(db: Session) -> list[dict[str, Any]]:
 
 
 def _decision_rows(db: Session) -> list[dict[str, Any]]:
-    decisions = db.query(DomesticCupPolicyDecisionRow).order_by(
+    decisions = db.query(DomesticCupPolicyDecisionRow).filter(
+        DomesticCupPolicyDecisionRow.policy_version
+        == DOMESTIC_CUP_POLICY_VERSION,
+        DomesticCupPolicyDecisionRow.policy_checksum
+        == DOMESTIC_CUP_POLICY_CHECKSUM,
+    ).order_by(
         DomesticCupPolicyDecisionRow.captured_at,
         DomesticCupPolicyDecisionRow.id,
     ).all()
@@ -100,9 +111,36 @@ def _decision_rows(db: Session) -> list[dict[str, Any]]:
             "used_for_final_prediction": bool(decision.used_for_final_prediction),
             "published_lambda": dict(decision.published_lambda_json or {}),
             "candidate_lambdas": dict(decision.candidate_lambdas_json or {}),
+            "published_probabilities": dict(
+                decision.published_probabilities_json or {}
+            ),
+            "candidate_probabilities": dict(
+                decision.candidate_probabilities_json or {}
+            ),
         }
         for decision in decisions
     ]
+
+
+def _legacy_evidence_summary(db: Session) -> dict[str, Any]:
+    legacy = db.query(DomesticCupPolicyDecisionRow).filter(
+        (DomesticCupPolicyDecisionRow.policy_version
+         != DOMESTIC_CUP_POLICY_VERSION)
+        | (DomesticCupPolicyDecisionRow.policy_checksum
+           != DOMESTIC_CUP_POLICY_CHECKSUM)
+    ).all()
+    decision_ids = [row.id for row in legacy]
+    settled = (
+        db.query(DomesticCupPolicyResult).filter(
+            DomesticCupPolicyResult.decision_id.in_(decision_ids)
+        ).count()
+        if decision_ids else 0
+    )
+    return {
+        "decisions": len(legacy),
+        "settled_results": settled,
+        "policy_versions": sorted({str(row.policy_version) for row in legacy}),
+    }
 
 
 def _production_boundary_violations(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -116,13 +154,24 @@ def _production_boundary_violations(rows: list[Mapping[str, Any]]) -> list[dict[
     for row in rows:
         reasons: list[str] = []
         arm = str(row.get("effective_arm") or "CONTROL")
-        expected = dict(row.get("candidate_lambdas") or {}).get(arm_keys.get(arm))
+        arm_key = arm_keys.get(arm)
+        expected = dict(row.get("candidate_lambdas") or {}).get(arm_key)
+        expected_probabilities = dict(
+            dict(row.get("candidate_probabilities") or {}).get(arm_key) or {}
+        )
+        published_probabilities = dict(row.get("published_probabilities") or {})
         if row.get("policy_version") != DOMESTIC_CUP_POLICY_VERSION:
             reasons.append("POLICY_VERSION_DRIFT")
         if row.get("policy_checksum") != DOMESTIC_CUP_POLICY_CHECKSUM:
             reasons.append("POLICY_CHECKSUM_DRIFT")
         if expected is None or dict(row.get("published_lambda") or {}) != dict(expected):
             reasons.append("PUBLISHED_ARM_MISMATCH")
+        probability_fields = ("p1x2", "btts", "over_2_5")
+        if any(
+            published_probabilities.get(key) != expected_probabilities.get(key)
+            for key in probability_fields
+        ):
+            reasons.append("PUBLISHED_PROBABILITY_MISMATCH")
         if bool(row.get("used_for_final_prediction")) != (arm != "CONTROL"):
             reasons.append("PRODUCTION_EFFECT_FLAG_MISMATCH")
         if reasons:
@@ -263,6 +312,7 @@ def run_evidence_cycle(
     )
     rows = _evidence_rows(db)
     decision_rows = _decision_rows(db)
+    legacy_evidence = _legacy_evidence_summary(db)
     artifact_versions = _artifact_versions(decision_rows)
     evaluation = evaluate_policy_evidence(
         rows,
@@ -302,6 +352,7 @@ def run_evidence_cycle(
         "observed_artifact_versions": artifact_versions.get("observed"),
         "forward_rows": len(rows),
         "policy_decisions": len(decision_rows),
+        "excluded_legacy_evidence": legacy_evidence,
         "settlement": settlement,
         "components": evaluation["components"],
         "eligible_components": evaluation["eligible_components"],
@@ -318,6 +369,7 @@ def run_evidence_cycle(
         },
         "artifact_versions": report["artifact_versions"],
         "policy_checksum": DOMESTIC_CUP_POLICY_CHECKSUM,
+        "excluded_legacy_evidence": legacy_evidence,
     }
     cycle_key = _canonical_hash(cycle_material)
     run_id = hashlib.sha256(

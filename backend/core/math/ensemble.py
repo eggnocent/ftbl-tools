@@ -1,5 +1,6 @@
 import logging as _logging
 import math
+from typing import Any, Mapping
 
 from .poisson import (
     _bound_dc_rho,
@@ -451,4 +452,42 @@ def _compute_ensemble_markets(
         "eu_table":   eu_table,
         "ah_table":   ah_table,
         "top_scores": top8,
+    }
+
+
+def compact_market_probabilities(
+    markets: Mapping[str, Any] | None,
+    *,
+    market_context: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Freeze the production market fields used by policy evidence.
+
+    Keeping this projection beside the production ensemble prevents research
+    modules from silently substituting a different probability engine.
+    """
+    if not isinstance(markets, Mapping):
+        return None
+    p1x2 = markets.get("p1x2")
+    btts = markets.get("p_btts")
+    totals = markets.get("ou_table")
+    if not isinstance(p1x2, Mapping) or not isinstance(totals, Mapping):
+        return None
+    context = dict(market_context or {})
+    audit = dict(markets.get("score_matrix_audit") or {})
+    return {
+        "p1x2": dict(p1x2),
+        "btts": dict(btts) if isinstance(btts, Mapping) else None,
+        "over_2_5": totals.get("2.5"),
+        "market_model": {
+            "model_used": markets.get("model_used"),
+            "var_home": markets.get("var_home"),
+            "var_away": markets.get("var_away"),
+            "n_matches": context.get("n_matches"),
+            "is_cup": bool(context.get("is_cup")),
+            "is_nt": bool(context.get("is_nt")),
+            "match_league": context.get("match_league"),
+            "dc_rho_requested": audit.get("dc_rho_requested"),
+            "dc_rho_effective": audit.get("dc_rho_effective"),
+            "dc_rho_clipped": audit.get("dc_rho_clipped"),
+        },
     }

@@ -14,15 +14,21 @@ import math
 import os
 from typing import Any, Mapping
 
-from backend.core.math.poisson import _compute_poisson_markets
+from backend.core.math.ensemble import (
+    _compute_ensemble_markets,
+    compact_market_probabilities,
+)
 
 
-DOMESTIC_CUP_POLICY_VERSION = "domestic_cup_policy_v1"
+DOMESTIC_CUP_POLICY_VERSION = "domestic_cup_policy_v2"
 _POLICY_MANIFEST = {
     "version": DOMESTIC_CUP_POLICY_VERSION,
     "arms": ["CONTROL", "STRENGTH", "MATCH_STATE", "JOINT"],
     "lambda_bounds": [0.3, 4.5],
     "component_order": ["strength", "match_state"],
+    "evidence_mode_gate": "exact_forward_pit",
+    "market_engine": "production_ensemble_v1",
+    "market_model_context_gate": "exact_production_context_v1",
 }
 DOMESTIC_CUP_POLICY_CHECKSUM = hashlib.sha256(
     json.dumps(_POLICY_MANIFEST, sort_keys=True, separators=(",", ":")).encode()
@@ -101,15 +107,65 @@ def _bounded(value: float) -> float:
     return round(max(0.3, min(4.5, value)), 3)
 
 
-def _probabilities(pair: Mapping[str, float] | None) -> dict[str, Any] | None:
+def _market_model_context_valid(
+    value: Mapping[str, Any] | None,
+    scope: Mapping[str, Any],
+) -> bool:
+    """Require the exact metadata consumed by the production ensemble."""
+    if not isinstance(value, Mapping):
+        return False
+    required = {
+        "var_home", "var_away", "n_matches", "is_cup", "is_nt", "match_league",
+    }
+    if not required.issubset(value):
+        return False
+    if value.get("is_cup") is not True or value.get("is_nt") is not False:
+        return False
+    expected_league = str(scope.get("match_competition") or "").strip().casefold()
+    actual_league = str(value.get("match_league") or "").strip().casefold()
+    if not expected_league or actual_league != expected_league:
+        return False
+    for key in ("var_home", "var_away"):
+        raw = value.get(key)
+        if raw is None:
+            continue
+        try:
+            parsed = float(raw)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(parsed) or parsed < 0:
+            return False
+    raw_matches = value.get("n_matches")
+    if raw_matches is not None:
+        try:
+            parsed_matches = float(raw_matches)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(parsed_matches) or parsed_matches < 0:
+            return False
+    return True
+
+
+def _probabilities(
+    pair: Mapping[str, float] | None,
+    market_context: Mapping[str, Any],
+) -> dict[str, Any] | None:
     if pair is None:
         return None
-    markets = _compute_poisson_markets(pair["home"], pair["away"])
-    return {
-        "p1x2": dict(markets.get("p1x2") or {}),
-        "btts": dict(markets.get("p_btts") or {}),
-        "over_2_5": (markets.get("ou_table") or {}).get("2.5"),
-    }
+    markets = _compute_ensemble_markets(
+        pair["home"],
+        pair["away"],
+        market_context.get("var_home"),
+        market_context.get("var_away"),
+        is_cup=bool(market_context.get("is_cup")),
+        n_matches=market_context.get("n_matches"),
+        is_nt=bool(market_context.get("is_nt")),
+        match_league=market_context.get("match_league"),
+    )
+    return compact_market_probabilities(
+        markets,
+        market_context=market_context,
+    )
 
 
 def _strength_candidate(
@@ -223,6 +279,7 @@ def evaluate_domestic_cup_policy(
     strength_artifact: Mapping[str, Any] | None,
     match_state_artifact: Mapping[str, Any] | None,
     rollout_authority: Mapping[str, Any] | None,
+    market_model_context: Mapping[str, Any] | None = None,
 ) -> DomesticCupPolicyDecision:
     """Build every candidate but publish only an explicitly authorized arm."""
     scope = _mapping(input_scope)
@@ -232,6 +289,8 @@ def evaluate_domestic_cup_policy(
     strength_config = dict(strength_artifact or {})
     state_config = dict(match_state_artifact or {})
     authority = dict(rollout_authority or {})
+    market_context_valid = _market_model_context_valid(market_model_context, scope)
+    market_context = dict(market_model_context or {})
 
     strength = _strength_candidate(legacy, scope, strength_config)
     match_state_candidate = _state_candidate(pre_state, state, state_config)
@@ -243,7 +302,14 @@ def evaluate_domestic_cup_policy(
         "match_state": match_state_candidate,
         "joint": joint,
     }
-    probabilities = {key: _probabilities(value) for key, value in candidates.items()}
+    probabilities = (
+        {
+            key: _probabilities(value, market_context)
+            for key, value in candidates.items()
+        }
+        if market_context_valid
+        else {key: None for key in candidates}
+    )
 
     artifact_versions = {
         "strength": strength_config.get("coefficient_version"),
@@ -268,20 +334,40 @@ def evaluate_domestic_cup_policy(
     if not is_pre_kickoff:
         assignment = {key: False for key in assignment}
         reasons.append("DOMESTIC_CUP_POLICY_PRE_KICKOFF_REQUIRED")
+    if not market_context_valid:
+        assignment = {key: False for key in assignment}
+        reasons.append("DOMESTIC_CUP_MARKET_MODEL_CONTEXT_REQUIRED")
 
     strength_runtime_eligible = bool(
         scope.get("domestic_cup") is True
         and str(scope.get("mode") or "").casefold() == "active"
         and _mapping(scope.get("home")).get("scope_source") == "PARENT_LEAGUE"
         and _mapping(scope.get("away")).get("scope_source") == "PARENT_LEAGUE"
-        and str(scope.get("evidence_mode") or "FORWARD_PIT") != "RECONSTRUCTED"
+        and scope.get("evidence_mode") == "FORWARD_PIT"
+        and market_context_valid
         and strength is not None
     )
     state_runtime_eligible = bool(
         state.get("resolution_status") == "READY"
         and state.get("evidence_mode") == "FORWARD_PIT"
+        and market_context_valid
         and match_state_candidate is not None
     )
+    if scope.get("evidence_mode") != "FORWARD_PIT" and strength is not None:
+        reasons.append("DOMESTIC_CUP_STRENGTH_FORWARD_EVIDENCE_REQUIRED")
+    if (
+        match_state_candidate is not None
+        and (
+            state.get("evidence_mode") != "FORWARD_PIT"
+            or state.get("resolution_status") != "READY"
+        )
+    ):
+        reasons.append("DOMESTIC_CUP_MATCH_STATE_FORWARD_EVIDENCE_REQUIRED")
+    if (
+        scope.get("evidence_mode") == "RECONSTRUCTED"
+        or state.get("evidence_mode") == "RECONSTRUCTED"
+    ):
+        reasons.append("DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC")
     if assignment["strength"] and not strength_runtime_eligible:
         assignment["strength"] = False
         reasons.append("DOMESTIC_CUP_STRENGTH_FORWARD_EVIDENCE_REQUIRED")
@@ -324,7 +410,9 @@ def evaluate_domestic_cup_policy(
         status=(
             f"{str(_mapping(authority.get(selected_key)).get('state') or 'CANARY').upper()}_APPLIED"
             if used else
-            "SHADOW_CAPTURED" if any((strength, match_state_candidate, joint)) else "SHADOW_BLOCKED"
+            "SHADOW_CAPTURED"
+            if is_pre_kickoff and any((strength_runtime_eligible, state_runtime_eligible))
+            else "SHADOW_BLOCKED"
         ),
         effective_arm=selected,
         configured_authority=authority,
@@ -357,6 +445,7 @@ def build_domestic_cup_control_fallback(
     strength_artifact: Mapping[str, Any] | None,
     match_state_artifact: Mapping[str, Any] | None,
     rollout_authority: Mapping[str, Any] | None,
+    market_model_context: Mapping[str, Any] | None = None,
     reason_code: str = "DOMESTIC_CUP_POLICY_EVALUATION_FAILED",
 ) -> DomesticCupPolicyDecision:
     """Return a schema-complete CONTROL record after evaluator failure.
@@ -368,7 +457,11 @@ def build_domestic_cup_control_fallback(
     """
     legacy = _lambda_pair(legacy_published_lambda) or {"home": 1.3, "away": 1.3}
     try:
-        control_probabilities = _probabilities(legacy)
+        context = dict(market_model_context or {})
+        context.setdefault("is_cup", True)
+        context.setdefault("is_nt", False)
+        context.setdefault("match_league", _mapping(input_scope).get("match_competition"))
+        control_probabilities = _probabilities(legacy, context)
     except Exception:
         control_probabilities = None
     strength_config = dict(strength_artifact or {})
