@@ -13,6 +13,11 @@ from league_seasons import (
     current_season as _current_season,
     season_date_bounds,
 )
+from domestic_competitions import (
+    DOMESTIC_COMPETITIONS_BY_COUNTRY,
+    DOMESTIC_CUP_NAMES,
+    ESPN_COMPETITION_KEYS,
+)
 
 _WIB = ZoneInfo("Asia/Jakarta")
 
@@ -250,6 +255,9 @@ LEAGUES = {
     "Europa League":    "uefa.europa",
     "Conference League":"uefa.europa.conf",
 }
+# The provider-neutral registry is authoritative for every canonical domestic
+# competition. Legacy aliases/non-domestic entries above remain adapter-only.
+LEAGUES.update(ESPN_COMPETITION_KEYS)
 
 # ── Whitelist refresh: liga ber-tier data + semua cup (takeout 2026-07-17) ────
 # Tier A = WhoScored xG (ws_*), Tier B = Sofascore stats (sc_*), Tier C = TSDL xG
@@ -293,35 +301,14 @@ TIER_C_LEAGUES = [
 ]
 TIERED_LEAGUES = TIER_A_LEAGUES + TIER_B_LEAGUES + TIER_C_LEAGUES
 
-# Kompetisi cup/knockout — tidak punya standings tradisional
-CUP_LEAGUES = {
-    "FA Cup", "Carabao Cup",
-    "Copa del Rey",
-    "DFB-Pokal",
-    "Coupe de France",
-    "KNVB Cup",
-    "Taça de Portugal",
-    "Turkish Cup",
-    "Scottish Cup", "Scottish League Cup",
-    "Belgian Cup",
-    "Russian Cup", "Greek Cup", "ÖFB Cup", "Swiss Cup", "Croatian Cup",
-    "Coppa Italia",
-    "Copa do Brasil", "Copa Argentina", "US Open Cup",
-    "Emperor's Cup", "Korean FA Cup", "King's Cup",
-    "Danish Cup", "Swedish Cup", "Norwegian Cup",
-    "Polish Cup", "Czech Cup", "Romanian Cup", "Serbian Cup",
-    "UAE League Cup", "Amir Cup", "Hazfi Cup",
-    "Chinese FA Cup",
-    "Australia Cup",
-    "Thai League Cup",
-    "Copa Colombia", "Copa Chile", "Copa Uruguay",
-    "Egypt Cup", "Throne Cup",
+# Kompetisi cup/knockout — domestic names berasal dari registry provider-neutral.
+_CONTINENTAL_CUP_LEAGUES = {
     "Champions League", "Europa League", "Conference League",
     "CONMEBOL Libertadores", "CONMEBOL Sudamericana",
     "AFC Champions League Elite",
-    # CONCACAF cups
-    "U.S. Open Cup", "Concacaf Champions Cup", "Concacaf League",
+    "Concacaf Champions Cup", "Concacaf League",
 }
+CUP_LEAGUES = set(DOMESTIC_CUP_NAMES) | _CONTINENTAL_CUP_LEAGUES
 
 # ── Slug ESPN yang MATI (HTTP 400) — diverifikasi 2026-08-05 ─────────────────
 # Bukan error transient dan bukan efek migrasi curl_cffi: 400 muncul dengan
@@ -417,49 +404,7 @@ REFRESH_LEAGUES = TIERED_LEAGUES + [
 
 # Pengelompokan per negara (untuk UI)
 LEAGUES_BY_COUNTRY = {
-    "England":     ["Premier League", "Championship", "League One", "League Two", "FA Cup", "Carabao Cup"],
-    "Spain":       ["La Liga", "La Liga 2", "Copa del Rey"],
-    "Italy":       ["Serie A", "Serie B", "Coppa Italia"],
-    "Germany":     ["Bundesliga", "2. Bundesliga", "3. Liga", "DFB-Pokal"],
-    "France":      ["Ligue 1", "Ligue 2", "Coupe de France"],
-    "Netherlands": ["Eredivisie", "Eerste Divisie", "KNVB Cup"],
-    "Portugal":    ["Primeira Liga", "Liga Portugal 2", "Taça de Portugal"],
-    "Turkey":      ["Süper Lig", "TFF First League", "Turkish Cup"],
-    "Scotland":    ["Scottish Premiership", "Scottish Championship", "Scottish Cup", "Scottish League Cup"],
-    "Belgium":     ["Pro League", "Challenger Pro League", "Belgian Cup"],
-    "Russia":      ["Russian Premier League", "Russian National League", "Russian Cup"],
-    "Greece":      ["Super League", "Super League 2", "Greek Cup"],
-    "Austria":     ["Austrian Bundesliga", "Austrian 2. Liga", "ÖFB Cup"],
-    "Switzerland": ["Swiss Super League", "Swiss Challenge League", "Swiss Cup"],
-    "Croatia":       ["HNL", "Croatian 1. NL", "Croatian Cup"],
-    "Denmark":       ["Danish Superliga", "Danish 1st Division", "Danish Cup"],
-    "Sweden":        ["Allsvenskan", "Superettan", "Swedish Cup"],
-    "Norway":        ["Eliteserien", "Norwegian 1st Division", "Norwegian Cup"],
-    "Poland":        ["Ekstraklasa", "I Liga", "Polish Cup"],
-    "Czech Republic":["Fortuna Liga", "Czech FNL", "Czech Cup"],
-    "Romania":       ["Romanian Superliga", "Liga II", "Romanian Cup"],
-    "Serbia":        ["SuperLiga", "Serbian First League", "Serbian Cup"],
-    "UAE":           ["Arabian Gulf League", "UAE First Division", "UAE League Cup"],
-    "Qatar":         ["Qatar Stars League", "Qatar League 2", "Amir Cup"],
-    "Iran":          ["Persian Gulf Pro League", "Azadegan League", "Hazfi Cup"],
-    "China":         ["Chinese Super League", "China League One", "China League Two", "Chinese FA Cup"],
-    "Australia":     ["A-League Men", "Australia Cup"],
-    "India":         ["ISL", "I-League"],
-    "Thailand":      ["Thai League 1", "Thai League 2", "Thai League 3", "Thai League Cup"],
-    "Brazil":        ["Brasileirão Série A", "Brasileirão Série B", "Copa do Brasil"],
-    "Argentina":     ["Liga Profesional", "Primera Nacional", "Copa Argentina"],
-    "Colombia":      ["Liga BetPlay", "Colombian Primera B", "Copa Colombia"],
-    "Chile":         ["Chilean Primera División", "Chilean Primera B", "Copa Chile"],
-    "Uruguay":       ["Uruguayan Primera", "Uruguayan Segunda", "Copa Uruguay"],
-    "Peru":          ["Liga 1 Peru", "Liga 2 Peru"],
-    "USA":           ["MLS", "USL Championship", "US Open Cup"],
-    "Mexico":        ["Liga MX", "Liga de Expansión MX"],
-    "Japan":         ["J1 League", "J2 League", "Emperor's Cup"],
-    "South Korea":   ["K League 1", "K League 2", "Korean FA Cup"],
-    "Saudi Arabia":  ["Saudi Pro League", "Saudi First Division", "King's Cup"],
-    "Egypt":         ["Egyptian Premier League", "Egypt Cup"],
-    "Morocco":       ["Botola Pro", "Botola Pro 2", "Throne Cup"],
-    "Indonesia":     ["Liga 1", "Liga 2"],
+    **{country: list(names) for country, names in DOMESTIC_COMPETITIONS_BY_COUNTRY.items()},
     "UEFA":          ["Champions League", "Europa League", "Conference League"],
     # International
     "International": [
@@ -894,8 +839,10 @@ def _parse_event(event: dict, league_name: str) -> dict | None:
         except (ValueError, TypeError):
             pass
 
+    provider_season = _event_season(league_name, event)
     return {
         "espn_id": str(event.get("id", "")),
+        "provider": "espn",
         "home_team": home_name,
         "away_team": away_name,
         "home_team_espn_id": home.get("team", {}).get("id"),
@@ -903,11 +850,89 @@ def _parse_event(event: dict, league_name: str) -> dict | None:
         "match_date": match_date,
         "league": league_name,
         "league_id": LEAGUES.get(league_name, ""),
-        "season": _current_season(league_name),
+        "season": provider_season,
         "status": status,
         "home_score": home_score,
         "away_score": away_score,
+        "competition_context": _event_competition_observation(event, comp),
     }
+
+
+def _event_season(league_name: str, event: dict) -> str:
+    season = event.get("season") or {}
+    if isinstance(season, dict):
+        label = season.get("displayName") or season.get("name") or season.get("slug") or season.get("year")
+    else:
+        label = season
+    return canonical_season_from_name(league_name, str(label or "")) or _current_season(league_name)
+
+
+def _event_competition_observation(event: dict, comp: dict | None = None) -> dict:
+    """Retain provider round/tie/venue metadata instead of discarding it."""
+    comp = comp or (event.get("competitions") or [{}])[0]
+    type_info = comp.get("type") or {}
+    week = event.get("week") or comp.get("week") or {}
+    notes = comp.get("notes") or event.get("notes") or []
+    note_text = next((
+        str(item.get("headline") or item.get("text") or "").strip()
+        for item in notes if isinstance(item, dict) and (item.get("headline") or item.get("text"))
+    ), None)
+    note_text = note_text or comp.get("altGameNote") or event.get("altGameNote")
+    if isinstance(type_info, dict):
+        type_text = type_info.get("text") or type_info.get("name") or type_info.get("abbreviation")
+    else:
+        type_text = type_info
+    if isinstance(week, dict):
+        week_text = week.get("text") or week.get("name")
+        round_number = week.get("number")
+    else:
+        week_text = None
+        round_number = week if isinstance(week, int) else None
+    season_info = event.get("season") or {}
+    season_round = season_info.get("slug") if isinstance(season_info, dict) else None
+    round_name = (
+        event.get("roundName") or comp.get("roundName")
+        or event.get("round") or comp.get("round")
+        or week_text or type_text or note_text or season_round
+    )
+    if isinstance(round_name, str) and "," in round_name:
+        # ESPN altGameNote commonly uses "Carabao Cup, Second Round".
+        round_name = round_name.rsplit(",", 1)[-1].strip()
+    elif isinstance(round_name, str) and "-" in round_name and round_name == season_round:
+        round_name = round_name.replace("-", " ").title()
+    if isinstance(round_name, dict):
+        round_number = round_number or round_name.get("number")
+        round_name = round_name.get("text") or round_name.get("name")
+    leg_number = comp.get("leg") or event.get("leg") or comp.get("legNumber") or event.get("legNumber")
+    tie_format = None
+    if comp.get("twoLegged") is True or event.get("twoLegged") is True or leg_number not in (None, ""):
+        tie_format = "TWO_LEG"
+    elif comp.get("singleLeg") is True or event.get("singleLeg") is True:
+        tie_format = "SINGLE_LEG"
+    venue = comp.get("venue") or event.get("venue") or {}
+    address = venue.get("address") or {} if isinstance(venue, dict) else {}
+    neutral = comp.get("neutralSite")
+    if neutral is None:
+        neutral = event.get("neutralSite")
+    return {
+        "source": "espn_scoreboard",
+        "provider_match_id": str(event.get("id") or ""),
+        "round_name": str(round_name).strip() if round_name not in (None, "") else None,
+        "round_number": _safe_int(round_number),
+        "tie_format": tie_format,
+        "leg_number": _safe_int(leg_number),
+        "neutral_site": neutral if isinstance(neutral, bool) else None,
+        "venue_name": venue.get("fullName") or venue.get("name") if isinstance(venue, dict) else None,
+        "venue_city": address.get("city") if isinstance(address, dict) else None,
+        "venue_country": address.get("country") if isinstance(address, dict) else None,
+    }
+
+
+def _safe_int(value):
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _parse_iso(date_str: str) -> datetime | None:

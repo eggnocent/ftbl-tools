@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from datetime import datetime
+import os
+import sys
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import backend.api.routes as routes
+from backend.api.routes import _save_sofascore_fixtures, _upsert_espn_match
+from backend.models.database import Base, Match, MatchCompetitionContext, MatchProviderId
+from backend.scraper.sofascore import _parse_event_fixture
+
+
+def test_espn_fixture_upsert_persists_provider_identity_and_round_context():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    fixture = {
+        "espn_id": "401908122",
+        "provider": "espn",
+        "home_team": "Blackpool",
+        "away_team": "Lincoln City",
+        "home_team_espn_id": "346",
+        "away_team_espn_id": "314",
+        "match_date": datetime(2026, 8, 26, 1, 45),
+        "league": "Carabao Cup",
+        "league_id": "eng.league_cup",
+        "season": "2026-2027",
+        "status": "scheduled",
+        "home_score": None,
+        "away_score": None,
+        "competition_context": {
+            "source": "espn_scoreboard",
+            "provider_match_id": "401908122",
+            "round_name": "Second Round",
+            "neutral_site": False,
+        },
+    }
+    try:
+        match = _upsert_espn_match(db, fixture, {}, context="Carabao Cup")
+        db.commit()
+
+        mapping = db.query(MatchProviderId).one()
+        context = db.query(MatchCompetitionContext).one()
+        assert mapping.match_id == str(match.id)
+        assert mapping.provider == "espn"
+        assert mapping.provider_match_id == "401908122"
+        assert context.round_name == "Second Round"
+        assert context.round_number == 2
+        assert context.tie_format == "SINGLE_LEG"
+        assert context.venue_mode == "HOME"
+    finally:
+        db.close()
+
+
+def test_active_sofascore_fixture_path_persists_identity_and_context(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    event = {
+        "id": 1401908122,
+        "startTimestamp": 1787683500,
+        "status": {"type": "notstarted"},
+        "homeTeam": {"name": "Blackpool"},
+        "awayTeam": {"name": "Lincoln City"},
+        "tournament": {"uniqueTournament": {"id": 21}},
+        "season": {"name": "2026/2027"},
+        "roundInfo": {"round": 2, "name": "Second Round"},
+        "neutralGround": False,
+        "venue": {
+            "name": "Bloomfield Road",
+            "city": {"name": "Blackpool"},
+            "country": {"name": "England"},
+        },
+    }
+    fixture = _parse_event_fixture(event, "Carabao Cup")
+    monkeypatch.setattr(routes, "sofascore_scrape_fixtures", lambda *args, **kwargs: [fixture])
+    try:
+        _save_sofascore_fixtures("Carabao Cup", db)
+
+        mapping = db.query(MatchProviderId).one()
+        context = db.query(MatchCompetitionContext).one()
+        assert mapping.provider == "sofascore"
+        assert mapping.provider_match_id == "1401908122"
+        assert context.round_name == "Second Round"
+        assert context.round_number == 2
+        assert context.tie_format == "SINGLE_LEG"
+        assert context.venue_mode == "HOME"
+    finally:
+        db.close()
+
+
+def test_missing_additive_context_table_does_not_poison_fixture_transaction():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DROP TABLE match_competition_contexts")
+    db = sessionmaker(bind=engine)()
+    fixture = {
+        "espn_id": "401908123",
+        "provider": "espn",
+        "home_team": "Blackpool",
+        "away_team": "Lincoln City",
+        "home_team_espn_id": "346",
+        "away_team_espn_id": "314",
+        "match_date": datetime(2026, 8, 26, 1, 45),
+        "league": "Carabao Cup",
+        "league_id": "eng.league_cup",
+        "season": "2026-2027",
+        "status": "scheduled",
+        "home_score": None,
+        "away_score": None,
+        "competition_context": {
+            "source": "espn_scoreboard",
+            "provider_match_id": "401908123",
+            "round_name": "Second Round",
+            "neutral_site": False,
+        },
+    }
+    try:
+        match = _upsert_espn_match(db, fixture, {}, context="Carabao Cup")
+        db.commit()
+
+        assert match.id is not None
+        assert db.query(Match).count() == 1
+        assert db.query(MatchProviderId).count() == 0
+    finally:
+        db.close()

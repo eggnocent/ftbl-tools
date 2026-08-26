@@ -34,6 +34,15 @@ def test_calendar_competitions_keep_calendar_keys_and_bounds() -> None:
     )
 
 
+def test_domestic_cups_inherit_their_pyramid_membership_calendar() -> None:
+    assert season_mode("Copa do Brasil") == "calendar"
+    assert canonical_season_from_name("Copa do Brasil", "2026/2027") == "2026"
+    assert season_mode("US Open Cup") == "calendar"
+    assert canonical_season_from_name("US Open Cup", "2026") == "2026"
+    assert season_mode("Carabao Cup") == "split"
+    assert canonical_season_from_name("Carabao Cup", "2026/27") == "2026-2027"
+
+
 def test_sofascore_fixture_and_standings_labels_use_the_shared_registry() -> None:
     assert _provider_season("Thai League 1", {"year": "2025"}) == "2025-2026"
     assert _provider_season("Liga 1", {"name": "25/26"}) == "2025-2026"

@@ -468,14 +468,66 @@ class PredictionService:
 
         # 1. Ambil & enrich stats
         logger.info(f"  [1/8] Loading team stats...")
+        _competition_context = None
+        if match.league in _ESPN_CUP_LEAGUES:
+            try:
+                from backend.services.match_competition_context import (
+                    resolve_match_competition_context,
+                )
+                _competition_context = resolve_match_competition_context(
+                    self.db,
+                    match,
+                    as_of=_history_cutoff or datetime.utcnow(),
+                )
+            except Exception as _competition_context_err:
+                logger.warning(
+                    "       [CupContext] resolve failed; legacy fallback retained: %s",
+                    _competition_context_err,
+                )
+        _home_parent_competition = (
+            _competition_context.home.parent_competition_key
+            if _competition_context else None
+        )
+        _away_parent_competition = (
+            _competition_context.away.parent_competition_key
+            if _competition_context else None
+        )
         home_stats = self._apply_goals_fallback(self._get_enriched_stats(
             match.home_team, match.league, match.home_canonical_team_id,
             season=_history_season, cutoff_at=_history_cutoff, exclude_match_id=match.id,
+            parent_competition=_home_parent_competition,
         ))
         away_stats = self._apply_goals_fallback(self._get_enriched_stats(
             match.away_team, match.league, match.away_canonical_team_id,
             season=_history_season, cutoff_at=_history_cutoff, exclude_match_id=match.id,
+            parent_competition=_away_parent_competition,
         ))
+        _competition_stats_cutover = None
+        if _competition_context:
+            _competition_stats_cutover = {
+                "home": self._cup_stats_cutover_side(
+                    match.home_team, match.league, match.home_canonical_team_id,
+                    _competition_context.home, home_stats,
+                ),
+                "away": self._cup_stats_cutover_side(
+                    match.away_team, match.league, match.away_canonical_team_id,
+                    _competition_context.away, away_stats,
+                ),
+            }
+            _competition_stats_cutover["source_changed"] = any(
+                side.get("source_changed")
+                for side in _competition_stats_cutover.values()
+                if isinstance(side, dict)
+            )
+            logger.info(
+                "       [CupContext] status=%s parents=%s/%s gap=%s round=%s format=%s",
+                _competition_context.resolution_status,
+                _home_parent_competition,
+                _away_parent_competition,
+                _competition_context.division_gap,
+                _competition_context.round_name,
+                _competition_context.tie_format,
+            )
 
         # Canonical source arbitration is fail-closed and defaults to legacy.
         # Shadow mode computes the candidate without changing production inputs.
@@ -492,6 +544,9 @@ class PredictionService:
                 home_stats,
                 away_stats,
                 backtest=backtest,
+                competition_context=(
+                    _competition_context.to_dict() if _competition_context else None
+                ),
             )
             if _source_arbitration.production_selected:
                 home_stats = _source_arbitration.resolved_home_stats or home_stats
@@ -964,7 +1019,26 @@ class PredictionService:
 
         # [Cup-D] Detect first leg / aggregate untuk two-legged cup ties
         cup_context = None
-        if match.league in _CUP_LEAGUES:
+        if _competition_context is not None:
+            from backend.services.match_competition_context import build_prediction_cup_context
+            cup_context = build_prediction_cup_context(self.db, match, _competition_context)
+            _first_leg = (cup_context or {}).get("first_leg")
+            _aggregate = (cup_context or {}).get("aggregate")
+            if _first_leg and _aggregate:
+                logger.info(
+                    "  [Cup-D] Canonical leg 2: %s %s-%s %s (leader=%s)",
+                    _first_leg["home_team"], _first_leg["home_score"],
+                    _first_leg["away_score"], _first_leg["away_team"],
+                    _aggregate["leader"],
+                )
+            else:
+                logger.info(
+                    "  [Cup-D] Canonical format=%s leg=%s single=%s",
+                    _competition_context.tie_format,
+                    _competition_context.leg_number,
+                    (cup_context or {}).get("single_match"),
+                )
+        elif match.league in _CUP_LEAGUES:
             from sqlalchemy import or_ as _or
             _UEFA_CUPS = {
                 "Champions League", "Europa League", "Conference League",
@@ -1600,6 +1674,12 @@ class PredictionService:
                 }
                 _source_snapshot["team_stats_arbitration"] = _arb_payload
                 _feature_snapshot["team_stats_arbitration"] = _arb_payload
+            if _competition_context:
+                _competition_payload = _competition_context.to_dict()
+                _source_snapshot["competition_context"] = _competition_payload
+                _feature_snapshot["competition_context"] = _competition_payload
+                _source_snapshot["team_stats_cutover"] = _competition_stats_cutover
+                _feature_snapshot["team_stats_cutover"] = _competition_stats_cutover
             logger.info(
                 f"  [Snapshot] source={_source_snapshot.get('sources',{}).get('team_statistics_home','?')} "
                 f"| form={_source_snapshot.get('sources',{}).get('form_source','?')} "
@@ -1939,6 +2019,9 @@ class PredictionService:
                 persist_requested=bool(persist),
                 backtest=bool(backtest),
                 match_league=match.league,
+                competition_context=(
+                    _competition_context.to_dict() if _competition_context else None
+                ),
             )
             if _analysis_only:
                 # Analysis-only is a publication boundary, not a probability
@@ -3704,6 +3787,30 @@ class PredictionService:
         pool = seasoned or domestic
         return max(pool, key=self._domestic_row_rank)
 
+    def _cup_stats_cutover_side(
+        self,
+        team_name: str,
+        match_league: str,
+        canonical_team_id: int | None,
+        context_side,
+        resolved_stats: dict,
+    ) -> dict:
+        direct = self._query_team_stats(team_name, match_league, canonical_team_id)
+        domestic = self._find_domestic_league_stats(team_name, canonical_team_id)
+        legacy = direct
+        if domestic and (direct is None or (domestic.matches_played or 0) > (direct.matches_played or 0)):
+            legacy = domestic
+        legacy_source = legacy.league if legacy else match_league
+        new_source = context_side.parent_competition_key or resolved_stats.get("stats_source") or match_league
+        return {
+            "legacy_source": legacy_source,
+            "legacy_team_stats_row_id": int(legacy.id) if legacy else None,
+            "resolved_source": new_source,
+            "resolved_team_stats_row_id": context_side.team_stats_row_id,
+            "resolved_season": context_side.evidence_season,
+            "source_changed": bool(new_source and new_source != legacy_source),
+        }
+
     @staticmethod
     def _domestic_row_rank(row) -> tuple:
         """Peringkat baris domestik — makin besar makin dipilih.
@@ -4047,8 +4154,17 @@ class PredictionService:
         season: str | None = None,
         cutoff_at: datetime | None = None,
         exclude_match_id: int | None = None,
+        parent_competition: str | None = None,
     ) -> dict:
-        stats = self._query_team_stats(team_name, league, canonical_team_id)
+        # A resolved domestic-cup parent is identity, not a sample-size choice.
+        # It therefore enters before the legacy competition lookup and cannot
+        # lose a tie against a one-match cup row.
+        stats = (
+            self._query_team_stats(team_name, parent_competition, canonical_team_id)
+            if parent_competition else self._query_team_stats(team_name, league, canonical_team_id)
+        )
+        stats_source = parent_competition or league
+        lookup_league = parent_competition or league
 
         # Name-map + fuzzy fallback — handle ESPN vs Sofascore name mismatch
         # (e.g. "Tromso" di Match vs "Tromsø IL" di TeamStats)
@@ -4059,22 +4175,22 @@ class PredictionService:
                 if mapped_name is None:
                     pass  # explicit skip — langsung ke domestic fallback
                 else:
-                    stats = self._query_team_stats(mapped_name, league, canonical_team_id)
+                    stats = self._query_team_stats(mapped_name, lookup_league, canonical_team_id)
                     if stats:
-                        logger.info(f"       Stats name map: '{team_name}' → '{mapped_name}' [{league}]")
+                        logger.info(f"       Stats name map: '{team_name}' → '{mapped_name}' [{lookup_league}]")
             # 2. Fuzzy fallback jika tidak ada di map
             if not stats and team_name not in _ESPN_TO_TS:
                 from difflib import SequenceMatcher
-                season = self._resolve_season(league)
+                season = self._resolve_season(lookup_league)
                 from sqlalchemy import or_ as _or
                 _no_sentinel = _or(TeamStats.season.is_(None), TeamStats.season.notin_(_SENTINEL_SEASONS))
-                lr_q = self.db.query(TeamStats).filter(TeamStats.league == league)
+                lr_q = self.db.query(TeamStats).filter(TeamStats.league == lookup_league)
                 if season is not None:
                     lr_q = lr_q.filter(TeamStats.season == season)
                 else:
                     lr_q = lr_q.filter(_no_sentinel)
                 league_rows = lr_q.all() or self.db.query(TeamStats).filter(
-                    TeamStats.league == league, _no_sentinel).all()
+                    TeamStats.league == lookup_league, _no_sentinel).all()
                 if league_rows:
                     # Audit #4: threshold 0.75 tanpa margin bisa salah tim —
                     # ratio("manchester united","manchester city") ≈ 0.81 → stats
@@ -4097,7 +4213,7 @@ class PredictionService:
                     if best_score >= 0.85 and _margin >= 0.05:
                         logger.warning(
                             f"       Stats FUZZY match: '{team_name}' → '{best_row.team_name}' "
-                            f"[{league}] (score={best_score:.2f}, margin={_margin:.2f}) — "
+                            f"[{lookup_league}] (score={best_score:.2f}, margin={_margin:.2f}) — "
                             f"verifikasi & tambahkan ke _ESPN_TO_TS bila benar"
                         )
                         stats = best_row
@@ -4111,9 +4227,8 @@ class PredictionService:
         # Fallback ke liga domestik jika:
         # 1. Tidak ada data untuk kompetisi ini, atau
         # 2. Data ada tapi kurang dari threshold (sample terlalu kecil)
-        stats_source = league
         if not stats or (stats.matches_played or 0) < _MIN_MATCHES_FOR_COMPETITION_STATS:
-            fallback = self._find_domestic_league_stats(team_name, canonical_team_id)
+            fallback = None if parent_competition else self._find_domestic_league_stats(team_name, canonical_team_id)
             if fallback and (not stats or (fallback.matches_played or 0) > (stats.matches_played or 0)):
                 logger.info(
                     f"       Stats fallback: {team_name} [{league}] "

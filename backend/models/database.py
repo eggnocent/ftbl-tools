@@ -248,6 +248,56 @@ class MatchProviderId(Base):
     )
 
 
+class MatchCompetitionContext(Base):
+    """Current canonical competition context for one domestic-cup match."""
+
+    __tablename__ = "match_competition_contexts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, unique=True, index=True)
+    competition_key = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    country_code = Column(Text, nullable=True)
+    home_parent_competition_key = Column(Text, nullable=True, index=True)
+    home_pyramid_level = Column(Integer, nullable=True)
+    away_parent_competition_key = Column(Text, nullable=True, index=True)
+    away_pyramid_level = Column(Integer, nullable=True)
+    division_gap = Column(Integer, nullable=True)
+    higher_division_side = Column(Text, nullable=False, default="UNKNOWN")
+    round_name = Column(Text, nullable=True)
+    round_number = Column(Integer, nullable=True)
+    tie_format = Column(Text, nullable=False, default="UNKNOWN")
+    leg_number = Column(Integer, nullable=True)
+    venue_mode = Column(Text, nullable=False, default="UNKNOWN")
+    resolution_status = Column(Text, nullable=False, default="UNRESOLVED", index=True)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    provenance_json = Column(JSON, nullable=False, default=dict)
+    resolver_version = Column(Text, nullable=False)
+    observed_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "tie_format IN ('SINGLE_LEG','TWO_LEG','UNKNOWN')",
+            name="ck_match_comp_context_tie_format",
+        ),
+        CheckConstraint(
+            "venue_mode IN ('HOME','NEUTRAL','UNKNOWN')",
+            name="ck_match_comp_context_venue_mode",
+        ),
+        CheckConstraint(
+            "resolution_status IN ('READY','PARTIAL','UNRESOLVED')",
+            name="ck_match_comp_context_status",
+        ),
+        CheckConstraint(
+            "higher_division_side IN ('HOME','AWAY','SAME','UNKNOWN')",
+            name="ck_match_comp_context_higher_side",
+        ),
+        Index("ix_match_comp_context_comp_season", "competition_key", "season_key"),
+    )
+
+
 class TeamStats(Base):
     __tablename__ = "team_stats"
 

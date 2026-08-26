@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
+from datetime import datetime
 from typing import Any
 
 from backend.core.eu_quote import resolve_eu_quote
+from backend.core.domestic_competitions import competition_spec
 from backend.core.totals_quote import resolve_totals_quote
+
+
+logger = logging.getLogger(__name__)
 
 
 _MARKET_REASON_CODES = {
@@ -81,6 +87,7 @@ def build_prediction_readiness(
     backtest: bool = False,
     required_markets: tuple[str, ...] | None = None,
     match_league: str | None = None,
+    competition_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build market readiness from core inputs, not graph completeness alone."""
     audit = audit_snapshot or {}
@@ -104,6 +111,27 @@ def build_prediction_readiness(
         advisory_reason_codes.append("PLAYER_POST_KICKOFF_BLOCKED")
     if "PLAYER_FEATURE_SHADOW_ONLY" in warnings:
         advisory_reason_codes.append("PLAYER_FEATURE_SHADOW_ONLY")
+
+    match_competition = competition_spec(match_league)
+    is_domestic_cup = bool(
+        match_competition and match_competition.kind == "DOMESTIC_CUP"
+    )
+    if competition_context:
+        advisory_reason_codes.extend(
+            str(code) for code in (competition_context.get("reason_codes") or [])
+            if str(code).startswith("CUP_")
+        )
+        home_parent = competition_context.get("home_parent_competition_key")
+        away_parent = competition_context.get("away_parent_competition_key")
+        if not home_parent or not away_parent:
+            advisory_reason_codes.append("CUP_LEGACY_STATS_FALLBACK")
+    elif is_domestic_cup:
+        # Resolver/migration availability is observable, but remains advisory
+        # under the Phase-1 rollout policy. Prediction keeps its legacy inputs.
+        advisory_reason_codes.extend([
+            "CUP_CONTEXT_UNAVAILABLE",
+            "CUP_LEGACY_STATS_FALLBACK",
+        ])
 
     model_probability_available = _model_probability_available(model_result)
     if model_result is not None and not model_probability_available:
@@ -274,7 +302,27 @@ def build_current_prediction_readiness(
         persist_requested=False,
         backtest=False,
         match_league=getattr(match, "league", None),
+        competition_context=_current_competition_context(db, match),
     )
+
+
+def _current_competition_context(db, match) -> dict[str, Any] | None:
+    try:
+        from backend.services.match_competition_context import resolve_match_competition_context
+        context = resolve_match_competition_context(
+            db,
+            match,
+            as_of=min(match.match_date, datetime.utcnow())
+            if getattr(match, "match_date", None) else datetime.utcnow(),
+        )
+        return context.to_dict() if context else None
+    except Exception as exc:
+        logger.warning(
+            "Cup context unavailable for readiness match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None
 
 
 def _odds_status(audit_snapshot: dict[str, Any]) -> str | None:

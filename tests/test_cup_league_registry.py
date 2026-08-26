@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 
 from backend.scraper.espn import CUP_LEAGUES, LEAGUES, NT_COMPETITIONS
+from domestic_competitions import ESPN_COMPETITION_KEYS, competition_spec
 from backend.services.prediction_service import _CUP_LEAGUES, _NT_COMPETITIONS
 
 
@@ -34,6 +35,19 @@ def test_every_registered_cup_is_treated_as_cup():
     Menambah cup baru cukup di SATU tempat."""
     missing = sorted(set(CUP_LEAGUES) - _CUP_LEAGUES)
     assert not missing, f"cup terdaftar tapi diperlakukan sebagai liga: {missing}"
+
+
+def test_domestic_provider_keys_come_from_canonical_registry():
+    assert all(LEAGUES.get(name) == key for name, key in ESPN_COMPETITION_KEYS.items())
+    assert competition_spec("eng.league_cup").name == "Carabao Cup"
+    assert competition_spec("eng.league_cup").kind == "DOMESTIC_CUP"
+
+
+def test_sofascore_fixture_cup_filter_uses_the_domestic_registry():
+    from backend.scraper.sofascore_fixtures import CUP_LEAGUES as SOFASCORE_CUPS
+    from domestic_competitions import DOMESTIC_CUP_NAMES
+
+    assert set(DOMESTIC_CUP_NAMES) <= SOFASCORE_CUPS
 
 
 def test_national_team_competitions_are_included():

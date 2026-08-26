@@ -748,6 +748,7 @@ def prepare_match_source_arbitration(
     backtest: bool = False,
     mode: str | None = None,
     canary_percent: float | str | None = None,
+    competition_context: Mapping[str, Any] | None = None,
 ) -> MatchArbitrationContext:
     """Resolve and optionally activate canonical team stats for one match."""
     settings = load_arbitration_settings(
@@ -759,8 +760,14 @@ def prepare_match_source_arbitration(
     decision_at = kickoff_at if backtest else min(now, kickoff_at)
     league = str(getattr(match, "league", "") or "")
     model_scope = _model_scope(league)
-    home_parent = _parent_competition(home_stats, league)
-    away_parent = _parent_competition(away_stats, league)
+    home_parent = (
+        (competition_context or {}).get("home_parent_competition_key")
+        or _parent_competition(home_stats, league)
+    )
+    away_parent = (
+        (competition_context or {}).get("away_parent_competition_key")
+        or _parent_competition(away_stats, league)
+    )
     target_stage = _target_stage_key(match)
 
     tier = _league_tier(league)

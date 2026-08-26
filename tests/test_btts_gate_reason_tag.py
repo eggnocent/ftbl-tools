@@ -205,3 +205,65 @@ def test_cup_leg1_can_still_raise_threshold_when_lopsided_inactive():
     assert tag
     assert tag.group(1) == "cup_leg1"
     assert float(tag.group(3)) == 53.0
+
+
+def test_domestic_single_leg_does_not_receive_leg1_penalty_or_threshold():
+    result = _run_btts_gate_probe(
+        _poisson_for_btts_gate(
+            p_yes=56.0, home_win=52.0, away_win=23.0,
+            lam_home=1.45, lam_away=1.05,
+        ),
+        cup_context={
+            "first_leg": None,
+            "single_match": True,
+            "tie_format": "SINGLE_LEG",
+            "competition_type": "domestic",
+        },
+    )
+
+    assert result["model_pct"] == 56.0
+    assert result["gate_reason"] != "cup_leg1"
+    tag = TAG_RE.search(result["reasoning"])
+    assert tag is None or tag.group(1) != "cup_leg1"
+
+
+def test_unknown_canonical_tie_format_is_not_assumed_to_be_leg1():
+    result = _run_btts_gate_probe(
+        _poisson_for_btts_gate(
+            p_yes=56.0, home_win=52.0, away_win=23.0,
+            lam_home=1.45, lam_away=1.05,
+        ),
+        cup_context={
+            "first_leg": None,
+            "single_match": False,
+            "tie_format": "UNKNOWN",
+            "leg_number": None,
+            "competition_type": "domestic",
+        },
+    )
+
+    assert result["model_pct"] == 56.0
+    assert result["gate_reason"] != "cup_leg1"
+    tag = TAG_RE.search(result["reasoning"])
+    assert tag is None or tag.group(1) != "cup_leg1"
+
+
+def test_explicit_leg2_without_aggregate_is_not_misclassified_as_leg1():
+    result = _run_btts_gate_probe(
+        _poisson_for_btts_gate(
+            p_yes=56.0, home_win=52.0, away_win=23.0,
+            lam_home=1.45, lam_away=1.05,
+        ),
+        cup_context={
+            "first_leg": None,
+            "single_match": False,
+            "tie_format": "TWO_LEG",
+            "leg_number": 2,
+            "competition_type": "domestic",
+        },
+    )
+
+    assert result["model_pct"] == 56.0
+    assert result["gate_reason"] != "cup_leg1"
+    tag = TAG_RE.search(result["reasoning"])
+    assert tag is None or tag.group(1) != "cup_leg1"

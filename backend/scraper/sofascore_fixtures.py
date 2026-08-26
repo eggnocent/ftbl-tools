@@ -17,32 +17,13 @@ from backend.core.league_seasons import (
     canonical_season_from_name,
     current_season,
 )
+from domestic_competitions import DOMESTIC_CUP_NAMES
 
 logger = logging.getLogger(__name__)
 
-# Liga tanpa standings tradisional (format knockout/cup)
-CUP_LEAGUES = {
-    "FA Cup", "Carabao Cup",
-    "Copa del Rey",
-    "DFB-Pokal",
-    "Coupe de France",
-    "KNVB Cup",
-    "Taça de Portugal",
-    "Turkish Cup",
-    "Scottish Cup", "Scottish League Cup",
-    "Belgian Cup",
-    "Russian Cup", "Greek Cup", "ÖFB Cup", "Swiss Cup", "Croatian Cup",
-    "Coppa Italia",
-    "Copa do Brasil", "Copa Argentina", "US Open Cup",
-    "Emperor's Cup", "Korean FA Cup", "King's Cup",
-    "Danish Cup", "Swedish Cup", "Norwegian Cup",
-    "Polish Cup", "Czech Cup", "Romanian Cup", "Serbian Cup",
-    "UAE League Cup", "Amir Cup", "Hazfi Cup",
-    "Chinese FA Cup",
-    "Australia Cup",
-    "Thai League Cup",
-    "Copa Colombia", "Copa Chile", "Copa Uruguay",
-    "Egypt Cup", "Throne Cup",
+# Liga tanpa standings tradisional (format knockout/cup). Domestic names share
+# the same provider-neutral registry as ESPN and prediction.
+CUP_LEAGUES = set(DOMESTIC_CUP_NAMES) | {
     "Champions League", "Europa League", "Conference League",
 }
 
@@ -92,6 +73,7 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
     return {
         # Sofascore event ID disimpan di kolom sofascore_id (key "espn_id" untuk kompatibilitas _upsert_fixtures)
         "espn_id":    str(event.get("id", "")),
+        "provider":   "sofascore",
         "home_team":  home_name,
         "away_team":  away_name,
         "match_date": match_date,
@@ -101,6 +83,16 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
         "status":     status,
         "home_score": home_score,
         "away_score": away_score,
+        "competition_context": {
+            "source": "sofascore_fixture",
+            "provider_match_id": str(event.get("id", "")),
+            "round_name": (event.get("roundInfo") or {}).get("name"),
+            "round_number": (event.get("roundInfo") or {}).get("round"),
+            "neutral_site": event.get("neutralGround") if isinstance(event.get("neutralGround"), bool) else None,
+            "venue_name": (event.get("venue") or {}).get("name"),
+            "venue_city": ((event.get("venue") or {}).get("city") or {}).get("name"),
+            "venue_country": ((event.get("venue") or {}).get("country") or {}).get("name"),
+        },
     }
 
 

@@ -729,6 +729,9 @@ def _format_cup_context(cup_context: dict | None, home_team: str, away_team: str
         lines.append("⚠️ DOMESTIC CUP — Squad rotation likely. Stats may overestimate quality.")
         lines.append("   • Lower scoring than league matches on average.")
 
+    if cup_context.get("single_match"):
+        lines.append("   • SINGLE-LEG tie — do not apply first-leg conservatism or assume a return leg.")
+
     if fl:
         lines.append(f"\nFIRST LEG ({fl.get('date','')}): {fl['home_team']} {fl['home_score']}-{fl['away_score']} {fl['away_team']}")
         if agg:

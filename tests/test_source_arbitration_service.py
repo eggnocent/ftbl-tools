@@ -199,6 +199,28 @@ def test_legacy_mode_does_not_query_or_mutate_stats() -> None:
     assert context.reason_codes == ["LEGACY_MODE"]
 
 
+def test_explicit_cup_parent_context_overrides_stats_source_inference() -> None:
+    class NoQueryDB:
+        def query(self, *_args, **_kwargs):
+            raise AssertionError("legacy mode must not query the database")
+
+    kickoff = datetime.utcnow() + timedelta(hours=1)
+    context = prepare_match_source_arbitration(
+        NoQueryDB(),
+        _target(1, 2, kickoff, league="Carabao Cup"),
+        {"stats_source": "Carabao Cup"},
+        {"stats_source": "League One"},
+        mode="legacy",
+        competition_context={
+            "home_parent_competition_key": "League One",
+            "away_parent_competition_key": "Championship",
+        },
+    )
+
+    assert context.home_parent_competition == "League One"
+    assert context.away_parent_competition == "Championship"
+
+
 def test_shadow_domestic_builds_candidate_without_selecting_production(db) -> None:
     home, away = _teams(db)
     kickoff = datetime.utcnow() + timedelta(hours=1)

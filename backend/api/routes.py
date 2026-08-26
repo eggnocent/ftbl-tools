@@ -576,11 +576,13 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         svc = PredictionService(db=db)
         backtest = svc._evaluate_backtest(match_id, match)
 
-    return {
+    detail = {
         **_match_to_dict(match),
         "predictions": [_prediction_to_dict(p) for p in predictions],
         "backtest": backtest,
     }
+    detail["competition_context"] = _match_competition_context_payload(db, match)
+    return detail
 
 
 @router.get("/matches/{match_id}/data-summary")
@@ -614,6 +616,7 @@ def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db))
     return {
         "match_id": match_id,
         "prediction_readiness": _build_match_prediction_readiness(db, match_id),
+        "competition_context": _match_competition_context_payload(db, match),
     }
 
 
@@ -624,6 +627,23 @@ def _build_match_prediction_readiness(db: Session, match_id: int) -> dict:
     if not match:
         return {"ready_for_market_selection": False, "blocking_reason_codes": ["MATCH_NOT_FOUND"]}
     return build_current_prediction_readiness(db, match)
+
+
+def _match_competition_context_payload(db: Session, match: Match) -> dict | None:
+    try:
+        from backend.services.match_competition_context import (
+            resolve_match_competition_context,
+        )
+        decision_at = min(match.match_date, datetime.utcnow()) if match.match_date else datetime.utcnow()
+        context = resolve_match_competition_context(db, match, as_of=decision_at)
+        return context.to_dict() if context else None
+    except Exception as exc:
+        logger.warning(
+            "Competition context unavailable for match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None
 
 
 def _approved_whoscored_team_id(db: Session, canonical_team_id: int | None) -> str | None:
@@ -7524,6 +7544,7 @@ def _save_sofascore_fixtures(league: str, db: Session):
                 existing.match_date = f["match_date"]
             existing.home_score = f.get("home_score")
             existing.away_score = f.get("away_score")
+            _persist_fixture_competition_context(db, existing, f)
             updated += 1
         else:
             # Cari duplikat berdasarkan tim + liga (mungkin sudah ada dari ESPN)
@@ -7540,9 +7561,10 @@ def _save_sofascore_fixtures(league: str, db: Session):
                 by_teams.away_score   = f.get("away_score")
                 by_teams.home_team_espn_id = f.get("home_team_espn_id") or by_teams.home_team_espn_id
                 by_teams.away_team_espn_id = f.get("away_team_espn_id") or by_teams.away_team_espn_id
+                _persist_fixture_competition_context(db, by_teams, f)
                 updated += 1
             else:
-                db.add(Match(
+                created = Match(
                     sofascore_id = sc_id,
                     home_team    = f["home_team"],
                     away_team    = f["away_team"],
@@ -7555,7 +7577,10 @@ def _save_sofascore_fixtures(league: str, db: Session):
                     status       = f["status"],
                     home_score   = f.get("home_score"),
                     away_score   = f.get("away_score"),
-                ))
+                )
+                db.add(created)
+                db.flush()
+                _persist_fixture_competition_context(db, created, f)
                 saved += 1
     db.commit()
     logger.info(f"[Sofascore Fixtures] {league}: {saved} baru, {updated} diperbarui")
@@ -7616,7 +7641,8 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
         # scrape berikutnya (kolom ini 0/42.381 terisi per 2026-08-05).
         existing.home_team_espn_id = home_tid or existing.home_team_espn_id
         existing.away_team_espn_id = away_tid or existing.away_team_espn_id
-        return
+        _persist_fixture_competition_context(db, existing, f)
+        return existing
 
     # Nama yang sudah dinormalisasi membuat pencocokan ini KENA pada baris yang
     # ada alih-alih melahirkan duplikat saat provider berganti label.
@@ -7648,9 +7674,10 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
         by_teams.away_score = f.get("away_score")
         by_teams.home_team_espn_id = home_tid or by_teams.home_team_espn_id
         by_teams.away_team_espn_id = away_tid or by_teams.away_team_espn_id
-        return
+        _persist_fixture_competition_context(db, by_teams, f)
+        return by_teams
 
-    db.add(Match(
+    created = Match(
         sofascore_id=espn_id,
         home_team=home_name,
         away_team=away_name,
@@ -7663,7 +7690,55 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
         status=f["status"],
         home_score=f.get("home_score"),
         away_score=f.get("away_score"),
-    ))
+    )
+    db.add(created)
+    db.flush()
+    _persist_fixture_competition_context(db, created, f)
+    return created
+
+
+def _persist_fixture_competition_context(db: Session, match: Match, fixture: dict) -> None:
+    observation = fixture.get("competition_context")
+    if not isinstance(observation, dict):
+        return
+    try:
+        # Optional rollout writes live inside a savepoint. If the additive
+        # migration has not landed yet (or one provider ID conflicts), rolling
+        # back the savepoint keeps the fixture transaction usable.
+        with db.begin_nested():
+            provider = str(fixture.get("provider") or observation.get("source") or "").lower()
+            provider_match_id = str(
+                observation.get("provider_match_id")
+                or fixture.get("espn_id")
+                or fixture.get("sofascore_id")
+                or ""
+            ).strip()
+            if provider_match_id and provider in {"espn", "sofascore"}:
+                from backend.services.match_identity_service import MatchIdentityService
+                MatchIdentityService(db).upsert_match_provider_id(
+                    match_id=str(match.id),
+                    provider=provider,
+                    provider_match_id=provider_match_id,
+                    provider_match_name=f"{match.home_team} - {match.away_team}",
+                    confidence=1.0,
+                    status="AUTO_VERIFIED",
+                    source=f"{provider}_fixture",
+                )
+            from backend.services.match_competition_context import persist_match_competition_context
+            persist_match_competition_context(
+                db,
+                match,
+                provider_observation=observation,
+                as_of=datetime.utcnow(),
+            )
+    except Exception as exc:
+        # Fixture ingestion must remain available while an operator is applying
+        # the additive context migration. The missing context is visible later
+        # as an advisory rather than losing the match itself.
+        logger.warning(
+            "[%s context] competition context persistence failed for match_id=%s: %s",
+            fixture.get("provider") or "fixture", match.id, exc,
+        )
 
 
 def _save_espn_upcoming_only(league: str, db: Session, days_ahead: int | None = None):

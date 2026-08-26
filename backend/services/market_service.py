@@ -1617,11 +1617,20 @@ def _python_select_markets(
     _p_btts_before_cup = _p_btts_yes
     _cup_btts_leg2_boosted = False  # True jika Leg 2 boost aktif (kedua tim harus menyerang)
     if cup_context:
-        _is_leg1 = cup_context.get("first_leg") is None
+        _tie_format = str(cup_context.get("tie_format") or "").upper()
+        _is_canonical_unknown = _tie_format == "UNKNOWN"
+        _is_leg1 = (
+            _tie_format == "TWO_LEG"
+            and cup_context.get("leg_number") == 1
+        ) if _tie_format else cup_context.get("first_leg") is None
         _is_single_match = cup_context.get("single_match", False)
         _comp_type = cup_context.get("competition_type", "")
         _agg = cup_context.get("aggregate")
-        if _is_leg1 and _is_single_match:
+        if _is_canonical_unknown:
+            # Unknown is evidence absence, not evidence of a first leg. Keep
+            # legacy cup handling for payloads without the canonical field.
+            logger.info("[Cup-BTTS] Tie format unknown — leg-specific adjustment skipped")
+        elif _is_leg1 and _is_single_match:
             # Single-match competition (NT qualifiers, group stage, dll) — tidak ada konsep Leg 1.
             # Tidak ada leg ke-2 yang perlu dijaga, penalty tidak berlaku.
             logger.info(f"[Cup-BTTS] Single-match competition — Leg 1 penalty skipped")
@@ -1768,7 +1777,19 @@ def _python_select_markets(
             f"[PySelect] BTTS lopsided gate SKIPPED: Leg 2 boost aktif "
             f"(ph/pa={_fav_win_prob:.1f}% tapi kedua tim harus menyerang di Leg 2)"
         )
-    if cup_context and cup_context.get("first_leg") is None:
+    if (
+        cup_context
+        and cup_context.get("first_leg") is None
+        and not cup_context.get("single_match", False)
+        and str(cup_context.get("tie_format") or "").upper() != "UNKNOWN"
+        and (
+            not cup_context.get("tie_format")
+            or (
+                str(cup_context.get("tie_format")).upper() == "TWO_LEG"
+                and cup_context.get("leg_number") == 1
+            )
+        )
+    ):
         # UEFA club: BTTS actual 55-57%, don't over-penalize with high threshold
         _is_uefa_club_btts = match_league in {
             "Champions League", "Europa League", "Conference League",

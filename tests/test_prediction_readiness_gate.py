@@ -93,6 +93,52 @@ def test_context_audit_fail_is_advisory_when_core_inputs_are_ready():
     assert "AUDIT_FAIL" in readiness["advisory_reason_codes"]
 
 
+def test_incomplete_cup_context_is_advisory_and_best_bet_stays_active():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=_fresh_1xbet(),
+        model_result={
+            **_model_result(),
+            "best_bet": {"market": "over_under", "selection": "Over 2.5"},
+        },
+        persist_requested=True,
+        match_league="Carabao Cup",
+        competition_context={
+            "home_parent_competition_key": None,
+            "away_parent_competition_key": "Championship",
+            "reason_codes": ["CUP_HOME_PARENT_UNRESOLVED", "CUP_TIE_FORMAT_UNKNOWN"],
+        },
+    )
+
+    assert readiness["ready_for_probability_model"] is True
+    assert readiness["ready_for_market_selection"] is True
+    assert readiness["selection_status"] == "ACTIVE"
+    assert readiness["blocking_reason_codes"] == []
+    assert "CUP_HOME_PARENT_UNRESOLVED" in readiness["advisory_reason_codes"]
+    assert "CUP_TIE_FORMAT_UNKNOWN" in readiness["advisory_reason_codes"]
+    assert "CUP_LEGACY_STATS_FALLBACK" in readiness["advisory_reason_codes"]
+
+
+def test_unavailable_domestic_cup_context_is_visible_but_non_blocking():
+    readiness = build_prediction_readiness(
+        audit_snapshot=_audit(),
+        market_odds=_fresh_1xbet(),
+        model_result={
+            **_model_result(),
+            "best_bet": {"market": "over_under", "selection": "Over 2.5"},
+        },
+        persist_requested=True,
+        match_league="Carabao Cup",
+        competition_context=None,
+    )
+
+    assert readiness["ready_for_market_selection"] is True
+    assert readiness["selection_status"] == "ACTIVE"
+    assert readiness["blocking_reason_codes"] == []
+    assert "CUP_CONTEXT_UNAVAILABLE" in readiness["advisory_reason_codes"]
+    assert "CUP_LEGACY_STATS_FALLBACK" in readiness["advisory_reason_codes"]
+
+
 def test_prediction_audit_warning_overrides_raw_optional_strict_failure():
     audit = _audit(result="FAIL", ready=False)
     audit.update({

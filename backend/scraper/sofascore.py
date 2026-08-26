@@ -27,6 +27,7 @@ from backend.scraper.sofascore_http import (
     make_session,
     SofascoreChallengeError,
 )
+from backend.core.league_seasons import canonical_season_from_name, current_season
 
 logger = logging.getLogger(__name__)
 
@@ -963,9 +964,22 @@ def _parse_event_fixture(event: dict, league_name: str) -> dict | None:
         home_score = event.get("homeScore", {}).get("current")
         away_score = event.get("awayScore", {}).get("current")
         tid = event.get("tournament", {}).get("uniqueTournament", {}).get("id")
-        season = event.get("season", {}).get("name", "")
+        provider_season = event.get("season") or {}
+        season_label = str(
+            provider_season.get("name")
+            or provider_season.get("year")
+            or ""
+        )
+        season = (
+            canonical_season_from_name(league_name, season_label)
+            or current_season(league_name)
+        )
+        round_info = event.get("roundInfo") or {}
+        venue = event.get("venue") or {}
+        city = venue.get("city") or {} if isinstance(venue, dict) else {}
         return {
             "sofascore_id": event["id"],
+            "provider":     "sofascore",
             "home_team":    event["homeTeam"]["name"],
             "away_team":    event["awayTeam"]["name"],
             "match_date":   match_date,
@@ -975,6 +989,22 @@ def _parse_event_fixture(event: dict, league_name: str) -> dict | None:
             "status":       status,
             "home_score":   home_score,
             "away_score":   away_score,
+            "competition_context": {
+                "source": "sofascore_fixture",
+                "provider_match_id": str(event["id"]),
+                "round_name": round_info.get("name"),
+                "round_number": round_info.get("round"),
+                "neutral_site": (
+                    event.get("neutralGround")
+                    if isinstance(event.get("neutralGround"), bool) else None
+                ),
+                "venue_name": venue.get("name") if isinstance(venue, dict) else None,
+                "venue_city": city.get("name") if isinstance(city, dict) else None,
+                "venue_country": (
+                    (venue.get("country") or {}).get("name")
+                    if isinstance(venue, dict) else None
+                ),
+            },
         }
     except (KeyError, TypeError) as e:
         logger.warning(f"[Sofascore] Gagal parse event: {e} — {event.get('id')}")

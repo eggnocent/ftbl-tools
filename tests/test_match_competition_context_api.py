@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import os
+import sys
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from backend.api.routes import router
+from backend.models.database import Base, Match, TeamCanonical, TeamStats, get_db
+
+
+def _client():
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+
+    def override_db():
+        yield db
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[get_db] = override_db
+    return TestClient(app), db
+
+
+def _seed(db):
+    db.add_all([
+        TeamCanonical(id=444, canonical_name="Blackpool", country="England"),
+        TeamCanonical(id=917, canonical_name="Lincoln City", country="England"),
+        Match(
+            id=49185, home_team="Blackpool", away_team="Lincoln City",
+            home_canonical_team_id=444, away_canonical_team_id=917,
+            league="Carabao Cup", season="2026-2027",
+            match_date=datetime.utcnow() + timedelta(days=1), status="scheduled",
+        ),
+        TeamStats(
+            id=1, team_name="Blackpool", canonical_team_id=444,
+            league="League One", season="2026-2027", matches_played=1,
+        ),
+        TeamStats(
+            id=2, team_name="Lincoln City", canonical_team_id=917,
+            league="Championship", season="2026-2027", matches_played=1,
+        ),
+    ])
+    db.commit()
+
+
+def test_match_detail_exposes_additive_competition_context():
+    api, db = _client()
+    try:
+        _seed(db)
+
+        response = api.get("/api/matches/49185")
+
+        assert response.status_code == 200
+        context = response.json()["competition_context"]
+        assert context["home_parent_competition_key"] == "League One"
+        assert context["away_parent_competition_key"] == "Championship"
+        assert context["division_gap"] == 1
+    finally:
+        db.close()
+
+
+def test_readiness_endpoint_exposes_context_without_blocking_on_warnings():
+    api, db = _client()
+    try:
+        _seed(db)
+
+        response = api.get("/api/matches/49185/prediction-readiness")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["competition_context"]["higher_division_side"] == "AWAY"
+        readiness = payload["prediction_readiness"]
+        assert "CUP_TIE_FORMAT_UNKNOWN" in readiness["advisory_reason_codes"]
+        assert "CUP_TIE_FORMAT_UNKNOWN" not in readiness["blocking_reason_codes"]
+    finally:
+        db.close()
+
+
+def test_regular_league_detail_keeps_context_null():
+    api, db = _client()
+    try:
+        db.add(Match(
+            id=60000, home_team="Arsenal", away_team="Chelsea",
+            league="Premier League", status="scheduled",
+        ))
+        db.commit()
+
+        response = api.get("/api/matches/60000")
+
+        assert response.status_code == 200
+        assert response.json()["competition_context"] is None
+    finally:
+        db.close()

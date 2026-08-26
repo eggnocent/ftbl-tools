@@ -125,3 +125,42 @@ def test_vocabulary_matches_sofascore():
     ):
         espn_vocab.add(_parse(state=state, name=name, completed=done)["status"])
     assert espn_vocab <= sofa_vocab, f"ESPN memakai nilai di luar konvensi: {espn_vocab - sofa_vocab}"
+
+
+def test_round_season_and_venue_metadata_are_retained():
+    event = _event(state="pre", name="STATUS_SCHEDULED", completed=False)
+    event["season"] = {"displayName": "2026-27"}
+    event["competitions"][0].update({
+        "type": {"text": "2nd Round"},
+        "neutralSite": False,
+        "venue": {"fullName": "Bloomfield Road", "address": {"city": "Blackpool", "country": "England"}},
+    })
+
+    parsed = _parse_event(event, "Carabao Cup")
+
+    assert parsed["season"] == "2026-2027"
+    assert parsed["provider"] == "espn"
+    context = parsed["competition_context"]
+    assert context["round_name"] == "2nd Round"
+    assert context["neutral_site"] is False
+    assert context["venue_name"] == "Bloomfield Road"
+
+
+def test_explicit_leg_metadata_is_two_legged():
+    event = _event(state="pre", name="STATUS_SCHEDULED", completed=False)
+    event["competitions"][0].update({"type": {"text": "Semifinals"}, "leg": 2})
+
+    context = _parse_event(event, "Carabao Cup")["competition_context"]
+
+    assert context["tie_format"] == "TWO_LEG"
+    assert context["leg_number"] == 2
+
+
+def test_alt_game_note_retains_second_round_from_real_scoreboard_shape():
+    event = _event(state="pre", name="STATUS_SCHEDULED", completed=False)
+    event["season"] = {"year": 2026, "type": 14283, "slug": "second-round"}
+    event["competitions"][0]["altGameNote"] = "Carabao Cup, Second Round"
+
+    parsed = _parse_event(event, "Carabao Cup")
+
+    assert parsed["competition_context"]["round_name"] == "Second Round"

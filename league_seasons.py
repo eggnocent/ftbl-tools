@@ -55,6 +55,22 @@ CALENDAR_YEAR_LEAGUES: frozenset[str] = frozenset({
 
 
 def season_mode(league_name: str) -> SeasonMode:
+    # A domestic cup's membership season follows its country's league pyramid.
+    # This keeps Copa do Brasil/US Open Cup on ``2026`` while Carabao Cup stays
+    # on ``2026-2027``, without duplicating a second list of calendar countries.
+    try:
+        from domestic_competitions import (
+            competition_spec,
+            domestic_leagues_for_competition,
+        )
+        spec = competition_spec(league_name)
+        if spec and spec.kind == "DOMESTIC_CUP":
+            reference_leagues = domestic_leagues_for_competition(spec.name)
+            if reference_leagues:
+                return season_mode(reference_leagues[0].name)
+    except ImportError:
+        # Keep this pure registry usable during partial/standalone installs.
+        pass
     return "calendar" if league_name in CALENDAR_YEAR_LEAGUES else "split"
 
 
