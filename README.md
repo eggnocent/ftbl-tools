@@ -58,6 +58,7 @@ ODDS_API_KEY=                        # The Odds API (legacy, opsional)
 RAPIDAPI_KEY=                        # RapidAPI / API-Football (legacy, opsional)
 TEAM_STATS_ARBITRATION_MODE=legacy   # legacy | shadow | canary | full
 TEAM_STATS_ARBITRATION_CANARY_PERCENT=0
+DOMESTIC_CUP_KILL_SWITCH=0            # 1 = semua arm cup fail-closed ke CONTROL
 CONTEXT_BRIEF_MODE=off               # off (default) | shadow | on — brief berita pra-match
                                      # (Opsi A; dimatikan 2026-08-01 setelah fase ukur
                                      #  selesai & hasilnya negatif — lihat CLAUDE.md)
@@ -208,6 +209,27 @@ venv/bin/python -m backend.tools.evaluate_domestic_cup_match_state_shadow --mode
 Detail kontrak dan prosedur operasi tersedia di
 [`docs/domestic_cup_match_state_shadow.md`](docs/domestic_cup_match_state_shadow.md).
 
+Phase 4 menyatukan strength-gap dan match-state melalui satu policy dengan
+ledger decision/result/evidence/rollout append-only. Deployment awal tetap
+`SHADOW`; tidak ada auto-promotion dan authority yang hilang/drift selalu jatuh
+ke `CONTROL`.
+
+```bash
+# Schema + seed authority SHADOW
+venv/bin/python -m backend.tools.migrate_domestic_cup_policy --db football.db
+venv/bin/python -m backend.tools.migrate_domestic_cup_policy \
+  --db football.db --apply --retain-backups 2
+
+# Evidence cycle: exit 2 adalah SHADOW_BLOCKED yang diharapkan saat sampel kurang
+venv/bin/python -m backend.tools.run_domestic_cup_evidence_cycle --db football.db
+venv/bin/python -m backend.tools.run_domestic_cup_evidence_cycle \
+  --db football.db --apply
+```
+
+Runbook gate, canary maksimum 10%, promotion manual, demotion, dan emergency
+kill switch tersedia di
+[`docs/domestic_cup_policy_rollout.md`](docs/domestic_cup_policy_rollout.md).
+
 Backfill legacy sengaja memakai `coverage_end_at=NULL`, sehingga tidak pernah
 lolos guard point-in-time. Snapshot tanpa canonical identity juga tetap
 terisolasi dari resolver sampai mapping exact disetujui; hanya dual-write baru
@@ -246,6 +268,8 @@ venv/bin/python -m backend.tools.report_source_arbitration_readiness \
 | `GET` | `/api/matches` | Daftar pertandingan |
 | `GET` | `/api/matches/{id}` | Detail match + prediksi |
 | `GET` | `/api/matches/{id}/domestic-cup-state` | State cup kanonis + shadow terbaru |
+| `GET` | `/api/matches/{id}/domestic-cup-policy` | Frozen policy decision + evidence/authority |
+| `GET` | `/api/domestic-cup/health` | Health ledger, evidence, rollout, dan kill switch |
 | `POST` | `/api/predict/{id}` | Jalankan prediksi (background) |
 | `GET` | `/api/predict/task/{task_id}` | Poll status prediksi |
 | `POST` | `/api/scrape/espn/all` | Scrape fixtures semua liga |

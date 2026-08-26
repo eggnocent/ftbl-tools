@@ -588,6 +588,7 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
     detail["domestic_cup_match_state_shadow"] = (
         _latest_domestic_cup_match_state_shadow_payload(db, match.id)
     )
+    detail["domestic_cup_policy"] = _domestic_cup_policy_payload(db, match)
     return detail
 
 
@@ -630,6 +631,7 @@ def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db))
         "domestic_cup_match_state_shadow": (
             _latest_domestic_cup_match_state_shadow_payload(db, match.id)
         ),
+        "domestic_cup_policy": _domestic_cup_policy_payload(db, match),
     }
 
 
@@ -653,6 +655,36 @@ def get_domestic_cup_match_state(match_id: int, db: Session = Depends(get_db)):
     }
 
 
+@router.get("/matches/{match_id}/domestic-cup-policy")
+def get_domestic_cup_policy(match_id: int, db: Session = Depends(get_db)):
+    """Expose the frozen decision and current read-only rollout evidence."""
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    return _domestic_cup_policy_payload(db, match)
+
+
+@router.get("/domestic-cup/health")
+def get_domestic_cup_policy_health(db: Session = Depends(get_db)):
+    """Read-only operator health for policy, evidence, and rollout ledger."""
+    try:
+        from backend.services.domestic_cup_policy_service import (
+            build_domestic_cup_policy_health,
+        )
+        return build_domestic_cup_policy_health(db)
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Domestic cup policy health unavailable: %s", exc)
+        return {
+            "status": "SHADOW_BLOCKED",
+            "kill_switch_active": True,
+            "rollout_authority": {},
+            "latest_evidence": None,
+            "ledger": None,
+            "reason_codes": ["DOMESTIC_CUP_POLICY_HEALTH_UNAVAILABLE"],
+        }
+
+
 def _build_match_prediction_readiness(db: Session, match_id: int) -> dict:
     from backend.services.prediction_readiness_service import build_current_prediction_readiness
 
@@ -660,6 +692,31 @@ def _build_match_prediction_readiness(db: Session, match_id: int) -> dict:
     if not match:
         return {"ready_for_market_selection": False, "blocking_reason_codes": ["MATCH_NOT_FOUND"]}
     return build_current_prediction_readiness(db, match)
+
+
+def _domestic_cup_policy_payload(db: Session, match: Match) -> dict:
+    try:
+        from backend.services.domestic_cup_policy_service import (
+            build_domestic_cup_policy_status,
+        )
+        return build_domestic_cup_policy_status(db, match)
+    except Exception as exc:
+        db.rollback()
+        logger.warning(
+            "Domestic cup policy unavailable for match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return {
+            "applicable": match.league in ESPN_CUP_LEAGUES,
+            "match_id": match.id,
+            "status": "SHADOW_BLOCKED",
+            "effective_arm": "CONTROL",
+            "production_effect": "NONE",
+            "used_for_final_prediction": False,
+            "reason_codes": ["DOMESTIC_CUP_POLICY_STATUS_UNAVAILABLE"],
+            "components": {},
+        }
 
 
 def _match_competition_context_payload(db: Session, match: Match) -> dict | None:
@@ -7802,51 +7859,11 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
 
 
 def _persist_fixture_competition_context(db: Session, match: Match, fixture: dict) -> None:
-    observation = fixture.get("competition_context")
-    if not isinstance(observation, dict):
-        return
     try:
-        # Optional rollout writes live inside a savepoint. If the additive
-        # migration has not landed yet (or one provider ID conflicts), rolling
-        # back the savepoint keeps the fixture transaction usable.
-        with db.begin_nested():
-            provider = str(fixture.get("provider") or observation.get("source") or "").lower()
-            provider_match_id = str(
-                observation.get("provider_match_id")
-                or fixture.get("espn_id")
-                or fixture.get("sofascore_id")
-                or ""
-            ).strip()
-            if provider_match_id and provider in {"espn", "sofascore"}:
-                from backend.services.match_identity_service import MatchIdentityService
-                MatchIdentityService(db).upsert_match_provider_id(
-                    match_id=str(match.id),
-                    provider=provider,
-                    provider_match_id=provider_match_id,
-                    provider_match_name=f"{match.home_team} - {match.away_team}",
-                    confidence=1.0,
-                    status="AUTO_VERIFIED",
-                    source=f"{provider}_fixture",
-                )
-            observed_at = datetime.utcnow()
-            from backend.services.domestic_cup_match_state import (
-                persist_match_state_observation,
-            )
-            persist_match_state_observation(
-                db,
-                match,
-                observation,
-                provider=provider,
-                evidence_mode="FORWARD_PIT",
-                observed_at=observed_at,
-            )
-            from backend.services.match_competition_context import persist_match_competition_context
-            persist_match_competition_context(
-                db,
-                match,
-                provider_observation=observation,
-                as_of=observed_at,
-            )
+        from backend.services.domestic_cup_ingestion_service import (
+            persist_fixture_domestic_cup_evidence,
+        )
+        persist_fixture_domestic_cup_evidence(db, match, fixture)
     except Exception as exc:
         # Fixture ingestion must remain available while an operator is applying
         # the additive context migration. The missing context is visible later

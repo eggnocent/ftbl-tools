@@ -19,6 +19,7 @@ venv/
 *.sqlite
 *.sqlite3
 .backups/
+.locks/
 
 # Logs
 *.log

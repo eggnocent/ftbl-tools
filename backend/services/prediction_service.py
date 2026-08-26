@@ -839,8 +839,13 @@ class PredictionService:
         _input_scope_payload = None
         _domestic_cup_strength_shadow = None
         _domestic_cup_match_state_shadow = None
+        _domestic_cup_policy_context = None
+        _domestic_cup_policy = None
         if _input_scope.domestic_cup:
             _input_scope_payload = _input_scope.to_dict()
+            _input_scope_payload["evidence_mode"] = (
+                "RECONSTRUCTED" if backtest else "FORWARD_PIT"
+            )
             _input_scope_payload["home"]["history_sample_size"] = _home_history.sample_size
             _input_scope_payload["away"]["history_sample_size"] = _away_history.sample_size
             _input_scope_payload["home"]["standing_source"] = (
@@ -854,6 +859,59 @@ class PredictionService:
                 _input_scope.away.scope_source, _away_history_league,
                 _input_scope_payload["away"]["history_sample_size"],
             )
+            try:
+                from backend.core.prediction.domestic_cup_match_state_shadow import (
+                    load_match_state_artifact,
+                )
+                from backend.core.prediction.domestic_cup_strength_shadow import (
+                    load_strength_artifact,
+                )
+                from backend.services.domestic_cup_policy_service import (
+                    load_rollout_authority,
+                )
+
+                _domestic_cup_policy_context = {
+                    "input_scope": _input_scope_payload,
+                    "match_state": (
+                        _domestic_cup_match_state.to_dict()
+                        if _domestic_cup_match_state else {}
+                    ),
+                    "strength_artifact": load_strength_artifact(),
+                    "match_state_artifact": load_match_state_artifact(),
+                    "rollout_authority": load_rollout_authority(self.db),
+                    "captured_at": _history_cutoff or _now_wib_naive(),
+                }
+            except Exception as _cup_policy_context_err:
+                # A missing ledger/artifact must never grant production
+                # authority.  Preserve candidate capture with an empty
+                # authority map so the canonical policy fails closed to
+                # CONTROL, including during a rolling schema deployment.
+                self.db.rollback()
+                logger.warning(
+                    "       [DomesticCupPolicy] context/authority unavailable; "
+                    "CONTROL retained: %s",
+                    _cup_policy_context_err,
+                )
+                try:
+                    from backend.core.prediction.domestic_cup_match_state_shadow import (
+                        load_match_state_artifact,
+                    )
+                    from backend.core.prediction.domestic_cup_strength_shadow import (
+                        load_strength_artifact,
+                    )
+                    _domestic_cup_policy_context = {
+                        "input_scope": _input_scope_payload,
+                        "match_state": (
+                            _domestic_cup_match_state.to_dict()
+                            if _domestic_cup_match_state else {}
+                        ),
+                        "strength_artifact": load_strength_artifact(),
+                        "match_state_artifact": load_match_state_artifact(),
+                        "rollout_authority": {},
+                        "captured_at": _history_cutoff or _now_wib_naive(),
+                    }
+                except Exception:
+                    _domestic_cup_policy_context = None
 
         # NT: liga standings kosong ("#?") → surface FIFA ranking sebagai gantinya
         # (data ada di fifa_ranking_service tapi dulu tak pernah dilog di flow).
@@ -1930,6 +1988,7 @@ class PredictionService:
             model=self.model,
             match_league=match.league,
             cup_context=cup_context,
+            domestic_cup_policy_context=_domestic_cup_policy_context,
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
             log_queue=self.log_queue,
@@ -2003,6 +2062,14 @@ class PredictionService:
             result["poisson_probs"].setdefault(
                 "prediction_as_of", _prediction_llm_budget.snapshot().get("prediction_started_at")
             )
+            _domestic_cup_policy = result["poisson_probs"].get(
+                "domestic_cup_policy"
+            )
+            if isinstance(_domestic_cup_policy, dict):
+                if _feature_snapshot:
+                    _feature_snapshot["domestic_cup_policy"] = _domestic_cup_policy
+                if _source_snapshot:
+                    _source_snapshot["domestic_cup_policy"] = _domestic_cup_policy
 
         if _input_scope_payload is not None:
             try:
@@ -2824,6 +2891,36 @@ class PredictionService:
                     _cup_state_shadow_persist_err,
                 )
 
+        if (
+            persist
+            and not backtest
+            and not _analysis_only
+            and isinstance(_domestic_cup_policy, dict)
+        ):
+            try:
+                from backend.core.prediction.domestic_cup_match_state_shadow import (
+                    compact_probabilities,
+                )
+                from backend.services.domestic_cup_policy_service import (
+                    persist_policy_decision,
+                )
+                persist_policy_decision(
+                    self.db,
+                    prediction_id=llm_budget_id,
+                    match=match,
+                    decision=_domestic_cup_policy,
+                    published_probabilities=(
+                        compact_probabilities(result.get("poisson_probs")) or {}
+                    ),
+                )
+            except Exception as _cup_policy_persist_err:
+                self.db.rollback()
+                logger.warning(
+                    "       [DomesticCupPolicy] decision persist failed "
+                    "(prediction retained): %s",
+                    _cup_policy_persist_err,
+                )
+
         out = {
             "match_id": match_id,
             "home_team": match.home_team,
@@ -2892,6 +2989,7 @@ class PredictionService:
                 if _domestic_cup_match_state else None
             ),
             "domestic_cup_match_state_shadow": _domestic_cup_match_state_shadow,
+            "domestic_cup_policy": _domestic_cup_policy,
         }
         _dq = out["data_quality"]
         logger.info(

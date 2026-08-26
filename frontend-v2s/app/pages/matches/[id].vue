@@ -21,6 +21,7 @@ import {
   Send,
   BarChart3,
 } from 'lucide-vue-next'
+import type { DomesticCupPolicyStatus } from '~/types/domestic-cup'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -103,6 +104,7 @@ interface MatchDetail {
   best_bet?: BestBet | null
   best_bet_suppressed?: SuppressedBestBet | null
   prediction_readiness?: PredictionReadiness | null
+  domestic_cup_policy?: DomesticCupPolicyStatus | null
   backtest?: BacktestResult | null
 }
 
@@ -2095,6 +2097,13 @@ onUnmounted(() => {
              │  TAB 1: PREDIKSI                    │
              └─────────────────────────────────────┘ -->
         <div v-if="activeTab === 'prediksi'" data-tour="prediksi-section" class="space-y-6">
+          <DomesticCupPolicyCard
+            v-if="match.domestic_cup_policy?.applicable"
+            :policy="match.domestic_cup_policy"
+            :home-team="match.home_team"
+            :away-team="match.away_team"
+          />
+
           <div
             v-if="shouldShowMarketReadinessNotice"
             class="flex flex-col gap-4 rounded-2xl border border-warning/25 bg-warning/10 p-5 sm:flex-row sm:items-center sm:justify-between"

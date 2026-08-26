@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from backend.core.math.poisson import _compute_poisson_markets
+from backend.core.prediction.domestic_cup_policy import _strength_candidate
 from backend.services.domestic_cup_input_scope import PredictionInputScope
 
 
@@ -132,11 +133,13 @@ def build_strength_shadow(
     candidate_lambda = None
     candidate_probabilities = None
     if eligible:
-        candidate_home = round(max(
-            0.3, min(4.5, production_home * math.exp(float(beta) * signed_home))), 3)
-        candidate_away = round(max(
-            0.3, min(4.5, production_away * math.exp(float(beta) * signed_away))), 3)
-        candidate_lambda = {"home": candidate_home, "away": candidate_away}
+        candidate_lambda = _strength_candidate(
+            {"home": production_home, "away": production_away},
+            input_scope.to_dict(),
+            config,
+        )
+        candidate_home = candidate_lambda["home"]
+        candidate_away = candidate_lambda["away"]
         candidate_probabilities = _compute_poisson_markets(
             candidate_home, candidate_away)["p1x2"]
 

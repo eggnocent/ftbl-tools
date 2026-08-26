@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from backend.core.math.poisson import _compute_poisson_markets
+from backend.core.prediction.domestic_cup_policy import _state_candidate
 
 
 MATCH_STATE_SHADOW_POLICY_VERSION = "domestic_cup_match_state_shadow_v1"
@@ -170,11 +171,13 @@ def build_match_state_shadow(
     if control_home is not None and control_away is not None:
         control_probabilities = _market_payload(control_home, control_away)
     if eligible and state_effect is not None and neutral_effect is not None:
-        total_home = state_effect[0] + neutral_effect[0]
-        total_away = state_effect[1] + neutral_effect[1]
-        candidate_home = round(max(0.3, min(4.5, control_home * math.exp(total_home))), 3)
-        candidate_away = round(max(0.3, min(4.5, control_away * math.exp(total_away))), 3)
-        candidate_lambda = {"home": candidate_home, "away": candidate_away}
+        candidate_lambda = _state_candidate(
+            {"home": control_home, "away": control_away},
+            state,
+            config,
+        )
+        candidate_home = candidate_lambda["home"]
+        candidate_away = candidate_lambda["away"]
         candidate_probabilities = _market_payload(candidate_home, candidate_away)
         applied_components = [
             {

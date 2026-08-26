@@ -25,6 +25,10 @@ from backend.core.math.ensemble import _compute_ensemble_markets
 from backend.core.math.knockout import knockout_lambda_factor
 from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.prediction.offensive_efficiency import evaluate_offensive_efficiency
+from backend.core.prediction.domestic_cup_policy import (
+    build_domestic_cup_control_fallback,
+    evaluate_domestic_cup_policy,
+)
 from backend.core.formatters.team import _format_team_section
 from backend.core.formatters.lineup import _format_lineup_section, _format_player_stats_section
 from backend.core.formatters.odds import _format_odds_section
@@ -2856,6 +2860,7 @@ def predict_match(
     paper_trading_assignment: dict | None = None,
     production_canary_assignment: dict | None = None,
     v32_shadow_mirror: bool = False,
+    domestic_cup_policy_context: dict | None = None,
 ) -> dict:
     _llm_budget = get_or_create_budget(
         prediction_id=prediction_id, match_id=match_id, kickoff_at=kickoff_at,
@@ -3376,6 +3381,76 @@ def predict_match(
                 f"(factor={_knockout_factor:.3f}, leader={_aggregate.get('leader')}, "
                 f"{match_league})"
             )
+    _domestic_cup_policy = None
+    if domestic_cup_policy_context:
+        _policy_captured_at = domestic_cup_policy_context.get("captured_at")
+        try:
+            if isinstance(_policy_captured_at, str):
+                _policy_captured_at = datetime.fromisoformat(_policy_captured_at)
+            if not isinstance(_policy_captured_at, datetime):
+                _policy_captured_at = (
+                    datetime.fromisoformat(prediction_as_of)
+                    if prediction_as_of else datetime.utcnow()
+                )
+            _policy_decision = evaluate_domestic_cup_policy(
+                match_id=int(match_id or 0),
+                kickoff_at=kickoff_at,
+                captured_at=_policy_captured_at,
+                input_scope=domestic_cup_policy_context.get("input_scope") or {},
+                match_state=domestic_cup_policy_context.get("match_state") or {},
+                pre_match_state_lambda=_pre_match_state_lambda,
+                legacy_published_lambda={"home": lam_home, "away": lam_away},
+                strength_artifact=(
+                    domestic_cup_policy_context.get("strength_artifact") or {}
+                ),
+                match_state_artifact=(
+                    domestic_cup_policy_context.get("match_state_artifact") or {}
+                ),
+                rollout_authority=(
+                    domestic_cup_policy_context.get("rollout_authority") or {}
+                ),
+            )
+            _domestic_cup_policy = _policy_decision.to_dict()
+            lam_home = float(_policy_decision.published_lambda["home"])
+            lam_away = float(_policy_decision.published_lambda["away"])
+            logger.info(
+                "[DomesticCupPolicy] status=%s arm=%s production_effect=%s "
+                "lambda=%s/%s",
+                _policy_decision.status,
+                _policy_decision.effective_arm,
+                _policy_decision.production_effect,
+                lam_home,
+                lam_away,
+            )
+        except Exception as _cup_policy_error:
+            logger.exception(
+                "[DomesticCupPolicy] failed closed to legacy control"
+            )
+            if not isinstance(_policy_captured_at, datetime):
+                try:
+                    _policy_captured_at = (
+                        datetime.fromisoformat(prediction_as_of)
+                        if prediction_as_of else datetime.utcnow()
+                    )
+                except (TypeError, ValueError):
+                    _policy_captured_at = datetime.utcnow()
+            _domestic_cup_policy = build_domestic_cup_control_fallback(
+                match_id=int(match_id or 0),
+                kickoff_at=kickoff_at,
+                captured_at=_policy_captured_at,
+                input_scope=domestic_cup_policy_context.get("input_scope") or {},
+                match_state=domestic_cup_policy_context.get("match_state") or {},
+                legacy_published_lambda={"home": lam_home, "away": lam_away},
+                strength_artifact=(
+                    domestic_cup_policy_context.get("strength_artifact") or {}
+                ),
+                match_state_artifact=(
+                    domestic_cup_policy_context.get("match_state_artifact") or {}
+                ),
+                rollout_authority=(
+                    domestic_cup_policy_context.get("rollout_authority") or {}
+                ),
+            ).to_dict()
     _is_nt_match = bool(match_league and match_league in _NT_COMPETITIONS)
     poisson_data = _compute_ensemble_markets(
         lam_home, lam_away, var_home, var_away,
@@ -3390,6 +3465,8 @@ def predict_match(
     poisson_data["nt_market_anchored"] = _nt_market_anchored
     poisson_data["knockout_lambda_factor"] = _knockout_factor
     poisson_data["pre_match_state_lambda"] = _pre_match_state_lambda
+    if _domestic_cup_policy is not None:
+        poisson_data["domestic_cup_policy"] = _domestic_cup_policy
     poisson_data["dc_guard"] = _dc_guard_trace
     poisson_data["anchor_compression"] = _anchor_comp   # #8 SINGLE_BOOK observasi
     poisson_data["l5_def"] = _l5def                       # L5 defensive xGA momentum (shadow before/after)

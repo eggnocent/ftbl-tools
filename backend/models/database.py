@@ -521,6 +521,150 @@ class DomesticCupStrengthShadowResult(Base):
     )
 
 
+class DomesticCupPolicyDecisionRow(Base):
+    """Immutable Phase-4 policy decision for one prediction run."""
+
+    __tablename__ = "domestic_cup_policy_decisions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    decision_id = Column(Text, nullable=False, unique=True, index=True)
+    prediction_id = Column(Text, nullable=False, unique=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    competition_key = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    captured_at = Column(DateTime, nullable=False, index=True)
+    is_pre_kickoff = Column(Boolean, nullable=False)
+    policy_version = Column(Text, nullable=False)
+    policy_checksum = Column(String(64), nullable=False)
+    status = Column(Text, nullable=False, index=True)
+    effective_arm = Column(Text, nullable=False, index=True)
+    input_scope_json = Column(JSON, nullable=False, default=dict)
+    match_state_json = Column(JSON, nullable=False, default=dict)
+    configured_authority_json = Column(JSON, nullable=False, default=dict)
+    assignment_json = Column(JSON, nullable=False, default=dict)
+    candidate_lambdas_json = Column(JSON, nullable=False, default=dict)
+    candidate_probabilities_json = Column(JSON, nullable=False, default=dict)
+    legacy_published_lambda_json = Column(JSON, nullable=False, default=dict)
+    published_lambda_json = Column(JSON, nullable=False, default=dict)
+    published_probabilities_json = Column(JSON, nullable=False, default=dict)
+    applied_components_json = Column(JSON, nullable=False, default=list)
+    artifact_versions_json = Column(JSON, nullable=False, default=dict)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    production_effect = Column(Text, nullable=False, default="NONE")
+    used_for_final_prediction = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "effective_arm IN ('CONTROL','STRENGTH','MATCH_STATE','JOINT')",
+            name="ck_domestic_cup_policy_decision_arm",
+        ),
+        CheckConstraint(
+            "production_effect IN ('NONE','LAMBDA_AND_MARKETS')",
+            name="ck_domestic_cup_policy_decision_effect",
+        ),
+        Index(
+            "ix_domestic_cup_policy_decision_comp_season",
+            "competition_key", "season_key",
+        ),
+    )
+
+
+class DomesticCupPolicyResult(Base):
+    """Append-only regulation-time outcome for one frozen policy decision."""
+
+    __tablename__ = "domestic_cup_policy_results"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    result_id = Column(Text, nullable=False, unique=True, index=True)
+    decision_id = Column(
+        Integer,
+        ForeignKey("domestic_cup_policy_decisions.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    regulation_home_score = Column(Integer, nullable=False)
+    regulation_away_score = Column(Integer, nullable=False)
+    result_1x2 = Column(Text, nullable=False)
+    metrics_json = Column(JSON, nullable=False, default=dict)
+    evaluated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "result_1x2 IN ('HOME','DRAW','AWAY')",
+            name="ck_domestic_cup_policy_result_1x2",
+        ),
+    )
+
+
+class DomesticCupEvidenceRun(Base):
+    """Immutable report emitted by one Phase-4 evidence cycle."""
+
+    __tablename__ = "domestic_cup_evidence_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(Text, nullable=False, unique=True, index=True)
+    cycle_key = Column(Text, nullable=False, unique=True, index=True)
+    policy_version = Column(Text, nullable=False)
+    policy_checksum = Column(String(64), nullable=False)
+    status = Column(Text, nullable=False, index=True)
+    report_json = Column(JSON, nullable=False, default=dict)
+    report_checksum = Column(String(64), nullable=False)
+    gate_json = Column(JSON, nullable=False, default=dict)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    started_at = Column(DateTime, nullable=False)
+    finished_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class DomesticCupRolloutEvent(Base):
+    """Append-only manual promotion, demotion, or automatic kill event."""
+
+    __tablename__ = "domestic_cup_rollout_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_id = Column(Text, nullable=False, unique=True, index=True)
+    component = Column(Text, nullable=False, index=True)
+    previous_state = Column(Text, nullable=True)
+    target_state = Column(Text, nullable=False, index=True)
+    canary_percent = Column(Float, nullable=False, default=0.0)
+    evidence_run_id = Column(
+        Integer,
+        ForeignKey("domestic_cup_evidence_runs.id"),
+        nullable=True,
+        index=True,
+    )
+    evidence_checksum = Column(String(64), nullable=True)
+    policy_checksum = Column(String(64), nullable=False)
+    artifact_versions_json = Column(JSON, nullable=False, default=dict)
+    operator_reason = Column(Text, nullable=False)
+    actor = Column(Text, nullable=False, default="system")
+    automatic = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "component IN ('strength','match_state','joint')",
+            name="ck_domestic_cup_rollout_component",
+        ),
+        CheckConstraint(
+            "target_state IN ('SHADOW','CANARY','FULL','KILLED')",
+            name="ck_domestic_cup_rollout_state",
+        ),
+        CheckConstraint(
+            "canary_percent >= 0 AND canary_percent <= 10",
+            name="ck_domestic_cup_rollout_percent",
+        ),
+        Index(
+            "ix_domestic_cup_rollout_component_time",
+            "component", "created_at", "id",
+        ),
+    )
+
+
 class TeamStats(Base):
     __tablename__ = "team_stats"
 
@@ -1006,6 +1150,10 @@ for _append_only_model in (
     TeamStatSnapshot,
     TeamStatValue,
     SourceArbitrationEvalSnapshot,
+    DomesticCupPolicyDecisionRow,
+    DomesticCupPolicyResult,
+    DomesticCupEvidenceRun,
+    DomesticCupRolloutEvent,
 ):
     _sa_event.listen(_append_only_model, "before_update", _reject_snapshot_mutation)
     _sa_event.listen(_append_only_model, "before_delete", _reject_snapshot_mutation)
