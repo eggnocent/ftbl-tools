@@ -477,6 +477,103 @@ class PredictionService:
             wib_naive_to_utc_naive(match.match_date)
             if match.match_date else _availability_cutoff
         )
+        # UEFA structure is resolved once, at the same UTC availability cutoff
+        # as every other provider observation.  Downstream modules receive a
+        # frozen policy object and are forbidden from re-inferring phase from a
+        # month or fixture proximity.
+        _uefa_competition_state = None
+        _uefa_phase_policy = None
+        _uefa_phase_candidate = None
+        _uefa_code = None
+        try:
+            from backend.core.competition_formats import resolve_competition_code
+            _uefa_code = resolve_competition_code(match.league)
+            if _uefa_code:
+                from backend.core.prediction.uefa_phase_policy import (
+                    generic_uefa_phase_policy,
+                    load_uefa_phase_artifact,
+                    resolve_uefa_phase_policy,
+                )
+                from backend.core.prediction.uefa_phase_rollout import (
+                    configure_uefa_phase_rollout,
+                )
+                from backend.services.uefa_phase_policy_service import (
+                    load_uefa_rollout_authority,
+                )
+                from backend.services.competition_state import (
+                    resolve_competition_match_state,
+                )
+                _uefa_competition_state = resolve_competition_match_state(
+                    self.db,
+                    match,
+                    as_of_utc=_availability_cutoff,
+                )
+                _uefa_artifact = load_uefa_phase_artifact()
+                _uefa_phase_candidate = resolve_uefa_phase_policy(
+                    _uefa_competition_state,
+                    _uefa_artifact,
+                    kickoff_at=_kickoff_availability,
+                    captured_at=_availability_cutoff,
+                )
+                _uefa_phase_control = generic_uefa_phase_policy(
+                    _uefa_competition_state, _uefa_artifact,
+                )
+                _uefa_phase_policy = configure_uefa_phase_rollout(
+                    match_id=match.id,
+                    candidate_policy=_uefa_phase_candidate,
+                    control_policy=_uefa_phase_control,
+                    rollout_authority=load_uefa_rollout_authority(
+                        self.db, _uefa_artifact,
+                    ),
+                )
+                logger.info(
+                    "       [UefaPhasePolicy] status=%s arm=%s phase=%s "
+                    "profile=%s evidence=%s reasons=%s",
+                    _uefa_phase_policy.get("rollout_status"),
+                    _uefa_phase_policy.get("effective_arm"),
+                    _uefa_phase_policy.get("phase_key"),
+                    _uefa_phase_policy.get("profile_key"),
+                    _uefa_phase_policy.get("evidence_mode"),
+                    list(_uefa_phase_policy.get("reason_codes") or []),
+                )
+        except Exception as _uefa_policy_err:
+            logger.warning(
+                "       [UefaPhasePolicy] resolution failed; generic UEFA path retained: %s",
+                _uefa_policy_err,
+            )
+            if _uefa_code:
+                try:
+                    from backend.core.prediction.uefa_phase_policy import (
+                        generic_uefa_phase_policy,
+                        load_uefa_phase_artifact,
+                        resolve_uefa_phase_policy,
+                    )
+                    from backend.core.prediction.uefa_phase_rollout import (
+                        configure_uefa_phase_rollout,
+                    )
+                    _fallback_state = {
+                            "competition_code": _uefa_code,
+                            "season_key": match.season,
+                            "resolution_status": "UNRESOLVED",
+                            "evidence_mode": "NONE",
+                            "prediction_eligible": False,
+                    }
+                    _uefa_artifact = load_uefa_phase_artifact()
+                    _uefa_phase_candidate = resolve_uefa_phase_policy(
+                        _fallback_state, _uefa_artifact,
+                        kickoff_at=_kickoff_availability,
+                        captured_at=_availability_cutoff,
+                    )
+                    _uefa_phase_policy = configure_uefa_phase_rollout(
+                        match_id=match.id,
+                        candidate_policy=_uefa_phase_candidate,
+                        control_policy=generic_uefa_phase_policy(
+                            _fallback_state, _uefa_artifact,
+                        ),
+                        rollout_authority={},
+                    )
+                except Exception:
+                    _uefa_phase_policy = None
 
         # Override LLM untuk legacy skip di luar Tier A/B.
         # Tier A/B wajib tetap DeepSeek/LLM sesuai kontrak produksi.
@@ -666,8 +763,8 @@ class PredictionService:
         # [Cup-C] Home advantage damp — blend venue stats toward overall for cup/knockout
         # Fully neutral tournaments (WC Finals, continental cups, friendlies): blend=1.0
         # Qualifiers/Nations League: blend=0.50 (some home advantage remains)
-        # UEFA club league phase: 0.20 (home advantage is real — 51% home wins in UCL)
-        # UEFA club knockout: 0.40 (still some home advantage in 1st/2nd leg)
+        # UEFA club: frozen phase profile; unresolved state contributes no
+        # venue mutation. Final-neutral is forced to a full 1.0 blend.
         if match.league in _CUP_LEAGUES:
             _FULLY_NEUTRAL = {
                 "FIFA World Cup", "Copa America", "EURO",
@@ -678,14 +775,10 @@ class PredictionService:
             if match.league in _FULLY_NEUTRAL:
                 _CUP_VENUE_BLEND = 1.0
             elif match.league in _UEFA_CLUB_COMPS:
-                # Detect phase: league/group (Sep-Jan) vs knockout (Feb+)
-                _month = (match.match_date.month
-                          if hasattr(match.match_date, 'month')
-                          else int(str(match.match_date)[5:7]))
-                if _month >= 9 or _month <= 1:
-                    _CUP_VENUE_BLEND = 0.20  # League phase — real home advantage
-                else:
-                    _CUP_VENUE_BLEND = 0.40  # Knockout — reduced but still exists
+                # Phase-5 owns venue neutrality at the paired lambda boundary;
+                # mutating stats here would give CONTROL and PHASE different
+                # baselines and invalidate the forward counterfactual.
+                _CUP_VENUE_BLEND = 0.0
             else:
                 _CUP_VENUE_BLEND = 0.50
             from backend.core.ablation import disabled as _abl_cupb
@@ -1163,7 +1256,22 @@ class PredictionService:
 
         # [Cup-D] Detect first leg / aggregate untuk two-legged cup ties
         cup_context = None
-        if _competition_context is not None:
+        if _uefa_code:
+            # UEFA has its own provider-neutral state.  Never feed it through
+            # the legacy domestic/continental 21-day proximity heuristic.
+            if _uefa_competition_state is not None:
+                logger.info(
+                    "  [UEFA-State] stage=%s round=%s format=%s leg=%s tie=%s status=%s",
+                    _uefa_competition_state.stage_code,
+                    _uefa_competition_state.round_code,
+                    _uefa_competition_state.match_format,
+                    _uefa_competition_state.leg_number,
+                    _uefa_competition_state.tie_id,
+                    _uefa_competition_state.resolution_status,
+                )
+            else:
+                logger.info("  [UEFA-State] unavailable — generic UEFA only")
+        elif _competition_context is not None:
             from backend.services.match_competition_context import build_prediction_cup_context
             cup_context = build_prediction_cup_context(self.db, match, _competition_context)
             _first_leg = (cup_context or {}).get("first_leg")
@@ -2045,6 +2153,10 @@ class PredictionService:
             model=self.model,
             match_league=match.league,
             cup_context=cup_context,
+            uefa_phase_policy=(
+                dict(_uefa_phase_policy)
+                if _uefa_phase_policy is not None else None
+            ),
             domestic_cup_policy_context=_domestic_cup_policy_context,
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
@@ -2127,6 +2239,12 @@ class PredictionService:
                     _feature_snapshot["domestic_cup_policy"] = _domestic_cup_policy
                 if _source_snapshot:
                     _source_snapshot["domestic_cup_policy"] = _domestic_cup_policy
+            _runtime_uefa_policy = result["poisson_probs"].get("uefa_phase_policy")
+            if isinstance(_runtime_uefa_policy, dict):
+                if _feature_snapshot:
+                    _feature_snapshot["uefa_phase_policy"] = _runtime_uefa_policy
+                if _source_snapshot:
+                    _source_snapshot["uefa_phase_policy"] = _runtime_uefa_policy
 
         if _input_scope_payload is not None:
             try:
@@ -2245,6 +2363,14 @@ class PredictionService:
                 domestic_cup_match_state=(
                     _domestic_cup_match_state.to_dict()
                     if _domestic_cup_match_state else None
+                ),
+                competition_match_state=(
+                    _uefa_competition_state.to_dict()
+                    if _uefa_competition_state else None
+                ),
+                uefa_phase_policy=(
+                    dict(_uefa_phase_policy)
+                    if _uefa_phase_policy else None
                 ),
             )
             if _input_scope_payload is not None:
@@ -2972,6 +3098,39 @@ class PredictionService:
                     _cup_policy_persist_err,
                 )
 
+        if (
+            persist
+            and not backtest
+            and not _analysis_only
+            and _uefa_competition_state is not None
+            and _uefa_phase_policy is not None
+            and isinstance(result.get("poisson_probs"), dict)
+        ):
+            try:
+                from backend.services.uefa_phase_policy_service import (
+                    persist_uefa_phase_decision,
+                )
+                _runtime_policy = (
+                    result["poisson_probs"].get("uefa_phase_policy")
+                    or dict(_uefa_phase_policy)
+                )
+                persist_uefa_phase_decision(
+                    self.db,
+                    prediction_id=llm_budget_id,
+                    match=match,
+                    match_state=_uefa_competition_state.to_dict(),
+                    policy=_runtime_policy,
+                    poisson_data=result["poisson_probs"],
+                    captured_at=_availability_cutoff,
+                )
+            except Exception as _uefa_policy_persist_err:
+                self.db.rollback()
+                logger.warning(
+                    "       [UefaPhasePolicy] decision persist failed "
+                    "(prediction retained): %s",
+                    _uefa_policy_persist_err,
+                )
+
         out = {
             "match_id": match_id,
             "home_team": match.home_team,
@@ -3041,6 +3200,14 @@ class PredictionService:
             ),
             "domestic_cup_match_state_shadow": _domestic_cup_match_state_shadow,
             "domestic_cup_policy": _domestic_cup_policy,
+            "competition_match_state": (
+                _uefa_competition_state.to_dict()
+                if _uefa_competition_state is not None else None
+            ),
+            "uefa_phase_policy": (
+                (result.get("poisson_probs") or {}).get("uefa_phase_policy")
+                or (dict(_uefa_phase_policy) if _uefa_phase_policy is not None else None)
+            ),
         }
         _dq = out["data_quality"]
         logger.info(

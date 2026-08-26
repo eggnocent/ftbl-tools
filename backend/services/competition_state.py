@@ -312,15 +312,30 @@ def _stage_from_text(text: str) -> str | None:
 
 
 def _round_from_text(text: str, stage_code: str | None) -> tuple[str | None, bool]:
-    if re.search(r"\bfirst qualifying round\b|\b1st qualifying round\b|\bq1\b", text):
+    if re.search(
+        r"\bfirst qualifying round\b|\b1st qualifying round\b|"
+        r"\bqualification round[ -]?1\b|\bq1\b",
+        text,
+    ):
         return ROUND_FIRST_QUALIFYING, False
-    if re.search(r"\bsecond qualifying round\b|\b2nd qualifying round\b|\bq2\b", text):
+    if re.search(
+        r"\bsecond qualifying round\b|\b2nd qualifying round\b|"
+        r"\bqualification round[ -]?2\b|\bq2\b",
+        text,
+    ):
         return ROUND_SECOND_QUALIFYING, False
-    if re.search(r"\bthird qualifying round\b|\b3rd qualifying round\b|\bq3\b", text):
+    if re.search(
+        r"\bthird qualifying round\b|\b3rd qualifying round\b|"
+        r"\bqualification round[ -]?3\b|\bq3\b",
+        text,
+    ):
         return ROUND_THIRD_QUALIFYING, False
     if re.search(r"\bqualif(?:ying|ication)[ -]play[ -]?offs?\b", text):
         return ROUND_QUALIFYING_PLAY_OFFS, False
-    if re.search(r"\bknockout(?: phase)?[ -]play[ -]?offs?\b", text):
+    if re.search(
+        r"\bknockout(?: phase)?(?:[ -]round)?[ -]play[ -]?offs?\b",
+        text,
+    ):
         return ROUND_KNOCKOUT_PLAY_OFFS, False
     if re.search(r"\bround of 16\b|\blast 16\b|\bround of sixteen\b", text):
         return ROUND_OF_16, False

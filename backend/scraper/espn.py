@@ -914,6 +914,14 @@ def _event_competition_observation(event: dict, comp: dict | None = None) -> dic
         round_number = round_number or round_name.get("number")
         round_name = round_name.get("text") or round_name.get("name")
     leg_number = comp.get("leg") or event.get("leg") or comp.get("legNumber") or event.get("legNumber")
+    # ESPN commonly serializes ``leg`` as
+    # ``{"value": 1, "displayValue": "1st Leg"}``.  Passing that object to
+    # ``int`` silently discarded otherwise authoritative structured evidence.
+    if isinstance(leg_number, dict):
+        leg_number = (
+            leg_number.get("value") or leg_number.get("number")
+            or leg_number.get("leg") or leg_number.get("displayValue")
+        )
     tie_format = None
     if comp.get("twoLegged") is True or event.get("twoLegged") is True or leg_number not in (None, ""):
         tie_format = "TWO_LEG"
@@ -946,6 +954,12 @@ def _event_competition_observation(event: dict, comp: dict | None = None) -> dic
 
 
 def _safe_int(value):
+    if isinstance(value, dict):
+        value = value.get("value") or value.get("number") or value.get("leg")
+    if isinstance(value, str):
+        match = re.search(r"\b([12])(?:st|nd)?\b", value, re.IGNORECASE)
+        if match:
+            value = match.group(1)
     try:
         return int(value) if value not in (None, "") else None
     except (TypeError, ValueError):

@@ -13,6 +13,7 @@ from backend.core.prediction.ah_margin_surface import (
     select_target_matched_exact_ah,
 )
 from backend.core.prediction.llm_1x2_bounded_policy import experimental_policy_weight, llm_signal
+from backend.core.prediction.uefa_phase_policy import apply_logit_delta
 from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
@@ -778,6 +779,7 @@ def _python_select_markets(
     home_streaks: dict | None = None,
     away_streaks: dict | None = None,
     cup_context: dict | None = None,
+    uefa_phase_policy: dict | None = None,
     match_league: str | None = None,
     home_lineup: dict | None = None,
     away_lineup: dict | None = None,
@@ -828,6 +830,18 @@ def _python_select_markets(
         "CONMEBOL Libertadores", "CONMEBOL Sudamericana",
         "AFC Champions League Elite", "Concacaf Champions Cup",
     }
+    _uefa_policy = dict(uefa_phase_policy or {})
+    _uefa_phase_active = bool(
+        (
+            _uefa_policy.get("effective_arm") == "PHASE"
+            or (
+                _uefa_policy.get("effective_arm") is None
+                and _uefa_policy.get("status") == "ACTIVE"
+            )
+        )
+        and _uefa_policy.get("phase_adjustment_applied")
+        and _uefa_policy.get("used_for_final_prediction")
+    )
 
     p1x2 = poisson_data.get("p1x2", {})
     ph   = float(p1x2.get("home", 33.3))
@@ -883,10 +897,21 @@ def _python_select_markets(
         _LEAGUE_1X2_BASELINE.get(match_league or "", _DEFAULT_1X2_BL)
         if match_league else _DEFAULT_1X2_BL
     )
+    if _uefa_policy:
+        _policy_prior = dict(_uefa_policy.get("one_x_two_prior") or {})
+        if _policy_prior:
+            _bl_1x2 = {
+                "Home": float(_policy_prior.get("home", _bl_1x2["Home"])),
+                "Draw": float(_policy_prior.get("draw", _bl_1x2["Draw"])),
+                "Away": float(_policy_prior.get("away", _bl_1x2["Away"])),
+            }
 
     # [Knockout] Leg-specific 1x2 shift from 1,106 UEFA matches:
     # Leg 1: away-friendly (UCL away 35% vs overall 33%). Leg 2: home-dominant (UCL home 57%).
-    if cup_context and match_league in {"Champions League", "Europa League", "Conference League"}:
+    if (
+        cup_context and not _uefa_policy
+        and match_league in {"Champions League", "Europa League", "Conference League"}
+    ):
         _is_ko_leg1 = cup_context.get("first_leg") is None and not cup_context.get("single_match")
         _is_ko_leg2 = cup_context.get("first_leg") is not None
         if _is_ko_leg1:
@@ -1572,6 +1597,21 @@ def _python_select_markets(
     # only as a frozen research counterfactual, never as a production mutation.
     _p_btts_yes = p_btts_yes
     _score_matrix_probability = p_btts_yes
+    _uefa_btts_effect = 0.0
+    if _uefa_phase_active:
+        _phase_btts_before = _p_btts_yes
+        _p_btts_yes = apply_logit_delta(
+            _p_btts_yes,
+            float(_uefa_policy.get("btts_logit_delta") or 0.0),
+        )
+        _uefa_btts_effect = round(_p_btts_yes - _phase_btts_before, 4)
+        logger.info(
+            "[UefaPhase-BTTS] phase=%s logit_delta=%+.4f %.1f%%→%.1f%%",
+            _uefa_policy.get("phase_key"),
+            float(_uefa_policy.get("btts_logit_delta") or 0.0),
+            _phase_btts_before,
+            _p_btts_yes,
+        )
     _xga_effect = 0.0
     _cup_effect = 0.0
     _form_effect = 0.0
@@ -1616,7 +1656,7 @@ def _python_select_markets(
     # [Cup-BTTS] Penalty untuk cup matches — tim lebih defensive, BTTS lower than league average
     _p_btts_before_cup = _p_btts_yes
     _cup_btts_leg2_boosted = False  # True jika Leg 2 boost aktif (kedua tim harus menyerang)
-    if cup_context:
+    if cup_context and not _uefa_policy:
         _tie_format = str(cup_context.get("tie_format") or "").upper()
         _is_canonical_unknown = _tie_format == "UNKNOWN"
         _is_leg1 = (
@@ -1744,7 +1784,10 @@ def _python_select_markets(
     # Threshold dinaikkan 42% → 50%:
     # Data: BTTS Yes di range 42-50% akurasi hanya ~46% (di bawah baseline).
     # Hanya pick BTTS Yes jika model confidence >= 50%.
-    _btts_yes_threshold = _BTTS_BASE_YES_THR
+    _btts_yes_threshold = (
+        float(_uefa_policy.get("btts_threshold", _BTTS_BASE_YES_THR))
+        if _uefa_policy else _BTTS_BASE_YES_THR
+    )
     _btts_bypass_thr   = 65.0   # p_btts_yes ≥ ini → unconditional Yes
     # Observabilitas gate (lihat _BTTS_GATE_REASONS). `_btts_thr_raiser` mencatat
     # SIAPA yang menaikkan ambang; semantik last-wins, mengikuti ambangnya sendiri.
@@ -1779,6 +1822,7 @@ def _python_select_markets(
         )
     if (
         cup_context
+        and not _uefa_policy
         and cup_context.get("first_leg") is None
         and not cup_context.get("single_match", False)
         and str(cup_context.get("tie_format") or "").upper() != "UNKNOWN"
@@ -2149,6 +2193,7 @@ def _python_select_markets(
         "score_matrix_probability": round(_score_matrix_probability, 1),
         "xga_effect": _xga_effect,
         "cup_effect": _cup_effect,
+        "uefa_phase_effect": _uefa_btts_effect,
         "form_effect": _form_effect,
         "final_production_probability": round(_p_btts_yes, 1),
         "source": "market_selector_btts_v1",
@@ -2173,14 +2218,36 @@ def _python_select_markets(
     # akibat defensive quality mutual cancellation (strong attack vs strong defense = low scoring).
     # Non-cup non-PL threshold: 2.65
     _PL_HIGH_THRESHOLD_LEAGUES = {"Premier League"}
-    if cup_context:
+    _policy_o25_probability = float(ou_table.get("2.5", 50.0))
+    _uefa_o25_effect = 0.0
+    if _uefa_phase_active:
+        _phase_o25_before = _policy_o25_probability
+        _policy_o25_probability = apply_logit_delta(
+            _policy_o25_probability,
+            float(_uefa_policy.get("over_2_5_logit_delta") or 0.0),
+        )
+        _uefa_o25_effect = round(
+            _policy_o25_probability - _phase_o25_before, 4,
+        )
+        logger.info(
+            "[UefaPhase-OU] phase=%s logit_delta=%+.4f %.1f%%→%.1f%%",
+            _uefa_policy.get("phase_key"),
+            float(_uefa_policy.get("over_2_5_logit_delta") or 0.0),
+            _phase_o25_before,
+            _policy_o25_probability,
+        )
+    if _uefa_policy:
+        _ou_threshold = None
+        ou_dir = "Over" if _policy_o25_probability >= 50.0 else "Under"
+    elif cup_context:
         _ou_threshold = 2.80
     elif match_league in _PL_HIGH_THRESHOLD_LEAGUES:
         _ou_threshold = 2.80
         logger.info(f"[OU] PL threshold 2.80: λ_sum={lam_sum:.2f} (backtest: PL Over 49% accuracy)")
     else:
         _ou_threshold = 2.65
-    ou_dir = "Over" if lam_sum >= _ou_threshold else "Under"
+    if not _uefa_policy:
+        ou_dir = "Over" if lam_sum >= _ou_threshold else "Under"
 
     # GAP blend: jika gap_ou_pct tersedia, blend dengan Poisson P(Over 2.5) untuk arah O/U
     # Weight dikontrol oleh GAP_WEIGHT_OU di config.py (default 0.70), tapi disesuaikan
@@ -2216,7 +2283,7 @@ def _python_select_markets(
     _poi_gap_divergence = None   # #2: di-hoist (dipakai utk disagreement flag/haircut O/U)
     _p_blend_o25: float | None = None
     if _gap_ou_pct >= 0:
-        _p_poisson_o25 = float(ou_table.get("2.5", 50.0))
+        _p_poisson_o25 = _policy_o25_probability
         # Divergence-aware blend: ketika Poisson & GAP berbeda signifikan (|Δ| ≥ 20pp),
         # reduce GAP weight ke max 0.40. Mencegah GAP override Poisson di match di mana
         # kedua model sangat tidak setuju (biasanya sinyal noise di salah satu).
@@ -2467,6 +2534,8 @@ def _python_select_markets(
 
     def _score_line(lv: float, pct: float) -> tuple[float, float]:
         """Return (model_pct, gap_vs_implied) untuk satu line."""
+        if lv == 2.5 and _uefa_policy:
+            pct = _policy_o25_probability
         mp = pct if ou_dir == "Over" else (100.0 - pct)
         baseline, _, _ = _ou_implied_pct(lv, ou_dir)
         return mp, mp - baseline
@@ -2476,7 +2545,7 @@ def _python_select_markets(
     # (semua mp < 55, mis. arah dipaksa Under oleh H2H/DCI di λ_sum tinggi),
     # pick "Under 2.5" dilaporkan dengan model_pct = P(Over) → edge/conf sampah
     # (P(O)=65 → edge phantom +7 padahal P(U)=35 → edge riil −23).
-    _p_o25_default = float(ou_table.get("2.5", 50.0))
+    _p_o25_default = _policy_o25_probability
     best_ou_line = "2.5"
     best_ou_model_pct = _p_o25_default if ou_dir == "Over" else round(100.0 - _p_o25_default, 1)
     best_ou_gap = -999.0
@@ -4348,14 +4417,22 @@ def _python_select_markets(
     # 1x2=38%, AH=67%, O/U=62%, BTTS=62%, EU=50% → cap sesuai ceiling masing-masing
     # FIX audit #7 (moderate): sama persis — dipindah ke sini agar cup cap ikut
     # mempengaruhi BB selection & best_bet, bukan cuma display pasca-keputusan.
-    if cup_context:
-        _cup_conf_caps = {
+    if cup_context or _uefa_policy:
+        _cup_conf_caps = (
+            {
+                str(key): float(value)
+                for key, value in dict(
+                    _uefa_policy.get("confidence_caps") or {}
+                ).items()
+            }
+            if _uefa_policy else {
             "1x2":            0.55,   # 38% accuracy → tidak layak di atas 0.55
             "eu_handicap":    0.60,   # 50% accuracy → max 0.60
             "over_under":     0.65,   # 62% accuracy → max 0.65
             "btts":           0.65,   # 62% accuracy → max 0.65
             # asian_handicap: 67% → tidak di-cap (biarkan natural)
-        }
+            }
+        )
         for _mkt, _cap in _cup_conf_caps.items():
             # Plafon cup berlaku sepanjang match ini cup — dicatat unconditional
             # (bukan hanya saat mengikat sekarang) agar tak dibatalkan Platt.
@@ -4956,7 +5033,7 @@ def _python_select_markets(
     # (persis kondisi yang mau dicegah floor). Floor sekarang benar-benar exclude;
     # dict kosong ditangani oleh cabang `if _bb_scores: ... else: best_mkt = None`
     # di bawah (sudah ada, tak perlu fallback tambahan).
-    if cup_context:
+    if cup_context or _uefa_policy:
         _bb_scores = {mk: s for mk, s in _bb_scores.items() if market_confs.get(mk, 0) >= 0.60}
 
     logger.info(
@@ -5845,6 +5922,20 @@ def _python_select_markets(
         "best_bet_candidate_id": None,
         "readiness_best_bet_invalidated_after_selection": 0,
     }
+
+    if _uefa_policy:
+        poisson_data["uefa_phase_market_effects"] = {
+            "policy_version": _uefa_policy.get("policy_version"),
+            "policy_checksum": _uefa_policy.get("policy_checksum"),
+            "profile_key": _uefa_policy.get("profile_key"),
+            "status": _uefa_policy.get("status"),
+            "one_x_two_prior": dict(_bl_1x2),
+            "btts_probability_delta_pp": _uefa_btts_effect,
+            "btts_threshold": _btts_yes_threshold,
+            "over_2_5_probability_delta_pp": _uefa_o25_effect,
+            "over_2_5_probability": _policy_o25_probability,
+            "production_effect": _uefa_policy.get("production_effect"),
+        }
 
     return {
         **_final_markets,

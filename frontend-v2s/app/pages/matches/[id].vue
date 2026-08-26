@@ -22,6 +22,7 @@ import {
   BarChart3,
 } from 'lucide-vue-next'
 import type { DomesticCupPolicyStatus } from '~/types/domestic-cup'
+import type { UefaPhasePolicyStatus } from '~/types/uefa-phase'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -105,6 +106,7 @@ interface MatchDetail {
   best_bet_suppressed?: SuppressedBestBet | null
   prediction_readiness?: PredictionReadiness | null
   domestic_cup_policy?: DomesticCupPolicyStatus | null
+  uefa_phase_policy?: UefaPhasePolicyStatus | null
   backtest?: BacktestResult | null
 }
 
@@ -2102,6 +2104,11 @@ onUnmounted(() => {
             :policy="match.domestic_cup_policy"
             :home-team="match.home_team"
             :away-team="match.away_team"
+          />
+
+          <UefaPhasePolicyCard
+            v-if="match.uefa_phase_policy?.applicable"
+            :policy="match.uefa_phase_policy"
           />
 
           <div

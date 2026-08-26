@@ -437,6 +437,179 @@ class MatchCompetitionObservation(Base):
     )
 
 
+class UefaPhasePolicyDecisionRow(Base):
+    """Immutable UEFA phase-policy publication for one prediction run."""
+
+    __tablename__ = "uefa_phase_policy_decisions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    decision_id = Column(Text, nullable=False, unique=True, index=True)
+    prediction_id = Column(Text, nullable=False, unique=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    competition_code = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    captured_at = Column(DateTime, nullable=False, index=True)
+    is_pre_kickoff = Column(Boolean, nullable=False)
+    policy_version = Column(Text, nullable=False)
+    policy_checksum = Column(String(64), nullable=False, index=True)
+    artifact_version = Column(Text, nullable=True)
+    artifact_checksum = Column(String(64), nullable=True)
+    status = Column(Text, nullable=False, index=True)
+    evidence_mode = Column(Text, nullable=False)
+    phase_key = Column(Text, nullable=False, index=True)
+    profile_key = Column(Text, nullable=False)
+    match_state_json = Column(JSON, nullable=False, default=dict)
+    policy_snapshot_json = Column(JSON, nullable=False, default=dict)
+    pre_phase_lambda_json = Column(JSON, nullable=False, default=dict)
+    published_lambda_json = Column(JSON, nullable=False, default=dict)
+    published_probabilities_json = Column(JSON, nullable=False, default=dict)
+    market_effects_json = Column(JSON, nullable=False, default=dict)
+    # Phase-5 paired rollout fields are additive so Phase-4 publications stay
+    # readable.  Rows captured before this contract receive LEGACY_UNPAIRED
+    # defaults during migration and are never admitted to forward evidence.
+    rollout_status = Column(
+        Text, nullable=False, default="LEGACY_UNPAIRED",
+        server_default="LEGACY_UNPAIRED", index=True,
+    )
+    effective_arm = Column(
+        Text, nullable=False, default="CONTROL", server_default="CONTROL", index=True,
+    )
+    configured_authority_json = Column(
+        JSON, nullable=False, default=dict, server_default="{}",
+    )
+    assignment_json = Column(JSON, nullable=False, default=dict, server_default="{}")
+    control_lambda_json = Column(JSON, nullable=False, default=dict, server_default="{}")
+    candidate_lambda_json = Column(JSON, nullable=False, default=dict, server_default="{}")
+    control_probabilities_json = Column(
+        JSON, nullable=False, default=dict, server_default="{}",
+    )
+    candidate_probabilities_json = Column(
+        JSON, nullable=False, default=dict, server_default="{}",
+    )
+    publication_integrity_status = Column(
+        Text, nullable=False, default="LEGACY_UNPAIRED",
+        server_default="LEGACY_UNPAIRED", index=True,
+    )
+    evidence_eligible = Column(
+        Boolean, nullable=False, default=False, server_default="0", index=True,
+    )
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    production_effect = Column(Text, nullable=False)
+    used_for_final_prediction = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "competition_code IN ('UCL','UEL','UECL')",
+            name="ck_uefa_phase_policy_decision_competition",
+        ),
+        CheckConstraint(
+            "status IN ('ACTIVE','GENERIC_FALLBACK')",
+            name="ck_uefa_phase_policy_decision_status",
+        ),
+        CheckConstraint(
+            "production_effect IN ('GENERIC_UEFA_ONLY','PHASE_AND_MARKETS')",
+            name="ck_uefa_phase_policy_decision_effect",
+        ),
+        Index(
+            "ix_uefa_phase_policy_decision_comp_season",
+            "competition_code", "season_key",
+        ),
+    )
+
+
+class UefaPhasePolicyResult(Base):
+    """Append-only regulation-time settlement for a UEFA policy decision."""
+
+    __tablename__ = "uefa_phase_policy_results"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    result_id = Column(Text, nullable=False, unique=True, index=True)
+    decision_id = Column(
+        Integer,
+        ForeignKey("uefa_phase_policy_decisions.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    regulation_home_score = Column(Integer, nullable=False)
+    regulation_away_score = Column(Integer, nullable=False)
+    result_1x2 = Column(Text, nullable=False)
+    metrics_json = Column(JSON, nullable=False, default=dict)
+    evaluated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "result_1x2 IN ('HOME','DRAW','AWAY')",
+            name="ck_uefa_phase_policy_result_1x2",
+        ),
+    )
+
+
+class UefaPhaseEvidenceRun(Base):
+    """Immutable report emitted by one UEFA Phase-5 evidence cycle."""
+
+    __tablename__ = "uefa_phase_evidence_runs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(Text, nullable=False, unique=True, index=True)
+    cycle_key = Column(Text, nullable=False, unique=True, index=True)
+    policy_version = Column(Text, nullable=False)
+    artifact_version = Column(Text, nullable=False)
+    artifact_checksum = Column(String(64), nullable=False, index=True)
+    status = Column(Text, nullable=False, index=True)
+    report_json = Column(JSON, nullable=False, default=dict)
+    report_checksum = Column(String(64), nullable=False)
+    gate_json = Column(JSON, nullable=False, default=dict)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    started_at = Column(DateTime, nullable=False)
+    finished_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class UefaPhaseRolloutEvent(Base):
+    """Append-only manual rollout transition or automatic UEFA safety kill."""
+
+    __tablename__ = "uefa_phase_rollout_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    event_id = Column(Text, nullable=False, unique=True, index=True)
+    previous_state = Column(Text, nullable=True)
+    target_state = Column(Text, nullable=False, index=True)
+    canary_percent = Column(Float, nullable=False, default=0.0)
+    evidence_run_id = Column(
+        Integer,
+        ForeignKey("uefa_phase_evidence_runs.id"),
+        nullable=True,
+        index=True,
+    )
+    evidence_checksum = Column(String(64), nullable=True)
+    policy_version = Column(Text, nullable=False)
+    artifact_version = Column(Text, nullable=False)
+    artifact_checksum = Column(String(64), nullable=False, index=True)
+    operator_reason = Column(Text, nullable=False)
+    actor = Column(Text, nullable=False, default="system")
+    automatic = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "target_state IN ('SHADOW','CANARY','FULL','KILLED')",
+            name="ck_uefa_phase_rollout_state",
+        ),
+        CheckConstraint(
+            "canary_percent >= 0 AND canary_percent <= 10",
+            name="ck_uefa_phase_rollout_percent",
+        ),
+        Index(
+            "ix_uefa_phase_rollout_artifact_time",
+            "artifact_checksum", "created_at", "id",
+        ),
+    )
+
+
 class DomesticCupMatchStateShadowSnapshot(Base):
     """Immutable prematch counterfactual for domestic-cup match state."""
 
@@ -1237,6 +1410,10 @@ for _append_only_model in (
     TeamStatValue,
     SourceArbitrationEvalSnapshot,
     MatchCompetitionObservation,
+    UefaPhasePolicyDecisionRow,
+    UefaPhasePolicyResult,
+    UefaPhaseEvidenceRun,
+    UefaPhaseRolloutEvent,
     DomesticCupPolicyDecisionRow,
     DomesticCupPolicyResult,
     DomesticCupEvidenceRun,

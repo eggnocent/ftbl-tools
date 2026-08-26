@@ -1003,8 +1003,12 @@ def _parse_event_fixture(event: dict, league_name: str) -> dict | None:
                 "round_name": round_info.get("name"),
                 "round_number": round_info.get("round"),
                 "matchday_number": round_info.get("round"),
-                "leg_number": event.get("cupMatchInRound") or round_info.get("leg"),
+                "leg_number": (
+                    event.get("cupMatchInRound") or round_info.get("leg")
+                    or (2 if event.get("previousLegEventId") else None)
+                ),
                 "provider_tie_id": event.get("tieId") or event.get("seriesId"),
+                "previous_leg_event_id": event.get("previousLegEventId"),
                 "twoLegged": event.get("twoLegged"),
                 "neutral_site": (
                     event.get("neutralGround")

@@ -591,6 +591,7 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         _latest_domestic_cup_match_state_shadow_payload(db, match.id)
     )
     detail["domestic_cup_policy"] = _domestic_cup_policy_payload(db, match)
+    detail["uefa_phase_policy"] = _uefa_phase_policy_payload(db, match)
     return detail
 
 
@@ -687,6 +688,32 @@ def get_domestic_cup_policy_health(db: Session = Depends(get_db)):
         }
 
 
+@router.get("/matches/{match_id}/uefa-phase-policy")
+def get_uefa_phase_policy(match_id: int, db: Session = Depends(get_db)):
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    return _uefa_phase_policy_payload(db, match)
+
+
+@router.get("/uefa/phase-policy/health")
+def get_uefa_phase_policy_health(db: Session = Depends(get_db)):
+    """Read-only artifact and append-only decision-ledger health."""
+    try:
+        from backend.services.uefa_phase_policy_service import (
+            build_uefa_phase_policy_health,
+        )
+        return build_uefa_phase_policy_health(db)
+    except Exception as exc:
+        db.rollback()
+        logger.warning("UEFA phase policy health unavailable: %s", exc)
+        return {
+            "status": "UNAVAILABLE",
+            "production_allowed": False,
+            "reason_codes": ["UEFA_PHASE_POLICY_HEALTH_UNAVAILABLE"],
+        }
+
+
 def _build_match_prediction_readiness(db: Session, match_id: int) -> dict:
     from backend.services.prediction_readiness_service import build_current_prediction_readiness
 
@@ -718,6 +745,33 @@ def _domestic_cup_policy_payload(db: Session, match: Match) -> dict:
             "used_for_final_prediction": False,
             "reason_codes": ["DOMESTIC_CUP_POLICY_STATUS_UNAVAILABLE"],
             "components": {},
+        }
+
+
+def _uefa_phase_policy_payload(db: Session, match: Match) -> dict | None:
+    try:
+        from backend.services.uefa_phase_policy_service import (
+            build_uefa_phase_policy_status,
+        )
+        return build_uefa_phase_policy_status(db, match)
+    except Exception as exc:
+        db.rollback()
+        logger.warning(
+            "UEFA phase policy unavailable for match_id=%s: %s",
+            getattr(match, "id", None), exc,
+        )
+        return {
+            "applicable": match.league in {
+                "Champions League", "Europa League", "Conference League",
+            },
+            "match_id": match.id,
+            "status": "UNAVAILABLE",
+            "rollout_status": "CONTROL_FALLBACK",
+            "effective_arm": "CONTROL",
+            "production_effect": "GENERIC_UEFA_ONLY",
+            "used_for_final_prediction": False,
+            "evidence_eligible": False,
+            "reason_codes": ["UEFA_PHASE_POLICY_STATUS_UNAVAILABLE"],
         }
 
 

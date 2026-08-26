@@ -233,6 +233,15 @@ Runbook gate, canary maksimum 10%, promotion manual, demotion, dan emergency
 kill switch tersedia di
 [`docs/domestic_cup_policy_rollout.md`](docs/domestic_cup_policy_rollout.md).
 
+Untuk UCL, UEL, dan UECL, Phase 4 memakai state provider-neutral sebagai satu-
+satunya authority fase. League phase diperlakukan sebagai fixture tunggal,
+final sebagai single-neutral, dan tie dua leg memakai `tie_id`/leg/round serta
+aggregate pre-kickoff. Policy phase aktif hanya untuk evidence `FORWARD_PIT`
+berstatus `READY` dengan artifact tervalidasi; state ambigu, reconstructed, atau
+profile sparse turun ke generic UEFA tanpa inferensi kalender. Runbook artifact,
+migration append-only, settlement, health, dan kill switch tersedia di
+[`docs/uefa_phase_policy_rollout.md`](docs/uefa_phase_policy_rollout.md).
+
 Backfill legacy sengaja memakai `coverage_end_at=NULL`, sehingga tidak pernah
 lolos guard point-in-time. Snapshot tanpa canonical identity juga tetap
 terisolasi dari resolver sampai mapping exact disetujui; hanya dual-write baru
@@ -273,6 +282,8 @@ venv/bin/python -m backend.tools.report_source_arbitration_readiness \
 | `GET` | `/api/matches/{id}/domestic-cup-state` | State cup kanonis + shadow terbaru |
 | `GET` | `/api/matches/{id}/domestic-cup-policy` | Frozen policy decision + evidence/authority |
 | `GET` | `/api/domestic-cup/health` | Health ledger, evidence, rollout, dan kill switch |
+| `GET` | `/api/matches/{id}/uefa-phase-policy` | Frozen UEFA phase-policy decision terbaru |
+| `GET` | `/api/uefa/phase-policy/health` | Health artifact, ledger, settlement, dan kill switch UEFA |
 | `POST` | `/api/predict/{id}` | Jalankan prediksi (background) |
 | `GET` | `/api/predict/task/{task_id}` | Poll status prediksi |
 | `POST` | `/api/scrape/espn/all` | Scrape fixtures semua liga |
@@ -323,6 +334,15 @@ venv/bin/python bulk_scrape_odds.py [--limit 100] [--delay 5] [--all]
 venv/bin/python -m backend.tools.refresh_stale_results
 venv/bin/python -m backend.tools.refresh_stale_results --probe-upcoming   # tandai yang postponed
 venv/bin/python -m backend.tools.refresh_stale_results --apply
+
+# UEFA Phase-5: migration + bootstrap canary 10% (dry-run lalu apply)
+venv/bin/python -m backend.tools.migrate_uefa_phase_policy --db football.db
+venv/bin/python -m backend.tools.migrate_uefa_phase_policy --db football.db --apply
+
+# Evidence/safety cycle dan perubahan authority (semuanya dry-run tanpa --apply)
+venv/bin/python -m backend.tools.run_uefa_phase_evidence_cycle --db football.db
+venv/bin/python -m backend.tools.manage_uefa_phase_rollout \
+  --db football.db --target SHADOW --reason "operator investigation"
 ```
 
 ### Operasional evidence Asian Handicap dan Over/Under

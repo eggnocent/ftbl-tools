@@ -11,7 +11,11 @@ from typing import Any
 from backend.core.eu_quote import resolve_eu_quote
 from backend.core.domestic_competitions import competition_spec
 from backend.core.totals_quote import resolve_totals_quote
-from backend.core.timeframes import availability_cutoff_utc, event_cutoff_wib
+from backend.core.timeframes import (
+    availability_cutoff_utc,
+    event_cutoff_wib,
+    wib_naive_to_utc_naive,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -90,6 +94,8 @@ def build_prediction_readiness(
     match_league: str | None = None,
     competition_context: dict[str, Any] | None = None,
     domestic_cup_match_state: dict[str, Any] | None = None,
+    competition_match_state: dict[str, Any] | None = None,
+    uefa_phase_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build market readiness from core inputs, not graph completeness alone."""
     audit = audit_snapshot or {}
@@ -145,6 +151,23 @@ def build_prediction_readiness(
             advisory_reason_codes.append("CUP_MATCH_STATE_NOT_READY")
     elif is_domestic_cup:
         advisory_reason_codes.append("CUP_MATCH_STATE_UNAVAILABLE")
+
+    if competition_match_state:
+        advisory_reason_codes.extend(
+            str(code)
+            for code in (competition_match_state.get("reason_codes") or [])
+            if str(code).startswith("COMP_STATE_")
+        )
+        if competition_match_state.get("resolution_status") != "READY":
+            advisory_reason_codes.append("UEFA_COMPETITION_STATE_NOT_READY")
+    if uefa_phase_policy and uefa_phase_policy.get("status") != "ACTIVE":
+        # Generic UEFA is the explicit safe fallback.  Surface its cause, but
+        # do not suppress an otherwise executable market.
+        advisory_reason_codes.append("UEFA_PHASE_GENERIC_FALLBACK")
+        advisory_reason_codes.extend(
+            str(code) for code in (uefa_phase_policy.get("reason_codes") or [])
+            if str(code).startswith("UEFA_PHASE_")
+        )
 
     model_probability_available = _model_probability_available(model_result)
     if model_result is not None and not model_probability_available:
@@ -309,6 +332,9 @@ def build_current_prediction_readiness(
             model_result["best_bet"] = candidate
 
     competition_context = _current_competition_context(db, match)
+    competition_match_state, uefa_phase_policy = _current_uefa_phase_context(
+        db, match,
+    )
     return build_prediction_readiness(
         audit_snapshot=build_audit_snapshot(db, int(match.id)),
         market_odds=get_odds_summary(match.id, db),
@@ -320,6 +346,8 @@ def build_current_prediction_readiness(
         domestic_cup_match_state=_current_domestic_cup_match_state(
             db, match, competition_context,
         ),
+        competition_match_state=competition_match_state,
+        uefa_phase_policy=uefa_phase_policy,
     )
 
 
@@ -365,6 +393,39 @@ def _current_domestic_cup_match_state(
             exc,
         )
         return None
+
+
+def _current_uefa_phase_context(
+    db,
+    match,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    try:
+        from backend.core.competition_formats import resolve_competition_code
+        from backend.core.prediction.uefa_phase_policy import (
+            load_uefa_phase_artifact,
+            resolve_uefa_phase_policy,
+        )
+        from backend.services.competition_state import resolve_competition_match_state
+
+        if not resolve_competition_code(getattr(match, "league", None)):
+            return None, None
+        cutoff = availability_cutoff_utc(getattr(match, "match_date", None))
+        state = resolve_competition_match_state(db, match, as_of_utc=cutoff)
+        kickoff = getattr(match, "match_date", None)
+        policy = resolve_uefa_phase_policy(
+            state,
+            load_uefa_phase_artifact(),
+            kickoff_at=wib_naive_to_utc_naive(kickoff) if kickoff else None,
+            captured_at=cutoff,
+        )
+        return state.to_dict(), policy.to_dict()
+    except Exception as exc:
+        logger.warning(
+            "UEFA phase context unavailable for readiness match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None, None
 
 
 def _odds_status(audit_snapshot: dict[str, Any]) -> str | None:

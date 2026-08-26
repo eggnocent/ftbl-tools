@@ -28,6 +28,8 @@ from backend.core.math.ensemble import (
 from backend.core.math.knockout import knockout_lambda_factor
 from backend.core.math.poisson import _apply_l5_momentum, _first_not_none
 from backend.core.prediction.offensive_efficiency import evaluate_offensive_efficiency
+from backend.core.prediction.uefa_phase_policy import format_uefa_phase_prompt
+from backend.core.prediction.uefa_phase_rollout import paired_uefa_lambdas
 from backend.core.prediction.domestic_cup_policy import (
     build_domestic_cup_control_fallback,
     evaluate_domestic_cup_policy,
@@ -837,6 +839,7 @@ def _build_turn1_prompt(
     home_players: list[dict] | None = None,
     away_players: list[dict] | None = None,
     cup_context: dict | None = None,
+    uefa_phase_policy: dict | None = None,
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
     player_module: dict | None = None,
@@ -854,6 +857,9 @@ def _build_turn1_prompt(
     )
     player_module_section = _format_player_module_section(player_module)
     cup_section = _format_cup_context(cup_context, home_team, away_team)
+    uefa_section = format_uefa_phase_prompt(
+        uefa_phase_policy, home_team, away_team,
+    )
     ah_form_section = _format_ah_form_section(home_team, away_team, home_ah_form or [], away_ah_form or [])
     # FIFA rank (NT only) — konteks lunak, di-stash di home_stats oleh prediction_service.
     fifa_section = ""
@@ -923,7 +929,7 @@ AH side: [Home / Away] (conviction: [strong / moderate / lean])
 O/U lean: [Over / Under] (conviction: [strong / moderate / lean])"""
 
     return f"""MATCH: {home_team} vs {away_team} | {league}
-{cup_section}
+{cup_section}{uefa_section}
 {home_section}
 
 {away_section}
@@ -1320,6 +1326,7 @@ def _react_predict(
     away_players: list[dict] | None = None,
     player_module: dict | None = None,
     cup_context: dict | None = None,
+    uefa_phase_policy: dict | None = None,
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
     log_queue=None,
@@ -1449,6 +1456,7 @@ def _react_predict(
                 home_record, away_record, home_streaks, away_streaks, league,
                 home_lineup, away_lineup, home_players, away_players,
                 cup_context=cup_context,
+                uefa_phase_policy=uefa_phase_policy,
                 home_ah_form=home_ah_form,
                 away_ah_form=away_ah_form,
                 player_module=player_module,
@@ -1885,6 +1893,7 @@ def _react_predict(
         home_streaks=home_streaks,
         away_streaks=away_streaks,
         cup_context=cup_context,
+        uefa_phase_policy=uefa_phase_policy,
         match_league=match_league or league,  # Bug A fix: use original match.league
         home_lineup=home_lineup,
         away_lineup=away_lineup,
@@ -1927,6 +1936,111 @@ def _react_predict(
         "one_x_two_policy_mode": "bounded",
     })
     _python_base = _python_select_markets(**_bounded_base_kwargs)
+
+    # UEFA Phase-5 freezes the opposite arm from the same feature/LLM snapshot.
+    # The alternate selector is Python-only and cannot affect the published
+    # result; it exists solely to produce paired forward evidence.
+    _uefa_policy_live = dict(uefa_phase_policy or {})
+    _uefa_raw_pairs = dict(poisson_data.get("_uefa_phase_raw_markets") or {})
+    if _uefa_policy_live and set(_uefa_raw_pairs) == {"control", "phase"}:
+        def _evidence_probabilities(markets: dict) -> dict[str, object]:
+            p1x2_raw = dict(markets.get("p1x2") or {})
+            btts_raw = dict(
+                markets.get("p_btts_production")
+                or markets.get("p_btts") or {}
+            )
+            effects = dict(markets.get("uefa_phase_market_effects") or {})
+            over = effects.get("over_2_5_probability")
+            if over is None:
+                over = dict(markets.get("ou_table") or {}).get("2.5")
+
+            def _fraction(value: object) -> float:
+                parsed = float(value)
+                return round(parsed / 100.0 if parsed > 1.0 else parsed, 8)
+
+            total = sum(float(p1x2_raw.get(key, 0.0)) for key in (
+                "home", "draw", "away",
+            ))
+            if total <= 0:
+                raise ValueError("UEFA_PHASE_PAIRED_1X2_REQUIRED")
+            return {
+                "p1x2": {
+                    key: round(float(p1x2_raw[key]) / total, 8)
+                    for key in ("home", "draw", "away")
+                },
+                "btts_yes": _fraction(btts_raw.get("yes", 50.0)),
+                "over_2_5": _fraction(over if over is not None else 50.0),
+            }
+
+        _selected_arm = str(
+            _uefa_policy_live.get("effective_arm") or "CONTROL"
+        ).casefold()
+        if _selected_arm not in {"control", "phase"}:
+            _selected_arm = "control"
+        _other_arm = "phase" if _selected_arm == "control" else "control"
+        _paired_probability_payload = {
+            _selected_arm: _evidence_probabilities(
+                _bounded_base_kwargs["poisson_data"]
+            )
+        }
+        # Publish the exact probability-side mutations produced by the selected
+        # deterministic arm back onto the canonical Poisson payload.  The
+        # selector normally runs on a defensive copy in Python-only mode.
+        for _key in ("p_btts_production", "uefa_phase_market_effects"):
+            if _key in _bounded_base_kwargs["poisson_data"]:
+                poisson_data[_key] = copy.deepcopy(
+                    _bounded_base_kwargs["poisson_data"][_key]
+                )
+        _alternate_poisson = copy.deepcopy(poisson_data)
+        _alternate_poisson.pop("_uefa_phase_raw_markets", None)
+        _alternate_poisson.update(copy.deepcopy(_uefa_raw_pairs[_other_arm]))
+        _alternate_policy = copy.deepcopy(_uefa_policy_live)
+        _alternate_config = dict(_alternate_policy.get(
+            "candidate_policy" if _other_arm == "phase" else "control_policy"
+        ) or {})
+        for _key in (
+            "lambda_factors", "one_x_two_prior", "source_lambda_factors",
+            "confidence_caps", "prompt_facts",
+        ):
+            if _key in _alternate_config:
+                _alternate_policy[_key] = copy.deepcopy(_alternate_config[_key])
+        for _key, _default in (
+            ("venue_blend", 0.0), ("btts_logit_delta", 0.0),
+            ("btts_threshold", 50.0), ("over_2_5_logit_delta", 0.0),
+        ):
+            _alternate_policy[_key] = float(
+                _alternate_config.get(_key, _default) or _default
+            )
+        _alternate_policy.update({
+            "effective_arm": _other_arm.upper(),
+            "used_for_final_prediction": _other_arm == "phase",
+            "phase_adjustment_applied": _other_arm == "phase",
+            "production_effect": (
+                "PHASE_AND_MARKETS" if _other_arm == "phase"
+                else "GENERIC_UEFA_ONLY"
+            ),
+        })
+        _alternate_kwargs = dict(_bounded_base_kwargs)
+        _alternate_kwargs.update({
+            "poisson_data": _alternate_poisson,
+            "market_odds": copy.deepcopy(market_odds),
+            "h2h": copy.deepcopy(h2h),
+            "uefa_phase_policy": _alternate_policy,
+        })
+        _python_select_markets(**_alternate_kwargs)
+        _paired_probability_payload[_other_arm] = _evidence_probabilities(
+            _alternate_poisson
+        )
+        _uefa_policy_live.update({
+            "control_probabilities": _paired_probability_payload["control"],
+            "candidate_probabilities": _paired_probability_payload["phase"],
+            "published_probabilities": _paired_probability_payload[_selected_arm],
+            "publication_integrity_status": "VALID",
+        })
+        uefa_phase_policy.update(_uefa_policy_live)
+        if isinstance(poisson_data.get("uefa_phase_policy"), dict):
+            poisson_data["uefa_phase_policy"].update(_uefa_policy_live)
+
     _bounded_settings = load_bounded_1x2_settings()
     _legacy_signal_available = any((t1_1x2, t1_ou, t1_ah_side, t1_verdict))
     if not _legacy_signal_available:
@@ -2516,6 +2630,8 @@ def _react_predict(
         result["xg_estimate_confidence_haircut"] = _xg_estimate_haircut
         logger.info("[PriorXG] non-goal estimate haircut applied: -%.2f confidence", _xg_estimate_haircut)
 
+    poisson_data.pop("_uefa_phase_raw_markets", None)
+
     total = time.time() - t_react_start
     logger.info(f"[ReAct] Python markets ✓ {total:.1f}s | mode=python_select")
     logger.info("[ReAct] ── PYTHON MARKET RESULT ──")
@@ -2845,6 +2961,7 @@ def predict_match(
     model: str = DEFAULT_MODEL,
     match_league: str | None = None,
     cup_context: dict | None = None,
+    uefa_phase_policy: dict | None = None,
     home_ah_form: list[dict] | None = None,
     away_ah_form: list[dict] | None = None,
     log_queue=None,
@@ -2904,7 +3021,12 @@ def predict_match(
     if match_league in _UEFA_COMPETITIONS and not _abl("cup_dampen"):
         h_src = home_stats.get("stats_source", home_stats.get("league", ""))
         a_src = away_stats.get("stats_source", away_stats.get("league", ""))
-        _factor_home, _factor_away = _UEFA_DAMPEN.get(match_league, (0.93, 0.88))
+        _source_factors = dict(
+            (uefa_phase_policy or {}).get("source_lambda_factors") or {}
+        )
+        _legacy_pair = _UEFA_DAMPEN.get(match_league, (0.93, 0.88))
+        _factor_home = float(_source_factors.get("home", _legacy_pair[0]))
+        _factor_away = float(_source_factors.get("away", _legacy_pair[1]))
         if h_src != match_league:
             lam_home_raw = round(lam_home_raw * _factor_home, 3)
             logger.info(f"[Cup-B/C] λ_home ×{_factor_home} ({match_league}, stats from [{h_src}])")
@@ -2978,7 +3100,7 @@ def predict_match(
         "pre_offeff_lambda_away": lam_away_raw,
         "home": _offeff_side_capture(home_stats, "home", lam_home_raw),
         "away": _offeff_side_capture(away_stats, "away", lam_away_raw),
-        "is_cup": bool(cup_context),
+        "is_cup": bool(cup_context or uefa_phase_policy),
         "is_nt": bool(match_league and match_league in _NT_COMPETITIONS),
         "match_league": match_league,
         "n_matches_for_variance": None,
@@ -3366,9 +3488,39 @@ def predict_match(
         "home": round(lam_home, 3),
         "away": round(lam_away, 3),
     }
-    _is_cup_match = bool(cup_context)
+    _is_cup_match = bool(cup_context or uefa_phase_policy)
     _knockout_factor = 1.0
-    if cup_context and cup_context.get("first_leg") is not None:
+    _uefa_phase_pairs = None
+    if uefa_phase_policy:
+        _uefa_phase_pairs = paired_uefa_lambdas(
+            _pre_match_state_lambda, uefa_phase_policy,
+        )
+        _selected_uefa_arm = str(
+            uefa_phase_policy.get("effective_arm")
+            or (
+                "PHASE" if uefa_phase_policy.get("status") == "ACTIVE"
+                and uefa_phase_policy.get("phase_adjustment_applied")
+                else "CONTROL"
+            )
+        ).casefold()
+        if _selected_uefa_arm not in _uefa_phase_pairs:
+            _selected_uefa_arm = "control"
+        _selected_pair = _uefa_phase_pairs[_selected_uefa_arm]
+        lam_home = float(_selected_pair["home"])
+        lam_away = float(_selected_pair["away"])
+        logger.info(
+            "[UefaPhase] rollout=%s arm=%s phase=%s control=%s/%s "
+            "candidate=%s/%s → published=%.3f/%.3f",
+            uefa_phase_policy.get("rollout_status"),
+            _selected_uefa_arm.upper(),
+            uefa_phase_policy.get("phase_key"),
+            _uefa_phase_pairs["control"]["home"],
+            _uefa_phase_pairs["control"]["away"],
+            _uefa_phase_pairs["phase"]["home"],
+            _uefa_phase_pairs["phase"]["away"],
+            lam_home, lam_away,
+        )
+    elif cup_context and cup_context.get("first_leg") is not None:
         _aggregate = cup_context.get("aggregate") or {}
         _knockout_factor = knockout_lambda_factor(
             match_league,
@@ -3480,6 +3632,16 @@ def predict_match(
         is_nt=_is_nt_match,
         match_league=match_league,
     )
+    _uefa_phase_market_pairs = None
+    if _uefa_phase_pairs is not None:
+        _uefa_phase_market_pairs = {
+            arm: _compute_ensemble_markets(
+                pair["home"], pair["away"], var_home, var_away,
+                is_cup=_is_cup_match, n_matches=_n_min_matches,
+                is_nt=_is_nt_match, match_league=match_league,
+            )
+            for arm, pair in _uefa_phase_pairs.items()
+        }
     if _domestic_cup_policy is not None:
         _published_policy_probabilities = compact_market_probabilities(
             poisson_data,
@@ -3545,6 +3707,19 @@ def predict_match(
         poisson_data["dc_source"] = home_stats.get("dc_source")
     poisson_data["nt_market_anchored"] = _nt_market_anchored
     poisson_data["knockout_lambda_factor"] = _knockout_factor
+    if uefa_phase_policy:
+        if _uefa_phase_pairs is not None:
+            uefa_phase_policy["control_lambda"] = dict(
+                _uefa_phase_pairs["control"]
+            )
+            uefa_phase_policy["candidate_lambda"] = dict(
+                _uefa_phase_pairs["phase"]
+            )
+        poisson_data["uefa_phase_policy"] = {
+            **copy.deepcopy(uefa_phase_policy),
+            "pre_phase_lambda": dict(_pre_match_state_lambda),
+            "published_lambda": {"home": lam_home, "away": lam_away},
+        }
     poisson_data["pre_match_state_lambda"] = _pre_match_state_lambda
     if _domestic_cup_policy is not None:
         poisson_data["domestic_cup_policy"] = _domestic_cup_policy
@@ -3614,6 +3789,13 @@ def predict_match(
     except Exception as _e:
         logger.warning(f"[GAP] skipped: {_e}")
 
+    if _uefa_phase_market_pairs is not None:
+        # Internal handoff consumed by the deterministic selector.  It is
+        # removed before the public Poisson payload is returned.
+        poisson_data["_uefa_phase_raw_markets"] = copy.deepcopy(
+            _uefa_phase_market_pairs
+        )
+
     p1x2 = poisson_data["p1x2"]
     logger.info(
         f"[Ensemble] {poisson_data['model_used']} | λ={lam_home}/{lam_away} "
@@ -3646,6 +3828,7 @@ def predict_match(
             away_players=away_players,
             player_module=player_module,
             cup_context=cup_context,
+            uefa_phase_policy=uefa_phase_policy,
             home_ah_form=home_ah_form,
             away_ah_form=away_ah_form,
             log_queue=log_queue,
@@ -3955,6 +4138,7 @@ def predict_match(
                     home_streaks=home_streaks,
                     away_streaks=away_streaks,
                     cup_context=cup_context,
+                    uefa_phase_policy=uefa_phase_policy,
                     match_league=match_league,
                     home_lineup=home_lineup,
                     away_lineup=away_lineup,
