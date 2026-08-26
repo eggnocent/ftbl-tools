@@ -64,9 +64,30 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
     status = _parse_status(event)
 
     home_score = away_score = None
+    regulation_home_score = regulation_away_score = None
+    result_period_status = "UNKNOWN"
     if status in ("finished", "live"):
-        home_score = event.get("homeScore", {}).get("current")
-        away_score = event.get("awayScore", {}).get("current")
+        home_scores = event.get("homeScore", {})
+        away_scores = event.get("awayScore", {})
+        home_score = home_scores.get("current")
+        away_score = away_scores.get("current")
+        # `normaltime` is the provider's explicit 90-minute score.  Never
+        # reinterpret `current` as regulation when a cup continued through ET
+        # or penalties.
+        if status == "finished":
+            regulation_home_score = home_scores.get("normaltime")
+            regulation_away_score = away_scores.get("normaltime")
+            if regulation_home_score is not None and regulation_away_score is not None:
+                if home_scores.get("penalties") is not None or away_scores.get("penalties") is not None:
+                    result_period_status = "PENALTIES"
+                elif any(
+                    scores.get(key) is not None
+                    for scores in (home_scores, away_scores)
+                    for key in ("extra1", "extra2", "overtime")
+                ):
+                    result_period_status = "EXTRA_TIME"
+                else:
+                    result_period_status = "REGULATION_90"
 
     season = _provider_season(league_name, event.get("season"))
 
@@ -89,6 +110,9 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
             "round_name": (event.get("roundInfo") or {}).get("name"),
             "round_number": (event.get("roundInfo") or {}).get("round"),
             "neutral_site": event.get("neutralGround") if isinstance(event.get("neutralGround"), bool) else None,
+            "regulation_home_score": regulation_home_score,
+            "regulation_away_score": regulation_away_score,
+            "result_period_status": result_period_status,
             "venue_name": (event.get("venue") or {}).get("name"),
             "venue_city": ((event.get("venue") or {}).get("city") or {}).get("name"),
             "venue_country": ((event.get("venue") or {}).get("country") or {}).get("name"),

@@ -11,7 +11,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import backend.api.routes as routes
 from backend.api.routes import _save_sofascore_fixtures, _upsert_espn_match
-from backend.models.database import Base, Match, MatchCompetitionContext, MatchProviderId
+from backend.models.database import (
+    Base,
+    DomesticCupMatchStateObservation,
+    Match,
+    MatchCompetitionContext,
+    MatchProviderId,
+)
 from backend.scraper.sofascore import _parse_event_fixture
 
 
@@ -46,6 +52,7 @@ def test_espn_fixture_upsert_persists_provider_identity_and_round_context():
 
         mapping = db.query(MatchProviderId).one()
         context = db.query(MatchCompetitionContext).one()
+        observation = db.query(DomesticCupMatchStateObservation).one()
         assert mapping.match_id == str(match.id)
         assert mapping.provider == "espn"
         assert mapping.provider_match_id == "401908122"
@@ -53,6 +60,9 @@ def test_espn_fixture_upsert_persists_provider_identity_and_round_context():
         assert context.round_number == 2
         assert context.tie_format == "SINGLE_LEG"
         assert context.venue_mode == "HOME"
+        assert observation.provider == "espn"
+        assert observation.evidence_mode == "FORWARD_PIT"
+        assert observation.round_name == "Second Round"
     finally:
         db.close()
 
@@ -84,12 +94,15 @@ def test_active_sofascore_fixture_path_persists_identity_and_context(monkeypatch
 
         mapping = db.query(MatchProviderId).one()
         context = db.query(MatchCompetitionContext).one()
+        observation = db.query(DomesticCupMatchStateObservation).one()
         assert mapping.provider == "sofascore"
         assert mapping.provider_match_id == "1401908122"
         assert context.round_name == "Second Round"
         assert context.round_number == 2
         assert context.tie_format == "SINGLE_LEG"
         assert context.venue_mode == "HOME"
+        assert observation.provider == "sofascore"
+        assert observation.evidence_mode == "FORWARD_PIT"
     finally:
         db.close()
 

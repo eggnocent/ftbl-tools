@@ -582,6 +582,12 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         "backtest": backtest,
     }
     detail["competition_context"] = _match_competition_context_payload(db, match)
+    detail["domestic_cup_match_state"] = _domestic_cup_match_state_payload(
+        db, match, detail["competition_context"],
+    )
+    detail["domestic_cup_match_state_shadow"] = (
+        _latest_domestic_cup_match_state_shadow_payload(db, match.id)
+    )
     return detail
 
 
@@ -613,10 +619,37 @@ def get_match_prediction_readiness(match_id: int, db: Session = Depends(get_db))
     match = db.query(Match).filter(Match.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
+    competition_context = _match_competition_context_payload(db, match)
     return {
         "match_id": match_id,
         "prediction_readiness": _build_match_prediction_readiness(db, match_id),
-        "competition_context": _match_competition_context_payload(db, match),
+        "competition_context": competition_context,
+        "domestic_cup_match_state": _domestic_cup_match_state_payload(
+            db, match, competition_context,
+        ),
+        "domestic_cup_match_state_shadow": (
+            _latest_domestic_cup_match_state_shadow_payload(db, match.id)
+        ),
+    }
+
+
+@router.get("/matches/{match_id}/domestic-cup-state")
+def get_domestic_cup_match_state(match_id: int, db: Session = Depends(get_db)):
+    """Expose canonical cup state and the latest research-only observation."""
+    match = db.query(Match).filter(Match.id == match_id).first()
+    if not match:
+        raise HTTPException(status_code=404, detail="Match not found")
+    competition_context = _match_competition_context_payload(db, match)
+    return {
+        "match_id": match_id,
+        "competition_context": competition_context,
+        "domestic_cup_match_state": _domestic_cup_match_state_payload(
+            db, match, competition_context,
+        ),
+        "domestic_cup_match_state_shadow": (
+            _latest_domestic_cup_match_state_shadow_payload(db, match.id)
+        ),
+        "production_effect": "NONE",
     }
 
 
@@ -641,6 +674,77 @@ def _match_competition_context_payload(db: Session, match: Match) -> dict | None
         logger.warning(
             "Competition context unavailable for match_id=%s: %s",
             getattr(match, "id", None),
+            exc,
+        )
+        return None
+
+
+def _domestic_cup_match_state_payload(
+    db: Session,
+    match: Match,
+    competition_context: dict | None = None,
+) -> dict | None:
+    try:
+        from backend.services.domestic_cup_match_state import (
+            resolve_domestic_cup_match_state,
+        )
+        decision_at = (
+            min(match.match_date, datetime.utcnow())
+            if match.match_date else datetime.utcnow()
+        )
+        state = resolve_domestic_cup_match_state(
+            db,
+            match,
+            competition_context,
+            as_of=decision_at,
+        )
+        return state.to_dict() if state else None
+    except Exception as exc:
+        logger.warning(
+            "Domestic cup match state unavailable for match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None
+
+
+def _latest_domestic_cup_match_state_shadow_payload(
+    db: Session,
+    match_id: int,
+) -> dict | None:
+    try:
+        from backend.models.database import DomesticCupMatchStateShadowSnapshot
+        row = db.query(DomesticCupMatchStateShadowSnapshot).filter(
+            DomesticCupMatchStateShadowSnapshot.match_id == match_id,
+        ).order_by(
+            DomesticCupMatchStateShadowSnapshot.captured_at.desc(),
+            DomesticCupMatchStateShadowSnapshot.id.desc(),
+        ).first()
+        if row is None:
+            return None
+        return {
+            "observation_id": row.observation_id,
+            "prediction_id": row.prediction_id,
+            "captured_at": row.captured_at.isoformat(),
+            "is_pre_kickoff": row.is_pre_kickoff,
+            "policy_version": row.policy_version,
+            "coefficient_version": row.coefficient_version,
+            "eligible": row.eligible,
+            "status": row.status,
+            "reason_codes": list(row.reason_codes_json or []),
+            "state": dict(row.state_snapshot_json or {}),
+            "applied_components": list(row.applied_components_json or []),
+            "published_production_lambda": row.published_production_lambda_json,
+            "control_lambda": row.control_lambda_json,
+            "candidate_lambda": row.candidate_lambda_json,
+            "used_for_final_prediction": False,
+            "production_allowed": False,
+            "production_effect": "NONE",
+        }
+    except Exception as exc:
+        logger.warning(
+            "Domestic cup match-state shadow unavailable for match_id=%s: %s",
+            match_id,
             exc,
         )
         return None
@@ -7724,12 +7828,24 @@ def _persist_fixture_competition_context(db: Session, match: Match, fixture: dic
                     status="AUTO_VERIFIED",
                     source=f"{provider}_fixture",
                 )
+            observed_at = datetime.utcnow()
+            from backend.services.domestic_cup_match_state import (
+                persist_match_state_observation,
+            )
+            persist_match_state_observation(
+                db,
+                match,
+                observation,
+                provider=provider,
+                evidence_mode="FORWARD_PIT",
+                observed_at=observed_at,
+            )
             from backend.services.match_competition_context import persist_match_competition_context
             persist_match_competition_context(
                 db,
                 match,
                 provider_observation=observation,
-                as_of=datetime.utcnow(),
+                as_of=observed_at,
             )
     except Exception as exc:
         # Fixture ingestion must remain available while an operator is applying

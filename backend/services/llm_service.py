@@ -3350,6 +3350,14 @@ def predict_match(
         if any([_n_mp_home, _n_mp_away]) else None
     )
 
+    # PIT handoff for the research-only domestic-cup state counterfactual.  It
+    # captures the exact production lambda immediately before the existing
+    # legacy knockout factor, allowing the shadow candidate to replace that
+    # stage instead of stacking another adjustment on top of it.
+    _pre_match_state_lambda = {
+        "home": round(lam_home, 3),
+        "away": round(lam_away, 3),
+    }
     _is_cup_match = bool(cup_context)
     _knockout_factor = 1.0
     if cup_context and cup_context.get("first_leg") is not None:
@@ -3381,6 +3389,7 @@ def predict_match(
         poisson_data["dc_source"] = home_stats.get("dc_source")
     poisson_data["nt_market_anchored"] = _nt_market_anchored
     poisson_data["knockout_lambda_factor"] = _knockout_factor
+    poisson_data["pre_match_state_lambda"] = _pre_match_state_lambda
     poisson_data["dc_guard"] = _dc_guard_trace
     poisson_data["anchor_compression"] = _anchor_comp   # #8 SINGLE_BOOK observasi
     poisson_data["l5_def"] = _l5def                       # L5 defensive xGA momentum (shadow before/after)

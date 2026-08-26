@@ -180,6 +180,34 @@ venv/bin/python -m backend.tools.evaluate_domestic_cup_strength_shadow --mode fo
 venv/bin/python -m backend.tools.settle_domestic_cup_strength_shadow
 ```
 
+Phase 3 memisahkan state pertandingan cup (single leg, leg pertama, posisi
+agregat leg kedua, dan venue netral) dari context kekuatan divisi. Resolver
+state hanya memasangkan leg melalui canonical team ID + kompetisi + musim +
+round yang sama. Konflik provider dan agregat yang tidak terbukti menjadi
+`UNKNOWN`/advisory; tidak ada fallback nama tim. Jalur ini masih shadow-only dan
+tidak mengubah lambda, probabilitas, market, atau Best Bet produksi.
+
+```bash
+# Plan/apply schema append-only; apply memvalidasi backup dan menyimpan 2 terbaru
+venv/bin/python -m backend.tools.migrate_domestic_cup_match_state --db football.db
+venv/bin/python -m backend.tools.migrate_domestic_cup_match_state \
+  --db football.db --apply --retain-backups 2
+
+# Backfill metadata historis: dry-run default, tidak mengarang skor 90 menit
+venv/bin/python -m backend.tools.backfill_domestic_cup_match_state --status finished
+venv/bin/python -m backend.tools.backfill_domestic_cup_match_state \
+  --status finished --apply
+
+# Audit, settlement forward, dan evaluator research-only
+venv/bin/python -m backend.tools.audit_domestic_cup_match_state
+venv/bin/python -m backend.tools.settle_domestic_cup_match_state_shadow
+venv/bin/python -m backend.tools.evaluate_domestic_cup_match_state_shadow --mode historical
+venv/bin/python -m backend.tools.evaluate_domestic_cup_match_state_shadow --mode forward
+```
+
+Detail kontrak dan prosedur operasi tersedia di
+[`docs/domestic_cup_match_state_shadow.md`](docs/domestic_cup_match_state_shadow.md).
+
 Backfill legacy sengaja memakai `coverage_end_at=NULL`, sehingga tidak pernah
 lolos guard point-in-time. Snapshot tanpa canonical identity juga tetap
 terisolasi dari resolver sampai mapping exact disetujui; hanya dual-write baru
@@ -217,6 +245,7 @@ venv/bin/python -m backend.tools.report_source_arbitration_readiness \
 |--------|----------|-----------|
 | `GET` | `/api/matches` | Daftar pertandingan |
 | `GET` | `/api/matches/{id}` | Detail match + prediksi |
+| `GET` | `/api/matches/{id}/domestic-cup-state` | State cup kanonis + shadow terbaru |
 | `POST` | `/api/predict/{id}` | Jalankan prediksi (background) |
 | `GET` | `/api/predict/task/{task_id}` | Poll status prediksi |
 | `POST` | `/api/scrape/espn/all` | Scrape fixtures semua liga |

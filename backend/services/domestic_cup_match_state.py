@@ -1,0 +1,623 @@
+"""Canonical domestic-cup match-state evidence and resolution.
+
+This module owns the difficult part of cup semantics: provider evidence,
+neutral venues, leg identity, and the regulation-time aggregate entering leg
+two.  Callers receive one fail-closed value object; they do not reproduce tie
+pairing rules themselves.
+
+The resolver is read-only.  Observation persistence is an explicit ingestion
+operation and leaves transaction ownership with its caller.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+import hashlib
+import json
+import os
+import re
+from typing import Any, Mapping
+
+from sqlalchemy import inspect
+from sqlalchemy.orm import Session
+
+from backend.core.domestic_competitions import competition_spec, parse_round_number
+from backend.core.league_seasons import canonical_season_from_name
+from backend.models.database import (
+    DomesticCupMatchStateObservation,
+    Match,
+    MatchCompetitionContext as MatchCompetitionContextRow,
+)
+from backend.services.match_competition_context import (
+    MatchCompetitionContext,
+    resolve_match_competition_context,
+)
+
+
+MATCH_STATE_RESOLVER_VERSION = "domestic_cup_match_state_v1"
+OBSERVATION_POLICY_VERSION = "domestic_cup_match_state_observation_v1"
+CAPTURE_MODE_ENV = "DOMESTIC_CUP_MATCH_STATE_SHADOW_MODE"
+
+_TIE_FORMATS = {"SINGLE_LEG", "TWO_LEG", "UNKNOWN"}
+_VENUE_MODES = {"HOME", "NEUTRAL", "UNKNOWN"}
+_RESULT_PERIOD_STATUSES = {
+    "REGULATION_90", "EXTRA_TIME", "PENALTIES", "UNKNOWN",
+}
+_EVIDENCE_MODES = {"FORWARD_PIT", "RECONSTRUCTED"}
+
+
+@dataclass(frozen=True)
+class DomesticCupMatchState:
+    match_id: int
+    competition_key: str
+    season_key: str | None
+    tie_state: str
+    tie_format: str
+    leg_number: int | None
+    venue_mode: str
+    round_name: str | None
+    round_number: int | None
+    first_leg_match_id: int | None = None
+    aggregate_home: int | None = None
+    aggregate_away: int | None = None
+    aggregate_leader: str = "UNKNOWN"
+    resolution_status: str = "UNKNOWN"
+    evidence_mode: str = "FORWARD_PIT"
+    reason_codes: tuple[str, ...] = ()
+    provenance: Mapping[str, Any] = field(default_factory=dict)
+    resolver_version: str = MATCH_STATE_RESOLVER_VERSION
+    resolved_as_of: datetime = field(default_factory=datetime.utcnow)
+
+    @property
+    def is_known(self) -> bool:
+        return self.tie_state not in {
+            "UNKNOWN", "TWO_LEG_SECOND_AGGREGATE_UNAVAILABLE",
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "match_id": self.match_id,
+            "competition_key": self.competition_key,
+            "season_key": self.season_key,
+            "tie_state": self.tie_state,
+            "tie_format": self.tie_format,
+            "leg_number": self.leg_number,
+            "venue_mode": self.venue_mode,
+            "round_name": self.round_name,
+            "round_number": self.round_number,
+            "first_leg_match_id": self.first_leg_match_id,
+            "aggregate": (
+                {
+                    "home": self.aggregate_home,
+                    "away": self.aggregate_away,
+                    "leader": self.aggregate_leader,
+                }
+                if self.aggregate_home is not None and self.aggregate_away is not None
+                else None
+            ),
+            "resolution_status": self.resolution_status,
+            "evidence_mode": self.evidence_mode,
+            "reason_codes": list(self.reason_codes),
+            "provenance": dict(self.provenance),
+            "resolver_version": self.resolver_version,
+            "resolved_as_of": self.resolved_as_of.isoformat(),
+        }
+
+
+def capture_mode() -> str:
+    value = os.getenv(CAPTURE_MODE_ENV, "capture").strip().casefold()
+    return value if value in {"capture", "off"} else "off"
+
+
+def _value(source: MatchCompetitionContext | Mapping[str, Any] | None, key: str) -> Any:
+    if source is None:
+        return None
+    if isinstance(source, Mapping):
+        return source.get(key)
+    return getattr(source, key, None)
+
+
+def _int_or_none(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().casefold()
+        if lowered in {"true", "yes", "1", "neutral"}:
+            return True
+        if lowered in {"false", "no", "0", "home"}:
+            return False
+    return None
+
+
+def _enum(value: Any, allowed: set[str], default: str = "UNKNOWN") -> str:
+    normalized = str(value or default).strip().upper().replace("-", "_")
+    return normalized if normalized in allowed else default
+
+
+def _leg_from_round(round_name: str | None) -> int | None:
+    text = str(round_name or "").casefold()
+    if re.search(r"\b(?:1st|first)\s+leg\b", text):
+        return 1
+    if re.search(r"\b(?:2nd|second)\s+leg\b", text):
+        return 2
+    return None
+
+
+def _round_key(round_name: str | None, round_number: int | None) -> str:
+    text = str(round_name or "").casefold()
+    text = re.sub(r"\b(?:1st|2nd|first|second)\s+leg\b", " ", text)
+    text = re.sub(
+        r"\b(?:tied|level|leading|trailing)\s+on\s+aggregate\b", " ", text,
+    )
+    normalized = re.sub(r"[^a-z0-9]+", " ", text).strip()
+    return normalized or (f"round:{round_number}" if round_number is not None else "")
+
+
+def _provider_name(provider: str | None, source: str | None) -> str:
+    candidate = str(provider or "").strip().casefold()
+    if candidate:
+        return candidate
+    prefix = str(source or "unknown").strip().casefold().split("_", 1)[0]
+    return prefix or "unknown"
+
+
+def _canonical_json(payload: Mapping[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _score_or_none(value: Any) -> int | None:
+    parsed = _int_or_none(value)
+    return parsed if parsed is not None and parsed >= 0 else None
+
+
+def persist_match_state_observation(
+    db: Session,
+    match: Match,
+    observation: Mapping[str, Any],
+    *,
+    provider: str | None = None,
+    evidence_mode: str = "FORWARD_PIT",
+    observed_at: datetime | None = None,
+) -> DomesticCupMatchStateObservation | None:
+    """Normalize and append one provider observation, idempotently.
+
+    The caller owns commit/rollback.  In capture ``off`` mode this is a no-op.
+    """
+    if capture_mode() != "capture":
+        return None
+    spec = competition_spec(getattr(match, "league", None))
+    if not spec or spec.kind != "DOMESTIC_CUP":
+        return None
+    if not _observation_table_available(db):
+        return None
+
+    mode = _enum(evidence_mode, _EVIDENCE_MODES, "RECONSTRUCTED")
+    source = str(observation.get("source") or provider or "unknown")
+    provider_name = _provider_name(provider, source)
+    decision_at = observed_at or observation.get("observed_at") or datetime.utcnow()
+    if not isinstance(decision_at, datetime):
+        try:
+            decision_at = datetime.fromisoformat(str(decision_at).replace("Z", "+00:00")).replace(tzinfo=None)
+        except (TypeError, ValueError):
+            decision_at = datetime.utcnow()
+    raw_season = str(getattr(match, "season", "") or "")
+    season_key = canonical_season_from_name(spec.name, raw_season) or raw_season or None
+
+    round_name = str(observation.get("round_name") or "").strip() or None
+    round_number = _int_or_none(observation.get("round_number"))
+    if round_number is None:
+        round_number = parse_round_number(round_name)
+    leg_number = _int_or_none(observation.get("leg_number")) or _leg_from_round(round_name)
+    tie_format = _enum(observation.get("tie_format"), _TIE_FORMATS)
+    if tie_format == "UNKNOWN" and leg_number in {1, 2}:
+        tie_format = "TWO_LEG"
+    neutral_site = _bool_or_none(observation.get("neutral_site"))
+    venue_mode = _enum(observation.get("venue_mode"), _VENUE_MODES)
+    if venue_mode == "UNKNOWN" and neutral_site is not None:
+        venue_mode = "NEUTRAL" if neutral_site else "HOME"
+    result_period_status = _enum(
+        observation.get("result_period_status"), _RESULT_PERIOD_STATUSES,
+    )
+    normalized = {
+        "match_id": int(match.id),
+        "provider": provider_name,
+        "source": source,
+        "evidence_mode": mode,
+        "competition_key": spec.name,
+        "season_key": season_key,
+        "observed_at": decision_at.isoformat(),
+        "round_name": round_name,
+        "round_number": round_number,
+        "tie_format": tie_format,
+        "leg_number": leg_number,
+        "venue_mode": venue_mode,
+        "neutral_site": neutral_site,
+        "regulation_home_score": _score_or_none(observation.get("regulation_home_score")),
+        "regulation_away_score": _score_or_none(observation.get("regulation_away_score")),
+        "result_period_status": result_period_status,
+    }
+    raw_payload_hash = hashlib.sha256(
+        _canonical_json(dict(observation)).encode()
+    ).hexdigest()
+    payload_hash = hashlib.sha256(_canonical_json({
+        **normalized,
+        "raw_payload_hash": raw_payload_hash,
+    }).encode()).hexdigest()
+    observation_id = hashlib.sha256(
+        f"{OBSERVATION_POLICY_VERSION}:{payload_hash}".encode()
+    ).hexdigest()
+    existing = db.query(DomesticCupMatchStateObservation).filter_by(
+        observation_id=observation_id,
+    ).one_or_none()
+    if existing is not None:
+        return existing
+    reasons: list[str] = []
+    if tie_format == "UNKNOWN":
+        reasons.append("CUP_MATCH_STATE_TIE_FORMAT_UNOBSERVED")
+    if venue_mode == "UNKNOWN":
+        reasons.append("CUP_MATCH_STATE_VENUE_UNOBSERVED")
+    row = DomesticCupMatchStateObservation(
+        observation_id=observation_id,
+        match_id=int(match.id),
+        provider=provider_name,
+        source=source,
+        evidence_mode=mode,
+        competition_key=spec.name,
+        season_key=season_key,
+        observed_at=decision_at,
+        round_name=round_name,
+        round_number=round_number,
+        tie_format=tie_format,
+        leg_number=leg_number,
+        venue_mode=venue_mode,
+        neutral_site=neutral_site,
+        regulation_home_score=normalized["regulation_home_score"],
+        regulation_away_score=normalized["regulation_away_score"],
+        result_period_status=result_period_status,
+        raw_payload_hash=raw_payload_hash,
+        reason_codes_json=reasons,
+        provenance_json={
+            "observation_policy_version": OBSERVATION_POLICY_VERSION,
+            "provider_match_id": observation.get("provider_match_id"),
+        },
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _observation_table_available(db: Session) -> bool:
+    # Inspect through the session connection.  Inspecting the Engine may check
+    # out and roll back the same SQLite in-memory connection, discarding an
+    # observation that the caller deliberately has not committed yet.
+    connection = db.connection()
+    return inspect(connection).has_table(
+        DomesticCupMatchStateObservation.__tablename__,
+    )
+
+
+def _latest_provider_observations(
+    db: Session,
+    match_id: int,
+    as_of: datetime,
+) -> list[DomesticCupMatchStateObservation]:
+    if not _observation_table_available(db):
+        return []
+    rows = db.query(DomesticCupMatchStateObservation).filter(
+        DomesticCupMatchStateObservation.match_id == match_id,
+        DomesticCupMatchStateObservation.observed_at <= as_of,
+    ).order_by(
+        DomesticCupMatchStateObservation.observed_at.desc(),
+        DomesticCupMatchStateObservation.id.desc(),
+    ).all()
+    return rows
+
+
+def _latest_rows_by_provider(
+    rows: list[DomesticCupMatchStateObservation],
+) -> list[DomesticCupMatchStateObservation]:
+    selected: dict[str, DomesticCupMatchStateObservation] = {}
+    for row in rows:
+        selected.setdefault(row.provider, row)
+    return list(selected.values())
+
+
+def _consensus(
+    rows: list[DomesticCupMatchStateObservation],
+    field_name: str,
+    unknown: Any,
+) -> tuple[Any, bool, list[str]]:
+    selected: dict[str, Any] = {}
+    for row in rows:
+        value = getattr(row, field_name)
+        if value in (None, "", "UNKNOWN"):
+            continue
+        # A sparse refresh must not erase richer evidence previously seen from
+        # the same provider.  Rows arrive newest-first, so retain the latest
+        # known value per provider and ignore that provider's older revisions.
+        selected.setdefault(row.provider, value)
+    values: dict[str, list[str]] = {}
+    for provider, value in selected.items():
+        values.setdefault(str(value), []).append(provider)
+    if len(values) > 1:
+        return unknown, True, sorted({provider for providers in values.values() for provider in providers})
+    if not values:
+        return unknown, False, []
+    selected = next(iter(values))
+    if field_name in {"round_number", "leg_number"}:
+        return int(selected), False, next(iter(values.values()))
+    return selected, False, next(iter(values.values()))
+
+
+def _round_consensus(
+    rows: list[DomesticCupMatchStateObservation],
+) -> tuple[str | None, bool, list[str]]:
+    selected: dict[str, DomesticCupMatchStateObservation] = {}
+    for row in rows:
+        if not row.round_name:
+            continue
+        key = _round_key(row.round_name, row.round_number)
+        if key and row.provider not in selected:
+            selected[row.provider] = row
+    values: dict[str, list[DomesticCupMatchStateObservation]] = {}
+    for row in selected.values():
+        values.setdefault(
+            _round_key(row.round_name, row.round_number), [],
+        ).append(row)
+    if len(values) > 1:
+        return None, True, sorted({
+            row.provider for candidates in values.values() for row in candidates
+        })
+    if not values:
+        return None, False, []
+    candidates = next(iter(values.values()))
+    selected = max(
+        candidates,
+        key=lambda row: (len(str(row.round_name or "")), row.observed_at, row.id),
+    )
+    return selected.round_name, False, [row.provider for row in candidates]
+
+
+def _first_leg_result(
+    db: Session,
+    match: Match,
+    *,
+    competition_key: str,
+    season_key: str | None,
+    round_key: str,
+    as_of: datetime,
+    allow_reconstructed_context: bool = False,
+) -> tuple[Match | None, list[str]]:
+    if not match.match_date:
+        return None, ["CUP_MATCH_STATE_KICKOFF_MISSING"]
+    if match.home_canonical_team_id is None or match.away_canonical_team_id is None:
+        return None, ["CUP_MATCH_STATE_CANONICAL_PAIR_REQUIRED"]
+    query = (
+        db.query(Match, MatchCompetitionContextRow)
+        .join(MatchCompetitionContextRow, MatchCompetitionContextRow.match_id == Match.id)
+        .filter(
+            Match.id != match.id,
+            Match.status == "finished",
+            Match.match_date.isnot(None),
+            Match.match_date < match.match_date,
+            Match.match_date <= as_of,
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
+            MatchCompetitionContextRow.competition_key == competition_key,
+            MatchCompetitionContextRow.season_key == season_key,
+            MatchCompetitionContextRow.tie_format == "TWO_LEG",
+            MatchCompetitionContextRow.leg_number == 1,
+            Match.home_canonical_team_id.in_((
+                match.home_canonical_team_id, match.away_canonical_team_id,
+            )),
+            Match.away_canonical_team_id.in_((
+                match.home_canonical_team_id, match.away_canonical_team_id,
+            )),
+        )
+    )
+    if not allow_reconstructed_context:
+        query = query.filter(MatchCompetitionContextRow.observed_at <= as_of)
+    rows = query.order_by(Match.match_date.desc(), Match.id.desc()).all()
+    exact = [
+        candidate
+        for candidate, context in rows
+        if candidate.home_canonical_team_id != candidate.away_canonical_team_id
+        and {candidate.home_canonical_team_id, candidate.away_canonical_team_id}
+        == {match.home_canonical_team_id, match.away_canonical_team_id}
+        and _round_key(context.round_name, context.round_number) == round_key
+    ]
+    if not exact:
+        return None, ["CUP_MATCH_STATE_FIRST_LEG_NOT_FOUND"]
+    if len(exact) > 1:
+        return None, ["CUP_MATCH_STATE_FIRST_LEG_AMBIGUOUS"]
+    return exact[0], []
+
+
+def resolve_domestic_cup_match_state(
+    db: Session,
+    match: Match,
+    competition_context: MatchCompetitionContext | Mapping[str, Any] | None = None,
+    *,
+    as_of: datetime | None = None,
+) -> DomesticCupMatchState | None:
+    """Resolve one PIT-safe canonical cup state; never mutate the database."""
+    spec = competition_spec(getattr(match, "league", None))
+    if not spec or spec.kind != "DOMESTIC_CUP":
+        return None
+    decision_at = as_of or datetime.utcnow()
+    context = competition_context or resolve_match_competition_context(
+        db, match, as_of=decision_at,
+    )
+    raw_season = str(getattr(match, "season", "") or "")
+    season_key = (
+        _value(context, "season_key")
+        or canonical_season_from_name(spec.name, raw_season)
+        or raw_season
+        or None
+    )
+    observations = _latest_provider_observations(db, int(match.id), decision_at)
+    latest_provider_rows = _latest_rows_by_provider(observations)
+    has_reconstructed_evidence = any(
+        row.evidence_mode == "RECONSTRUCTED" for row in latest_provider_rows
+    )
+    reasons: list[str] = []
+    provenance: dict[str, Any] = {
+        "observation_ids": [row.observation_id for row in observations],
+        "observation_count": len(observations),
+        "providers": sorted(row.provider for row in latest_provider_rows),
+        "context_resolver_version": _value(context, "resolver_version"),
+    }
+
+    tie_format, tie_conflict, tie_providers = _consensus(
+        observations, "tie_format", "UNKNOWN",
+    )
+    leg_number, leg_conflict, leg_providers = _consensus(
+        observations, "leg_number", None,
+    )
+    venue_mode, venue_conflict, venue_providers = _consensus(
+        observations, "venue_mode", "UNKNOWN",
+    )
+    round_name, round_conflict, round_providers = _round_consensus(observations)
+    round_number, round_number_conflict, _ = _consensus(
+        observations, "round_number", None,
+    )
+    conflicts = {
+        "TIE_FORMAT": (tie_conflict, tie_providers),
+        "LEG": (leg_conflict, leg_providers),
+        "VENUE": (venue_conflict, venue_providers),
+        "ROUND": (round_conflict or round_number_conflict, round_providers),
+    }
+    for field_name, (conflict, providers) in conflicts.items():
+        if conflict:
+            reasons.append(f"CUP_MATCH_STATE_PROVIDER_{field_name}_CONFLICT")
+            provenance.setdefault("conflicts", {})[field_name.casefold()] = providers
+
+    if not tie_conflict and tie_format == "UNKNOWN":
+        tie_format = _enum(_value(context, "tie_format"), _TIE_FORMATS)
+    if not leg_conflict and leg_number is None:
+        leg_number = _int_or_none(_value(context, "leg_number"))
+    if not venue_conflict and venue_mode == "UNKNOWN":
+        venue_mode = _enum(_value(context, "venue_mode"), _VENUE_MODES)
+    if not round_conflict and round_name is None:
+        round_name = _value(context, "round_name")
+    if not round_number_conflict and round_number is None:
+        round_number = _int_or_none(_value(context, "round_number"))
+    if round_number is None:
+        round_number = parse_round_number(round_name)
+    if leg_number is None:
+        leg_number = _leg_from_round(round_name)
+    if tie_format == "UNKNOWN" and leg_number in {1, 2} and not tie_conflict:
+        tie_format = "TWO_LEG"
+
+    tie_state = "UNKNOWN"
+    first_leg = None
+    aggregate_home = aggregate_away = None
+    aggregate_leader = "UNKNOWN"
+    if tie_conflict or leg_conflict:
+        pass
+    elif tie_format == "SINGLE_LEG":
+        tie_state = "SINGLE_LEG"
+    elif tie_format == "TWO_LEG" and leg_number == 1:
+        tie_state = "TWO_LEG_FIRST"
+    elif tie_format == "TWO_LEG" and leg_number == 2:
+        key = _round_key(round_name, round_number)
+        if not key:
+            reasons.append("CUP_MATCH_STATE_ROUND_REQUIRED_FOR_PAIRING")
+        else:
+            first_leg, pair_reasons = _first_leg_result(
+                db,
+                match,
+                competition_key=spec.name,
+                season_key=season_key,
+                round_key=key,
+                as_of=decision_at,
+                allow_reconstructed_context=has_reconstructed_evidence,
+            )
+            reasons.extend(pair_reasons)
+        if first_leg is None:
+            tie_state = "TWO_LEG_SECOND_AGGREGATE_UNAVAILABLE"
+        else:
+            if first_leg.home_canonical_team_id == match.home_canonical_team_id:
+                aggregate_home = int(first_leg.home_score)
+                aggregate_away = int(first_leg.away_score)
+            else:
+                aggregate_home = int(first_leg.away_score)
+                aggregate_away = int(first_leg.home_score)
+            if aggregate_home > aggregate_away:
+                tie_state = "TWO_LEG_SECOND_HOME_LEADS"
+                aggregate_leader = "HOME"
+            elif aggregate_away > aggregate_home:
+                tie_state = "TWO_LEG_SECOND_AWAY_LEADS"
+                aggregate_leader = "AWAY"
+            else:
+                tie_state = "TWO_LEG_SECOND_LEVEL"
+                aggregate_leader = "LEVEL"
+    else:
+        reasons.append("CUP_MATCH_STATE_TIE_FORMAT_UNKNOWN")
+
+    if venue_mode == "UNKNOWN":
+        reasons.append("CUP_MATCH_STATE_VENUE_UNKNOWN")
+    if tie_state == "UNKNOWN":
+        reasons.append("CUP_MATCH_STATE_UNKNOWN")
+    state_known = tie_state not in {
+        "UNKNOWN", "TWO_LEG_SECOND_AGGREGATE_UNAVAILABLE",
+    }
+    resolution_status = (
+        "READY" if state_known and venue_mode != "UNKNOWN" and not conflicts.get("ROUND", (False, []))[0]
+        else "PARTIAL" if state_known or venue_mode != "UNKNOWN"
+        else "UNKNOWN"
+    )
+    context_observed_at = _value(context, "observed_at")
+    evidence_mode = (
+        "RECONSTRUCTED"
+        if has_reconstructed_evidence
+        or (
+            isinstance(context_observed_at, datetime)
+            and context_observed_at > decision_at
+        )
+        else "FORWARD_PIT"
+    )
+    provenance["first_leg_match_id"] = int(first_leg.id) if first_leg else None
+    provenance["production_effect"] = "NONE"
+    return DomesticCupMatchState(
+        match_id=int(match.id),
+        competition_key=spec.name,
+        season_key=season_key,
+        tie_state=tie_state,
+        tie_format=tie_format,
+        leg_number=leg_number,
+        venue_mode=venue_mode,
+        round_name=round_name,
+        round_number=round_number,
+        first_leg_match_id=int(first_leg.id) if first_leg else None,
+        aggregate_home=aggregate_home,
+        aggregate_away=aggregate_away,
+        aggregate_leader=aggregate_leader,
+        resolution_status=resolution_status,
+        evidence_mode=evidence_mode,
+        reason_codes=tuple(dict.fromkeys(reasons)),
+        provenance=provenance,
+        resolved_as_of=decision_at,
+    )
+
+
+__all__ = (
+    "CAPTURE_MODE_ENV",
+    "DomesticCupMatchState",
+    "MATCH_STATE_RESOLVER_VERSION",
+    "OBSERVATION_POLICY_VERSION",
+    "capture_mode",
+    "persist_match_state_observation",
+    "resolve_domestic_cup_match_state",
+)

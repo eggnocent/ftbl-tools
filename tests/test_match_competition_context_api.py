@@ -66,6 +66,8 @@ def test_match_detail_exposes_additive_competition_context():
         assert context["home_parent_competition_key"] == "League One"
         assert context["away_parent_competition_key"] == "Championship"
         assert context["division_gap"] == 1
+        assert response.json()["domestic_cup_match_state"]["tie_state"] == "UNKNOWN"
+        assert response.json()["domestic_cup_match_state_shadow"] is None
     finally:
         db.close()
 
@@ -100,5 +102,24 @@ def test_regular_league_detail_keeps_context_null():
 
         assert response.status_code == 200
         assert response.json()["competition_context"] is None
+        assert response.json()["domestic_cup_match_state"] is None
+    finally:
+        db.close()
+
+
+def test_dedicated_match_state_endpoint_is_additive_and_advisory():
+    api, db = _client()
+    try:
+        _seed(db)
+
+        response = api.get("/api/matches/49185/domestic-cup-state")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["match_id"] == 49185
+        assert payload["domestic_cup_match_state"]["resolution_status"] in {
+            "PARTIAL", "UNKNOWN",
+        }
+        assert payload["production_effect"] == "NONE"
     finally:
         db.close()

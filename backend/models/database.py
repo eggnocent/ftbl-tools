@@ -298,6 +298,147 @@ class MatchCompetitionContext(Base):
     )
 
 
+class DomesticCupMatchStateObservation(Base):
+    """Immutable normalized provider evidence for one domestic-cup match."""
+
+    __tablename__ = "domestic_cup_match_state_observations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    observation_id = Column(Text, nullable=False, unique=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    provider = Column(Text, nullable=False, index=True)
+    source = Column(Text, nullable=False)
+    evidence_mode = Column(Text, nullable=False, index=True)
+    competition_key = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    observed_at = Column(DateTime, nullable=False, index=True)
+    ingested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    round_name = Column(Text, nullable=True)
+    round_number = Column(Integer, nullable=True)
+    tie_format = Column(Text, nullable=False, default="UNKNOWN")
+    leg_number = Column(Integer, nullable=True)
+    venue_mode = Column(Text, nullable=False, default="UNKNOWN")
+    neutral_site = Column(Boolean, nullable=True)
+    regulation_home_score = Column(Integer, nullable=True)
+    regulation_away_score = Column(Integer, nullable=True)
+    result_period_status = Column(Text, nullable=False, default="UNKNOWN")
+    raw_payload_hash = Column(Text, nullable=False)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    provenance_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "evidence_mode IN ('FORWARD_PIT','RECONSTRUCTED')",
+            name="ck_domestic_cup_match_state_observation_mode",
+        ),
+        CheckConstraint(
+            "tie_format IN ('SINGLE_LEG','TWO_LEG','UNKNOWN')",
+            name="ck_domestic_cup_match_state_observation_tie",
+        ),
+        CheckConstraint(
+            "venue_mode IN ('HOME','NEUTRAL','UNKNOWN')",
+            name="ck_domestic_cup_match_state_observation_venue",
+        ),
+        CheckConstraint(
+            "result_period_status IN ('REGULATION_90','EXTRA_TIME','PENALTIES','UNKNOWN')",
+            name="ck_domestic_cup_match_state_observation_period",
+        ),
+        Index(
+            "ix_domestic_cup_match_state_obs_match_time",
+            "match_id", "observed_at",
+        ),
+    )
+
+
+class DomesticCupMatchStateShadowSnapshot(Base):
+    """Immutable prematch counterfactual for domestic-cup match state."""
+
+    __tablename__ = "domestic_cup_match_state_shadow_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    observation_id = Column(Text, nullable=False, unique=True, index=True)
+    prediction_id = Column(Text, nullable=False, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    competition_key = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    captured_at = Column(DateTime, nullable=False)
+    is_pre_kickoff = Column(Boolean, nullable=False)
+    policy_version = Column(Text, nullable=False)
+    coefficient_version = Column(Text, nullable=True)
+    eligible = Column(Boolean, nullable=False, default=False, index=True)
+    status = Column(Text, nullable=False)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    state_snapshot_json = Column(JSON, nullable=False, default=dict)
+    applied_components_json = Column(JSON, nullable=False, default=list)
+    published_production_lambda_json = Column(JSON, nullable=True)
+    published_production_probabilities_json = Column(JSON, nullable=True)
+    control_lambda_json = Column(JSON, nullable=True)
+    control_probabilities_json = Column(JSON, nullable=True)
+    candidate_lambda_json = Column(JSON, nullable=True)
+    candidate_probabilities_json = Column(JSON, nullable=True)
+    used_for_final_prediction = Column(Boolean, nullable=False, default=False)
+    production_allowed = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('CAPTURED','REFERENCE_STATE','INELIGIBLE','INSUFFICIENT_EVIDENCE','DISABLED')",
+            name="ck_domestic_cup_match_state_shadow_status",
+        ),
+        CheckConstraint(
+            "used_for_final_prediction = 0",
+            name="ck_domestic_cup_match_state_shadow_not_final",
+        ),
+        CheckConstraint(
+            "production_allowed = 0",
+            name="ck_domestic_cup_match_state_shadow_not_production",
+        ),
+        Index(
+            "ix_domestic_cup_match_state_shadow_comp_season",
+            "competition_key", "season_key",
+        ),
+    )
+
+
+class DomesticCupMatchStateShadowResult(Base):
+    """Append-only regulation-time settlement for a frozen state snapshot."""
+
+    __tablename__ = "domestic_cup_match_state_shadow_results"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id = Column(
+        Integer,
+        ForeignKey("domestic_cup_match_state_shadow_snapshots.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    regulation_home_score = Column(Integer, nullable=False)
+    regulation_away_score = Column(Integer, nullable=False)
+    result_1x2 = Column(Text, nullable=False)
+    control_poisson_nll = Column(Float, nullable=False)
+    candidate_poisson_nll = Column(Float, nullable=False)
+    control_goal_mae = Column(Float, nullable=False)
+    candidate_goal_mae = Column(Float, nullable=False)
+    control_brier_1x2 = Column(Float, nullable=False)
+    candidate_brier_1x2 = Column(Float, nullable=False)
+    control_brier_btts = Column(Float, nullable=False)
+    candidate_brier_btts = Column(Float, nullable=False)
+    control_brier_over25 = Column(Float, nullable=False)
+    candidate_brier_over25 = Column(Float, nullable=False)
+    evaluated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "result_1x2 IN ('HOME','DRAW','AWAY')",
+            name="ck_domestic_cup_match_state_shadow_result_1x2",
+        ),
+    )
+
+
 class DomesticCupStrengthShadowSnapshot(Base):
     """Immutable prematch evidence for cross-division strength research."""
 

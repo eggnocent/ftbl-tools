@@ -88,6 +88,7 @@ def build_prediction_readiness(
     required_markets: tuple[str, ...] | None = None,
     match_league: str | None = None,
     competition_context: dict[str, Any] | None = None,
+    domestic_cup_match_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build market readiness from core inputs, not graph completeness alone."""
     audit = audit_snapshot or {}
@@ -132,6 +133,17 @@ def build_prediction_readiness(
             "CUP_CONTEXT_UNAVAILABLE",
             "CUP_LEGACY_STATS_FALLBACK",
         ])
+
+    if domestic_cup_match_state:
+        advisory_reason_codes.extend(
+            str(code)
+            for code in (domestic_cup_match_state.get("reason_codes") or [])
+            if str(code).startswith("CUP_MATCH_STATE_")
+        )
+        if domestic_cup_match_state.get("resolution_status") != "READY":
+            advisory_reason_codes.append("CUP_MATCH_STATE_NOT_READY")
+    elif is_domestic_cup:
+        advisory_reason_codes.append("CUP_MATCH_STATE_UNAVAILABLE")
 
     model_probability_available = _model_probability_available(model_result)
     if model_result is not None and not model_probability_available:
@@ -295,6 +307,7 @@ def build_current_prediction_readiness(
         if isinstance(candidate, dict):
             model_result["best_bet"] = candidate
 
+    competition_context = _current_competition_context(db, match)
     return build_prediction_readiness(
         audit_snapshot=build_audit_snapshot(db, int(match.id)),
         market_odds=get_odds_summary(match.id, db),
@@ -302,7 +315,10 @@ def build_current_prediction_readiness(
         persist_requested=False,
         backtest=False,
         match_league=getattr(match, "league", None),
-        competition_context=_current_competition_context(db, match),
+        competition_context=competition_context,
+        domestic_cup_match_state=_current_domestic_cup_match_state(
+            db, match, competition_context,
+        ),
     )
 
 
@@ -319,6 +335,32 @@ def _current_competition_context(db, match) -> dict[str, Any] | None:
     except Exception as exc:
         logger.warning(
             "Cup context unavailable for readiness match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None
+
+
+def _current_domestic_cup_match_state(
+    db,
+    match,
+    competition_context: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    try:
+        from backend.services.domestic_cup_match_state import (
+            resolve_domestic_cup_match_state,
+        )
+        state = resolve_domestic_cup_match_state(
+            db,
+            match,
+            competition_context,
+            as_of=min(match.match_date, datetime.utcnow())
+            if getattr(match, "match_date", None) else datetime.utcnow(),
+        )
+        return state.to_dict() if state else None
+    except Exception as exc:
+        logger.warning(
+            "Cup match state unavailable for readiness match_id=%s: %s",
             getattr(match, "id", None),
             exc,
         )

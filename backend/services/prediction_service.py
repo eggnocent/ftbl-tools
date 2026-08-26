@@ -487,6 +487,22 @@ class PredictionService:
                     "       [CupContext] resolve failed; legacy fallback retained: %s",
                     _competition_context_err,
                 )
+        _domestic_cup_match_state = None
+        try:
+            from backend.services.domestic_cup_match_state import (
+                resolve_domestic_cup_match_state,
+            )
+            _domestic_cup_match_state = resolve_domestic_cup_match_state(
+                self.db,
+                match,
+                _competition_context,
+                as_of=_history_cutoff or datetime.utcnow(),
+            )
+        except Exception as _cup_state_err:
+            logger.warning(
+                "       [CupMatchState] resolve failed (production unaffected): %s",
+                _cup_state_err,
+            )
         _input_scope = resolve_prediction_input_scope(
             match,
             _competition_context,
@@ -822,6 +838,7 @@ class PredictionService:
 
         _input_scope_payload = None
         _domestic_cup_strength_shadow = None
+        _domestic_cup_match_state_shadow = None
         if _input_scope.domestic_cup:
             _input_scope_payload = _input_scope.to_dict()
             _input_scope_payload["home"]["history_sample_size"] = _home_history.sample_size
@@ -2010,6 +2027,30 @@ class PredictionService:
                     _cup_shadow_err,
                 )
 
+        if _domestic_cup_match_state is not None:
+            try:
+                from backend.core.prediction.domestic_cup_match_state_shadow import (
+                    build_match_state_shadow,
+                )
+                _domestic_cup_match_state_shadow = build_match_state_shadow(
+                    match_state=_domestic_cup_match_state.to_dict(),
+                    production_poisson=result.get("poisson_probs"),
+                    kickoff_at=match.match_date,
+                    captured_at=_now_wib_naive(),
+                )
+                if _feature_snapshot:
+                    _feature_snapshot["domestic_cup_match_state"] = (
+                        _domestic_cup_match_state.to_dict()
+                    )
+                    _feature_snapshot["domestic_cup_match_state_shadow"] = (
+                        _domestic_cup_match_state_shadow
+                    )
+            except Exception as _cup_state_shadow_err:
+                logger.warning(
+                    "       [CupMatchStateShadow] capture failed (production unaffected): %s",
+                    _cup_state_shadow_err,
+                )
+
         # Tulis snapshot vote (APPEND-ONLY). Ditulis DI SINI, bukan di llm_service,
         # supaya modul itu tetap bebas-DB. Gagal menulis TIDAK boleh menjatuhkan
         # prediksi — ini observabilitas, bukan jalur keputusan.
@@ -2076,6 +2117,10 @@ class PredictionService:
                 match_league=match.league,
                 competition_context=(
                     _competition_context.to_dict() if _competition_context else None
+                ),
+                domestic_cup_match_state=(
+                    _domestic_cup_match_state.to_dict()
+                    if _domestic_cup_match_state else None
                 ),
             )
             if _input_scope_payload is not None:
@@ -2756,6 +2801,29 @@ class PredictionService:
                     _cup_shadow_persist_err,
                 )
 
+        if (
+            persist
+            and not backtest
+            and _domestic_cup_match_state_shadow is not None
+            and _domestic_cup_match_state_shadow.get("status") != "DISABLED"
+        ):
+            try:
+                from backend.services.domestic_cup_match_state_shadow_service import (
+                    persist_match_state_shadow,
+                )
+                persist_match_state_shadow(
+                    self.db,
+                    prediction_id=llm_budget_id,
+                    match=match,
+                    shadow=_domestic_cup_match_state_shadow,
+                )
+            except Exception as _cup_state_shadow_persist_err:
+                self.db.rollback()
+                logger.warning(
+                    "       [CupMatchStateShadow] persist failed (production unaffected): %s",
+                    _cup_state_shadow_persist_err,
+                )
+
         out = {
             "match_id": match_id,
             "home_team": match.home_team,
@@ -2819,6 +2887,11 @@ class PredictionService:
             "source_arbitration_eval": _source_arbitration_eval,
             "domestic_cup_input_scope": _input_scope_payload,
             "domestic_cup_strength_shadow": _domestic_cup_strength_shadow,
+            "domestic_cup_match_state": (
+                _domestic_cup_match_state.to_dict()
+                if _domestic_cup_match_state else None
+            ),
+            "domestic_cup_match_state_shadow": _domestic_cup_match_state_shadow,
         }
         _dq = out["data_quality"]
         logger.info(

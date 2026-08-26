@@ -1,0 +1,17 @@
+{
+  "coefficient_version": null,
+  "evidence_mode": "RECONSTRUCTED",
+  "minimums": {
+    "holdout_matches_per_factor": 15,
+    "overall_valid_matches": 100,
+    "training_matches_per_factor": 30
+  },
+  "neutral_log_effects": {},
+  "policy_version": "domestic_cup_match_state_shadow_v1",
+  "production_allowed": false,
+  "reason_codes": [
+    "MATCH_STATE_HISTORICAL_SAMPLE_GATE_FAILED"
+  ],
+  "state_log_effects": {},
+  "status": "INSUFFICIENT_EVIDENCE"
+}
