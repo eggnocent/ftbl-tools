@@ -22,6 +22,13 @@ export interface DomesticCupPolicyMatchState {
   venue_mode?: string | null
   resolution_status?: string | null
   evidence_mode?: string | null
+  stage_code?: string | null
+  round_code?: string | null
+  tie_id?: string | null
+  format_family?: string | null
+  format_resolution_status?: string | null
+  parent_resolution_status?: string | null
+  format_evidence_mode?: string | null
   aggregate?: {
     home?: number | null
     away?: number | null
@@ -92,6 +99,13 @@ export interface DomesticCupPolicyStatus {
   candidate_probabilities?: Record<string, DomesticCupMarketProbabilities | null>
   published_lambda?: { home?: number; away?: number } | null
   published_probabilities?: DomesticCupMarketProbabilities | null
+  profile_selection?: {
+    status?: string | null
+    level?: 'COMPETITION' | 'FORMAT_FAMILY' | 'GLOBAL' | 'LEGACY_GLOBAL' | 'CONTROL' | string | null
+    profile_key?: string | null
+    competition_key?: string | null
+    format_family?: string | null
+  } | null
   applied_components?: string[]
   reason_codes?: string[]
   components?: Record<string, DomesticCupPolicyComponent>

@@ -26,6 +26,14 @@ import pytest
 NOW = datetime(2026, 8, 26, 12, 0)
 
 
+def _format_ready_state():
+    return {
+        "format_resolution_status": "READY",
+        "parent_resolution_status": "READY",
+        "format_evidence_mode": "FORWARD_PIT",
+    }
+
+
 def _db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
@@ -87,7 +95,7 @@ def test_unsettled_publication_violation_invalidates_the_current_cycle():
             "home": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 3},
             "away": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 2},
         },
-        match_state={},
+        match_state=_format_ready_state(),
         pre_match_state_lambda={"home": 1.1, "away": 1.0},
         legacy_published_lambda={"home": 1.1, "away": 1.0},
         strength_artifact={
@@ -151,7 +159,7 @@ def test_unsettled_probability_mismatch_invalidates_the_current_cycle():
             "home": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 3},
             "away": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 4},
         },
-        match_state={},
+        match_state=_format_ready_state(),
         pre_match_state_lambda={"home": 1.1, "away": 1.0},
         legacy_published_lambda={"home": 1.1, "away": 1.0},
         strength_artifact={
@@ -221,7 +229,7 @@ def test_evidence_cycle_quarantines_legacy_policy_rows_from_current_gates():
                 "home": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 3},
                 "away": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 4},
             },
-            match_state={},
+            match_state=_format_ready_state(),
             pre_match_state_lambda={"home": 1.1, "away": 1.0},
             legacy_published_lambda={"home": 1.1, "away": 1.0},
             strength_artifact={

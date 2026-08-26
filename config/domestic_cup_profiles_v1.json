@@ -1,0 +1,66 @@
+{
+  "profile_schema_version": 1,
+  "policy_version": "domestic_cup_strength_shadow_v2",
+  "coefficient_version": "domestic_cup_profiles_359565aaa177_v1",
+  "status": "SHADOW",
+  "production_allowed": false,
+  "evidence_mode": "RESEARCH_RECONSTRUCTED",
+  "fallback_order": ["COMPETITION", "FORMAT_FAMILY", "GLOBAL", "CONTROL"],
+  "profile_gates": {
+    "minimum_matches": 60,
+    "minimum_cross_division_matches": 30,
+    "minimum_holdout_matches": 15
+  },
+  "beta_per_level": 0.300388602,
+  "beta_ci95": [0.192055707, 0.408721498],
+  "standard_error": 0.055271885,
+  "training_method": "penalized_poisson_hierarchical_profile_v1",
+  "format_rule_version": "domestic_cup_formats_v1",
+  "format_rule_checksum": "359565aaa17748d921b3fd186b52f1dc577634044311f7baf5ca5df2e681ffe6",
+  "profiles": {
+    "competitions": {},
+    "format_families": {},
+    "global": {
+      "profile_key": "GLOBAL",
+      "status": "SHADOW",
+      "eligible": true,
+      "beta_per_level": 0.300388602,
+      "effects": {
+        "neutral": {"home": 0.0, "away": 0.0},
+        "two_leg": {"home": 0.0, "away": 0.0},
+        "second_leg": {"home": 0.0, "away": 0.0}
+      },
+      "sample": {
+        "training_matches": 191,
+        "cross_division_matches": 110,
+        "holdout_matches": 63
+      }
+    }
+  },
+  "rejected_profile_counts": {
+    "reason": "Exact competition and format-family profiles are emitted only after all 60/30/15 gates pass; current artifact deliberately falls back to the pooled global profile.",
+    "competition_profiles": 15,
+    "format_family_profiles": 10
+  },
+  "dataset": {
+    "competitions": [
+      "Carabao Cup",
+      "Copa Chile",
+      "Copa Colombia",
+      "Copa del Rey",
+      "Copa do Brasil",
+      "Coppa Italia",
+      "Coupe de France",
+      "DFB-Pokal",
+      "FA Cup",
+      "KNVB Cup",
+      "Scottish League Cup",
+      "US Open Cup"
+    ],
+    "training_matches": 191,
+    "cross_division_matches": 110,
+    "holdout_matches": 63,
+    "evaluation_as_of": "2026-08-26T00:00:00"
+  },
+  "reason_codes": ["EXACT_PROFILES_BELOW_GATE", "FORMAT_FAMILY_PROFILES_BELOW_GATE"]
+}

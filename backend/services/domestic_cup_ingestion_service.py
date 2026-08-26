@@ -6,6 +6,7 @@ from typing import Any, Mapping
 
 from sqlalchemy.orm import Session
 
+from backend.core.domestic_competitions import competition_spec
 from backend.models.database import Match
 
 
@@ -22,6 +23,9 @@ def persist_fixture_domestic_cup_evidence(
     transaction makes all three additive records succeed or fail together,
     so a partially deployed schema cannot poison the outer fixture upsert.
     """
+    spec = competition_spec(getattr(match, "league", None))
+    if not spec or spec.kind != "DOMESTIC_CUP":
+        return {"captured": False, "reason_codes": ["NOT_DOMESTIC_CUP"]}
     observation = fixture.get("competition_context")
     if not isinstance(observation, Mapping):
         return {"captured": False, "reason_codes": ["CONTEXT_OBSERVATION_MISSING"]}

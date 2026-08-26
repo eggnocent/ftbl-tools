@@ -39,17 +39,46 @@ _MANIFEST = {
     "version": MIGRATION_VERSION,
     "name": MIGRATION_NAME,
     "tables": {
-        model.__tablename__: {
-            "columns": [column.name for column in model.__table__.columns],
-            "indexes": sorted(
-                index.name for index in model.__table__.indexes if index.name
-            ),
-            "constraints": sorted(
-                constraint.name
-                for constraint in model.__table__.constraints
-                if constraint.name
-            ),
-        }
+        model.__tablename__: (
+            {
+                "columns": [
+                    "id", "observation_id", "match_id", "provider", "source",
+                    "evidence_mode", "competition_key", "season_key",
+                    "observed_at", "ingested_at", "round_name", "round_number",
+                    "tie_format", "leg_number", "venue_mode", "neutral_site",
+                    "regulation_home_score", "regulation_away_score",
+                    "result_period_status", "raw_payload_hash",
+                    "reason_codes_json", "provenance_json", "created_at",
+                ],
+                "indexes": [
+                    "ix_domestic_cup_match_state_obs_match_time",
+                    "ix_domestic_cup_match_state_observations_competition_key",
+                    "ix_domestic_cup_match_state_observations_evidence_mode",
+                    "ix_domestic_cup_match_state_observations_match_id",
+                    "ix_domestic_cup_match_state_observations_observation_id",
+                    "ix_domestic_cup_match_state_observations_observed_at",
+                    "ix_domestic_cup_match_state_observations_provider",
+                    "ix_domestic_cup_match_state_observations_season_key",
+                ],
+                "constraints": [
+                    "ck_domestic_cup_match_state_observation_mode",
+                    "ck_domestic_cup_match_state_observation_period",
+                    "ck_domestic_cup_match_state_observation_tie",
+                    "ck_domestic_cup_match_state_observation_venue",
+                ],
+            }
+            if model is DomesticCupMatchStateObservation else
+            {
+                "columns": [column.name for column in model.__table__.columns],
+                "indexes": sorted(
+                    index.name for index in model.__table__.indexes if index.name
+                ),
+                "constraints": sorted(
+                    constraint.name for constraint in model.__table__.constraints
+                    if constraint.name
+                ),
+            }
+        )
         for model in _MODELS
     },
     "triggers": [name for name, _, _ in _TRIGGERS],

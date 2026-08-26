@@ -43,6 +43,10 @@ def _match_state() -> dict:
         "venue_mode": "HOME",
         "resolution_status": "READY",
         "evidence_mode": "FORWARD_PIT",
+        "format_resolution_status": "READY",
+        "parent_resolution_status": "READY",
+        "format_evidence_mode": "FORWARD_PIT",
+        "format_family": "MIXED_KNOCKOUT_SINGLE_FINAL",
     }
 
 
@@ -276,6 +280,36 @@ def test_full_authority_fails_closed_for_reconstructed_state_evidence():
     assert decision.effective_arm == "CONTROL"
     assert decision.published_lambda == {"home": 1.2, "away": 0.8}
     assert "DOMESTIC_CUP_MATCH_STATE_FORWARD_EVIDENCE_REQUIRED" in decision.reason_codes
+
+
+def test_full_strength_authority_fails_closed_for_reconstructed_format_rule():
+    state = _match_state()
+    state["format_evidence_mode"] = "RECONSTRUCTED"
+    decision = evaluate_domestic_cup_policy(
+        match_id=49185,
+        kickoff_at=NOW + timedelta(days=1),
+        captured_at=NOW,
+        input_scope=_input_scope(),
+        match_state=state,
+        pre_match_state_lambda={"home": 1.5, "away": 1.0},
+        legacy_published_lambda={"home": 1.2, "away": 0.8},
+        strength_artifact=_strength_artifact(),
+        match_state_artifact=_state_artifact(),
+        rollout_authority={
+            "strength": {
+                "state": "FULL",
+                "policy_checksum": DOMESTIC_CUP_POLICY_CHECKSUM,
+                "artifact_versions": {"strength": "strength-test-v1"},
+            },
+            "match_state": {"state": "SHADOW"},
+            "joint": {"state": "SHADOW"},
+        },
+        market_model_context=_market_model_context(),
+    )
+
+    assert decision.effective_arm == "CONTROL"
+    assert decision.used_for_final_prediction is False
+    assert "DOMESTIC_CUP_FORMAT_FORWARD_EVIDENCE_REQUIRED" in decision.reason_codes
 
 
 def test_full_strength_authority_fails_closed_when_scope_evidence_mode_is_missing():

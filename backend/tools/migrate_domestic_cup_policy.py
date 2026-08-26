@@ -55,17 +55,49 @@ _MANIFEST = {
     "policy_version": SCHEMA_POLICY_VERSION,
     "policy_checksum": SCHEMA_POLICY_CHECKSUM,
     "tables": {
-        model.__tablename__: {
-            "columns": [column.name for column in model.__table__.columns],
-            "indexes": sorted(
-                index.name for index in model.__table__.indexes if index.name
-            ),
-            "constraints": sorted(
-                constraint.name
-                for constraint in model.__table__.constraints
-                if constraint.name
-            ),
-        }
+        model.__tablename__: (
+            {
+                "columns": [
+                    "id", "decision_id", "prediction_id", "match_id",
+                    "competition_key", "season_key", "kickoff_at", "captured_at",
+                    "is_pre_kickoff", "policy_version", "policy_checksum",
+                    "status", "effective_arm", "input_scope_json",
+                    "match_state_json", "configured_authority_json",
+                    "assignment_json", "candidate_lambdas_json",
+                    "candidate_probabilities_json", "legacy_published_lambda_json",
+                    "published_lambda_json", "published_probabilities_json",
+                    "applied_components_json", "artifact_versions_json",
+                    "reason_codes_json", "production_effect",
+                    "used_for_final_prediction", "created_at",
+                ],
+                "indexes": [
+                    "ix_domestic_cup_policy_decision_comp_season",
+                    "ix_domestic_cup_policy_decisions_captured_at",
+                    "ix_domestic_cup_policy_decisions_competition_key",
+                    "ix_domestic_cup_policy_decisions_decision_id",
+                    "ix_domestic_cup_policy_decisions_effective_arm",
+                    "ix_domestic_cup_policy_decisions_match_id",
+                    "ix_domestic_cup_policy_decisions_prediction_id",
+                    "ix_domestic_cup_policy_decisions_season_key",
+                    "ix_domestic_cup_policy_decisions_status",
+                ],
+                "constraints": [
+                    "ck_domestic_cup_policy_decision_arm",
+                    "ck_domestic_cup_policy_decision_effect",
+                ],
+            }
+            if model is DomesticCupPolicyDecisionRow else
+            {
+                "columns": [column.name for column in model.__table__.columns],
+                "indexes": sorted(
+                    index.name for index in model.__table__.indexes if index.name
+                ),
+                "constraints": sorted(
+                    constraint.name for constraint in model.__table__.constraints
+                    if constraint.name
+                ),
+            }
+        )
         for model in _MODELS
     },
     "triggers": [name for name, _, _ in _TRIGGERS],

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 from typing import Any
@@ -116,9 +116,25 @@ def backfill_match_competition_contexts(
     last_match_id = checkpoint
     persisted = 0
     for index, match in enumerate(rows, start=1):
-        context = resolve_match_competition_context(db, match, as_of=datetime.utcnow())
+        reconstructed_at = datetime.now(UTC).replace(tzinfo=None)
+        context = resolve_match_competition_context(
+            db,
+            match,
+            as_of=reconstructed_at,
+        )
         if context is None:
             continue
+        # Enrichment discovered by this offline pass must never masquerade as
+        # forward evidence.  Existing provider evidence retains its own mode.
+        context = replace(
+            context,
+            format_evidence_mode="RECONSTRUCTED",
+            provenance={
+                **dict(context.provenance),
+                "format_rule_evidence_mode": "RECONSTRUCTED",
+                "format_rule_backfill_source": "domestic_cup_format_registry_backfill",
+            },
+        )
         status_counts[context.resolution_status] += 1
         reason_counts.update(context.reason_codes)
         if match.status == "scheduled" and context.resolution_status != "READY":
@@ -141,7 +157,7 @@ def backfill_match_competition_contexts(
                 last_match_id = int(match.id)
                 _write_checkpoint(checkpoint_file, {
                     "last_match_id": last_match_id,
-                    "updated_at": datetime.utcnow().isoformat(),
+                    "updated_at": datetime.now(UTC).isoformat(),
                     "completed": False,
                 })
         last_match_id = int(match.id)
@@ -149,7 +165,7 @@ def backfill_match_competition_contexts(
         db.commit()
         _write_checkpoint(checkpoint_file, {
             "last_match_id": last_match_id,
-            "updated_at": datetime.utcnow().isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
             "completed": True,
         })
     return {

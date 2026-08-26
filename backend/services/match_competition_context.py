@@ -6,7 +6,8 @@ persist its returned value, so prediction calls never acquire hidden writes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
+import hashlib
 import re
 from typing import Any, Mapping
 
@@ -19,7 +20,13 @@ from backend.core.domestic_competitions import (
     competition_spec,
     domestic_leagues_for_competition,
     parse_round_number,
-    resolve_cup_format_rule,
+)
+from backend.core.domestic_cup_formats import (
+    DOMESTIC_CUP_FORMAT_CHECKSUM,
+    DOMESTIC_CUP_FORMAT_VERSION,
+    canonical_round_code,
+    canonical_stage_code,
+    resolve_domestic_cup_format,
 )
 from backend.core.league_seasons import canonical_season_from_name
 from backend.models.database import (
@@ -40,7 +47,7 @@ from backend.services.team_identity_service import (
 )
 
 
-RESOLVER_VERSION = "domestic_cup_context_v2"
+RESOLVER_VERSION = "domestic_cup_context_v3"
 
 
 @dataclass(frozen=True)
@@ -83,6 +90,15 @@ class MatchCompetitionContext:
     leg_number: int | None
     venue_mode: str
     resolution_status: str
+    stage_code: str | None = None
+    round_code: str | None = None
+    tie_id: str | None = None
+    format_family: str | None = None
+    format_resolution_status: str = "UNRESOLVED"
+    parent_resolution_status: str = "UNRESOLVED"
+    format_rule_version: str | None = None
+    format_rule_checksum: str | None = None
+    format_evidence_mode: str = "FORWARD_PIT"
     reason_codes: tuple[str, ...] = ()
     provenance: Mapping[str, Any] = field(default_factory=dict)
     resolver_version: str = RESOLVER_VERSION
@@ -106,11 +122,20 @@ class MatchCompetitionContext:
             "away_pyramid_level": self.away.pyramid_level,
             "division_gap": self.division_gap,
             "higher_division_side": self.higher_division_side,
+            "stage_code": self.stage_code,
             "round_name": self.round_name,
+            "round_code": self.round_code,
             "round_number": self.round_number,
+            "tie_id": self.tie_id,
             "tie_format": self.tie_format,
             "leg_number": self.leg_number,
             "venue_mode": self.venue_mode,
+            "format_family": self.format_family,
+            "format_resolution_status": self.format_resolution_status,
+            "parent_resolution_status": self.parent_resolution_status,
+            "format_rule_version": self.format_rule_version,
+            "format_rule_checksum": self.format_rule_checksum,
+            "format_evidence_mode": self.format_evidence_mode,
             "resolution_status": self.resolution_status,
             "reason_codes": list(self.reason_codes),
             "provenance": dict(self.provenance),
@@ -294,11 +319,45 @@ def _leg_number_from_round(round_name: str | None) -> int | None:
     return None
 
 
+def _canonical_round_number(value: Any, round_name: str | None) -> int | None:
+    explicit = _int_or_none(value)
+    parsed = parse_round_number(round_name)
+    leg = _leg_number_from_round(round_name)
+    if explicit is not None and parsed is None and leg == explicit:
+        # Old v2 rows accidentally materialised the leg ordinal as the round.
+        # The collision is ambiguous, so fail closed until a real stage arrives.
+        return None
+    return explicit if explicit is not None else parsed
+
+
 def _tie_round_key(round_name: str | None) -> str:
     text = str(round_name or "").casefold()
     text = re.sub(r"\b(?:1st|2nd|first|second)\s+leg\b", " ", text)
     text = re.sub(r"\b(?:tied|level|leading|trailing)\s+on\s+aggregate\b", " ", text)
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def canonical_domestic_tie_id(
+    *,
+    competition_key: str,
+    season_key: str | None,
+    round_code: str | None,
+    home_canonical_team_id: int | None,
+    away_canonical_team_id: int | None,
+) -> str | None:
+    """Build a stable tie identity only from canonical, non-temporal keys."""
+    if (
+        not season_key or not round_code
+        or home_canonical_team_id is None or away_canonical_team_id is None
+        or home_canonical_team_id == away_canonical_team_id
+    ):
+        return None
+    low, high = sorted((int(home_canonical_team_id), int(away_canonical_team_id)))
+    material = (
+        f"domestic-cup-tie-v1:{competition_key}:{season_key}:"
+        f"{round_code}:{low}:{high}"
+    )
+    return "dcup_" + hashlib.sha256(material.encode()).hexdigest()[:32]
 
 
 def _bool_or_none(value: Any) -> bool | None:
@@ -408,11 +467,15 @@ def _state_observations(
     ).all()
     return [
         {
+            "stage_code": getattr(row, "stage_code", None),
             "round_name": row.round_name,
+            "round_code": getattr(row, "round_code", None),
             "round_number": row.round_number,
+            "tie_id": getattr(row, "tie_id", None),
             "tie_format": row.tie_format if row.tie_format != "UNKNOWN" else None,
             "leg_number": row.leg_number,
             "venue_mode": row.venue_mode if row.venue_mode != "UNKNOWN" else None,
+            "format_family": getattr(row, "format_family", None),
             "neutral_site": row.neutral_site,
             "source": row.source or f"{row.provider}_match_state_observation",
             "observed_at": row.observed_at,
@@ -441,23 +504,29 @@ def _existing_observation(
         return {}
     provenance = dict(row.provenance_json or {})
     return {
+        "stage_code": getattr(row, "stage_code", None),
         "round_name": row.round_name,
+        "round_code": getattr(row, "round_code", None),
         "round_number": row.round_number,
+        "tie_id": getattr(row, "tie_id", None),
         "tie_format": row.tie_format if row.tie_format != "UNKNOWN" else None,
         "leg_number": row.leg_number,
         "venue_mode": row.venue_mode if row.venue_mode != "UNKNOWN" else None,
+        "format_family": getattr(row, "format_family", None),
         "source": provenance.get("match_metadata_source") or "persisted_context",
         "observed_at": row.observed_at,
+        # A current-row backfill is not contemporaneous evidence merely because
+        # it was written before a later API read.  Preserve its explicit mode.
         "evidence_mode": (
             "RECONSTRUCTED" if after_cutoff
-            else provenance.get("match_metadata_evidence_mode") or "FORWARD_PIT"
+            else provenance.get("match_metadata_evidence_mode") or "RECONSTRUCTED"
         ),
     }
 
 
 _OBSERVATION_FIELDS = (
-    "round_name", "round_number", "tie_format", "leg_number",
-    "venue_mode", "neutral_site",
+    "stage_code", "round_name", "round_code", "round_number", "tie_id",
+    "tie_format", "leg_number", "venue_mode", "neutral_site", "format_family",
 )
 
 
@@ -578,8 +647,16 @@ def resolve_match_competition_context(
     )
 
     round_name = observation.get("round_name")
-    round_number = _int_or_none(observation.get("round_number")) or parse_round_number(round_name)
+    round_number = _canonical_round_number(
+        observation.get("round_number"), round_name,
+    )
     round_name = canonical_round_name(round_name, round_number)
+    round_code = str(observation.get("round_code") or "").strip().upper() or canonical_round_code(
+        round_name, round_number,
+    )
+    stage_code = str(observation.get("stage_code") or "").strip().upper() or canonical_stage_code(
+        round_code,
+    )
     leg_number = _int_or_none(observation.get("leg_number")) or _leg_number_from_round(round_name)
     tie_format = str(observation.get("tie_format") or "UNKNOWN").upper()
     if tie_format not in {"SINGLE_LEG", "TWO_LEG"}:
@@ -589,15 +666,33 @@ def resolve_match_competition_context(
         neutral = _bool_or_none(observation.get("neutral_site"))
         venue_mode = "NEUTRAL" if neutral is True else "HOME" if neutral is False else "UNKNOWN"
 
-    rule = resolve_cup_format_rule(cup_spec.name, season, round_name, round_number)
+    format_lookup = resolve_domestic_cup_format(
+        cup_spec.name,
+        season,
+        round_name,
+        round_number,
+        observed_at=decision_at,
+    )
+    rule = format_lookup.rule
     match_metadata_source = observation.get("source")
+    format_conflicts: list[str] = []
     if rule:
+        if tie_format != "UNKNOWN" and tie_format != rule.tie_format:
+            format_conflicts.append("CUP_TIE_FORMAT_RULE_CONFLICT")
+        if venue_mode != "UNKNOWN" and venue_mode != rule.venue_mode:
+            format_conflicts.append("CUP_VENUE_RULE_CONFLICT")
+        if stage_code and stage_code != rule.stage_code:
+            format_conflicts.append("CUP_STAGE_RULE_CONFLICT")
         if tie_format == "UNKNOWN":
             tie_format = rule.tie_format
             match_metadata_source = match_metadata_source or rule.source
         if venue_mode == "UNKNOWN":
             venue_mode = rule.venue_mode
             match_metadata_source = match_metadata_source or rule.source
+        if not stage_code:
+            stage_code = rule.stage_code
+        if not round_code:
+            round_code = rule.round_code
 
     if venue_mode == "UNKNOWN":
         venue = db.query(MatchVenueContext).filter(
@@ -636,12 +731,57 @@ def resolve_match_competition_context(
     metadata_evidence_mode = str(
         observation.get("evidence_mode") or "FORWARD_PIT"
     ).upper()
+    persisted_provenance = dict(getattr(persisted, "provenance_json", None) or {})
+    format_evidence_mode = str(
+        incoming_observation.get("format_rule_evidence_mode")
+        or persisted_provenance.get("format_rule_evidence_mode")
+        or metadata_evidence_mode
+    ).upper()
+    if format_evidence_mode not in {"FORWARD_PIT", "RECONSTRUCTED"}:
+        format_evidence_mode = "RECONSTRUCTED"
     if metadata_evidence_mode == "RECONSTRUCTED":
         reasons.append("CUP_MATCH_METADATA_RECONSTRUCTED")
 
-    if home.parent_competition_key is None or away.parent_competition_key is None:
+    reasons.extend(format_lookup.reason_codes)
+    reasons.extend(format_conflicts)
+
+    if home.ambiguous_candidates or away.ambiguous_candidates:
+        parent_status = "CONFLICT"
+    elif home.parent_competition_key is None or away.parent_competition_key is None:
+        parent_status = "UNRESOLVED"
+    elif home.stale or away.stale:
+        parent_status = "PARTIAL"
+    else:
+        parent_status = "READY"
+
+    if format_conflicts:
+        format_status = "CONFLICT"
+    elif tie_format in {"SINGLE_LEG", "TWO_LEG"} and venue_mode in {"HOME", "NEUTRAL"} and round_code:
+        format_status = "READY" if format_lookup.resolution_status == "READY" else "PARTIAL"
+    elif format_lookup.resolution_status in {"UNSUPPORTED", "UNRESOLVED"}:
+        format_status = format_lookup.resolution_status
+    else:
+        format_status = "UNRESOLVED"
+    if metadata_evidence_mode == "RECONSTRUCTED" and format_status == "READY":
+        format_status = "PARTIAL"
+
+    provider_tie_id = str(observation.get("tie_id") or "").strip() or None
+    deterministic_tie_id = canonical_domestic_tie_id(
+        competition_key=cup_spec.name,
+        season_key=season,
+        round_code=round_code,
+        home_canonical_team_id=match.home_canonical_team_id,
+        away_canonical_team_id=match.away_canonical_team_id,
+    )
+    tie_id = provider_tie_id or deterministic_tie_id
+    if tie_format == "TWO_LEG" and tie_id is None:
+        reasons.append("CUP_TIE_ID_UNRESOLVED")
+        if format_status == "READY":
+            format_status = "PARTIAL"
+
+    if parent_status in {"UNRESOLVED", "CONFLICT"}:
         status = "UNRESOLVED"
-    elif reasons:
+    elif parent_status != "READY" or format_status != "READY":
         status = "PARTIAL"
     else:
         status = "READY"
@@ -659,6 +799,13 @@ def resolve_match_competition_context(
             "field_evidence_modes", {},
         ),
         "format_rule_source": rule.source if rule else None,
+        "format_rule_sources": list(rule.source_urls) if rule else [],
+        "format_rule_version": DOMESTIC_CUP_FORMAT_VERSION,
+        "format_rule_checksum": DOMESTIC_CUP_FORMAT_CHECKSUM,
+        "format_rule_evidence_mode": format_evidence_mode,
+        "format_lookup_status": format_lookup.resolution_status,
+        "tie_id_source": "provider" if provider_tie_id else "deterministic_v1" if tie_id else None,
+        "deterministic_fallback_tie_id": deterministic_tie_id,
         "resolution_as_of": decision_at.isoformat(),
     }
     return MatchCompetitionContext(
@@ -668,6 +815,13 @@ def resolve_match_competition_context(
         higher_division_side=higher_side, round_name=round_name,
         round_number=round_number, tie_format=tie_format, leg_number=leg_number,
         venue_mode=venue_mode, resolution_status=status,
+        stage_code=stage_code, round_code=round_code, tie_id=tie_id,
+        format_family=(rule.format_family if rule else format_lookup.format_family),
+        format_resolution_status=format_status,
+        parent_resolution_status=parent_status,
+        format_rule_version=DOMESTIC_CUP_FORMAT_VERSION,
+        format_rule_checksum=DOMESTIC_CUP_FORMAT_CHECKSUM,
+        format_evidence_mode=format_evidence_mode,
         reason_codes=tuple(dict.fromkeys(reasons)), provenance=provenance,
         observed_at=observed_at,
     )
@@ -698,8 +852,11 @@ def persist_match_competition_context(
         "competition_key", "season_key", "country_code",
         "home_parent_competition_key", "home_pyramid_level",
         "away_parent_competition_key", "away_pyramid_level", "division_gap",
-        "higher_division_side", "round_name", "round_number", "tie_format",
-        "leg_number", "venue_mode", "resolution_status", "resolver_version",
+        "higher_division_side", "stage_code", "round_name", "round_code",
+        "round_number", "tie_id", "tie_format", "leg_number", "venue_mode",
+        "format_family", "format_resolution_status", "parent_resolution_status",
+        "format_rule_version", "format_rule_checksum", "resolution_status",
+        "resolver_version",
     ):
         setattr(row, key, payload[key])
     row.reason_codes_json = payload["reason_codes"]
@@ -725,11 +882,22 @@ def stored_match_competition_context(db: Session, match_id: int) -> dict[str, An
         "away_pyramid_level": row.away_pyramid_level,
         "division_gap": row.division_gap,
         "higher_division_side": row.higher_division_side,
+        "stage_code": getattr(row, "stage_code", None),
         "round_name": row.round_name,
+        "round_code": getattr(row, "round_code", None),
         "round_number": row.round_number,
+        "tie_id": getattr(row, "tie_id", None),
         "tie_format": row.tie_format,
         "leg_number": row.leg_number,
         "venue_mode": row.venue_mode,
+        "format_family": getattr(row, "format_family", None),
+        "format_resolution_status": getattr(row, "format_resolution_status", "UNRESOLVED"),
+        "parent_resolution_status": getattr(row, "parent_resolution_status", "UNRESOLVED"),
+        "format_rule_version": getattr(row, "format_rule_version", None),
+        "format_rule_checksum": getattr(row, "format_rule_checksum", None),
+        "format_evidence_mode": dict(row.provenance_json or {}).get(
+            "format_rule_evidence_mode", "RECONSTRUCTED",
+        ),
         "resolution_status": row.resolution_status,
         "reason_codes": list(row.reason_codes_json or []),
         "provenance": dict(row.provenance_json or {}),
@@ -749,19 +917,12 @@ def build_prediction_cup_context(
     single_match = context.tie_format == "SINGLE_LEG"
     first_leg = None
     aggregate = None
-    if context.tie_format == "TWO_LEG" and context.leg_number == 2 and match.match_date:
-        pair_by_id = None
-        if match.home_canonical_team_id and match.away_canonical_team_id:
-            pair_by_id = or_(
-                (Match.home_canonical_team_id == match.away_canonical_team_id)
-                & (Match.away_canonical_team_id == match.home_canonical_team_id),
-                (Match.home_canonical_team_id == match.home_canonical_team_id)
-                & (Match.away_canonical_team_id == match.away_canonical_team_id),
-            )
-        pair_by_name = or_(
-            (Match.home_team == match.away_team) & (Match.away_team == match.home_team),
-            (Match.home_team == match.home_team) & (Match.away_team == match.away_team),
-        )
+    if (
+        context.tie_format == "TWO_LEG"
+        and context.leg_number == 2
+        and context.tie_id
+        and match.match_date
+    ):
         query = db.query(Match, MatchCompetitionContextRow).join(
             MatchCompetitionContextRow,
             MatchCompetitionContextRow.match_id == Match.id,
@@ -769,17 +930,14 @@ def build_prediction_cup_context(
             Match.league == match.league,
             Match.season == match.season,
             Match.status == "finished",
-            Match.match_date >= match.match_date - timedelta(days=35),
             Match.match_date < match.match_date,
             Match.id != match.id,
             MatchCompetitionContextRow.tie_format == "TWO_LEG",
-            pair_by_id if pair_by_id is not None else pair_by_name,
+            MatchCompetitionContextRow.tie_id == context.tie_id,
+            MatchCompetitionContextRow.leg_number == 1,
         )
         rows = query.order_by(Match.match_date.desc()).all()
-        current_round_key = _tie_round_key(context.round_name)
-        row = next((candidate for candidate, candidate_context in rows if (
-            _tie_round_key(candidate_context.round_name) == current_round_key
-        )), None)
+        row = rows[0][0] if len(rows) == 1 else None
         if row and row.home_score is not None and row.away_score is not None:
             first_leg = {
                 "home_team": row.home_team,
@@ -814,6 +972,7 @@ def build_prediction_cup_context(
 __all__ = (
     "MatchCompetitionContext", "RESOLVER_VERSION", "TeamCompetitionContext",
     "build_prediction_cup_context",
+    "canonical_domestic_tie_id",
     "persist_match_competition_context", "resolve_match_competition_context",
     "stored_match_competition_context",
 )

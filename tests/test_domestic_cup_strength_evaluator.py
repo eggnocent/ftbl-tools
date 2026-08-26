@@ -67,4 +67,10 @@ def test_evaluator_uses_strict_timestamp_split_and_never_promotes_artifact():
     assert report["artifact"]["beta_per_level"] > 0
     assert report["artifact"]["production_allowed"] is False
     assert report["artifact"]["evidence_mode"] == "RESEARCH_RECONSTRUCTED"
+    assert report["artifact"]["profile_schema_version"] == 1
+    assert report["artifact"]["fallback_order"] == [
+        "COMPETITION", "FORMAT_FAMILY", "GLOBAL", "CONTROL",
+    ]
+    assert report["artifact"]["profiles"]["global"]["eligible"] is True
+    assert report["artifact"]["profiles"]["competitions"]["FA Cup"]["eligible"] is True
     db.close()

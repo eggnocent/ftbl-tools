@@ -584,38 +584,26 @@ class PredictionService:
         # 1. Ambil & enrich stats
         logger.info(f"  [1/8] Loading team stats...")
         _competition_context = None
+        _domestic_cup_match_state = None
         if match.league in _ESPN_CUP_LEAGUES:
             try:
-                from backend.services.match_competition_context import (
-                    resolve_match_competition_context,
+                from backend.services.domestic_cup_state import (
+                    resolve_domestic_cup_state,
                 )
-                _competition_context = resolve_match_competition_context(
+                _domestic_state = resolve_domestic_cup_state(
                     self.db,
                     match,
                     as_of=_availability_cutoff,
+                    event_as_of=_history_cutoff,
                 )
-            except Exception as _competition_context_err:
+                if _domestic_state is not None:
+                    _competition_context = _domestic_state.context
+                    _domestic_cup_match_state = _domestic_state.match_state
+            except Exception as _cup_state_err:
                 logger.warning(
-                    "       [CupContext] resolve failed; legacy fallback retained: %s",
-                    _competition_context_err,
+                    "       [CupState] resolve failed; legacy fallback retained: %s",
+                    _cup_state_err,
                 )
-        _domestic_cup_match_state = None
-        try:
-            from backend.services.domestic_cup_match_state import (
-                resolve_domestic_cup_match_state,
-            )
-            _domestic_cup_match_state = resolve_domestic_cup_match_state(
-                self.db,
-                match,
-                _competition_context,
-                as_of=_availability_cutoff,
-                event_as_of=_history_cutoff,
-            )
-        except Exception as _cup_state_err:
-            logger.warning(
-                "       [CupMatchState] resolve failed (production unaffected): %s",
-                _cup_state_err,
-            )
         _input_scope = resolve_prediction_input_scope(
             match,
             _competition_context,

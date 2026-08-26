@@ -24,12 +24,30 @@ _MANIFEST = {
     "version": MIGRATION_VERSION,
     "name": MIGRATION_NAME,
     "table": MatchCompetitionContext.__tablename__,
-    "columns": [column.name for column in MatchCompetitionContext.__table__.columns],
-    "indexes": sorted(index.name for index in MatchCompetitionContext.__table__.indexes if index.name),
-    "constraints": sorted(
-        constraint.name for constraint in MatchCompetitionContext.__table__.constraints
-        if constraint.name
-    ),
+    # Frozen v2 contract.  Later additive columns belong to migration
+    # 20260827_001 and must never alter this historical checksum.
+    "columns": [
+        "id", "match_id", "competition_key", "season_key", "country_code",
+        "home_parent_competition_key", "home_pyramid_level",
+        "away_parent_competition_key", "away_pyramid_level", "division_gap",
+        "higher_division_side", "round_name", "round_number", "tie_format",
+        "leg_number", "venue_mode", "resolution_status", "reason_codes_json",
+        "provenance_json", "resolver_version", "observed_at", "created_at",
+        "updated_at",
+    ],
+    "indexes": [
+        "ix_match_comp_context_comp_season",
+        "ix_match_competition_contexts_away_parent_competition_key",
+        "ix_match_competition_contexts_competition_key",
+        "ix_match_competition_contexts_home_parent_competition_key",
+        "ix_match_competition_contexts_match_id",
+        "ix_match_competition_contexts_resolution_status",
+        "ix_match_competition_contexts_season_key",
+    ],
+    "constraints": [
+        "ck_match_comp_context_higher_side", "ck_match_comp_context_status",
+        "ck_match_comp_context_tie_format", "ck_match_comp_context_venue_mode",
+    ],
 }
 MIGRATION_CHECKSUM = hashlib.sha256(
     json.dumps(_MANIFEST, sort_keys=True, separators=(",", ":")).encode()

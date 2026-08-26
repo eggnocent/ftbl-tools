@@ -77,6 +77,41 @@ def test_apply_is_idempotent_without_duplicate_rows():
     assert db.query(MatchCompetitionContext).count() == 1
 
 
+def test_registry_backfill_is_explicitly_reconstructed():
+    db = _session()
+    _seed(db)
+    db.add(MatchCompetitionContext(
+        match_id=49185,
+        competition_key="Carabao Cup",
+        season_key="2026-2027",
+        country_code="ENG",
+        home_parent_competition_key="League One",
+        home_pyramid_level=3,
+        away_parent_competition_key="Championship",
+        away_pyramid_level=2,
+        division_gap=1,
+        higher_division_side="AWAY",
+        round_name="Second Round",
+        round_number=2,
+        tie_format="SINGLE_LEG",
+        venue_mode="HOME",
+        resolution_status="READY",
+        reason_codes_json=[],
+        provenance_json={"match_metadata_evidence_mode": "RECONSTRUCTED"},
+        resolver_version="domestic_cup_context_v2",
+        observed_at=datetime(2026, 8, 26),
+    ))
+    db.commit()
+
+    backfill_match_competition_contexts(db, apply=True, batch_size=1)
+
+    row = db.query(MatchCompetitionContext).one()
+    assert row.format_rule_version == "domestic_cup_formats_v1"
+    assert row.format_rule_checksum
+    assert row.provenance_json["match_metadata_evidence_mode"] == "RECONSTRUCTED"
+    assert "CUP_MATCH_METADATA_RECONSTRUCTED" in row.reason_codes_json
+
+
 def test_checkpoint_resumes_after_committed_cursor(tmp_path):
     db = _session()
     _seed(db)

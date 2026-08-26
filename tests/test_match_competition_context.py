@@ -240,6 +240,34 @@ def test_regular_league_is_not_applicable(db):
     assert resolve_match_competition_context(db, match, as_of=NOW) is None
 
 
+def test_provider_and_official_format_conflict_fails_closed(db):
+    match = _cup_match(id=60001)
+    db.add(match)
+    db.add_all([
+        _stat("Blackpool", 444, "League One", "2026-2027", 1, 60),
+        _stat("Lincoln City", 917, "Championship", "2026-2027", 1, 61),
+    ])
+    db.commit()
+
+    context = resolve_match_competition_context(
+        db,
+        match,
+        as_of=NOW,
+        provider_observation={
+            "source": "provider_fixture",
+            "round_name": "Semi-finals - 1st Leg",
+            "tie_format": "SINGLE_LEG",
+            "neutral_site": False,
+        },
+    )
+
+    assert context is not None
+    assert context.tie_format == "SINGLE_LEG", "provider evidence is retained for audit"
+    assert context.format_resolution_status == "CONFLICT"
+    assert context.resolution_status == "PARTIAL"
+    assert "CUP_TIE_FORMAT_RULE_CONFLICT" in context.reason_codes
+
+
 def test_single_leg_context_never_searches_or_labels_a_first_leg(db):
     match = _cup_match()
     db.add(match)
@@ -286,7 +314,7 @@ def test_two_leg_context_uses_same_season_canonical_pair_and_round(db):
     first_context = resolve_match_competition_context(
         db, first, as_of=NOW,
         provider_observation={
-            "round_name": "1st Leg", "tie_format": "TWO_LEG",
+            "round_name": "Semi-finals - 1st Leg", "tie_format": "TWO_LEG",
             "neutral_site": False, "source": "espn",
         },
     )
@@ -295,7 +323,7 @@ def test_two_leg_context_uses_same_season_canonical_pair_and_round(db):
     second_context = resolve_match_competition_context(
         db, second, as_of=NOW,
         provider_observation={
-            "round_name": "2nd Leg - Tied on aggregate", "tie_format": "TWO_LEG",
+            "round_name": "Semi-finals - 2nd Leg - Tied on aggregate", "tie_format": "TWO_LEG",
             "neutral_site": False, "source": "espn",
         },
     )

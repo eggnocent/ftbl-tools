@@ -264,11 +264,23 @@ class MatchCompetitionContext(Base):
     away_pyramid_level = Column(Integer, nullable=True)
     division_gap = Column(Integer, nullable=True)
     higher_division_side = Column(Text, nullable=False, default="UNKNOWN")
+    stage_code = Column(Text, nullable=True, index=True)
     round_name = Column(Text, nullable=True)
+    round_code = Column(Text, nullable=True, index=True)
     round_number = Column(Integer, nullable=True)
+    tie_id = Column(Text, nullable=True, index=True)
     tie_format = Column(Text, nullable=False, default="UNKNOWN")
     leg_number = Column(Integer, nullable=True)
     venue_mode = Column(Text, nullable=False, default="UNKNOWN")
+    format_family = Column(Text, nullable=True)
+    format_resolution_status = Column(
+        Text, nullable=False, default="UNRESOLVED", server_default="UNRESOLVED", index=True,
+    )
+    parent_resolution_status = Column(
+        Text, nullable=False, default="UNRESOLVED", server_default="UNRESOLVED", index=True,
+    )
+    format_rule_version = Column(Text, nullable=True)
+    format_rule_checksum = Column(Text, nullable=True)
     resolution_status = Column(Text, nullable=False, default="UNRESOLVED", index=True)
     reason_codes_json = Column(JSON, nullable=False, default=list)
     provenance_json = Column(JSON, nullable=False, default=dict)
@@ -294,7 +306,19 @@ class MatchCompetitionContext(Base):
             "higher_division_side IN ('HOME','AWAY','SAME','UNKNOWN')",
             name="ck_match_comp_context_higher_side",
         ),
+        CheckConstraint(
+            "format_resolution_status IN ('READY','PARTIAL','UNRESOLVED','UNSUPPORTED','CONFLICT')",
+            name="ck_match_comp_context_format_status",
+        ),
+        CheckConstraint(
+            "parent_resolution_status IN ('READY','PARTIAL','UNRESOLVED','CONFLICT')",
+            name="ck_match_comp_context_parent_status",
+        ),
         Index("ix_match_comp_context_comp_season", "competition_key", "season_key"),
+        Index(
+            "ix_match_comp_context_tie",
+            "competition_key", "season_key", "tie_id",
+        ),
     )
 
 
@@ -313,11 +337,20 @@ class DomesticCupMatchStateObservation(Base):
     season_key = Column(Text, nullable=True, index=True)
     observed_at = Column(DateTime, nullable=False, index=True)
     ingested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    stage_code = Column(Text, nullable=True, index=True)
     round_name = Column(Text, nullable=True)
+    round_code = Column(Text, nullable=True, index=True)
     round_number = Column(Integer, nullable=True)
+    tie_id = Column(Text, nullable=True, index=True)
     tie_format = Column(Text, nullable=False, default="UNKNOWN")
     leg_number = Column(Integer, nullable=True)
     venue_mode = Column(Text, nullable=False, default="UNKNOWN")
+    format_family = Column(Text, nullable=True)
+    format_resolution_status = Column(
+        Text, nullable=False, default="UNRESOLVED", server_default="UNRESOLVED", index=True,
+    )
+    format_rule_version = Column(Text, nullable=True)
+    format_rule_checksum = Column(Text, nullable=True)
     neutral_site = Column(Boolean, nullable=True)
     regulation_home_score = Column(Integer, nullable=True)
     regulation_away_score = Column(Integer, nullable=True)
@@ -344,9 +377,17 @@ class DomesticCupMatchStateObservation(Base):
             "result_period_status IN ('REGULATION_90','EXTRA_TIME','PENALTIES','UNKNOWN')",
             name="ck_domestic_cup_match_state_observation_period",
         ),
+        CheckConstraint(
+            "format_resolution_status IN ('READY','PARTIAL','UNRESOLVED','UNSUPPORTED','CONFLICT')",
+            name="ck_domestic_cup_match_state_observation_format_status",
+        ),
         Index(
             "ix_domestic_cup_match_state_obs_match_time",
             "match_id", "observed_at",
+        ),
+        Index(
+            "ix_domestic_cup_match_state_obs_tie",
+            "competition_key", "season_key", "tie_id", "observed_at",
         ),
     )
 
@@ -807,6 +848,9 @@ class DomesticCupPolicyDecisionRow(Base):
     legacy_published_lambda_json = Column(JSON, nullable=False, default=dict)
     published_lambda_json = Column(JSON, nullable=False, default=dict)
     published_probabilities_json = Column(JSON, nullable=False, default=dict)
+    profile_selection_json = Column(
+        JSON, nullable=False, default=dict, server_default="{}",
+    )
     applied_components_json = Column(JSON, nullable=False, default=list)
     artifact_versions_json = Column(JSON, nullable=False, default=dict)
     reason_codes_json = Column(JSON, nullable=False, default=list)

@@ -118,6 +118,57 @@ def test_same_division_and_post_kickoff_fail_closed():
     assert shadow["candidate_lambda"] is None
 
 
+def test_shadow_candidate_uses_the_selected_format_family_profile():
+    context = _context()
+    context = MatchCompetitionContext(
+        **{
+            **context.__dict__,
+            "format_family": "ENGLAND_LEAGUE_CUP",
+        }
+    )
+    artifact = {
+        "coefficient_version": "profile-test-v1",
+        "status": "SHADOW",
+        "profile_schema_version": 1,
+        "beta_per_level": 0.05,
+        "profiles": {
+            "competitions": {},
+            "format_families": {
+                "ENGLAND_LEAGUE_CUP": {
+                    "profile_key": "ENGLAND_LEAGUE_CUP",
+                    "status": "SHADOW",
+                    "eligible": True,
+                    "beta_per_level": 0.4,
+                    "effects": {},
+                },
+            },
+            "global": {
+                "profile_key": "GLOBAL",
+                "status": "SHADOW",
+                "eligible": True,
+                "beta_per_level": 0.05,
+                "effects": {},
+            },
+        },
+    }
+    match = _match()
+    scope = resolve_prediction_input_scope(
+        match, context, default_season="2026-2027", mode="active",
+    )
+
+    shadow = build_strength_shadow(
+        input_scope=scope,
+        competition_context=context.to_dict(),
+        production_poisson={"lambda_home": 1.4, "lambda_away": 1.1},
+        kickoff_at=match.match_date,
+        captured_at=NOW,
+        artifact=artifact,
+    )
+
+    assert shadow["profile_selection"]["level"] == "FORMAT_FAMILY"
+    assert shadow["candidate_lambda"] == {"home": 0.938, "away": 1.641}
+
+
 def test_snapshot_is_idempotent_and_settlement_is_separate():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)

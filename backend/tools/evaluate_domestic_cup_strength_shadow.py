@@ -17,6 +17,10 @@ from backend.core.prediction.domestic_cup_strength_shadow import (
     DEFAULT_ARTIFACT_PATH,
     STRENGTH_SHADOW_POLICY_VERSION,
 )
+from backend.core.domestic_cup_formats import (
+    DOMESTIC_CUP_FORMAT_CHECKSUM,
+    DOMESTIC_CUP_FORMAT_VERSION,
+)
 from backend.core.math.poisson import _compute_poisson_markets
 from backend.models.database import (
     DomesticCupStrengthShadowResult,
@@ -95,6 +99,10 @@ def historical_dataset(
                 else "AWAY" if away_level < home_level
                 else "SAME"
             ),
+            "format_family": getattr(context, "format_family", None) or "UNKNOWN",
+            "tie_format": str(getattr(context, "tie_format", None) or "UNKNOWN"),
+            "leg_number": getattr(context, "leg_number", None),
+            "venue_mode": str(getattr(context, "venue_mode", None) or "UNKNOWN"),
             "evidence_mode": "RESEARCH_RECONSTRUCTED",
         })
     return rows
@@ -144,11 +152,17 @@ def _design(
     return np.asarray(matrix, dtype=float), np.asarray(goals, dtype=float)
 
 
-def _fit_poisson(matrix, goals) -> tuple[Any, Any]:
+def _fit_poisson(matrix, goals, *, ridge=None) -> tuple[Any, Any]:
     import numpy as np
     from scipy.optimize import minimize
 
-    ridge = np.asarray([0.0, 1e-6, 1e-6, *([1e-6] * (matrix.shape[1] - 3))])
+    ridge = (
+        np.asarray(ridge, dtype=float)
+        if ridge is not None else
+        np.asarray([0.0, 1e-6, 1e-6, *([1e-6] * (matrix.shape[1] - 3))])
+    )
+    if ridge.shape != (matrix.shape[1],):
+        raise ValueError("ridge vector must match design width")
 
     def objective(coefficients):
         eta = np.clip(matrix @ coefficients, -10.0, 10.0)
@@ -172,6 +186,159 @@ def _fit_poisson(matrix, goals) -> tuple[Any, Any]:
     fisher = matrix.T @ (matrix * means[:, None]) + np.diag(ridge)
     covariance = np.linalg.pinv(fisher)
     return fitted.x, covariance
+
+
+def _profile_design(rows: Iterable[dict[str, Any]]):
+    """Design for shrinkage profiles; format effects stay shadow-only."""
+    import numpy as np
+
+    matrix: list[list[float]] = []
+    goals: list[float] = []
+    for row in rows:
+        neutral = 1.0 if row.get("venue_mode") == "NEUTRAL" else 0.0
+        two_leg = 1.0 if row.get("tie_format") == "TWO_LEG" else 0.0
+        second_leg = 1.0 if row.get("leg_number") == 2 else 0.0
+        for is_home, score, signed_gap in (
+            (1.0, row["home_score"], row["away_level"] - row["home_level"]),
+            (0.0, row["away_score"], row["home_level"] - row["away_level"]),
+        ):
+            is_away = 1.0 - is_home
+            matrix.append([
+                1.0,
+                is_home,
+                float(signed_gap),
+                neutral * is_home,
+                neutral * is_away,
+                two_leg * is_home,
+                two_leg * is_away,
+                second_leg * is_home,
+                second_leg * is_away,
+            ])
+            goals.append(float(score))
+    return np.asarray(matrix, dtype=float), np.asarray(goals, dtype=float)
+
+
+def _profile_sample(
+    train: list[dict[str, Any]],
+    holdout: list[dict[str, Any]],
+) -> dict[str, int]:
+    combined = [*train, *holdout]
+    return {
+        "matches": len(combined),
+        "training_matches": len(train),
+        "cross_division_matches": sum(row["division_gap"] > 0 for row in combined),
+        "holdout_matches": len(holdout),
+    }
+
+
+def _fit_profile(
+    profile_key: str,
+    train: list[dict[str, Any]],
+    holdout: list[dict[str, Any]],
+) -> dict[str, Any]:
+    sample = _profile_sample(train, holdout)
+    gates = {
+        "matches": sample["matches"] >= MIN_MATCHES,
+        "cross_division_matches": (
+            sample["cross_division_matches"] >= MIN_CROSS_DIVISION_MATCHES
+        ),
+        "holdout_matches": sample["holdout_matches"] >= MIN_HOLDOUT_MATCHES,
+    }
+    if not all(gates.values()):
+        return {
+            "profile_key": profile_key,
+            "status": "INSUFFICIENT_EVIDENCE",
+            "eligible": False,
+            "sample": sample,
+            "gates": gates,
+            "reason_codes": ["PROFILE_SAMPLE_GATE_FAILED"],
+        }
+    matrix, goals = _profile_design(train)
+    # Competition/family coefficients shrink toward zero.  The global signed
+    # gap remains the shared prior when a profile does not clear these gates.
+    ridge = [0.0, 1e-3, 0.1, 0.5, 0.5, 0.5, 0.5, 0.75, 0.75]
+    try:
+        coefficients, covariance = _fit_poisson(matrix, goals, ridge=ridge)
+    except RuntimeError as exc:
+        return {
+            "profile_key": profile_key,
+            "status": "FIT_FAILED",
+            "eligible": False,
+            "sample": sample,
+            "gates": gates,
+            "reason_codes": [f"PROFILE_FIT_FAILED:{type(exc).__name__}"],
+        }
+    beta = max(-0.75, min(0.75, float(coefficients[2])))
+    beta_se = math.sqrt(max(float(covariance[2, 2]), 0.0))
+
+    def effect(home_index: int, away_index: int) -> dict[str, float]:
+        return {
+            "home": round(max(-0.25, min(0.25, float(coefficients[home_index]))), 9),
+            "away": round(max(-0.25, min(0.25, float(coefficients[away_index]))), 9),
+        }
+
+    return {
+        "profile_key": profile_key,
+        "status": "SHADOW",
+        "eligible": True,
+        "beta_per_level": round(beta, 9),
+        "beta_ci95": [
+            round(beta - 1.96 * beta_se, 9),
+            round(beta + 1.96 * beta_se, 9),
+        ],
+        "effects": {
+            "neutral": effect(3, 4),
+            "two_leg": effect(5, 6),
+            "second_leg": effect(7, 8),
+        },
+        "sample": sample,
+        "gates": gates,
+        "production_allowed": False,
+    }
+
+
+def _hierarchical_profiles(
+    train: list[dict[str, Any]],
+    holdout: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, int]]:
+    competitions = sorted({row["competition_key"] for row in (*train, *holdout)})
+    families = sorted({
+        str(row.get("format_family"))
+        for row in (*train, *holdout)
+        if row.get("format_family") not in (None, "", "UNKNOWN")
+    })
+
+    def grouped(field: str, key: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [row for row in rows if str(row.get(field)) == key]
+
+    competition_profiles = {
+        key: _fit_profile(
+            f"COMPETITION:{key}",
+            grouped("competition_key", key, train),
+            grouped("competition_key", key, holdout),
+        )
+        for key in competitions
+    }
+    family_profiles = {
+        key: _fit_profile(
+            f"FORMAT_FAMILY:{key}",
+            grouped("format_family", key, train),
+            grouped("format_family", key, holdout),
+        )
+        for key in families
+    }
+    rejected = {
+        "competition_profiles": sum(
+            not profile.get("eligible") for profile in competition_profiles.values()
+        ),
+        "format_family_profiles": sum(
+            not profile.get("eligible") for profile in family_profiles.values()
+        ),
+    }
+    return {
+        "competitions": competition_profiles,
+        "format_families": family_profiles,
+    }, rejected
 
 
 def _probabilities(home_lambda: float, away_lambda: float) -> dict[str, float]:
@@ -302,16 +469,37 @@ def evaluate_historical(
     }, sort_keys=True).encode()
     coefficient_version = "domestic_cup_gap_" + hashlib.sha256(
         identity_material).hexdigest()[:12]
+    hierarchical, rejected = _hierarchical_profiles(train, holdout)
+    global_profile = _fit_profile("GLOBAL", train, holdout)
+    if not global_profile.get("eligible"):
+        raise RuntimeError("global domestic-cup profile unexpectedly failed evidence gates")
+    # Keep the proven pooled coefficient as the global authority; the expanded
+    # design contributes only gated venue/tie effects in this artifact version.
+    global_profile["beta_per_level"] = round(beta, 9)
     artifact = {
         "policy_version": STRENGTH_SHADOW_POLICY_VERSION,
         "coefficient_version": coefficient_version,
-        "status": "RESEARCH_ONLY",
+        "profile_schema_version": 1,
+        "status": "SHADOW",
         "beta_per_level": round(beta, 9),
         "beta_ci95": [round(value, 9) for value in beta_ci],
         "standard_error": round(standard_error, 9),
-        "training_method": "poisson_glm_signed_gap_home_competition",
+        "training_method": "penalized_poisson_hierarchical_profile_v1",
         "evidence_mode": "RESEARCH_RECONSTRUCTED",
         "production_allowed": False,
+        "fallback_order": ["COMPETITION", "FORMAT_FAMILY", "GLOBAL", "CONTROL"],
+        "profile_gates": {
+            "minimum_matches": MIN_MATCHES,
+            "minimum_cross_division_matches": MIN_CROSS_DIVISION_MATCHES,
+            "minimum_holdout_matches": MIN_HOLDOUT_MATCHES,
+        },
+        "format_rule_version": DOMESTIC_CUP_FORMAT_VERSION,
+        "format_rule_checksum": DOMESTIC_CUP_FORMAT_CHECKSUM,
+        "profiles": {
+            **hierarchical,
+            "global": global_profile,
+        },
+        "rejected_profile_counts": rejected,
         "dataset": {
             "training_matches": len(train),
             "holdout_matches": len(holdout),

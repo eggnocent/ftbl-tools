@@ -587,6 +587,7 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
     detail["domestic_cup_match_state"] = _domestic_cup_match_state_payload(
         db, match, detail["competition_context"],
     )
+    detail["domestic_cup_state"] = _domestic_cup_state_payload(db, match)
     detail["domestic_cup_match_state_shadow"] = (
         _latest_domestic_cup_match_state_shadow_payload(db, match.id)
     )
@@ -648,6 +649,7 @@ def get_domestic_cup_match_state(match_id: int, db: Session = Depends(get_db)):
     return {
         "match_id": match_id,
         "competition_context": competition_context,
+        "domestic_cup_state": _domestic_cup_state_payload(db, match),
         "domestic_cup_match_state": _domestic_cup_match_state_payload(
             db, match, competition_context,
         ),
@@ -837,6 +839,26 @@ def _domestic_cup_match_state_payload(
     except Exception as exc:
         logger.warning(
             "Domestic cup match state unavailable for match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None
+
+
+def _domestic_cup_state_payload(db: Session, match: Match) -> dict | None:
+    try:
+        from backend.services.domestic_cup_state import resolve_domestic_cup_state
+
+        state = resolve_domestic_cup_state(
+            db,
+            match,
+            as_of=availability_cutoff_utc(match.match_date),
+            event_as_of=event_cutoff_wib(match.match_date),
+        )
+        return state.to_dict() if state else None
+    except Exception as exc:
+        logger.warning(
+            "Domestic cup state unavailable for match_id=%s: %s",
             getattr(match, "id", None),
             exc,
         )

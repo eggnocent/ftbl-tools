@@ -73,6 +73,12 @@ def _context(match: Match, *, leg: int | None, tie: str = "TWO_LEG", venue="HOME
         leg_number=leg,
         venue_mode=venue,
         resolution_status="READY",
+        stage_code="KNOCKOUT",
+        round_code="SEMI_FINALS",
+        tie_id="dcup_test_tie",
+        format_family="test",
+        format_resolution_status="READY",
+        parent_resolution_status="READY",
         observed_at=NOW,
     )
 
@@ -125,7 +131,9 @@ def test_round_number_only_is_canonicalized_and_gets_versioned_cup_format(db):
     assert row.round_number == 2
     assert row.tie_format == "SINGLE_LEG"
     assert row.venue_mode == "HOME"
-    assert row.provenance_json["format_rule_source"] == "domestic_rule_v2"
+    assert row.provenance_json["format_rule_source"] == "domestic_cup_formats_v1"
+    assert row.format_resolution_status == "READY"
+    assert row.format_rule_checksum
 
 
 def test_single_leg_and_neutral_state_come_from_canonical_context(db):
@@ -234,6 +242,42 @@ def test_sparse_provider_refresh_retains_latest_known_field_value(db):
     assert state.tie_format == "TWO_LEG"
     assert state.leg_number == 1
     assert state.tie_state == "TWO_LEG_FIRST"
+
+
+def test_sparse_forward_refresh_cannot_upgrade_reconstructed_fields_to_pit(db):
+    match = _match(110)
+    context = _context(match, leg=1)
+    db.add(match)
+    db.commit()
+    persist_match_state_observation(
+        db,
+        match,
+        {
+            "source": "espn",
+            "tie_format": "TWO_LEG",
+            "leg_number": 1,
+            "venue_mode": "HOME",
+            "round_name": "Semi-finals - 1st Leg",
+        },
+        provider="espn",
+        evidence_mode="RECONSTRUCTED",
+        observed_at=NOW - timedelta(minutes=2),
+    )
+    persist_match_state_observation(
+        db,
+        match,
+        {"source": "espn", "venue_mode": "HOME"},
+        provider="espn",
+        evidence_mode="FORWARD_PIT",
+        observed_at=NOW - timedelta(minutes=1),
+    )
+    db.commit()
+
+    state = resolve_domestic_cup_match_state(db, match, context, as_of=NOW)
+
+    assert state is not None
+    assert state.tie_state == "TWO_LEG_FIRST"
+    assert state.evidence_mode == "RECONSTRUCTED"
 
 
 def test_second_leg_aggregate_requires_exact_canonical_first_leg(db):

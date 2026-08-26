@@ -20,7 +20,7 @@ from backend.core.math.ensemble import (
 )
 
 
-DOMESTIC_CUP_POLICY_VERSION = "domestic_cup_policy_v2"
+DOMESTIC_CUP_POLICY_VERSION = "domestic_cup_policy_v3"
 _POLICY_MANIFEST = {
     "version": DOMESTIC_CUP_POLICY_VERSION,
     "arms": ["CONTROL", "STRENGTH", "MATCH_STATE", "JOINT"],
@@ -29,6 +29,8 @@ _POLICY_MANIFEST = {
     "evidence_mode_gate": "exact_forward_pit",
     "market_engine": "production_ensemble_v1",
     "market_model_context_gate": "exact_production_context_v1",
+    "strength_profile_fallback": ["competition", "format_family", "global", "control"],
+    "assignment_hash": "domestic_cup_policy_v2_stable",
 }
 DOMESTIC_CUP_POLICY_CHECKSUM = hashlib.sha256(
     json.dumps(_POLICY_MANIFEST, sort_keys=True, separators=(",", ":")).encode()
@@ -51,6 +53,7 @@ class DomesticCupPolicyDecision:
     candidate_probabilities: Mapping[str, Mapping[str, Any] | None]
     published_lambda: Mapping[str, float]
     published_probabilities: Mapping[str, Any]
+    profile_selection: Mapping[str, Any] = field(default_factory=dict)
     applied_components: tuple[str, ...] = ()
     artifact_versions: Mapping[str, str | None] = field(default_factory=dict)
     reason_codes: tuple[str, ...] = ()
@@ -75,6 +78,7 @@ class DomesticCupPolicyDecision:
             "candidate_probabilities": dict(self.candidate_probabilities),
             "published_lambda": dict(self.published_lambda),
             "published_probabilities": dict(self.published_probabilities),
+            "profile_selection": dict(self.profile_selection),
             "applied_components": list(self.applied_components),
             "artifact_versions": dict(self.artifact_versions),
             "reason_codes": list(self.reason_codes),
@@ -168,24 +172,124 @@ def _probabilities(
     )
 
 
+def _profile_eligible(value: Mapping[str, Any] | None) -> bool:
+    profile = _mapping(value)
+    return bool(
+        profile.get("eligible") is True
+        and str(profile.get("status") or "").upper() in {
+            "READY", "RESEARCH_ONLY", "SHADOW",
+        }
+    )
+
+
+def _select_strength_profile(
+    scope: Mapping[str, Any],
+    state: Mapping[str, Any],
+    artifact: Mapping[str, Any],
+) -> dict[str, Any]:
+    profiles = _mapping(artifact.get("profiles"))
+    competition_profiles = _mapping(profiles.get("competitions"))
+    family_profiles = _mapping(profiles.get("format_families"))
+    competition = str(scope.get("match_competition") or "").strip()
+    family = str(
+        state.get("format_family") or scope.get("format_family") or ""
+    ).strip()
+    candidates = (
+        ("COMPETITION", competition, competition_profiles.get(competition)),
+        ("FORMAT_FAMILY", family, family_profiles.get(family)),
+        ("GLOBAL", "GLOBAL", profiles.get("global")),
+    )
+    for level, key, raw in candidates:
+        if key and _profile_eligible(raw):
+            profile = _mapping(raw)
+            try:
+                beta = float(profile["beta_per_level"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if math.isfinite(beta):
+                return {
+                    "status": "SELECTED",
+                    "level": level,
+                    "profile_key": str(profile.get("profile_key") or key),
+                    "competition_key": competition or None,
+                    "format_family": family or None,
+                    "beta_per_level": beta,
+                    "effects": _mapping(profile.get("effects")),
+                }
+    try:
+        legacy_beta = float(artifact["beta_per_level"])
+    except (KeyError, TypeError, ValueError):
+        legacy_beta = math.nan
+    if not profiles and math.isfinite(legacy_beta):
+        return {
+            "status": "SELECTED",
+            "level": "LEGACY_GLOBAL",
+            "profile_key": "LEGACY_GLOBAL",
+            "competition_key": competition or None,
+            "format_family": family or None,
+            "beta_per_level": legacy_beta,
+            "effects": {},
+        }
+    return {
+        "status": "CONTROL_FALLBACK",
+        "level": "CONTROL",
+        "profile_key": None,
+        "competition_key": competition or None,
+        "format_family": family or None,
+        "reason_codes": ["DOMESTIC_CUP_STRENGTH_PROFILE_UNAVAILABLE"],
+    }
+
+
+def _profile_effects(
+    selection: Mapping[str, Any], state: Mapping[str, Any],
+) -> tuple[float, float]:
+    configured = _mapping(selection.get("effects"))
+    keys: list[str] = []
+    if state.get("venue_mode") == "NEUTRAL":
+        keys.append("neutral")
+    if state.get("tie_format") == "TWO_LEG":
+        keys.append("two_leg")
+    if state.get("leg_number") == 2:
+        keys.append("second_leg")
+    home = away = 0.0
+    for key in keys:
+        effect = _mapping(configured.get(key))
+        try:
+            home += float(effect.get("home", 0.0))
+            away += float(effect.get("away", 0.0))
+        except (TypeError, ValueError):
+            continue
+    return home, away
+
+
 def _strength_candidate(
     base: Mapping[str, float] | None,
     scope: Mapping[str, Any],
     artifact: Mapping[str, Any],
+    state: Mapping[str, Any] | None = None,
 ) -> dict[str, float] | None:
     if base is None or artifact.get("status") not in {"RESEARCH_ONLY", "SHADOW"}:
         return None
     try:
         home_level = int(_mapping(scope.get("home")).get("pyramid_level"))
         away_level = int(_mapping(scope.get("away")).get("pyramid_level"))
-        beta = float(artifact["beta_per_level"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    selection = _select_strength_profile(scope, _mapping(state), artifact)
+    try:
+        beta = float(selection["beta_per_level"])
     except (KeyError, TypeError, ValueError):
         return None
     if home_level == away_level or not math.isfinite(beta):
         return None
+    home_effect, away_effect = _profile_effects(selection, _mapping(state))
     return {
-        "home": _bounded(base["home"] * math.exp(beta * (away_level - home_level))),
-        "away": _bounded(base["away"] * math.exp(beta * (home_level - away_level))),
+        "home": _bounded(base["home"] * math.exp(
+            beta * (away_level - home_level) + home_effect
+        )),
+        "away": _bounded(base["away"] * math.exp(
+            beta * (home_level - away_level) + away_effect
+        )),
     }
 
 
@@ -220,7 +324,7 @@ def _state_candidate(
 
 def _bucket_percent(match_id: int) -> float:
     digest = hashlib.sha256(
-        f"{DOMESTIC_CUP_POLICY_VERSION}:{int(match_id)}".encode()
+        f"domestic_cup_policy_v2:{int(match_id)}".encode()
     ).digest()
     return (int.from_bytes(digest[:8], byteorder="big") % 1_000_000) / 10_000.0
 
@@ -292,9 +396,10 @@ def evaluate_domestic_cup_policy(
     market_context_valid = _market_model_context_valid(market_model_context, scope)
     market_context = dict(market_model_context or {})
 
-    strength = _strength_candidate(legacy, scope, strength_config)
+    profile_selection = _select_strength_profile(scope, state, strength_config)
+    strength = _strength_candidate(legacy, scope, strength_config, state)
     match_state_candidate = _state_candidate(pre_state, state, state_config)
-    joint_strength = _strength_candidate(pre_state, scope, strength_config)
+    joint_strength = _strength_candidate(pre_state, scope, strength_config, state)
     joint = _state_candidate(joint_strength, state, state_config)
     candidates = {
         "control": legacy,
@@ -326,6 +431,10 @@ def evaluate_domestic_cup_policy(
         for component in ("strength", "match_state", "joint")
     }
     reasons: list[str] = []
+    if profile_selection.get("level") in {"FORMAT_FAMILY", "GLOBAL"}:
+        reasons.append("DOMESTIC_CUP_PROFILE_POOLED_FALLBACK")
+    if profile_selection.get("level") == "CONTROL":
+        reasons.extend(profile_selection.get("reason_codes") or [])
     if os.getenv("DOMESTIC_CUP_KILL_SWITCH", "0").strip().lower() in {
         "1", "true", "yes", "on",
     }:
@@ -338,6 +447,10 @@ def evaluate_domestic_cup_policy(
         assignment = {key: False for key in assignment}
         reasons.append("DOMESTIC_CUP_MARKET_MODEL_CONTEXT_REQUIRED")
 
+    format_runtime_eligible = bool(
+        state.get("format_resolution_status") == "READY"
+        and state.get("format_evidence_mode") == "FORWARD_PIT"
+    )
     strength_runtime_eligible = bool(
         scope.get("domestic_cup") is True
         and str(scope.get("mode") or "").casefold() == "active"
@@ -346,13 +459,20 @@ def evaluate_domestic_cup_policy(
         and scope.get("evidence_mode") == "FORWARD_PIT"
         and market_context_valid
         and strength is not None
+        and format_runtime_eligible
+        and state.get("parent_resolution_status") == "READY"
     )
     state_runtime_eligible = bool(
         state.get("resolution_status") == "READY"
         and state.get("evidence_mode") == "FORWARD_PIT"
+        and format_runtime_eligible
         and market_context_valid
         and match_state_candidate is not None
     )
+    if not format_runtime_eligible and any(
+        candidate is not None for candidate in (strength, match_state_candidate)
+    ):
+        reasons.append("DOMESTIC_CUP_FORMAT_FORWARD_EVIDENCE_REQUIRED")
     if scope.get("evidence_mode") != "FORWARD_PIT" and strength is not None:
         reasons.append("DOMESTIC_CUP_STRENGTH_FORWARD_EVIDENCE_REQUIRED")
     if (
@@ -424,6 +544,7 @@ def evaluate_domestic_cup_policy(
         candidate_probabilities=probabilities,
         published_lambda=published,
         published_probabilities=probabilities[selected_key] or {},
+        profile_selection=profile_selection,
         applied_components=applied,
         artifact_versions=artifact_versions,
         reason_codes=tuple(dict.fromkeys(reasons)),
@@ -500,6 +621,9 @@ def build_domestic_cup_control_fallback(
         },
         published_lambda=legacy,
         published_probabilities=control_probabilities or {},
+        profile_selection=_select_strength_profile(
+            _mapping(input_scope), _mapping(match_state), strength_config,
+        ),
         artifact_versions={
             "strength": strength_config.get("coefficient_version"),
             "match_state": state_config.get("coefficient_version"),

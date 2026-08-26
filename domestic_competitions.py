@@ -264,6 +264,13 @@ def parse_round_number(round_name: str | None) -> int | None:
     if not round_name:
         return None
     text = str(round_name).strip().casefold()
+    # Provider labels such as "1st Leg" and "2nd Leg" describe leg_number,
+    # not Round 1/2.  Remove that ordinal before parsing a competition round.
+    text = re.sub(
+        r"\b(?:1st|2nd|first|second)\s+(?:leg|match)\b",
+        " ",
+        text,
+    )
     word_numbers = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
     for word, value in word_numbers.items():
         if re.search(rf"\b{word}\b", text):
@@ -289,27 +296,18 @@ def resolve_cup_format_rule(
     round_name: str | None,
     round_number: int | None = None,
 ) -> CupFormatRule | None:
-    """Return only versioned rules we can state without guessing."""
-    canonical = canonical_competition_name(competition)
-    if canonical not in {"Carabao Cup", "FA Cup"}:
-        return None
-    try:
-        season_start = int(str(season).split("-", 1)[0])
-    except (TypeError, ValueError):
-        return None
-    if season_start < 2024:
-        return None
-    text = str(round_name or "").strip().casefold()
-    number = round_number if round_number is not None else parse_round_number(round_name)
-    if "semi" in text:
-        return CupFormatRule("TWO_LEG" if canonical == "Carabao Cup" else "SINGLE_LEG", "HOME", "domestic_rule_v2")
-    if "final" in text and "semi" not in text:
-        return CupFormatRule("SINGLE_LEG", "NEUTRAL", "domestic_rule_v2")
-    if canonical == "Carabao Cup" and (number in {1, 2, 3, 4, 5} or "quarter" in text):
-        return CupFormatRule("SINGLE_LEG", "HOME", "domestic_rule_v2")
-    if canonical == "FA Cup" and (number is not None or any(token in text for token in ("round", "quarter"))):
-        return CupFormatRule("SINGLE_LEG", "HOME", "domestic_rule_v2")
-    return None
+    """Compatibility adapter over the versioned format registry.
+
+    New code should use :func:`resolve_domestic_cup_format` so unsupported,
+    unresolved, and conflict states remain visible.  This narrow adapter keeps
+    older scraper call sites fail-closed while they migrate.
+    """
+    from domestic_cup_formats import resolve_domestic_cup_format
+
+    lookup = resolve_domestic_cup_format(
+        competition, season, round_name, round_number,
+    )
+    return lookup.rule if lookup.resolution_status == "READY" else None
 
 
 __all__ = (

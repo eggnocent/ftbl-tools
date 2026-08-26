@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 const policy = {
   applicable: true,
   decision_id: null,
-  policy_version: 'domestic_cup_policy_v2',
+  policy_version: 'domestic_cup_policy_v3',
   policy_checksum: 'checksum-test',
   status: 'SHADOW_BLOCKED',
   effective_arm: 'CONTROL',
@@ -30,6 +30,16 @@ const policy = {
     venue_mode: 'HOME',
     resolution_status: 'READY',
     evidence_mode: 'FORWARD_PIT',
+    round_code: 'ROUND_2',
+    format_family: 'SINGLE_KNOCKOUT_TWO_LEG_SEMIS',
+    format_resolution_status: 'READY',
+    parent_resolution_status: 'READY',
+    format_evidence_mode: 'FORWARD_PIT',
+  },
+  profile_selection: {
+    status: 'SELECTED',
+    level: 'GLOBAL',
+    profile_key: 'GLOBAL',
   },
   reason_codes: [
     'NO_POLICY_DECISION_CAPTURED',
@@ -88,6 +98,8 @@ test('match detail explains the cross-division cup policy without implying produ
   await expect(card).toBeVisible()
   await expect(card).toContainText('Domestic cup policy')
   await expect(card).toContainText('Shadow · bukti belum cukup')
+  await expect(card).toContainText('RULE ACTIVE')
+  await expect(card).toContainText('POOLED FALLBACK')
   await expect(card).toContainText('Blackpool · League One · Divisi 3')
   await expect(card).toContainText('Lincoln City · Championship · Divisi 2')
   await expect(card).toContainText('Gap 1 tingkat divisi')
@@ -106,7 +118,11 @@ test('historical cup analysis is labelled as reconstructed diagnostic evidence',
   const reconstructedPolicy = {
     ...policy,
     input_scope: { ...policy.input_scope, evidence_mode: 'RECONSTRUCTED' },
-    match_state: { ...policy.match_state, evidence_mode: 'RECONSTRUCTED' },
+    match_state: {
+      ...policy.match_state,
+      evidence_mode: 'RECONSTRUCTED',
+      format_evidence_mode: 'RECONSTRUCTED',
+    },
     reason_codes: ['DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC'],
   }
   await page.route('**/api/matches/49185', route => route.fulfill({

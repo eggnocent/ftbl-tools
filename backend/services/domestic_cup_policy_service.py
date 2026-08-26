@@ -100,6 +100,7 @@ def persist_policy_decision(
             or value.get("published_probabilities")
             or {}
         ),
+        profile_selection_json=dict(value.get("profile_selection") or {}),
         applied_components_json=list(value.get("applied_components") or []),
         artifact_versions_json=dict(value.get("artifact_versions") or {}),
         reason_codes_json=list(value.get("reason_codes") or []),
@@ -526,6 +527,7 @@ def _decision_payload(row: DomesticCupPolicyDecisionRow) -> dict[str, Any]:
         "legacy_published_lambda": dict(row.legacy_published_lambda_json or {}),
         "published_lambda": dict(row.published_lambda_json or {}),
         "published_probabilities": dict(row.published_probabilities_json or {}),
+        "profile_selection": dict(row.profile_selection_json or {}),
         "applied_components": list(row.applied_components_json or []),
         "artifact_versions": dict(row.artifact_versions_json or {}),
         "reason_codes": list(row.reason_codes_json or []),
@@ -686,14 +688,14 @@ def build_domestic_cup_policy_status(
     from backend.core.prediction.domestic_cup_strength_shadow import (
         load_strength_artifact,
     )
+    from backend.core.prediction.domestic_cup_policy import (
+        _select_strength_profile,
+    )
     from backend.services.domestic_cup_input_scope import (
         resolve_prediction_input_scope,
     )
-    from backend.services.domestic_cup_match_state import (
-        resolve_domestic_cup_match_state,
-    )
-    from backend.services.match_competition_context import (
-        resolve_match_competition_context,
+    from backend.services.domestic_cup_state import (
+        resolve_domestic_cup_state,
     )
 
     spec = competition_spec(match.league)
@@ -728,14 +730,14 @@ def build_domestic_cup_policy_status(
     now = _now_wib_naive()
     event_decision_at = event_cutoff_wib(match.match_date, now_wib=now)
     availability_at = availability_cutoff_utc(match.match_date)
-    context = resolve_match_competition_context(db, match, as_of=availability_at)
-    state = resolve_domestic_cup_match_state(
+    domestic_state = resolve_domestic_cup_state(
         db,
         match,
-        context,
         as_of=availability_at,
         event_as_of=event_decision_at,
     )
+    context = domestic_state.context if domestic_state else None
+    state = domestic_state.match_state if domestic_state else None
     scope = resolve_prediction_input_scope(
         match, context, default_season=match.season,
     ).to_dict()
@@ -759,6 +761,9 @@ def build_domestic_cup_policy_status(
     state_payload = state.to_dict() if state else None
     if state_payload is not None and historical_without_capture:
         state_payload["evidence_mode"] = "RECONSTRUCTED"
+    profile_selection = _select_strength_profile(
+        scope, state_payload or {}, strength_artifact,
+    )
     artifact_reasons = list(dict.fromkeys(
         list(strength_artifact.get("reason_codes") or [])
         + list(match_state_artifact.get("reason_codes") or [])
@@ -789,6 +794,7 @@ def build_domestic_cup_policy_status(
         "match_state": state_payload,
         "candidate_lambdas": {},
         "published_lambda": {},
+        "profile_selection": profile_selection,
         "components": components,
         "latest_evidence": evidence,
         "rollout_authority": authority,
@@ -800,6 +806,12 @@ def build_domestic_cup_policy_health(db: Session) -> dict[str, Any]:
     ledger, excluded_legacy_evidence = _current_policy_ledger(db)
     authority = load_rollout_authority(db)
     evidence = _latest_evidence_payload(db)
+    from backend.core.domestic_cup_formats import registry_health
+    from backend.core.prediction.domestic_cup_strength_shadow import (
+        load_strength_artifact,
+    )
+    registry = registry_health()
+    strength_artifact = load_strength_artifact()
     kill_switch = os.getenv("DOMESTIC_CUP_KILL_SWITCH", "0").strip().lower() in {
         "1", "true", "yes", "on",
     }
@@ -826,6 +838,18 @@ def build_domestic_cup_policy_health(db: Session) -> dict[str, Any]:
         "latest_evidence": evidence,
         "ledger": ledger,
         "excluded_legacy_evidence": excluded_legacy_evidence,
+        "format_registry": registry,
+        "model_profiles": {
+            "status": strength_artifact.get("status"),
+            "coefficient_version": strength_artifact.get("coefficient_version"),
+            "fallback_order": list(strength_artifact.get("fallback_order") or []),
+            "rejected_profile_counts": dict(
+                strength_artifact.get("rejected_profile_counts") or {}
+            ),
+            "production_allowed": bool(
+                strength_artifact.get("production_allowed", False)
+            ),
+        },
     }
 
 

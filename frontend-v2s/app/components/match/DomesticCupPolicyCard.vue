@@ -63,6 +63,25 @@ const stateLabel = computed(() => {
   return parts.join(' · ') || 'State pertandingan belum tersedia'
 })
 
+const registryBadge = computed(() => {
+  const state = props.policy.match_state
+  if (state?.format_resolution_status === 'CONFLICT') {
+    return { label: 'CONFLICT', tone: 'danger' as const }
+  }
+  if (state?.format_resolution_status === 'READY') {
+    return { label: 'RULE ACTIVE', tone: 'success' as const }
+  }
+  return { label: 'RULE PARTIAL', tone: 'warning' as const }
+})
+
+const modelBadge = computed(() => {
+  const level = props.policy.profile_selection?.level
+  if (level === 'FORMAT_FAMILY' || level === 'GLOBAL') {
+    return { label: 'POOLED FALLBACK', tone: 'warning' as const }
+  }
+  return { label: 'MODEL SHADOW', tone: 'neutral' as const }
+})
+
 const componentNames: Record<string, string> = {
   strength: 'Strength gap',
   match_state: 'Match state',
@@ -103,12 +122,15 @@ const reasonLabels: Record<string, string> = {
   DOMESTIC_CUP_POLICY_PRE_KICKOFF_REQUIRED: 'Capture pre-kickoff wajib',
   DOMESTIC_CUP_POLICY_RECONSTRUCTED_DIAGNOSTIC: 'Data historis hanya untuk diagnosis',
   DOMESTIC_CUP_STRENGTH_FORWARD_EVIDENCE_REQUIRED: 'Scope strength wajib berasal dari bukti forward',
+  DOMESTIC_CUP_FORMAT_FORWARD_EVIDENCE_REQUIRED: 'Format cup wajib terverifikasi secara forward PIT',
   DOMESTIC_CUP_MATCH_STATE_FORWARD_EVIDENCE_REQUIRED: 'Match-state wajib berasal dari bukti forward',
   DOMESTIC_CUP_JOINT_FORWARD_EVIDENCE_REQUIRED: 'Joint policy wajib memakai bukti forward lengkap',
   DOMESTIC_CUP_MARKET_MODEL_CONTEXT_REQUIRED: 'Konteks ensemble produksi tidak lengkap atau tidak cocok',
   DOMESTIC_CUP_POLICY_PROBABILITY_BOUNDARY_MISMATCH: 'Probabilitas policy berbeda dari output produksi',
   PUBLISHED_PROBABILITY_MISMATCH: 'Probabilitas tersimpan tidak cocok dengan arm terpilih',
   POLICY_OR_ARTIFACT_VERSION_DRIFT: 'Versi policy atau artifact tidak cocok',
+  DOMESTIC_CUP_PROFILE_POOLED_FALLBACK: 'Profil memakai fallback pool karena sampel per-cup belum cukup',
+  DOMESTIC_CUP_STRENGTH_PROFILE_UNAVAILABLE: 'Profil strength belum tersedia; control dipertahankan',
 }
 
 const visibleReasons = computed(() => (props.policy.reason_codes ?? []).slice(0, 4))
@@ -133,6 +155,8 @@ const remainingReasons = computed(() => Math.max(
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="font-extrabold">Domestic cup policy</h2>
             <StatusBadge :tone="statusTone" dot>{{ statusLabel }}</StatusBadge>
+            <StatusBadge :tone="registryBadge.tone">{{ registryBadge.label }}</StatusBadge>
+            <StatusBadge :tone="modelBadge.tone">{{ modelBadge.label }}</StatusBadge>
           </div>
           <p class="mt-1 text-sm text-muted-foreground">
             Perbedaan divisi dan kondisi tie dievaluasi terpisah dari model liga.
@@ -168,6 +192,10 @@ const remainingReasons = computed(() => Math.max(
           Evidence {{ policy.match_state?.evidence_mode ?? 'belum diketahui' }} ·
           {{ policy.match_state?.resolution_status ?? 'UNKNOWN' }}
         </p>
+        <p class="mt-1 text-xs text-muted-foreground">
+          {{ policy.match_state?.round_code?.replaceAll('_', ' ') ?? 'Ronde belum dipetakan' }} ·
+          {{ policy.match_state?.format_family?.replaceAll('_', ' ') ?? 'keluarga format belum tersedia' }}
+        </p>
       </div>
       <div class="bg-card p-4">
         <div class="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">
@@ -178,6 +206,9 @@ const remainingReasons = computed(() => Math.max(
         </p>
         <p class="mt-2 text-xs text-muted-foreground">
           {{ policy.decision_id ? 'Keputusan immutable tersedia' : 'Menunggu capture prediksi pre-match' }}
+        </p>
+        <p class="mt-1 text-xs text-muted-foreground">
+          Profil {{ policy.profile_selection?.profile_key ?? 'CONTROL' }}
         </p>
       </div>
     </div>

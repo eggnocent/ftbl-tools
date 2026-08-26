@@ -19,6 +19,9 @@ from backend.models.database import (
     MatchProviderId,
 )
 from backend.scraper.sofascore import _parse_event_fixture
+from backend.services.domestic_cup_ingestion_service import (
+    persist_fixture_domestic_cup_evidence,
+)
 
 
 def test_espn_fixture_upsert_persists_provider_identity_and_round_context():
@@ -143,5 +146,45 @@ def test_missing_additive_context_table_does_not_poison_fixture_transaction():
         assert match.id is not None
         assert db.query(Match).count() == 1
         assert db.query(MatchProviderId).count() == 0
+    finally:
+        db.close()
+
+
+def test_regular_league_fixture_never_writes_domestic_cup_identity_or_state():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    match = Match(
+        id=99101,
+        home_team="Arsenal",
+        away_team="Chelsea",
+        league="Premier League",
+        league_id="eng.1",
+        season="2026-2027",
+        match_date=datetime(2026, 8, 29, 14, 0),
+        status="scheduled",
+    )
+    db.add(match)
+    db.commit()
+    try:
+        result = persist_fixture_domestic_cup_evidence(
+            db,
+            match,
+            {
+                "provider": "espn",
+                "espn_id": "401999101",
+                "competition_context": {
+                    "source": "espn_scoreboard",
+                    "provider_match_id": "401999101",
+                    "round_name": "Regular Season",
+                },
+            },
+        )
+        db.commit()
+
+        assert result == {"captured": False, "reason_codes": ["NOT_DOMESTIC_CUP"]}
+        assert db.query(MatchProviderId).count() == 0
+        assert db.query(MatchCompetitionContext).count() == 0
+        assert db.query(DomesticCupMatchStateObservation).count() == 0
     finally:
         db.close()

@@ -160,7 +160,11 @@ def test_persisted_policy_decision_is_the_match_authority_view():
                 "home": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 3},
                 "away": {"scope_source": "PARENT_LEAGUE", "pyramid_level": 2},
             },
-            match_state={},
+            match_state={
+                "format_resolution_status": "READY",
+                "parent_resolution_status": "READY",
+                "format_evidence_mode": "FORWARD_PIT",
+            },
             pre_match_state_lambda={"home": 1.1, "away": 1.0},
             legacy_published_lambda={"home": 1.1, "away": 1.0},
             strength_artifact={
@@ -213,6 +217,12 @@ def test_domestic_cup_health_is_read_only_and_reports_ledger_counts():
         assert set(payload["rollout_authority"]) == {
             "strength", "match_state", "joint",
         }
+        assert payload["format_registry"]["active_local_data_count"] == 15
+        assert payload["format_registry"]["no_local_data_count"] == 26
+        assert payload["model_profiles"]["production_allowed"] is False
+        assert payload["model_profiles"]["fallback_order"] == [
+            "COMPETITION", "FORMAT_FAMILY", "GLOBAL", "CONTROL",
+        ]
     finally:
         db.close()
 

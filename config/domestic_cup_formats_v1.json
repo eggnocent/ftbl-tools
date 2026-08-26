@@ -1,0 +1,428 @@
+{
+  "schema_version": 1,
+  "artifact_version": "domestic_cup_formats_v1",
+  "published_at": "2026-08-27",
+  "description": "Official-rule registry for domestic cups with local match coverage. Rules are season-scoped and fail closed outside the declared scope.",
+  "coverage": {
+    "active_local_data": [
+      "FA Cup",
+      "Carabao Cup",
+      "Copa del Rey",
+      "Coppa Italia",
+      "DFB-Pokal",
+      "Coupe de France",
+      "KNVB Cup",
+      "Taça de Portugal",
+      "Scottish League Cup",
+      "US Open Cup",
+      "Copa do Brasil",
+      "Copa Argentina",
+      "Copa Colombia",
+      "Copa Chile",
+      "King's Cup"
+    ],
+    "no_local_data": [
+      "Turkish Cup",
+      "Scottish Cup",
+      "Belgian Cup",
+      "Russian Cup",
+      "Greek Cup",
+      "ÖFB Cup",
+      "Swiss Cup",
+      "Croatian Cup",
+      "Danish Cup",
+      "Swedish Cup",
+      "Norwegian Cup",
+      "Polish Cup",
+      "Czech Cup",
+      "Romanian Cup",
+      "Serbian Cup",
+      "UAE League Cup",
+      "Amir Cup",
+      "Hazfi Cup",
+      "Chinese FA Cup",
+      "Australia Cup",
+      "Thai League Cup",
+      "Copa Uruguay",
+      "Emperor's Cup",
+      "Korean FA Cup",
+      "Egypt Cup",
+      "Throne Cup"
+    ]
+  },
+  "competitions": {
+    "FA Cup": {
+      "country_code": "ENG",
+      "format_family": "SINGLE_KNOCKOUT_NEUTRAL_FINALS",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "The Emirates FA Cup rules and regulations",
+          "url": "https://www.thefa.com/theemiratesfacup",
+          "published_at": "2026-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Carabao Cup": {
+      "country_code": "ENG",
+      "format_family": "SINGLE_KNOCKOUT_TWO_LEG_SEMIS",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "EFL Handbook, Section Seven - Carabao Cup",
+          "url": "https://www.efl.com/documents/efl-handbook.pdf",
+          "published_at": "2026-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Copa del Rey": {
+      "country_code": "ESP",
+      "format_family": "SINGLE_KNOCKOUT_TWO_LEG_SEMIS",
+      "season_keys": ["2025-2026"],
+      "sources": [
+        {
+          "title": "RFEF competition bases 2025/26",
+          "url": "https://rfef.es/es/federacion/bases-de-competicion-202526",
+          "published_at": "2025-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Coppa Italia": {
+      "country_code": "ITA",
+      "format_family": "SINGLE_KNOCKOUT_TWO_LEG_SEMIS",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "Coppa Italia Frecciarossa regulations 2024/25-2026/27",
+          "url": "https://img.legaseriea.it/vimages/66b3723c/253%20-%20Regolamento%20Coppa%20Italia%20Frecciarossa%202024-2027%20%281%29.pdf",
+          "published_at": "2024-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2024-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "DFB-Pokal": {
+      "country_code": "DEU",
+      "format_family": "SINGLE_KNOCKOUT_NEUTRAL_FINAL",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "DFB-Pokal competition information",
+          "url": "https://www.dfb.de/maenner/wettbewerbe/dfb-pokal",
+          "published_at": "2026-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Coupe de France": {
+      "country_code": "FRA",
+      "format_family": "SINGLE_KNOCKOUT_NEUTRAL_FINAL",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "FFF national competition regulations",
+          "url": "https://www.fff.fr/11-les-reglements/390-les-reglements-des-competitions-nationales.html",
+          "published_at": "2026-06-29",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "KNVB Cup": {
+      "country_code": "NLD",
+      "format_family": "SINGLE_KNOCKOUT_NEUTRAL_FINAL",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "KNVB regulations and cup handbook",
+          "url": "https://www.knvb.nl/themas/reglementen-en-besluiten/reglementen-en-besluiten",
+          "published_at": "2026-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Taça de Portugal": {
+      "country_code": "PRT",
+      "format_family": "SINGLE_KNOCKOUT_TWO_LEG_SEMIS",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "Regulamento Taça de Portugal 2026/27",
+          "url": "https://www.fpf.pt/DownloadDocument.ashx?id=32637",
+          "published_at": "2026-04-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Scottish League Cup": {
+      "country_code": "SCO",
+      "format_family": "GROUP_THEN_SINGLE_KNOCKOUT",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "SPFL League Cup format and regulations 2026/27",
+          "url": "https://spfl.co.uk/league/league-cup/format",
+          "published_at": "2026-06-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "GROUP_STAGE": {"stage_code": "GROUP_STAGE", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "US Open Cup": {
+      "country_code": "USA",
+      "format_family": "SINGLE_KNOCKOUT_HOST_DRAW_FINAL",
+      "season_keys": ["2025", "2026"],
+      "season_aliases": {"2025-2026": "2025", "2026-2027": "2026"},
+      "sources": [
+        {
+          "title": "2026 Lamar Hunt U.S. Open Cup format",
+          "url": "https://www.ussoccer.com/stories/2025/12/format-schedule-participating-teams-finalized-for-2026-lamar-hunt-us-open-cup",
+          "published_at": "2025-12-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-01-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"}
+          }
+        }
+      ]
+    },
+    "Copa do Brasil": {
+      "country_code": "BRA",
+      "format_family": "MIXED_KNOCKOUT_SINGLE_FINAL",
+      "season_keys": ["2026"],
+      "season_aliases": {"2026-2027": "2026"},
+      "sources": [
+        {
+          "title": "CBF Regulamento Específico Copa do Brasil 2026",
+          "url": "https://www.cbf.com.br/futebol-brasileiro/noticias/copa-mundo-sub17/cbf-tv-lanca-webdoc-exclusivo-geracao-joga-bola-a-nossa-copa/cbf-divulga-tabela-basica-plano-geral-de-acoes-e-regulamento-especifico-da-copa-do-brasil-2026",
+          "published_at": "2026-01-06",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2026-01-06T00:00:00",
+          "default": null,
+          "rounds": {
+            "ROUND_1": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "ROUND_2": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "ROUND_3": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "ROUND_4": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "ROUND_OF_32": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "ROUND_OF_16": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "QUARTER_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"}
+          }
+        }
+      ]
+    },
+    "Copa Argentina": {
+      "country_code": "ARG",
+      "format_family": "SINGLE_KNOCKOUT_NEUTRAL_VENUES",
+      "season_keys": ["2025", "2026"],
+      "season_aliases": {"2025-2026": "2025", "2026-2027": "2026"},
+      "sources": [
+        {
+          "title": "Official Copa Argentina 2026 competition format",
+          "url": "https://www.copaargentina.org/es/la-copa/39_Todos-los-detalles-de-la-decimocuarta-edicion-de-la-Copa-Argentina.html",
+          "published_at": "2025-12-11",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-01-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"},
+          "rounds": {
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "Copa Colombia": {
+      "country_code": "COL",
+      "format_family": "MIXED_KNOCKOUT_AMENDED",
+      "season_keys": ["2026"],
+      "season_aliases": {"2026-2027": "2026"},
+      "sources": [
+        {
+          "title": "Reglamento Copa BetPlay DIMAYOR 2026",
+          "url": "https://dimayor.com.co/2026/04/13/reglamento-copa-betplay-dimayor-2026/",
+          "published_at": "2026-04-13",
+          "accessed_at": "2026-08-27"
+        },
+        {
+          "title": "DIMAYOR extraordinary assembly format amendment",
+          "url": "https://dimayor.com.co/2026/08/19/comunicado-oficial-dimayor-informa-decisiones-de-la-asamblea-extraordinaria/",
+          "published_at": "2026-08-19",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2026-04-13T00:00:00",
+          "default": null,
+          "rounds": {
+            "ROUND_OF_16": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "QUARTER_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "TWO_LEG", "venue_mode": "HOME"}
+          }
+        },
+        {
+          "effective_from": "2026-08-19T00:00:00",
+          "default": null,
+          "rounds": {
+            "ROUND_OF_16": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "QUARTER_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "TWO_LEG", "venue_mode": "HOME"}
+          }
+        }
+      ]
+    },
+    "Copa Chile": {
+      "country_code": "CHL",
+      "format_family": "GROUP_THEN_TWO_LEG_KNOCKOUT",
+      "season_keys": ["2026"],
+      "season_aliases": {"2026-2027": "2026"},
+      "sources": [
+        {
+          "title": "Bases Copa Chile 2026",
+          "url": "https://www.anfp.cl/bases-de-campeonatos/bases-copa-chile-2026/",
+          "published_at": "2026-01-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2026-01-01T00:00:00",
+          "default": null,
+          "rounds": {
+            "GROUP_STAGE": {"stage_code": "GROUP_STAGE", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+            "ROUND_OF_16": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "QUARTER_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "SEMI_FINALS": {"stage_code": "KNOCKOUT", "tie_format": "TWO_LEG", "venue_mode": "HOME"},
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    },
+    "King's Cup": {
+      "country_code": "SAU",
+      "format_family": "SINGLE_KNOCKOUT_NEUTRAL_FINAL",
+      "season_keys": ["2025-2026", "2026-2027"],
+      "sources": [
+        {
+          "title": "SAFF King Cup Regulation 2026/27",
+          "url": "https://www.saff.com.sa/en/files.php",
+          "published_at": "2026-07-01",
+          "accessed_at": "2026-08-27"
+        }
+      ],
+      "rulesets": [
+        {
+          "effective_from": "2025-07-01T00:00:00",
+          "default": {"stage_code": "KNOCKOUT", "tie_format": "SINGLE_LEG", "venue_mode": "HOME"},
+          "rounds": {
+            "FINAL": {"stage_code": "FINAL", "tie_format": "SINGLE_LEG", "venue_mode": "NEUTRAL"}
+          }
+        }
+      ]
+    }
+  }
+}
