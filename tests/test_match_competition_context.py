@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.models.database import (
     Base,
+    DomesticCupMatchStateObservation,
     Match,
     MatchCompetitionContext as MatchCompetitionContextRow,
     Standing,
@@ -23,6 +24,7 @@ from backend.services.match_competition_context import (
     persist_match_competition_context,
     resolve_match_competition_context,
 )
+from backend.services.domestic_cup_match_state import persist_match_state_observation
 
 
 NOW = datetime(2026, 8, 25, 12, 0, 0)
@@ -343,3 +345,62 @@ def test_calendar_cup_normalizes_legacy_split_season_for_parent_membership(db):
     assert context.season_key == "2026"
     assert context.home.parent_competition_key == "Brasileirão Série A"
     assert context.away.parent_competition_key == "Brasileirão Série A"
+
+
+def test_resolver_reads_append_only_round_observation_before_as_of(db):
+    match = _cup_match()
+    db.add(match)
+    db.add_all([
+        _stat("Blackpool", 444, "League One", "2026-2027", 1, 100),
+        _stat("Lincoln City", 917, "Championship", "2026-2027", 1, 101),
+    ])
+    db.commit()
+    persist_match_state_observation(
+        db, match,
+        {
+            "source": "espn_scoreboard",
+            "provider_match_id": "401908122",
+            "round_name": "Second Round",
+            "neutral_site": False,
+        },
+        provider="espn",
+        observed_at=NOW - timedelta(minutes=5),
+    )
+    db.commit()
+
+    context = resolve_match_competition_context(db, match, as_of=NOW)
+
+    assert context.round_name == "Second Round"
+    assert context.round_number == 2
+    assert context.tie_format == "SINGLE_LEG"
+    assert context.venue_mode == "HOME"
+    assert context.provenance["match_metadata_evidence_mode"] == "FORWARD_PIT"
+
+
+def test_historical_replay_uses_late_static_metadata_only_as_reconstructed(db):
+    match = _cup_match()
+    db.add(match)
+    db.add_all([
+        _stat("Blackpool", 444, "League One", "2026-2027", 1, 110),
+        _stat("Lincoln City", 917, "Championship", "2026-2027", 1, 111),
+    ])
+    db.commit()
+    learned_after_cutoff = NOW + timedelta(minutes=5)
+    persist_match_competition_context(
+        db, match, as_of=learned_after_cutoff,
+        provider_observation={
+            "round_name": "Second Round",
+            "neutral_site": False,
+            "source": "espn_scoreboard",
+        },
+    )
+    db.commit()
+
+    context = resolve_match_competition_context(db, match, as_of=NOW)
+
+    assert context.round_name == "Second Round"
+    assert context.round_number == 2
+    assert context.tie_format == "SINGLE_LEG"
+    assert context.provenance["match_metadata_evidence_mode"] == "RECONSTRUCTED"
+    assert "CUP_MATCH_METADATA_RECONSTRUCTED" in context.reason_codes
+    assert context.resolution_status == "PARTIAL"

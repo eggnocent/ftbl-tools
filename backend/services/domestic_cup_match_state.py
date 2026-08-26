@@ -21,7 +21,12 @@ from typing import Any, Mapping
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
-from backend.core.domestic_competitions import competition_spec, parse_round_number
+from backend.core.domestic_competitions import (
+    canonical_round_name,
+    competition_spec,
+    parse_round_number,
+    resolve_cup_format_rule,
+)
 from backend.core.league_seasons import canonical_season_from_name
 from backend.models.database import (
     DomesticCupMatchStateObservation,
@@ -34,8 +39,8 @@ from backend.services.match_competition_context import (
 )
 
 
-MATCH_STATE_RESOLVER_VERSION = "domestic_cup_match_state_v1"
-OBSERVATION_POLICY_VERSION = "domestic_cup_match_state_observation_v1"
+MATCH_STATE_RESOLVER_VERSION = "domestic_cup_match_state_v2"
+OBSERVATION_POLICY_VERSION = "domestic_cup_match_state_observation_v2"
 CAPTURE_MODE_ENV = "DOMESTIC_CUP_MATCH_STATE_SHADOW_MODE"
 
 _TIE_FORMATS = {"SINGLE_LEG", "TWO_LEG", "UNKNOWN"}
@@ -218,6 +223,7 @@ def persist_match_state_observation(
     round_number = _int_or_none(observation.get("round_number"))
     if round_number is None:
         round_number = parse_round_number(round_name)
+    round_name = canonical_round_name(round_name, round_number)
     leg_number = _int_or_none(observation.get("leg_number")) or _leg_from_round(round_name)
     tie_format = _enum(observation.get("tie_format"), _TIE_FORMATS)
     if tie_format == "UNKNOWN" and leg_number in {1, 2}:
@@ -226,6 +232,14 @@ def persist_match_state_observation(
     venue_mode = _enum(observation.get("venue_mode"), _VENUE_MODES)
     if venue_mode == "UNKNOWN" and neutral_site is not None:
         venue_mode = "NEUTRAL" if neutral_site else "HOME"
+    format_rule = resolve_cup_format_rule(
+        spec.name, season_key, round_name, round_number,
+    )
+    if format_rule is not None:
+        if tie_format == "UNKNOWN":
+            tie_format = format_rule.tie_format
+        if venue_mode == "UNKNOWN":
+            venue_mode = format_rule.venue_mode
     result_period_status = _enum(
         observation.get("result_period_status"), _RESULT_PERIOD_STATUSES,
     )
@@ -290,6 +304,16 @@ def persist_match_state_observation(
         provenance_json={
             "observation_policy_version": OBSERVATION_POLICY_VERSION,
             "provider_match_id": observation.get("provider_match_id"),
+            "format_rule_source": format_rule.source if format_rule else None,
+            "tie_format_source": (
+                "provider" if observation.get("tie_format") else
+                format_rule.source if format_rule else None
+            ),
+            "venue_mode_source": (
+                "provider" if observation.get("venue_mode") is not None
+                or neutral_site is not None else
+                format_rule.source if format_rule else None
+            ),
         },
     )
     db.add(row)
@@ -396,7 +420,8 @@ def _first_leg_result(
     competition_key: str,
     season_key: str | None,
     round_key: str,
-    as_of: datetime,
+    event_as_of: datetime,
+    available_as_of: datetime,
     allow_reconstructed_context: bool = False,
 ) -> tuple[Match | None, list[str]]:
     if not match.match_date:
@@ -411,7 +436,7 @@ def _first_leg_result(
             Match.status == "finished",
             Match.match_date.isnot(None),
             Match.match_date < match.match_date,
-            Match.match_date <= as_of,
+            Match.match_date <= event_as_of,
             Match.home_score.isnot(None),
             Match.away_score.isnot(None),
             MatchCompetitionContextRow.competition_key == competition_key,
@@ -427,7 +452,9 @@ def _first_leg_result(
         )
     )
     if not allow_reconstructed_context:
-        query = query.filter(MatchCompetitionContextRow.observed_at <= as_of)
+        query = query.filter(
+            MatchCompetitionContextRow.observed_at <= available_as_of,
+        )
     rows = query.order_by(Match.match_date.desc(), Match.id.desc()).all()
     exact = [
         candidate
@@ -450,12 +477,14 @@ def resolve_domestic_cup_match_state(
     competition_context: MatchCompetitionContext | Mapping[str, Any] | None = None,
     *,
     as_of: datetime | None = None,
+    event_as_of: datetime | None = None,
 ) -> DomesticCupMatchState | None:
     """Resolve one PIT-safe canonical cup state; never mutate the database."""
     spec = competition_spec(getattr(match, "league", None))
     if not spec or spec.kind != "DOMESTIC_CUP":
         return None
     decision_at = as_of or datetime.utcnow()
+    event_cutoff = event_as_of or decision_at
     context = competition_context or resolve_match_competition_context(
         db, match, as_of=decision_at,
     )
@@ -470,6 +499,11 @@ def resolve_domestic_cup_match_state(
     latest_provider_rows = _latest_rows_by_provider(observations)
     has_reconstructed_evidence = any(
         row.evidence_mode == "RECONSTRUCTED" for row in latest_provider_rows
+    )
+    context_provenance = _value(context, "provenance") or {}
+    context_reconstructed = bool(
+        isinstance(context_provenance, Mapping)
+        and context_provenance.get("match_metadata_evidence_mode") == "RECONSTRUCTED"
     )
     reasons: list[str] = []
     provenance: dict[str, Any] = {
@@ -541,8 +575,11 @@ def resolve_domestic_cup_match_state(
                 competition_key=spec.name,
                 season_key=season_key,
                 round_key=key,
-                as_of=decision_at,
-                allow_reconstructed_context=has_reconstructed_evidence,
+                event_as_of=event_cutoff,
+                available_as_of=decision_at,
+                allow_reconstructed_context=(
+                    has_reconstructed_evidence or context_reconstructed
+                ),
             )
             reasons.extend(pair_reasons)
         if first_leg is None:
@@ -582,6 +619,7 @@ def resolve_domestic_cup_match_state(
     evidence_mode = (
         "RECONSTRUCTED"
         if has_reconstructed_evidence
+        or context_reconstructed
         or (
             isinstance(context_observed_at, datetime)
             and context_observed_at > decision_at

@@ -11,6 +11,7 @@ from typing import Any
 from backend.core.eu_quote import resolve_eu_quote
 from backend.core.domestic_competitions import competition_spec
 from backend.core.totals_quote import resolve_totals_quote
+from backend.core.timeframes import availability_cutoff_utc, event_cutoff_wib
 
 
 logger = logging.getLogger(__name__)
@@ -328,8 +329,7 @@ def _current_competition_context(db, match) -> dict[str, Any] | None:
         context = resolve_match_competition_context(
             db,
             match,
-            as_of=min(match.match_date, datetime.utcnow())
-            if getattr(match, "match_date", None) else datetime.utcnow(),
+            as_of=availability_cutoff_utc(getattr(match, "match_date", None)),
         )
         return context.to_dict() if context else None
     except Exception as exc:
@@ -354,8 +354,8 @@ def _current_domestic_cup_match_state(
             db,
             match,
             competition_context,
-            as_of=min(match.match_date, datetime.utcnow())
-            if getattr(match, "match_date", None) else datetime.utcnow(),
+            as_of=availability_cutoff_utc(getattr(match, "match_date", None)),
+            event_as_of=event_cutoff_wib(getattr(match, "match_date", None)),
         )
         return state.to_dict() if state else None
     except Exception as exc:

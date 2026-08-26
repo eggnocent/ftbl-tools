@@ -1,6 +1,10 @@
 """Tests for ID-first player join logic."""
 import pytest
 from unittest.mock import MagicMock, patch
+from datetime import datetime, timedelta
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 
 def _make_ps_row(fotmob_player_id, player_name, team_name):
@@ -75,25 +79,19 @@ def test_id_first_join_uses_fotmob_player_id():
 
     db.query.side_effect = query_side_effect
 
-    # Mock PlayerStats.__table__.columns
-    col = MagicMock()
-    col.name = "fotmob_player_id"
-    PlayerStats.__table__ = MagicMock()
-    PlayerStats.__table__.columns = [col]
+    # Build a minimal service instance (no __init__ needed). Keep the real
+    # SQLAlchemy table descriptor intact: replacing it leaked into later tests
+    # and made their result dictionaries depend on collection order.
+    svc = object.__new__(MockService)
+    object.__setattr__(svc, "db", db)
 
-    # Patch getattr
-    with patch.object(PlayerStats, "__table__"):
-        # Build a minimal service instance (no __init__ needed)
-        svc = object.__new__(MockService)
-        object.__setattr__(svc, "db", db)
-
-        starters = [{"name": "Neymar Jr"}]
-        result, report = svc._join_lineup_player_stats_id_first(
-            starters, [], "Brazil", 15796, "home"
-        )
-        # Either joined by ID or gracefully returned None — no name-based only path
-        # The important assertion: report tracks mode
-        assert report.get("mode") == "id_first" or result is None or isinstance(result, list)
+    starters = [{"name": "Neymar Jr"}]
+    result, report = svc._join_lineup_player_stats_id_first(
+        starters, [], "Brazil", 15796, "home"
+    )
+    # Either joined by ID or gracefully returned None — no name-based only path
+    # The important assertion: report tracks mode
+    assert report.get("mode") == "id_first" or result is None or isinstance(result, list)
 
 
 def test_join_report_missing_field_populated():
@@ -168,6 +166,50 @@ def test_name_fallback_marked_in_report():
             [{"name": "Test Player"}], [], "Brazil", 15796, "home"
         )
     assert report["joined_by_name_fallback"] > 0 or result is None
+
+
+def test_id_first_join_rejects_player_stats_scraped_after_as_of():
+    """A pre-kickoff lineup cannot join a mutable post-kickoff season row."""
+    from backend.models.database import (
+        Base,
+        FotMobMatchLineupPlayer,
+        PlayerStats,
+    )
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    cutoff = datetime(2026, 8, 25, 18, 45)
+    try:
+        db.add(FotMobMatchLineupPlayer(
+            match_id="15796", fotmob_match_id="fm-15796",
+            canonical_team_id=1, fotmob_team_id="team-1",
+            fotmob_player_id="12345", player_name="Neymar Jr",
+            side="home", lineup_role="starter",
+            scraped_at=cutoff - timedelta(minutes=5),
+            updated_at=cutoff - timedelta(minutes=5),
+        ))
+        db.add(PlayerStats(
+            player_id=12345, fotmob_player_id="12345",
+            player_name="Neymar Jr", team_name="Brazil",
+            league="Test League", season="2026-2027", source="fotmob",
+            xg_pg=0.9, scraped_at=cutoff + timedelta(seconds=1),
+        ))
+        db.commit()
+        service = object.__new__(MockService)
+        object.__setattr__(service, "db", db)
+
+        result, report = service._join_lineup_player_stats_id_first(
+            [{"name": "Neymar Jr", "player_id": "12345"}],
+            [], "Brazil", 15796, "home", as_of=cutoff,
+        )
+
+        assert result is None
+        assert report["joined_by_id"] == 0
+        assert report["missing_count"] == 1
+    finally:
+        db.close()
+        engine.dispose()
 
 
 def test_production_pick_not_changed_by_snapshot():

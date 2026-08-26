@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -94,6 +95,7 @@ def resolve_team_stats_row(
     canonical_team_id: int | None = None,
     preferred_season: str | None = None,
     excluded_seasons: tuple[str, ...] = ("PIT", "NT_PIT"),
+    as_of: datetime | None = None,
 ) -> TeamStats | None:
     """Resolve a league-scoped TeamStats row from canonical identity first.
 
@@ -107,6 +109,13 @@ def resolve_team_stats_row(
     if excluded_seasons:
         query = query.filter(
             or_(TeamStats.season.is_(None), TeamStats.season.notin_(excluded_seasons))
+        )
+    if as_of is not None:
+        # TeamStats is a mutable materialization. Unknown availability or a
+        # refresh after the decision cannot be asserted as point-in-time data.
+        query = query.filter(
+            TeamStats.updated_at.isnot(None),
+            TeamStats.updated_at <= as_of,
         )
     rows = query.all()
 

@@ -17,6 +17,7 @@ Suite ini menjaga EMPAT hal:
 """
 import sys
 import os
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -171,6 +172,45 @@ def test_returns_none_when_no_fotmob_rows(db):
     assert load_prediction_lineup(db, "99999") == (None, None)
 
 
+def test_as_of_rejects_lineup_rows_first_observed_after_cutoff(db):
+    """Historical replay must not consume a lineup learned after its cutoff."""
+    _seed(db)
+    cutoff = datetime(2026, 8, 25, 18, 45)
+    learned_late = cutoff + timedelta(seconds=1)
+    db.query(FotMobMatchLineup).update({
+        FotMobMatchLineup.scraped_at: learned_late,
+        FotMobMatchLineup.updated_at: learned_late,
+    })
+    db.query(FotMobMatchLineupPlayer).update({
+        FotMobMatchLineupPlayer.scraped_at: learned_late,
+        FotMobMatchLineupPlayer.updated_at: learned_late,
+    })
+    db.commit()
+
+    assert load_prediction_lineup(db, "23565", as_of=cutoff) == (None, None)
+
+
+def test_as_of_does_not_leak_late_formation_into_eligible_players(db):
+    """Every lineup component owns its timestamp; a late formation is omitted."""
+    _seed(db)
+    cutoff = datetime(2026, 8, 25, 18, 45)
+    db.query(FotMobMatchLineupPlayer).update({
+        FotMobMatchLineupPlayer.scraped_at: cutoff - timedelta(minutes=5),
+        FotMobMatchLineupPlayer.updated_at: cutoff - timedelta(minutes=5),
+    })
+    db.query(FotMobMatchLineup).update({
+        FotMobMatchLineup.scraped_at: cutoff + timedelta(seconds=1),
+        FotMobMatchLineup.updated_at: cutoff + timedelta(seconds=1),
+    })
+    db.commit()
+
+    home, away = load_prediction_lineup(db, "23565", as_of=cutoff)
+
+    assert home is not None and away is not None
+    assert home["formation"] is None
+    assert away["formation"] is None
+
+
 # ─── 4. Integrasi: satu sumber kebenaran di prediction_service ────────────────
 
 def test_prediction_service_uses_single_resolved_lineup_source():
@@ -180,7 +220,8 @@ def test_prediction_service_uses_single_resolved_lineup_source():
     import inspect
     from backend.services import prediction_service as ps
     src = inspect.getsource(ps.PredictionService.predict_by_match_id)
-    assert "load_prediction_lineup(self.db, match_id)" in src
+    assert "load_prediction_lineup(" in src
+    assert "as_of=_availability_cutoff" in src
     # 8b tak boleh lagi men-gate pada baris legacy
     assert "if (home_lineup or away_lineup) and not _fast_predict:" in src
     # 8d tak boleh lagi membaca lineup_row

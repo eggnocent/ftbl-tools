@@ -10,11 +10,12 @@ from datetime import datetime, timedelta
 import re
 from typing import Any, Mapping
 
-from sqlalchemy import or_
+from sqlalchemy import inspect, or_
 from sqlalchemy.orm import Session
 
 from backend.core.domestic_competitions import (
     CompetitionSpec,
+    canonical_round_name,
     competition_spec,
     domestic_leagues_for_competition,
     parse_round_number,
@@ -22,6 +23,7 @@ from backend.core.domestic_competitions import (
 )
 from backend.core.league_seasons import canonical_season_from_name
 from backend.models.database import (
+    DomesticCupMatchStateObservation,
     Match,
     MatchCompetitionContext as MatchCompetitionContextRow,
     MatchProviderId,
@@ -38,7 +40,7 @@ from backend.services.team_identity_service import (
 )
 
 
-RESOLVER_VERSION = "domestic_cup_context_v1"
+RESOLVER_VERSION = "domestic_cup_context_v2"
 
 
 @dataclass(frozen=True)
@@ -141,7 +143,8 @@ def _prior_season(season: str | None) -> str | None:
 
 
 def _at_or_before(value: datetime | None, as_of: datetime) -> bool:
-    return value is None or value <= as_of
+    # Unknown availability cannot support a point-in-time assertion.
+    return isinstance(value, datetime) and value <= as_of
 
 
 def _team_names(db: Session, team_name: str, canonical_team_id: int | None) -> set[str]:
@@ -324,24 +327,117 @@ def _whoscored_observation(db: Session, match: Match, as_of: datetime) -> dict[s
         return {}
     row = db.query(WhoScoredMatch).filter(
         WhoScoredMatch.whoscored_match_id == provider_id,
+        WhoScoredMatch.updated_at.isnot(None),
+        WhoScoredMatch.updated_at <= as_of,
     ).first()
     if not row:
-        return {}
-    if row.updated_at and row.updated_at > as_of:
         return {}
     return {
         "round_name": row.match_round or row.match_phase,
         "neutral_site": row.neutral_venue,
         "source": "whoscored_match",
         "observed_at": row.updated_at,
+        "evidence_mode": "FORWARD_PIT",
     }
+
+
+def _whoscored_reconstructed_observation(
+    db: Session,
+    match: Match,
+    as_of: datetime,
+) -> dict[str, Any]:
+    """Read current WhoScored metadata only as an explicit reconstruction."""
+    mapping = db.query(MatchProviderId).filter(
+        MatchProviderId.match_id == str(match.id),
+        MatchProviderId.provider == "whoscored",
+        MatchProviderId.status.in_(VERIFIED_STATUSES),
+    ).order_by(MatchProviderId.updated_at.desc()).first()
+    provider_id = _int_or_none(mapping.provider_match_id) if mapping else None
+    if provider_id is None:
+        return {}
+    row = db.query(WhoScoredMatch).filter(
+        WhoScoredMatch.whoscored_match_id == provider_id,
+    ).first()
+    if not row:
+        return {}
+    timestamps = [
+        value for value in (
+            getattr(mapping, "updated_at", None),
+            getattr(row, "updated_at", None),
+        )
+        if isinstance(value, datetime)
+    ]
+    observed_at = max(timestamps) if timestamps else None
+    if observed_at is None or observed_at <= as_of:
+        return {}
+    return {
+        "round_name": row.match_round or row.match_phase,
+        "neutral_site": row.neutral_venue,
+        "source": "whoscored_match",
+        "observed_at": observed_at,
+        "evidence_mode": "RECONSTRUCTED",
+    }
+
+
+def _state_observation_table_available(db: Session) -> bool:
+    """Keep the resolver compatible with databases awaiting additive migration."""
+    return inspect(db.connection()).has_table(
+        DomesticCupMatchStateObservation.__tablename__,
+    )
+
+
+def _state_observations(
+    db: Session,
+    match_id: int,
+    as_of: datetime,
+    *,
+    after_cutoff: bool = False,
+) -> list[dict[str, Any]]:
+    if not _state_observation_table_available(db):
+        return []
+    query = db.query(DomesticCupMatchStateObservation).filter(
+        DomesticCupMatchStateObservation.match_id == int(match_id),
+    )
+    if after_cutoff:
+        query = query.filter(DomesticCupMatchStateObservation.observed_at > as_of)
+    else:
+        query = query.filter(DomesticCupMatchStateObservation.observed_at <= as_of)
+    rows = query.order_by(
+        DomesticCupMatchStateObservation.observed_at.desc(),
+        DomesticCupMatchStateObservation.id.desc(),
+    ).all()
+    return [
+        {
+            "round_name": row.round_name,
+            "round_number": row.round_number,
+            "tie_format": row.tie_format if row.tie_format != "UNKNOWN" else None,
+            "leg_number": row.leg_number,
+            "venue_mode": row.venue_mode if row.venue_mode != "UNKNOWN" else None,
+            "neutral_site": row.neutral_site,
+            "source": row.source or f"{row.provider}_match_state_observation",
+            "observed_at": row.observed_at,
+            # Once a fact crosses the requested cutoff it is reconstruction,
+            # even if the ingestion row was originally captured forward-PIT.
+            "evidence_mode": (
+                "RECONSTRUCTED" if after_cutoff else row.evidence_mode
+            ),
+            "observation_id": row.observation_id,
+        }
+        for row in rows
+    ]
 
 
 def _existing_observation(
     row: MatchCompetitionContextRow | None,
     as_of: datetime,
+    *,
+    after_cutoff: bool = False,
 ) -> dict[str, Any]:
-    if not row or (row.observed_at and row.observed_at > as_of):
+    if not row or not isinstance(row.observed_at, datetime):
+        return {}
+    if after_cutoff and row.observed_at <= as_of:
+        return {}
+    if not after_cutoff and row.observed_at > as_of:
         return {}
     provenance = dict(row.provenance_json or {})
     return {
@@ -352,6 +448,10 @@ def _existing_observation(
         "venue_mode": row.venue_mode if row.venue_mode != "UNKNOWN" else None,
         "source": provenance.get("match_metadata_source") or "persisted_context",
         "observed_at": row.observed_at,
+        "evidence_mode": (
+            "RECONSTRUCTED" if after_cutoff
+            else provenance.get("match_metadata_evidence_mode") or "FORWARD_PIT"
+        ),
     }
 
 
@@ -372,6 +472,9 @@ def _merge_observations(
     """
     merged: dict[str, Any] = {}
     sources: list[str] = []
+    evidence_modes: list[str] = []
+    field_sources: dict[str, str] = {}
+    field_evidence_modes: dict[str, str] = {}
     observed_at_values: list[datetime] = []
     for item in observations:
         if not item:
@@ -382,6 +485,10 @@ def _merge_observations(
             if key not in merged and value not in (None, ""):
                 merged[key] = value
                 contributed = True
+                source = str(item.get("source") or "unknown").strip()
+                mode = str(item.get("evidence_mode") or "FORWARD_PIT").upper()
+                field_sources[key] = source
+                field_evidence_modes[key] = mode
         if not contributed:
             continue
         source = str(item.get("source") or "").strip()
@@ -390,11 +497,19 @@ def _merge_observations(
         observed_at = item.get("observed_at")
         if isinstance(observed_at, datetime):
             observed_at_values.append(observed_at)
+        mode = str(item.get("evidence_mode") or "FORWARD_PIT").upper()
+        if mode not in evidence_modes:
+            evidence_modes.append(mode)
     if sources:
         merged["source"] = sources[0]
         merged["sources"] = sources
     if observed_at_values:
         merged["observed_at"] = max(observed_at_values)
+    merged["evidence_mode"] = (
+        "RECONSTRUCTED" if "RECONSTRUCTED" in evidence_modes else "FORWARD_PIT"
+    )
+    merged["field_sources"] = field_sources
+    merged["field_evidence_modes"] = field_evidence_modes
     return merged
 
 
@@ -430,20 +545,41 @@ def resolve_match_competition_context(
     incoming_observation = dict(provider_observation or {})
     if incoming_observation and not isinstance(incoming_observation.get("observed_at"), datetime):
         incoming_observation["observed_at"] = decision_at
-    observations = [
-        incoming_observation,
+    if incoming_observation:
+        incoming_observation.setdefault("evidence_mode", "FORWARD_PIT")
+    strict_observations = [
+        incoming_observation if (
+            not isinstance(incoming_observation.get("observed_at"), datetime)
+            or incoming_observation["observed_at"] <= decision_at
+        ) else {},
+        *_state_observations(db, int(match.id), decision_at),
         _existing_observation(persisted, decision_at),
         _whoscored_observation(db, match, decision_at),
     ]
-    observations = [
-        item for item in observations
-        if not isinstance(item.get("observed_at"), datetime)
-        or item["observed_at"] <= decision_at
+    reconstructed_observations = [
+        {
+            **incoming_observation,
+            "evidence_mode": "RECONSTRUCTED",
+        } if (
+            incoming_observation
+            and isinstance(incoming_observation.get("observed_at"), datetime)
+            and incoming_observation["observed_at"] > decision_at
+        ) else {},
+        *_state_observations(
+            db, int(match.id), decision_at, after_cutoff=True,
+        ),
+        _existing_observation(persisted, decision_at, after_cutoff=True),
+        _whoscored_reconstructed_observation(db, match, decision_at),
     ]
-    observation = _merge_observations(observations)
+    # Reconstruction may only fill fields that strict PIT evidence did not
+    # know. `_merge_observations` is first-wins, so it cannot overwrite PIT.
+    observation = _merge_observations(
+        [*strict_observations, *reconstructed_observations],
+    )
 
     round_name = observation.get("round_name")
     round_number = _int_or_none(observation.get("round_number")) or parse_round_number(round_name)
+    round_name = canonical_round_name(round_name, round_number)
     leg_number = _int_or_none(observation.get("leg_number")) or _leg_number_from_round(round_name)
     tie_format = str(observation.get("tie_format") or "UNKNOWN").upper()
     if tie_format not in {"SINGLE_LEG", "TWO_LEG"}:
@@ -497,6 +633,11 @@ def resolve_match_competition_context(
         reasons.append("CUP_TIE_FORMAT_UNKNOWN")
     if venue_mode == "UNKNOWN":
         reasons.append("CUP_VENUE_UNKNOWN")
+    metadata_evidence_mode = str(
+        observation.get("evidence_mode") or "FORWARD_PIT"
+    ).upper()
+    if metadata_evidence_mode == "RECONSTRUCTED":
+        reasons.append("CUP_MATCH_METADATA_RECONSTRUCTED")
 
     if home.parent_competition_key is None or away.parent_competition_key is None:
         status = "UNRESOLVED"
@@ -512,6 +653,12 @@ def resolve_match_competition_context(
         "away_parent_source": away.evidence_source,
         "match_metadata_source": match_metadata_source,
         "match_metadata_sources": observation.get("sources", []),
+        "match_metadata_evidence_mode": metadata_evidence_mode,
+        "match_metadata_field_sources": observation.get("field_sources", {}),
+        "match_metadata_field_evidence_modes": observation.get(
+            "field_evidence_modes", {},
+        ),
+        "format_rule_source": rule.source if rule else None,
         "resolution_as_of": decision_at.isoformat(),
     }
     return MatchCompetitionContext(

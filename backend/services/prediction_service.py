@@ -34,6 +34,10 @@ from backend.scraper.espn import (
 )
 from backend.services.llm_service import predict_match
 from backend.core.prediction_llm_budget import get_or_create_budget
+from backend.core.timeframes import (
+    availability_cutoff_utc,
+    wib_naive_to_utc_naive,
+)
 from backend.services.team_identity_service import resolve_team_stats_row
 from backend.services.domestic_cup_input_scope import (
     load_scoped_team_history,
@@ -337,8 +341,8 @@ class PredictionService:
         # Season untuk baca TeamStats. None = produksi (musim berjalan otomatis).
         # Di-set ke "2025-2026" dst. saat backtest musim lalu.
         self._read_season = read_season
-        self._ha_ratio_cache: dict[str, float | None] = {}
-        self._xg_eff_cache: dict[str, float | None] = {}
+        self._ha_ratio_cache: dict[tuple, float | None] = {}
+        self._xg_eff_cache: dict[tuple, float | None] = {}
         # One predict call can materialize legacy + several arbitration shadow
         # modes.  Cache the identical PIT lookup within this service instance.
         self._seasonal_observed_cache: dict[tuple, tuple[int, dict[str, float]]] = {}
@@ -365,6 +369,8 @@ class PredictionService:
         team_name: str,
         league: str,
         canonical_team_id: int | None = None,
+        *,
+        available_as_of: datetime | None = None,
     ) -> "TeamStats | None":
         """Ambil 1 baris TeamStats untuk (team, league).
 
@@ -384,6 +390,7 @@ class PredictionService:
             canonical_team_id=canonical_team_id,
             preferred_season=season,
             excluded_seasons=_SENTINEL_SEASONS,
+            as_of=available_as_of,
         )
 
     def predict_by_match_id(self, match_id: int, backtest: bool = False, use_llm_turn1: bool = True,
@@ -462,6 +469,14 @@ class PredictionService:
             min(match.match_date, _now_wib_naive())
             if match.match_date else None
         )
+        # Event timestamps (`match_date`) are WIB-naive; scrape/update fields
+        # are UTC-naive. Keep both cutoffs explicit so a naive comparison cannot
+        # silently admit up to seven hours of post-kickoff data.
+        _availability_cutoff = availability_cutoff_utc(match.match_date)
+        _kickoff_availability = (
+            wib_naive_to_utc_naive(match.match_date)
+            if match.match_date else _availability_cutoff
+        )
 
         # Override LLM untuk legacy skip di luar Tier A/B.
         # Tier A/B wajib tetap DeepSeek/LLM sesuai kontrak produksi.
@@ -480,7 +495,7 @@ class PredictionService:
                 _competition_context = resolve_match_competition_context(
                     self.db,
                     match,
-                    as_of=_history_cutoff or datetime.utcnow(),
+                    as_of=_availability_cutoff,
                 )
             except Exception as _competition_context_err:
                 logger.warning(
@@ -496,7 +511,8 @@ class PredictionService:
                 self.db,
                 match,
                 _competition_context,
-                as_of=_history_cutoff or datetime.utcnow(),
+                as_of=_availability_cutoff,
+                event_as_of=_history_cutoff,
             )
         except Exception as _cup_state_err:
             logger.warning(
@@ -521,12 +537,14 @@ class PredictionService:
             season=_input_scope.home.season_key,
             cutoff_at=_history_cutoff, exclude_match_id=match.id,
             parent_competition=_home_parent_competition,
+            available_as_of=_availability_cutoff,
         ))
         away_stats = self._apply_goals_fallback(self._get_enriched_stats(
             match.away_team, match.league, match.away_canonical_team_id,
             season=_input_scope.away.season_key,
             cutoff_at=_history_cutoff, exclude_match_id=match.id,
             parent_competition=_away_parent_competition,
+            available_as_of=_availability_cutoff,
         ))
         _competition_stats_cutover = None
         if _competition_context:
@@ -534,10 +552,12 @@ class PredictionService:
                 "home": self._cup_stats_cutover_side(
                     match.home_team, match.league, match.home_canonical_team_id,
                     _competition_context.home, home_stats,
+                    available_as_of=_availability_cutoff,
                 ),
                 "away": self._cup_stats_cutover_side(
                     match.away_team, match.league, match.away_canonical_team_id,
                     _competition_context.away, away_stats,
+                    available_as_of=_availability_cutoff,
                 ),
             }
             _competition_stats_cutover["source_changed"] = any(
@@ -546,13 +566,17 @@ class PredictionService:
                 if isinstance(side, dict)
             )
             logger.info(
-                "       [CupContext] status=%s parents=%s/%s gap=%s round=%s format=%s",
+                "       [CupContext] status=%s parents=%s/%s gap=%s round=%s "
+                "format=%s evidence=%s",
                 _competition_context.resolution_status,
                 _home_parent_competition,
                 _away_parent_competition,
                 _competition_context.division_gap,
                 _competition_context.round_name,
                 _competition_context.tie_format,
+                _competition_context.provenance.get(
+                    "match_metadata_evidence_mode", "FORWARD_PIT",
+                ),
             )
 
         # Canonical source arbitration is fail-closed and defaults to legacy.
@@ -570,6 +594,8 @@ class PredictionService:
                 home_stats,
                 away_stats,
                 backtest=backtest,
+                availability_at=_availability_cutoff,
+                kickoff_available_at=_kickoff_availability,
                 competition_context=(
                     {
                         "home_parent_competition_key": _home_parent_competition,
@@ -609,6 +635,7 @@ class PredictionService:
         # feed the same λ policy into production/shadow comparison.
         home_stats, away_stats = self._apply_early_season_blending(
             match, home_stats, away_stats, _source_arbitration,
+            available_as_of=_availability_cutoff,
         )
 
         # Venue-xG di-shrink ke rata-rata musim sesuai ukuran sampelnya, SEKALI di
@@ -684,7 +711,12 @@ class PredictionService:
         # Reuses identical pattern as cup venue blend above.
         _league_ha_ratio = None
         if match.league not in _CUP_LEAGUES:
-            _ha_ratio = self._compute_league_ha_ratio(match.league)
+            _ha_ratio = self._compute_league_ha_ratio(
+                match.league,
+                season=_history_season,
+                cutoff_at=_history_cutoff,
+                available_as_of=_availability_cutoff,
+            )
             _league_ha_ratio = _ha_ratio
             if _ha_ratio is not None:
                 if _ha_ratio < 1.05:
@@ -737,7 +769,10 @@ class PredictionService:
         if (match.league not in _CUP_LEAGUES
                 and _league_ha_ratio is not None and _league_ha_ratio < 1.10
                 and not _abl("league_eff")):
-            _lg_eff = self._compute_league_xg_efficiency(match.league)
+            _lg_eff = self._compute_league_xg_efficiency(
+                match.league,
+                available_as_of=_availability_cutoff,
+            )
             if _lg_eff is not None:
                 _offeff_league_eff_factor = float(_lg_eff)
                 for _s in (home_stats, away_stats):
@@ -955,6 +990,7 @@ class PredictionService:
                 away_stats,
                 match.league,
                 _source_arbitration,
+                available_as_of=_availability_cutoff,
             )
         if _source_arbitration and _source_arbitration.production_selected:
             logger.info(
@@ -1141,10 +1177,13 @@ class PredictionService:
                 )
             else:
                 logger.info(
-                    "  [Cup-D] Canonical format=%s leg=%s single=%s",
+                    "  [Cup-D] Canonical format=%s leg=%s single=%s evidence=%s",
                     _competition_context.tie_format,
                     _competition_context.leg_number,
                     (cup_context or {}).get("single_match"),
+                    _competition_context.provenance.get(
+                        "match_metadata_evidence_mode", "FORWARD_PIT",
+                    ),
                 )
         elif match.league in _CUP_LEAGUES:
             from sqlalchemy import or_ as _or
@@ -1242,12 +1281,18 @@ class PredictionService:
             # fallback karena match historis (Mar 2026: 1.309 baris asli) masih
             # memakainya — dibutuhkan backtest/replay PIT.
             from backend.services.fotmob_lineup_service import load_prediction_lineup
-            home_lineup, away_lineup = load_prediction_lineup(self.db, match_id)
+            home_lineup, away_lineup = load_prediction_lineup(
+                self.db, match_id, as_of=_availability_cutoff,
+            )
             if home_lineup or away_lineup:
                 _lineup_src = "fotmob"
 
             if not (home_lineup or away_lineup):
-                lineup_row = self.db.query(MatchLineup).filter(MatchLineup.match_id == match_id).first()
+                lineup_row = self.db.query(MatchLineup).filter(
+                    MatchLineup.match_id == match_id,
+                    MatchLineup.scraped_at.isnot(None),
+                    MatchLineup.scraped_at <= _availability_cutoff,
+                ).first()
                 # Abaikan stub row (cuma sofascore_event_id dari odds-resolve, belum ada
                 # data lineup aktual) — kalau tidak, LLM dikasih lineup kosong "? vs ?".
                 _has_lineup_data = lineup_row and (
@@ -1345,15 +1390,19 @@ class PredictionService:
 
                 # Coba ID-first via FotmobMatchLineupPlayer
                 home_players, h_pj = self._join_lineup_player_stats_id_first(
-                    home_starting, home_missing, match.home_team, match_id, "home")
+                    home_starting, home_missing, match.home_team, match_id, "home",
+                    as_of=_availability_cutoff)
                 away_players, a_pj = self._join_lineup_player_stats_id_first(
-                    away_starting, away_missing, match.away_team, match_id, "away")
+                    away_starting, away_missing, match.away_team, match_id, "away",
+                    as_of=_availability_cutoff)
                 home_bench_players, _ = self._join_lineup_player_stats_id_first(
                     [], home_bench, match.home_team, match_id, "home",
-                    nonstarting_role="substitute") if home_bench else (None, {})
+                    nonstarting_role="substitute",
+                    as_of=_availability_cutoff) if home_bench else (None, {})
                 away_bench_players, _ = self._join_lineup_player_stats_id_first(
                     [], away_bench, match.away_team, match_id, "away",
-                    nonstarting_role="substitute") if away_bench else (None, {})
+                    nonstarting_role="substitute",
+                    as_of=_availability_cutoff) if away_bench else (None, {})
 
                 # Aggregate join report for snapshot
                 _player_join_report = {
@@ -1459,9 +1508,17 @@ class PredictionService:
             if home_players or away_players:
                 from backend.core.math.player_module import compute_player_module
                 _h_sq = self.db.query(PlayerStats).filter(
-                    PlayerStats.source == "fotmob", PlayerStats.team_name == match.home_team).all()
+                    PlayerStats.source == "fotmob",
+                    PlayerStats.team_name == match.home_team,
+                    PlayerStats.scraped_at.isnot(None),
+                    PlayerStats.scraped_at <= _availability_cutoff,
+                ).all()
                 _a_sq = self.db.query(PlayerStats).filter(
-                    PlayerStats.source == "fotmob", PlayerStats.team_name == match.away_team).all()
+                    PlayerStats.source == "fotmob",
+                    PlayerStats.team_name == match.away_team,
+                    PlayerStats.scraped_at.isnot(None),
+                    PlayerStats.scraped_at <= _availability_cutoff,
+                ).all()
                 player_module = compute_player_module(
                     match.home_team, match.away_team, home_players, away_players, _h_sq, _a_sq,
                     home_bench_players=home_bench_players, away_bench_players=away_bench_players,
@@ -3822,16 +3879,31 @@ class PredictionService:
         away_stats: dict,
         league: str,
         source_arbitration,
+        *,
+        available_as_of: datetime | None = None,
     ) -> tuple[float | None, float | None]:
         if source_arbitration and source_arbitration.production_selected:
             return None, None
-        return self._compute_adjusted_lambdas(home_stats, away_stats, league)
+        if available_as_of is None:
+            # Preserve the small internal seam used by evaluation harnesses
+            # that override the legacy three-argument implementation.
+            return self._compute_adjusted_lambdas(
+                home_stats, away_stats, league,
+            )
+        return self._compute_adjusted_lambdas(
+            home_stats,
+            away_stats,
+            league,
+            available_as_of=available_as_of,
+        )
 
     def _compute_adjusted_lambdas(
         self,
         home_stats: dict,
         away_stats: dict,
         league: str,
+        *,
+        available_as_of: datetime | None = None,
     ) -> tuple[float | None, float | None]:
         """
         Hitung λ yang disesuaikan dengan kekuatan pertahanan lawan (Dixon-Coles style).
@@ -3862,6 +3934,11 @@ class PredictionService:
         )
         if _season is not None:
             _lr_q = _lr_q.filter(TeamStats.season == _season)
+        if available_as_of is not None:
+            _lr_q = _lr_q.filter(
+                TeamStats.updated_at.isnot(None),
+                TeamStats.updated_at <= available_as_of,
+            )
         league_rows = _lr_q.all()
         if len(league_rows) < 4:
             return None, None
@@ -3906,31 +3983,55 @@ class PredictionService:
 
         return final_home, final_away
 
-    def _compute_league_ha_ratio(self, league: str) -> float | None:
+    def _compute_league_ha_ratio(
+        self,
+        league: str,
+        *,
+        season: str | None = None,
+        cutoff_at: datetime | None = None,
+        available_as_of: datetime | None = None,
+    ) -> float | None:
         """Compute actual home_goals / away_goals ratio dari finished matches musim ini."""
-        if league in self._ha_ratio_cache:
-            return self._ha_ratio_cache[league]
+        cache_key = (league, season, cutoff_at, available_as_of)
+        if cache_key in self._ha_ratio_cache:
+            return self._ha_ratio_cache[cache_key]
 
-        matches = (
-            self.db.query(Match.home_score, Match.away_score)
-            .filter(Match.league == league, Match.status == "finished",
-                    Match.home_score.isnot(None), Match.away_score.isnot(None))
-            .all()
+        query = self.db.query(Match.home_score, Match.away_score).filter(
+            Match.league == league,
+            Match.status == "finished",
+            Match.home_score.isnot(None),
+            Match.away_score.isnot(None),
         )
+        if season is not None:
+            query = query.filter(Match.season == season)
+        if cutoff_at is not None:
+            query = query.filter(Match.match_date < cutoff_at)
+        if available_as_of is not None:
+            query = query.filter(
+                Match.updated_at.isnot(None),
+                Match.updated_at <= available_as_of,
+            )
+        matches = query.all()
         if len(matches) < 30:
-            self._ha_ratio_cache[league] = None
+            self._ha_ratio_cache[cache_key] = None
             return None
 
         sum_home = sum(m.home_score for m in matches)
         sum_away = sum(m.away_score for m in matches)
         ratio = round(sum_home / sum_away, 3) if sum_away > 0 else None
-        self._ha_ratio_cache[league] = ratio
+        self._ha_ratio_cache[cache_key] = ratio
         return ratio
 
-    def _compute_league_xg_efficiency(self, league: str) -> float | None:
+    def _compute_league_xg_efficiency(
+        self,
+        league: str,
+        *,
+        available_as_of: datetime | None = None,
+    ) -> float | None:
         """Compute league-wide goals/xG ratio. PL = 0.911, Bundesliga = 0.994."""
-        if league in self._xg_eff_cache:
-            return self._xg_eff_cache[league]
+        cache_key = (league, available_as_of)
+        if cache_key in self._xg_eff_cache:
+            return self._xg_eff_cache[cache_key]
 
         _season = self._resolve_season(league)
         _eff_q = self.db.query(TeamStats.avg_goals_for, TeamStats.xg_per_match).filter(
@@ -3939,9 +4040,14 @@ class PredictionService:
             TeamStats.avg_goals_for.isnot(None))
         if _season is not None:
             _eff_q = _eff_q.filter(TeamStats.season == _season)
+        if available_as_of is not None:
+            _eff_q = _eff_q.filter(
+                TeamStats.updated_at.isnot(None),
+                TeamStats.updated_at <= available_as_of,
+            )
         rows = _eff_q.all()
         if len(rows) < 8:
-            self._xg_eff_cache[league] = None
+            self._xg_eff_cache[cache_key] = None
             return None
 
         total_goals = sum(r.avg_goals_for for r in rows)
@@ -3952,10 +4058,17 @@ class PredictionService:
         if eff is not None and abs(eff - 1.0) <= 0.03:
             eff = None
 
-        self._xg_eff_cache[league] = eff
+        self._xg_eff_cache[cache_key] = eff
         return eff
 
-    def _blend_euro_stats(self, d: dict, team_name: str, match_league: str) -> dict:
+    def _blend_euro_stats(
+        self,
+        d: dict,
+        team_name: str,
+        match_league: str,
+        *,
+        available_as_of: datetime | None = None,
+    ) -> dict:
         """
         Jika match adalah kompetisi UEFA/continental dan stats diambil dari liga domestik,
         blend field numerik penting dengan stats European competition (jika ada).
@@ -3970,7 +4083,9 @@ class PredictionService:
             return d  # stats sudah dari kompetisi yang sama, tidak perlu blend
 
         # Cari European competition stats untuk tim ini
-        euro_stats = self._query_team_stats(team_name, match_league)
+        euro_stats = self._query_team_stats(
+            team_name, match_league, available_as_of=available_as_of,
+        )
         if not euro_stats or not euro_stats.matches_played:
             return d
 
@@ -4011,6 +4126,8 @@ class PredictionService:
         self,
         team_name: str,
         canonical_team_id: int | None = None,
+        *,
+        available_as_of: datetime | None = None,
     ) -> "TeamStats | None":
         """
         Cari row TeamStats dengan matches_played terbanyak dari liga domestik (bukan cup/UEFA).
@@ -4020,8 +4137,13 @@ class PredictionService:
         rows = (
             self.db.query(TeamStats)
             .filter(or_(TeamStats.season.is_(None), TeamStats.season.notin_(_SENTINEL_SEASONS)))
-            .all()
         )
+        if available_as_of is not None:
+            rows = rows.filter(
+                TeamStats.updated_at.isnot(None),
+                TeamStats.updated_at <= available_as_of,
+            )
+        rows = rows.all()
         domestic = [r for r in rows if r.league not in _CUP_LEAGUES]
         if canonical_team_id:
             resolved = []
@@ -4033,6 +4155,7 @@ class PredictionService:
                     canonical_team_id=canonical_team_id,
                     preferred_season=self._resolve_season(league),
                     excluded_seasons=_SENTINEL_SEASONS,
+                    as_of=available_as_of,
                 )
                 if row:
                     resolved.append(row)
@@ -4054,9 +4177,17 @@ class PredictionService:
         canonical_team_id: int | None,
         context_side,
         resolved_stats: dict,
+        *,
+        available_as_of: datetime | None = None,
     ) -> dict:
-        direct = self._query_team_stats(team_name, match_league, canonical_team_id)
-        domestic = self._find_domestic_league_stats(team_name, canonical_team_id)
+        direct = self._query_team_stats(
+            team_name, match_league, canonical_team_id,
+            available_as_of=available_as_of,
+        )
+        domestic = self._find_domestic_league_stats(
+            team_name, canonical_team_id,
+            available_as_of=available_as_of,
+        )
         legacy = direct
         if domestic and (direct is None or (domestic.matches_played or 0) > (direct.matches_played or 0)):
             legacy = domestic
@@ -4127,6 +4258,8 @@ class PredictionService:
         match_id: int,
         side: str,
         nonstarting_role: str = "missing",
+        *,
+        as_of: datetime | None = None,
     ) -> "tuple[list[dict] | None, dict]":
         """ID-first join: fotmob_player_id → PlayerStats.
 
@@ -4140,10 +4273,18 @@ class PredictionService:
         report: dict = {"joined_by_id": 0, "joined_by_name_fallback": 0, "missing_count": 0, "missing": []}
 
         # Try to get FotmobMatchLineupPlayer rows (graph table with real IDs)
-        fotmob_lp_rows = self.db.query(FotMobMatchLineupPlayer).filter(
+        lineup_query = self.db.query(FotMobMatchLineupPlayer).filter(
             FotMobMatchLineupPlayer.match_id == str(match_id),
             FotMobMatchLineupPlayer.side == side,
-        ).all()
+        )
+        if as_of is not None:
+            lineup_query = lineup_query.filter(
+                FotMobMatchLineupPlayer.scraped_at.isnot(None),
+                FotMobMatchLineupPlayer.scraped_at <= as_of,
+                FotMobMatchLineupPlayer.updated_at.isnot(None),
+                FotMobMatchLineupPlayer.updated_at <= as_of,
+            )
+        fotmob_lp_rows = lineup_query.all()
 
         if fotmob_lp_rows:
             from backend.core.prediction.absence_ownership import normalize_person_name
@@ -4173,10 +4314,16 @@ class PredictionService:
             player_ids = [r.fotmob_player_id for r in fotmob_lp_rows if r.fotmob_player_id]
             ps_by_id: dict[str, "PlayerStats"] = {}
             if player_ids:
-                ps_rows = self.db.query(PlayerStats).filter(
+                player_stats_query = self.db.query(PlayerStats).filter(
                     PlayerStats.source == "fotmob",
                     PlayerStats.fotmob_player_id.in_(player_ids),
-                ).all()
+                )
+                if as_of is not None:
+                    player_stats_query = player_stats_query.filter(
+                        PlayerStats.scraped_at.isnot(None),
+                        PlayerStats.scraped_at <= as_of,
+                    )
+                ps_rows = player_stats_query.all()
                 ps_by_id = {r.fotmob_player_id: r for r in ps_rows}
 
             out = []
@@ -4210,7 +4357,9 @@ class PredictionService:
                     report["joined_by_id"] += 1
                 else:
                     # ID known but no PlayerStats → try name fallback for this player
-                    nm_result = self._join_single_player_by_name(lp.player_name, team_name)
+                    nm_result = self._join_single_player_by_name(
+                        lp.player_name, team_name, as_of=as_of,
+                    )
                     if nm_result:
                         nm_result["is_starting"] = is_start
                         nm_result["lineup_role"] = role
@@ -4236,7 +4385,9 @@ class PredictionService:
             # No matches from graph table → fall through to name-only
 
         # Fallback: name-based join (original logic, but tagged)
-        result = self._join_lineup_player_stats(starting, missing, team_name)
+        result = self._join_lineup_player_stats(
+            starting, missing, team_name, as_of=as_of,
+        )
         if result and nonstarting_role != "missing":
             for player in result:
                 if not player.get("is_starting"):
@@ -4250,14 +4401,24 @@ class PredictionService:
             logger.info(f"       [PlayerJoin/name-fallback] {team_name} {side}: {n} matched")
         return result, report
 
-    def _ensure_fotmob_cache(self):
+    def _ensure_fotmob_cache(self, *, as_of: datetime | None = None):
         """Cache PlayerStats(fotmob) sekali per predict: list (row, norm_name) +
         inverted index token→kandidat (prune fuzzy global dari ~20k → puluhan)."""
-        if getattr(self, "_fotmob_cand", None) is not None:
+        if (
+            getattr(self, "_fotmob_cand", None) is not None
+            and getattr(self, "_fotmob_cache_as_of", None) == as_of
+        ):
             return
         _norm = lambda s: (s or "").lower().strip()
-        rows = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob").all()
+        query = self.db.query(PlayerStats).filter(PlayerStats.source == "fotmob")
+        if as_of is not None:
+            query = query.filter(
+                PlayerStats.scraped_at.isnot(None),
+                PlayerStats.scraped_at <= as_of,
+            )
+        rows = query.all()
         self._fotmob_cand = [(r, _norm(r.player_name)) for r in rows]
+        self._fotmob_cache_as_of = as_of
         idx: dict = {}
         for r, rn in self._fotmob_cand:
             for tok in set(rn.split()):
@@ -4278,7 +4439,13 @@ class PredictionService:
                         pool.append((r, rn))
         return pool
 
-    def _join_single_player_by_name(self, name: str, team_name: str) -> "dict | None":
+    def _join_single_player_by_name(
+        self,
+        name: str,
+        team_name: str,
+        *,
+        as_of: datetime | None = None,
+    ) -> "dict | None":
         """Single-player name-based lookup (fallback dalam id-first join).
 
         PERF: pakai cache `_fotmob_cand` (sama dgn _join_lineup_player_stats) +
@@ -4291,7 +4458,7 @@ class PredictionService:
             return None
         _norm = lambda s: (s or "").lower().strip()
         nn, tn = _norm(name), _norm(team_name)
-        self._ensure_fotmob_cache()
+        self._ensure_fotmob_cache(as_of=as_of)
         cand = self._fotmob_cand
         if not cand:
             return None
@@ -4330,7 +4497,14 @@ class PredictionService:
             return {c.name: getattr(bn, c.name) for c in PlayerStats.__table__.columns}
         return None
 
-    def _join_lineup_player_stats(self, starting: list, missing: list, team_name: str) -> "list[dict] | None":
+    def _join_lineup_player_stats(
+        self,
+        starting: list,
+        missing: list,
+        team_name: str,
+        *,
+        as_of: datetime | None = None,
+    ) -> "list[dict] | None":
         """Cocokkan nama pemain lineup → PlayerStats by fuzzy nama (name-global).
 
         FOTMOB-ONLY (keputusan user 2026-06-14): sumber lama whoscored/sofascore TIDAK
@@ -4356,7 +4530,7 @@ class PredictionService:
         # Cache baris fotmob + nama ter-normalisasi sekali per service instance
         # (dulu di-query + _norm ulang 20k× per predict → 83% wall-time). Precompute
         # (row, norm_name) sekali; partisi ke pool tim vs global.
-        self._ensure_fotmob_cache()
+        self._ensure_fotmob_cache(as_of=as_of)
         cand = self._fotmob_cand
         if not cand:
             return None
@@ -4415,13 +4589,20 @@ class PredictionService:
         cutoff_at: datetime | None = None,
         exclude_match_id: int | None = None,
         parent_competition: str | None = None,
+        available_as_of: datetime | None = None,
     ) -> dict:
         # A resolved domestic-cup parent is identity, not a sample-size choice.
         # It therefore enters before the legacy competition lookup and cannot
         # lose a tie against a one-match cup row.
         stats = (
-            self._query_team_stats(team_name, parent_competition, canonical_team_id)
-            if parent_competition else self._query_team_stats(team_name, league, canonical_team_id)
+            self._query_team_stats(
+                team_name, parent_competition, canonical_team_id,
+                available_as_of=available_as_of,
+            )
+            if parent_competition else self._query_team_stats(
+                team_name, league, canonical_team_id,
+                available_as_of=available_as_of,
+            )
         )
         stats_source = parent_competition or league
         lookup_league = parent_competition or league
@@ -4435,7 +4616,10 @@ class PredictionService:
                 if mapped_name is None:
                     pass  # explicit skip — langsung ke domestic fallback
                 else:
-                    stats = self._query_team_stats(mapped_name, lookup_league, canonical_team_id)
+                    stats = self._query_team_stats(
+                        mapped_name, lookup_league, canonical_team_id,
+                        available_as_of=available_as_of,
+                    )
                     if stats:
                         logger.info(f"       Stats name map: '{team_name}' → '{mapped_name}' [{lookup_league}]")
             # 2. Fuzzy fallback jika tidak ada di map
@@ -4445,12 +4629,26 @@ class PredictionService:
                 from sqlalchemy import or_ as _or
                 _no_sentinel = _or(TeamStats.season.is_(None), TeamStats.season.notin_(_SENTINEL_SEASONS))
                 lr_q = self.db.query(TeamStats).filter(TeamStats.league == lookup_league)
+                if available_as_of is not None:
+                    lr_q = lr_q.filter(
+                        TeamStats.updated_at.isnot(None),
+                        TeamStats.updated_at <= available_as_of,
+                    )
                 if season is not None:
                     lr_q = lr_q.filter(TeamStats.season == season)
                 else:
                     lr_q = lr_q.filter(_no_sentinel)
-                league_rows = lr_q.all() or self.db.query(TeamStats).filter(
-                    TeamStats.league == lookup_league, _no_sentinel).all()
+                league_rows = lr_q.all()
+                if not league_rows:
+                    fallback_q = self.db.query(TeamStats).filter(
+                        TeamStats.league == lookup_league, _no_sentinel,
+                    )
+                    if available_as_of is not None:
+                        fallback_q = fallback_q.filter(
+                            TeamStats.updated_at.isnot(None),
+                            TeamStats.updated_at <= available_as_of,
+                        )
+                    league_rows = fallback_q.all()
                 if league_rows:
                     # Audit #4: threshold 0.75 tanpa margin bisa salah tim —
                     # ratio("manchester united","manchester city") ≈ 0.81 → stats
@@ -4488,7 +4686,10 @@ class PredictionService:
         # 1. Tidak ada data untuk kompetisi ini, atau
         # 2. Data ada tapi kurang dari threshold (sample terlalu kecil)
         if not stats or (stats.matches_played or 0) < _MIN_MATCHES_FOR_COMPETITION_STATS:
-            fallback = None if parent_competition else self._find_domestic_league_stats(team_name, canonical_team_id)
+            fallback = None if parent_competition else self._find_domestic_league_stats(
+                team_name, canonical_team_id,
+                available_as_of=available_as_of,
+            )
             if fallback and (not stats or (fallback.matches_played or 0) > (stats.matches_played or 0)):
                 logger.info(
                     f"       Stats fallback: {team_name} [{league}] "
@@ -4643,7 +4844,9 @@ class PredictionService:
             d["xga_per_match"] = d["sc_xga_per_match"]
 
         # Blend dengan European competition stats jika match adalah UEFA/continental
-        d = self._blend_euro_stats(d, team_name, league)
+        d = self._blend_euro_stats(
+            d, team_name, league, available_as_of=available_as_of,
+        )
 
         # Fallback xG dari MatchStatistics jika Understat tidak cover liga ini
         if d.get("xg_per_match") is None and d.get("xga_per_match") is None:
@@ -4653,6 +4856,7 @@ class PredictionService:
                 season=season or self._resolve_season(league),
                 cutoff_at=cutoff_at,
                 exclude_match_id=exclude_match_id,
+                available_as_of=available_as_of,
             )
             if ms_xg:
                 d.update(ms_xg)
@@ -4695,6 +4899,8 @@ class PredictionService:
         team_name: str,
         season: str,
         league: str | None = None,
+        *,
+        available_as_of: datetime | None = None,
     ) -> tuple[int, dict[str, float]]:
         """Build current-season rates from completed league matches before kickoff.
 
@@ -4712,7 +4918,14 @@ class PredictionService:
         if not match.match_date:
             return 0, {}
         scope_league = league or match.league
-        cache_key = (match.id, team_name, season, match.match_date, scope_league)
+        cache_key = (
+            match.id,
+            team_name,
+            season,
+            match.match_date,
+            scope_league,
+            available_as_of,
+        )
         cached = self._seasonal_observed_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -4720,10 +4933,17 @@ class PredictionService:
             season_start, _ = season_date_bounds(season)
         except (TypeError, ValueError):
             return 0, {}
-        cutoff_at = min(match.match_date, datetime.utcnow())
-        rows = (
+        cutoff_at = min(match.match_date, _now_wib_naive())
+        from sqlalchemy import and_
+        statistics_join = [MatchStatistics.match_id == Match.id]
+        if available_as_of is not None:
+            statistics_join.extend((
+                MatchStatistics.updated_at.isnot(None),
+                MatchStatistics.updated_at <= available_as_of,
+            ))
+        query = (
             self.db.query(Match, MatchStatistics)
-            .outerjoin(MatchStatistics, MatchStatistics.match_id == Match.id)
+            .outerjoin(MatchStatistics, and_(*statistics_join))
             .filter(
                 Match.league == scope_league,
                 (
@@ -4738,9 +4958,13 @@ class PredictionService:
                 Match.away_score.isnot(None),
                 (Match.home_team == team_name) | (Match.away_team == team_name),
             )
-            .order_by(Match.match_date.desc())
-            .all()
         )
+        if available_as_of is not None:
+            query = query.filter(
+                Match.updated_at.isnot(None),
+                Match.updated_at <= available_as_of,
+            )
+        rows = query.order_by(Match.match_date.desc()).all()
         if not rows:
             self._seasonal_observed_cache[cache_key] = (0, {})
             return 0, {}
@@ -4804,12 +5028,14 @@ class PredictionService:
         league: str,
         canonical_team_id: int | None,
         season: str,
+        *,
+        available_as_of: datetime | None = None,
     ) -> tuple[dict[str, float] | None, str | None, int | None, dict]:
         """Fetch same-league prior team baseline, else a prior league average."""
         prior_season = prior_season_key(season)
         if not prior_season:
             return None, None, None, {}
-        cache_key = (team_name, league, canonical_team_id, season)
+        cache_key = (team_name, league, canonical_team_id, season, available_as_of)
         cached = self._seasonal_prior_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -4820,6 +5046,7 @@ class PredictionService:
             canonical_team_id=canonical_team_id,
             preferred_season=prior_season,
             excluded_seasons=_SENTINEL_SEASONS,
+            as_of=available_as_of,
         )
         if team_row and team_row.season == prior_season:
             resolved, provenance = resolve_prior_xg(self.db, team_row)
@@ -4833,15 +5060,17 @@ class PredictionService:
 
         # Promoted/new teams: a league baseline is safer than importing a lower
         # division's rate.  Mean ignores missing/sentinel xG values per metric.
-        rows = (
-            self.db.query(TeamStats)
-            .filter(
-                TeamStats.league == league,
-                TeamStats.season == prior_season,
-                TeamStats.matches_played > 0,
-            )
-            .all()
+        rows_query = self.db.query(TeamStats).filter(
+            TeamStats.league == league,
+            TeamStats.season == prior_season,
+            TeamStats.matches_played > 0,
         )
+        if available_as_of is not None:
+            rows_query = rows_query.filter(
+                TeamStats.updated_at.isnot(None),
+                TeamStats.updated_at <= available_as_of,
+            )
+        rows = rows_query.all()
         if not rows:
             self._seasonal_prior_cache[cache_key] = (None, None, None, {})
             return None, None, None, {}
@@ -4894,6 +5123,7 @@ class PredictionService:
         canonical_team_id: int | None,
         *,
         log_result: bool = False,
+        available_as_of: datetime | None = None,
     ) -> dict:
         season = self._resolve_season(match.league)
         if season is None or season in _SENTINEL_SEASONS:
@@ -4914,7 +5144,12 @@ class PredictionService:
                 "       [SeasonScope] %s: agregat PIT & baseline mengikuti '%s' "
                 "(kompetisi match: '%s')", team_name, stats_league, match.league)
         completed_matches, observed_rates = self._seasonal_observed_rates(
-            match, team_name, season_for_stats, league=stats_league)
+            match,
+            team_name,
+            season_for_stats,
+            league=stats_league,
+            available_as_of=available_as_of,
+        )
         current = dict(stats)
         current_xg_matches = int(observed_rates.get("_current_xg_matches") or 0)
         current_home_xg_matches = int(observed_rates.get("_current_home_xg_matches") or 0)
@@ -5010,6 +5245,7 @@ class PredictionService:
                 current[key] = None
         prior, prior_source, prior_matches, prior_xg_provenance = self._prior_season_lambda_baseline(
             team_name, stats_league, canonical_team_id, season_for_stats,
+            available_as_of=available_as_of,
         )
         blended = blend_lambda_inputs(
             current,
@@ -5060,8 +5296,15 @@ class PredictionService:
             )
         return self._apply_goals_fallback(blended)
 
-    def _apply_early_season_blending(self, match: Match, home_stats: dict, away_stats: dict,
-                                      source_arbitration) -> tuple[dict, dict]:
+    def _apply_early_season_blending(
+        self,
+        match: Match,
+        home_stats: dict,
+        away_stats: dict,
+        source_arbitration,
+        *,
+        available_as_of: datetime | None = None,
+    ) -> tuple[dict, dict]:
         """Apply seasonal blending to production, legacy, and shadow candidates."""
         home_args = (match, match.home_team, match.home_canonical_team_id)
         away_args = (match, match.away_team, match.away_canonical_team_id)
@@ -5075,8 +5318,14 @@ class PredictionService:
             if source_arbitration and source_arbitration.legacy_away_stats
             else away_stats
         )
-        legacy_home = self._blend_one_early_season_stats(raw_legacy_home, *home_args, log_result=True)
-        legacy_away = self._blend_one_early_season_stats(raw_legacy_away, *away_args, log_result=True)
+        legacy_home = self._blend_one_early_season_stats(
+            raw_legacy_home, *home_args, log_result=True,
+            available_as_of=available_as_of,
+        )
+        legacy_away = self._blend_one_early_season_stats(
+            raw_legacy_away, *away_args, log_result=True,
+            available_as_of=available_as_of,
+        )
         if not source_arbitration:
             return legacy_home, legacy_away
 
@@ -5085,15 +5334,23 @@ class PredictionService:
         if source_arbitration.resolved_home_stats and source_arbitration.resolved_away_stats:
             source_arbitration.resolved_home_stats = self._blend_one_early_season_stats(
                 source_arbitration.resolved_home_stats, *home_args,
+                available_as_of=available_as_of,
             )
             source_arbitration.resolved_away_stats = self._blend_one_early_season_stats(
                 source_arbitration.resolved_away_stats, *away_args,
+                available_as_of=available_as_of,
             )
 
         for mode, (candidate_home, candidate_away) in list(source_arbitration.candidate_mode_stats.items()):
             source_arbitration.candidate_mode_stats[mode] = (
-                self._blend_one_early_season_stats(candidate_home, *home_args),
-                self._blend_one_early_season_stats(candidate_away, *away_args),
+                self._blend_one_early_season_stats(
+                    candidate_home, *home_args,
+                    available_as_of=available_as_of,
+                ),
+                self._blend_one_early_season_stats(
+                    candidate_away, *away_args,
+                    available_as_of=available_as_of,
+                ),
             )
 
         if source_arbitration.production_selected:
@@ -5109,6 +5366,7 @@ class PredictionService:
         season: str | None = None,
         cutoff_at: datetime | None = None,
         exclude_match_id: int | None = None,
+        available_as_of: datetime | None = None,
     ) -> dict:
         """
         Hitung rata-rata xG/xGA dari tabel match_statistics untuk tim ini.
@@ -5134,6 +5392,13 @@ class PredictionService:
             query = query.filter(Match.match_date >= season_start, Match.match_date <= season_end)
         if cutoff_at is not None:
             query = query.filter(Match.match_date < cutoff_at)
+        if available_as_of is not None:
+            query = query.filter(
+                Match.updated_at.isnot(None),
+                Match.updated_at <= available_as_of,
+                MatchStatistics.updated_at.isnot(None),
+                MatchStatistics.updated_at <= available_as_of,
+            )
         if exclude_match_id is not None:
             query = query.filter(Match.id != exclude_match_id)
         rows = query.order_by(Match.match_date.desc()).limit(last_n).all()

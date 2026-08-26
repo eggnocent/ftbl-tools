@@ -63,6 +63,7 @@ def test_espn_fixture_upsert_persists_provider_identity_and_round_context():
         assert observation.provider == "espn"
         assert observation.evidence_mode == "FORWARD_PIT"
         assert observation.round_name == "Second Round"
+        assert observation.tie_format == "SINGLE_LEG"
     finally:
         db.close()
 
@@ -103,6 +104,7 @@ def test_active_sofascore_fixture_path_persists_identity_and_context(monkeypatch
         assert context.venue_mode == "HOME"
         assert observation.provider == "sofascore"
         assert observation.evidence_mode == "FORWARD_PIT"
+        assert observation.tie_format == "SINGLE_LEG"
     finally:
         db.close()
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import sys
 
@@ -82,3 +82,29 @@ def test_regular_league_lookup_is_unchanged_without_parent_context():
 
     assert stats["stats_source"] == "Premier League"
     assert stats["xg_per_match"] == 1.8
+
+
+def test_enriched_stats_reject_current_row_updated_after_availability_cutoff():
+    db = _db()
+    cutoff = datetime(2026, 8, 25, 18, 45)
+    db.add_all([
+        TeamStats(id=10, team_name="Blackpool", canonical_team_id=444,
+                  league="League One", season="2026-2027", matches_played=2,
+                  xg_per_match=2.9, xga_per_match=0.2,
+                  updated_at=cutoff + timedelta(seconds=1)),
+        TeamStats(id=11, team_name="Blackpool", canonical_team_id=444,
+                  league="League One", season="2025-2026", matches_played=46,
+                  xg_per_match=1.1, xga_per_match=1.2,
+                  updated_at=cutoff - timedelta(days=7)),
+    ])
+    db.commit()
+    service = PredictionService(db, read_season="2026-2027")
+
+    stats = service._get_enriched_stats(
+        "Blackpool", "League One", 444,
+        season="2026-2027", cutoff_at=datetime(2026, 8, 26, 1, 45),
+        available_as_of=cutoff,
+    )
+
+    assert stats["xg_per_match"] == 1.1
+    assert stats["xg_per_match"] != 2.9

@@ -314,6 +314,7 @@ def _snapshot_candidates(
     competitions: set[str],
     season: str,
     decision_at: datetime,
+    kickoff_at: datetime,
 ) -> list[MetricCandidate]:
     if canonical_team_id is None:
         return []
@@ -343,6 +344,7 @@ def _snapshot_candidates(
             competition_key=competition,
             season_key=season,
             decision_at=decision_at,
+            kickoff_at=kickoff_at,
             include_legacy=True,
             limit=500,
         )
@@ -387,7 +389,6 @@ def _prior_match_rows(
             func.lower(Match.status).in_(("finished", "completed", "final", "ft")),
             Match.match_date.isnot(None),
             Match.match_date < cutoff_at,
-            Match.match_date < decision_at,
             Match.updated_at.isnot(None),
             Match.updated_at <= decision_at,
             or_(Match.home_team == team_name, Match.away_team == team_name),
@@ -749,15 +750,20 @@ def prepare_match_source_arbitration(
     mode: str | None = None,
     canary_percent: float | str | None = None,
     competition_context: Mapping[str, Any] | None = None,
+    availability_at: datetime | None = None,
+    kickoff_available_at: datetime | None = None,
 ) -> MatchArbitrationContext:
     """Resolve and optionally activate canonical team stats for one match."""
     settings = load_arbitration_settings(
         mode=mode,
         canary_percent=canary_percent,
     )
-    kickoff_at = getattr(match, "match_date", None) or datetime.utcnow()
+    event_kickoff_at = getattr(match, "match_date", None) or datetime.utcnow()
+    kickoff_at = kickoff_available_at or event_kickoff_at
     now = datetime.utcnow()
-    decision_at = kickoff_at if backtest else min(now, kickoff_at)
+    decision_at = availability_at or (kickoff_at if backtest else min(now, kickoff_at))
+    if decision_at > kickoff_at:
+        decision_at = kickoff_at
     league = str(getattr(match, "league", "") or "")
     model_scope = _model_scope(league)
     home_parent = (
@@ -812,6 +818,7 @@ def prepare_match_source_arbitration(
         competitions={league, home_competition},
         season=season,
         decision_at=decision_at,
+        kickoff_at=kickoff_at,
     )
     away_candidates = _snapshot_candidates(
         db,
@@ -819,6 +826,7 @@ def prepare_match_source_arbitration(
         competitions={league, away_competition},
         season=season,
         decision_at=decision_at,
+        kickoff_at=kickoff_at,
     )
     home_candidates.extend(
         _pit_xg_candidates(
@@ -828,7 +836,7 @@ def prepare_match_source_arbitration(
             competition=home_competition,
             season=season,
             side="home",
-            cutoff_at=kickoff_at,
+            cutoff_at=event_kickoff_at,
             decision_at=decision_at,
             match_id=getattr(match, "id", None),
         )
@@ -841,7 +849,7 @@ def prepare_match_source_arbitration(
             competition=away_competition,
             season=season,
             side="away",
-            cutoff_at=kickoff_at,
+            cutoff_at=event_kickoff_at,
             decision_at=decision_at,
             match_id=getattr(match, "id", None),
         )
@@ -854,7 +862,7 @@ def prepare_match_source_arbitration(
             competition=home_competition,
             season=season,
             side="home",
-            cutoff_at=kickoff_at,
+            cutoff_at=event_kickoff_at,
             decision_at=decision_at,
             match_id=getattr(match, "id", None),
         )
@@ -867,7 +875,7 @@ def prepare_match_source_arbitration(
             competition=away_competition,
             season=season,
             side="away",
-            cutoff_at=kickoff_at,
+            cutoff_at=event_kickoff_at,
             decision_at=decision_at,
             match_id=getattr(match, "id", None),
         )

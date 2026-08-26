@@ -32,6 +32,7 @@ from backend.models.database import (
     WhoScoredTeamStatsCanonical,
     SessionLocal,
 )
+from backend.core.timeframes import availability_cutoff_utc, event_cutoff_wib
 from backend.services.odds_service import (
     build_1xbet_odds_summary,
     fetch_and_save_odds,
@@ -724,8 +725,11 @@ def _match_competition_context_payload(db: Session, match: Match) -> dict | None
         from backend.services.match_competition_context import (
             resolve_match_competition_context,
         )
-        decision_at = min(match.match_date, datetime.utcnow()) if match.match_date else datetime.utcnow()
-        context = resolve_match_competition_context(db, match, as_of=decision_at)
+        context = resolve_match_competition_context(
+            db,
+            match,
+            as_of=availability_cutoff_utc(match.match_date),
+        )
         return context.to_dict() if context else None
     except Exception as exc:
         logger.warning(
@@ -745,15 +749,13 @@ def _domestic_cup_match_state_payload(
         from backend.services.domestic_cup_match_state import (
             resolve_domestic_cup_match_state,
         )
-        decision_at = (
-            min(match.match_date, datetime.utcnow())
-            if match.match_date else datetime.utcnow()
-        )
+        availability_at = availability_cutoff_utc(match.match_date)
         state = resolve_domestic_cup_match_state(
             db,
             match,
             competition_context,
-            as_of=decision_at,
+            as_of=availability_at,
+            event_as_of=event_cutoff_wib(match.match_date),
         )
         return state.to_dict() if state else None
     except Exception as exc:

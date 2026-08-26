@@ -272,6 +272,17 @@ def parse_round_number(round_name: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def canonical_round_name(
+    round_name: str | None,
+    round_number: int | None = None,
+) -> str | None:
+    """Preserve provider text, or materialize a stable name from its number."""
+    text = str(round_name or "").strip()
+    if text:
+        return text
+    return f"Round {int(round_number)}" if round_number is not None else None
+
+
 def resolve_cup_format_rule(
     competition: str | None,
     season: str | None,
@@ -291,13 +302,13 @@ def resolve_cup_format_rule(
     text = str(round_name or "").strip().casefold()
     number = round_number if round_number is not None else parse_round_number(round_name)
     if "semi" in text:
-        return CupFormatRule("TWO_LEG" if canonical == "Carabao Cup" else "SINGLE_LEG", "HOME", "domestic_rule_v1")
+        return CupFormatRule("TWO_LEG" if canonical == "Carabao Cup" else "SINGLE_LEG", "HOME", "domestic_rule_v2")
     if "final" in text and "semi" not in text:
-        return CupFormatRule("SINGLE_LEG", "NEUTRAL", "domestic_rule_v1")
+        return CupFormatRule("SINGLE_LEG", "NEUTRAL", "domestic_rule_v2")
     if canonical == "Carabao Cup" and (number in {1, 2, 3, 4, 5} or "quarter" in text):
-        return CupFormatRule("SINGLE_LEG", "HOME", "domestic_rule_v1")
+        return CupFormatRule("SINGLE_LEG", "HOME", "domestic_rule_v2")
     if canonical == "FA Cup" and (number is not None or any(token in text for token in ("round", "quarter"))):
-        return CupFormatRule("SINGLE_LEG", "HOME", "domestic_rule_v1")
+        return CupFormatRule("SINGLE_LEG", "HOME", "domestic_rule_v2")
     return None
 
 
@@ -306,6 +317,6 @@ __all__ = (
     "DOMESTIC_COMPETITIONS_BY_COUNTRY", "DOMESTIC_CUP_NAMES",
     "DOMESTIC_CUPS_BY_COUNTRY", "DOMESTIC_LEAGUE_NAMES", "DOMESTIC_PYRAMIDS",
     "ESPN_COMPETITION_KEYS",
-    "canonical_competition_name", "competition_spec", "domestic_leagues_for_competition",
+    "canonical_competition_name", "canonical_round_name", "competition_spec", "domestic_leagues_for_competition",
     "parse_round_number", "resolve_cup_format_rule",
 )

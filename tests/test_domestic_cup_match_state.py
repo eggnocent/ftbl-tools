@@ -103,6 +103,31 @@ def test_observation_persistence_is_idempotent(db):
     assert first.evidence_mode == "FORWARD_PIT"
 
 
+def test_round_number_only_is_canonicalized_and_gets_versioned_cup_format(db):
+    match = _match(109, league="Carabao Cup", season="2026-2027")
+    db.add(match)
+    db.commit()
+
+    row = persist_match_state_observation(
+        db,
+        match,
+        {
+            "source": "sofascore_fixture",
+            "round_number": 2,
+            "neutral_site": False,
+        },
+        provider="sofascore",
+        observed_at=NOW,
+    )
+
+    assert row is not None
+    assert row.round_name == "Round 2"
+    assert row.round_number == 2
+    assert row.tie_format == "SINGLE_LEG"
+    assert row.venue_mode == "HOME"
+    assert row.provenance_json["format_rule_source"] == "domestic_rule_v2"
+
+
 def test_single_leg_and_neutral_state_come_from_canonical_context(db):
     match = _match(101, league="Carabao Cup", season="2026-2027")
     context = _context(match, leg=None, tie="SINGLE_LEG", venue="NEUTRAL")

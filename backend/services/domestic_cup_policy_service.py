@@ -17,6 +17,7 @@ from backend.core.prediction.domestic_cup_policy import (
     DOMESTIC_CUP_POLICY_VERSION,
     DomesticCupPolicyDecision,
 )
+from backend.core.timeframes import availability_cutoff_utc, event_cutoff_wib
 from backend.models.database import (
     DomesticCupMatchStateObservation,
     DomesticCupEvidenceRun,
@@ -725,10 +726,15 @@ def build_domestic_cup_policy_status(
         }
 
     now = _now_wib_naive()
-    decision_at = min(match.match_date, now) if match.match_date else now
-    context = resolve_match_competition_context(db, match, as_of=decision_at)
+    event_decision_at = event_cutoff_wib(match.match_date, now_wib=now)
+    availability_at = availability_cutoff_utc(match.match_date)
+    context = resolve_match_competition_context(db, match, as_of=availability_at)
     state = resolve_domestic_cup_match_state(
-        db, match, context, as_of=decision_at,
+        db,
+        match,
+        context,
+        as_of=availability_at,
+        event_as_of=event_decision_at,
     )
     scope = resolve_prediction_input_scope(
         match, context, default_season=match.season,

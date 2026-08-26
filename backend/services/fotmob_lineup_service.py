@@ -496,7 +496,12 @@ def _grid_sort_key(player: FotMobMatchLineupPlayer) -> tuple[int, str]:
     return (int(raw) if raw.isdigit() else 10**6, player.player_name or "")
 
 
-def load_prediction_lineup(db: Session, match_id: int | str) -> tuple[dict | None, dict | None]:
+def load_prediction_lineup(
+    db: Session,
+    match_id: int | str,
+    *,
+    as_of: datetime | None = None,
+) -> tuple[dict | None, dict | None]:
     """Lineup FotMob → bentuk yang dipakai `prediction_service`/formatter.
 
     Return (home_lineup, away_lineup) dengan bentuk IDENTIK jalur legacy:
@@ -511,18 +516,34 @@ def load_prediction_lineup(db: Session, match_id: int | str) -> tuple[dict | Non
     Sofascore hanya menyimpan nama, jadi ini justru lebih kuat, bukan sekadar setara.
     """
     mid = str(match_id)
-    players = (
-        db.query(FotMobMatchLineupPlayer)
-        .filter(FotMobMatchLineupPlayer.match_id == mid)
-        .all()
+    player_query = db.query(FotMobMatchLineupPlayer).filter(
+        FotMobMatchLineupPlayer.match_id == mid,
     )
+    if as_of is not None:
+        # These are current-state rows, not an immutable revision ledger.  If a
+        # refresh moved the row past the replay cutoff, the old representation
+        # is no longer provable and must fail closed.
+        player_query = player_query.filter(
+            FotMobMatchLineupPlayer.scraped_at.isnot(None),
+            FotMobMatchLineupPlayer.scraped_at <= as_of,
+            FotMobMatchLineupPlayer.updated_at.isnot(None),
+            FotMobMatchLineupPlayer.updated_at <= as_of,
+        )
+    players = player_query.all()
     if not players:
         return None, None
 
-    formations = {
-        row.side: row.formation
-        for row in db.query(FotMobMatchLineup).filter(FotMobMatchLineup.match_id == mid).all()
-    }
+    formation_query = db.query(FotMobMatchLineup).filter(
+        FotMobMatchLineup.match_id == mid,
+    )
+    if as_of is not None:
+        formation_query = formation_query.filter(
+            FotMobMatchLineup.scraped_at.isnot(None),
+            FotMobMatchLineup.scraped_at <= as_of,
+            FotMobMatchLineup.updated_at.isnot(None),
+            FotMobMatchLineup.updated_at <= as_of,
+        )
+    formations = {row.side: row.formation for row in formation_query.all()}
 
     out: dict[str, dict] = {}
     for side in ("home", "away"):

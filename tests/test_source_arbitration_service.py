@@ -543,17 +543,17 @@ def test_snapshot_with_null_coverage_is_rejected(db) -> None:
         backtest=True,
     )
 
-    assert context.home_candidate_count == 2
-    assert context.away_candidate_count == 2
+    # Coverage-less snapshots are excluded by the PIT query itself. They must
+    # not enter candidate counts or stage ambiguity bookkeeping.
+    assert context.home_candidate_count == 0
+    assert context.away_candidate_count == 0
     assert context.candidate_ready is False
     assert context.production_selected is False
     assert not context.resolution.home.metrics
-    home_reasons = {
-        reason
-        for rejected in context.resolution.home.rejected_candidates
-        for reason in rejected["reasons"]
-    }
-    assert "COVERAGE_END_AT_MISSING_OR_INVALID" in home_reasons
+    assert "PAIR_COHERENCE_NO_CANDIDATE_FAMILIES" in (
+        context.resolution.home.violations
+    )
+    assert not context.resolution.home.rejected_candidates
 
 
 def test_missing_canonical_identity_fails_closed_even_with_pit_history(db) -> None:
@@ -704,5 +704,5 @@ def test_coverage_less_backfill_does_not_poison_stage_ambiguity(db) -> None:
         reason.startswith("AMBIGUOUS_STAGE_CONTEXT")
         for reason in context.stage_guard_reasons
     )
-    assert context.home_candidate_count > 0
-    assert context.away_candidate_count > 0
+    assert context.home_candidate_count == 2
+    assert context.away_candidate_count == 2
