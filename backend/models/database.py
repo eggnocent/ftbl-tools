@@ -298,6 +298,88 @@ class MatchCompetitionContext(Base):
     )
 
 
+class DomesticCupStrengthShadowSnapshot(Base):
+    """Immutable prematch evidence for cross-division strength research."""
+
+    __tablename__ = "domestic_cup_strength_shadow_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    observation_id = Column(Text, nullable=False, unique=True, index=True)
+    prediction_id = Column(Text, nullable=False, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    competition_key = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    kickoff_at = Column(DateTime, nullable=True)
+    captured_at = Column(DateTime, nullable=False)
+    is_pre_kickoff = Column(Boolean, nullable=False)
+    policy_version = Column(Text, nullable=False)
+    context_resolver_version = Column(Text, nullable=True)
+    coefficient_version = Column(Text, nullable=True)
+    eligible = Column(Boolean, nullable=False, default=False, index=True)
+    status = Column(Text, nullable=False)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    feature_snapshot_json = Column(JSON, nullable=False, default=dict)
+    production_lambda_json = Column(JSON, nullable=True)
+    candidate_lambda_json = Column(JSON, nullable=True)
+    production_probabilities_json = Column(JSON, nullable=True)
+    candidate_probabilities_json = Column(JSON, nullable=True)
+    used_for_final_prediction = Column(Boolean, nullable=False, default=False)
+    production_allowed = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('CAPTURED','INELIGIBLE','INSUFFICIENT_EVIDENCE')",
+            name="ck_domestic_cup_strength_shadow_status",
+        ),
+        CheckConstraint(
+            "used_for_final_prediction = 0",
+            name="ck_domestic_cup_strength_shadow_not_final",
+        ),
+        CheckConstraint(
+            "production_allowed = 0",
+            name="ck_domestic_cup_strength_shadow_not_production",
+        ),
+        Index(
+            "ix_domestic_cup_strength_shadow_comp_season",
+            "competition_key", "season_key",
+        ),
+    )
+
+
+class DomesticCupStrengthShadowResult(Base):
+    """Append-only settlement kept separate from its frozen shadow snapshot."""
+
+    __tablename__ = "domestic_cup_strength_shadow_results"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_id = Column(
+        Integer,
+        ForeignKey("domestic_cup_strength_shadow_snapshots.id"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    home_score = Column(Integer, nullable=False)
+    away_score = Column(Integer, nullable=False)
+    result_1x2 = Column(Text, nullable=False)
+    baseline_poisson_nll = Column(Float, nullable=True)
+    candidate_poisson_nll = Column(Float, nullable=True)
+    baseline_brier = Column(Float, nullable=True)
+    candidate_brier = Column(Float, nullable=True)
+    baseline_goal_mae = Column(Float, nullable=True)
+    candidate_goal_mae = Column(Float, nullable=True)
+    evaluated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "result_1x2 IN ('HOME','DRAW','AWAY')",
+            name="ck_domestic_cup_strength_shadow_result_1x2",
+        ),
+    )
+
+
 class TeamStats(Base):
     __tablename__ = "team_stats"
 

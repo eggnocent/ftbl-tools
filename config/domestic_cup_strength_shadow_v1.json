@@ -1,0 +1,37 @@
+{
+  "beta_ci95": [
+    0.192055707,
+    0.408721498
+  ],
+  "beta_per_level": 0.300388602,
+  "coefficient_version": "domestic_cup_gap_5cf1499e4a1b",
+  "dataset": {
+    "competitions": [
+      "Carabao Cup",
+      "Copa Chile",
+      "Copa Colombia",
+      "Copa del Rey",
+      "Copa do Brasil",
+      "Coppa Italia",
+      "Coupe de France",
+      "DFB-Pokal",
+      "FA Cup",
+      "KNVB Cup",
+      "Scottish League Cup",
+      "US Open Cup"
+    ],
+    "cross_division_matches": 110,
+    "evaluation_as_of": "2026-08-26T00:00:00",
+    "holdout_from": "2026-08-08T21:00:00",
+    "holdout_matches": 63,
+    "holdout_through": "2026-08-23T20:30:00",
+    "training_matches": 191,
+    "training_through": "2026-08-08T20:00:00"
+  },
+  "evidence_mode": "RESEARCH_RECONSTRUCTED",
+  "policy_version": "domestic_cup_strength_shadow_v1",
+  "production_allowed": false,
+  "standard_error": 0.055271885,
+  "status": "RESEARCH_ONLY",
+  "training_method": "poisson_glm_signed_gap_home_competition"
+}

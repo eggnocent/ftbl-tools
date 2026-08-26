@@ -162,8 +162,8 @@ def test_toggle_expression_matches_production_source():
     """Guard anti-drift: A/B agreement-rate bergantung pada toggle ini; kalau namanya
     berubah, skrip A/B akan diam-diam mengukur dua arm yang identik."""
     import inspect
-    from backend.services import prediction_service as ps
-    src = inspect.getsource(ps.PredictionService.predict_by_match_id)
+    from backend.services import domestic_cup_input_scope as input_scope
+    src = inspect.getsource(input_scope.load_scoped_team_history)
     assert 'os.getenv("FORM_DETAIL_ENABLED", "true")' in src
     assert "calculate_form_detail(" in src
-    assert "**_history_scope)" in src, "harus memakai scope PIT yang sama"
+    assert "**history_kwargs)" in src, "harus memakai scope PIT yang sama"

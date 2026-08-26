@@ -35,10 +35,13 @@ from backend.scraper.espn import (
 from backend.services.llm_service import predict_match
 from backend.core.prediction_llm_budget import get_or_create_budget
 from backend.services.team_identity_service import resolve_team_stats_row
+from backend.services.domestic_cup_input_scope import (
+    load_scoped_team_history,
+    resolve_prediction_input_scope,
+    scoped_match_stats_average,
+)
 from backend.services.form_calculator import (
-    calculate_form, calculate_record, calculate_goal_streaks,
-    calculate_venue_form, calculate_clean_sheet_pct, get_days_since_last_match,
-    get_team_ah_form, get_team_btts_rate,
+    calculate_form, get_days_since_last_match,
 )
 from backend.services import odds_service
 from backend.core.math.poisson import _first_not_none
@@ -484,22 +487,29 @@ class PredictionService:
                     "       [CupContext] resolve failed; legacy fallback retained: %s",
                     _competition_context_err,
                 )
+        _input_scope = resolve_prediction_input_scope(
+            match,
+            _competition_context,
+            default_season=_history_season,
+        )
         _home_parent_competition = (
-            _competition_context.home.parent_competition_key
-            if _competition_context else None
+            _input_scope.home.competition_key
+            if _input_scope.home.uses_parent_league else None
         )
         _away_parent_competition = (
-            _competition_context.away.parent_competition_key
-            if _competition_context else None
+            _input_scope.away.competition_key
+            if _input_scope.away.uses_parent_league else None
         )
         home_stats = self._apply_goals_fallback(self._get_enriched_stats(
             match.home_team, match.league, match.home_canonical_team_id,
-            season=_history_season, cutoff_at=_history_cutoff, exclude_match_id=match.id,
+            season=_input_scope.home.season_key,
+            cutoff_at=_history_cutoff, exclude_match_id=match.id,
             parent_competition=_home_parent_competition,
         ))
         away_stats = self._apply_goals_fallback(self._get_enriched_stats(
             match.away_team, match.league, match.away_canonical_team_id,
-            season=_history_season, cutoff_at=_history_cutoff, exclude_match_id=match.id,
+            season=_input_scope.away.season_key,
+            cutoff_at=_history_cutoff, exclude_match_id=match.id,
             parent_competition=_away_parent_competition,
         ))
         _competition_stats_cutover = None
@@ -545,7 +555,11 @@ class PredictionService:
                 away_stats,
                 backtest=backtest,
                 competition_context=(
-                    _competition_context.to_dict() if _competition_context else None
+                    {
+                        "home_parent_competition_key": _home_parent_competition,
+                        "away_parent_competition_key": _away_parent_competition,
+                    }
+                    if _competition_context else None
                 ),
             )
             if _source_arbitration.production_selected:
@@ -733,52 +747,39 @@ class PredictionService:
 
         # 2. Hitung record & streaks dari match history di DB
         logger.info(f"  [2/8] Calculating form & records...")
-        _history_scope = {"season": _history_season, "cutoff_at": _history_cutoff}
-        home_record = calculate_record(match.home_team, match.league, self.db, **_history_scope)
-        away_record = calculate_record(match.away_team, match.league, self.db, **_history_scope)
-        home_streaks = calculate_goal_streaks(match.home_team, match.league, self.db, **_history_scope)
-        away_streaks = calculate_goal_streaks(match.away_team, match.league, self.db, **_history_scope)
-
-        # 3. Update form di stats
-        home_form = calculate_form(match.home_team, match.league, self.db, **_history_scope)
-        away_form = calculate_form(match.away_team, match.league, self.db, **_history_scope)
-        home_stats["form"] = home_form
-        away_stats["form"] = away_form
-        logger.info(f"       Form → {match.home_team}: {home_form or '—'} | {match.away_team}: {away_form or '—'}")
-
-        # Form per-laga → prompt Turn 1. `calculate_form` sudah MENGAMBIL baris match
-        # lengkap dari DB lalu membuang semuanya kecuali satu huruf W/D/L; ini memakai
-        # `_history_scope` yang SAMA (tak ada jalur baca kedua yang bisa bocor terpisah).
-        # Toggle utk A/B: guard yang disepakati bukan "pick berubah/tidak" melainkan
-        # PERGESERAN RASIO AGREE/DISAGREE — memberi LLM data yang sama dengan yang sudah
-        # dicerna `dc_ratings` (MLE opponent-adjusted, goals-only) berisiko membuatnya
-        # makin KORELASI dengan Poisson, dan justru bucket DISAGREE yang menjadi alasan
-        # LLM ada di pipeline ini (Framework B). Korpus sudah bergeser 69,7% → 79,7%
-        # agreement sejak era validasi, jadi ruangnya memang menyempit.
-        if os.getenv("FORM_DETAIL_ENABLED", "true").lower() in ("1", "true", "yes"):
-            from backend.services.form_calculator import calculate_form_detail
-            home_stats["form_detail"] = calculate_form_detail(
-                match.home_team, match.league, self.db, **_history_scope)
-            away_stats["form_detail"] = calculate_form_detail(
-                match.away_team, match.league, self.db, **_history_scope)
-        # L5 adjusted form (recency+competition) → confidence/report ONLY (bukan λ)
-        if os.getenv("L5_ADJUSTED_FORM_ENABLED", "true").lower() in ("1", "true", "yes"):
-            from backend.services.form_calculator import calculate_l5_adjusted
-            _is_nt = bool(match.league and match.league in _NT_COMPETITIONS)   # NT → lintas kompetisi
-            home_stats["l5_adjusted"] = calculate_l5_adjusted(match.home_team, match.league, self.db, cross_competition=_is_nt, **_history_scope)
-            away_stats["l5_adjusted"] = calculate_l5_adjusted(match.away_team, match.league, self.db, cross_competition=_is_nt, **_history_scope)
-
-        # Venue-specific form
-        home_stats["form_home"] = calculate_venue_form(match.home_team, match.league, self.db, venue="home", **_history_scope)
-        home_stats["form_away"] = calculate_venue_form(match.home_team, match.league, self.db, venue="away", **_history_scope)
-        away_stats["form_home"] = calculate_venue_form(match.away_team, match.league, self.db, venue="home", **_history_scope)
-        away_stats["form_away"] = calculate_venue_form(match.away_team, match.league, self.db, venue="away", **_history_scope)
-
-        # Clean sheet percentage
-        home_cs = calculate_clean_sheet_pct(match.home_team, match.league, self.db, **_history_scope)
-        away_cs = calculate_clean_sheet_pct(match.away_team, match.league, self.db, **_history_scope)
-        home_stats.update({"cs_pct_overall": home_cs["overall"], "cs_pct_home": home_cs["home"], "cs_pct_away": home_cs["away"]})
-        away_stats.update({"cs_pct_overall": away_cs["overall"], "cs_pct_home": away_cs["home"], "cs_pct_away": away_cs["away"]})
+        _home_history_league = _input_scope.home.competition_key
+        _away_history_league = _input_scope.away.competition_key
+        _is_nt = bool(match.league and match.league in _NT_COMPETITIONS)
+        _home_history = load_scoped_team_history(
+            self.db,
+            team_name=match.home_team,
+            side_scope=_input_scope.home,
+            cutoff_at=_history_cutoff,
+            venue="home",
+            cross_competition_l5=_is_nt,
+            exclude_match_id=match.id,
+        )
+        _away_history = load_scoped_team_history(
+            self.db,
+            team_name=match.away_team,
+            side_scope=_input_scope.away,
+            cutoff_at=_history_cutoff,
+            venue="away",
+            cross_competition_l5=_is_nt,
+            exclude_match_id=match.id,
+        )
+        home_record, away_record = _home_history.record, _away_history.record
+        home_streaks, away_streaks = _home_history.streaks, _away_history.streaks
+        home_stats.update(_home_history.stats_updates)
+        away_stats.update(_away_history.stats_updates)
+        home_ah_form, away_ah_form = _home_history.ah_form, _away_history.ah_form
+        _home_btts_rate, _away_btts_rate = _home_history.btts_rate, _away_history.btts_rate
+        logger.info(
+            "       Form[%s/%s] → %s: %s | %s: %s",
+            _home_history_league, _away_history_league,
+            match.home_team, home_stats.get("form") or "—",
+            match.away_team, away_stats.get("form") or "—",
+        )
 
         # Rest days since last match (lintas kompetisi)
         # Bug fix: pakai match.match_date sebagai ref (sebelumnya utcnow → leakage + wrong di backtest)
@@ -789,26 +790,26 @@ class PredictionService:
         away_stats["rest_days"] = away_rest["days"]
         away_stats["rest_last_competition"] = away_rest["competition"]
 
-        # AH form (cover history per venue)
-        home_ah_form = get_team_ah_form(match.home_team, match.league, self.db, venue="home", **_history_scope)
-        away_ah_form = get_team_ah_form(match.away_team, match.league, self.db, venue="away", **_history_scope)
-
-        # Match statistics averages (dari MatchStatistics — Sofascore)
-        home_stats.update(self._get_match_stats_avg(match.home_team, match.league,
-                                                     season=_history_season, cutoff_at=_history_cutoff,
-                                                     exclude_match_id=match.id))
-        away_stats.update(self._get_match_stats_avg(match.away_team, match.league,
-                                                     season=_history_season, cutoff_at=_history_cutoff,
-                                                     exclude_match_id=match.id))
-
         # 4. Standings position
         logger.info(f"  [3/8] Loading standings...")
         # `standings` is a mutable current-state table without an observation
         # timestamp.  It is safe as live context, but cannot be honestly
         # reconstructed for a historical replay, so fail closed there instead
         # of presenting today's table as pre-match information.
-        home_standing = self._get_standing(match.home_team, match.league, historical_strict=backtest)
-        away_standing = self._get_standing(match.away_team, match.league, historical_strict=backtest)
+        home_standing = self._get_standing(
+            match.home_team, _home_history_league,
+            season=_input_scope.home.season_key,
+            canonical_team_id=match.home_canonical_team_id,
+            cutoff_at=_history_cutoff,
+            historical_strict=backtest,
+        )
+        away_standing = self._get_standing(
+            match.away_team, _away_history_league,
+            season=_input_scope.away.season_key,
+            canonical_team_id=match.away_canonical_team_id,
+            cutoff_at=_history_cutoff,
+            historical_strict=backtest,
+        )
         if home_standing:
             home_stats["standing_position"] = home_standing.get("position")
             home_stats["standing_points"] = home_standing.get("points")
@@ -818,6 +819,24 @@ class PredictionService:
         h_pos = home_standing.get("position") if home_standing else "?"
         a_pos = away_standing.get("position") if away_standing else "?"
         logger.info(f"       Rank → {match.home_team}: #{h_pos} | {match.away_team}: #{a_pos}")
+
+        _input_scope_payload = None
+        _domestic_cup_strength_shadow = None
+        if _input_scope.domestic_cup:
+            _input_scope_payload = _input_scope.to_dict()
+            _input_scope_payload["home"]["history_sample_size"] = _home_history.sample_size
+            _input_scope_payload["away"]["history_sample_size"] = _away_history.sample_size
+            _input_scope_payload["home"]["standing_source"] = (
+                home_standing.get("source") if home_standing else None)
+            _input_scope_payload["away"]["standing_source"] = (
+                away_standing.get("source") if away_standing else None)
+            logger.info(
+                "       [CupInputScope] home=%s/%s n=%s away=%s/%s n=%s",
+                _input_scope.home.scope_source, _home_history_league,
+                _input_scope_payload["home"]["history_sample_size"],
+                _input_scope.away.scope_source, _away_history_league,
+                _input_scope_payload["away"]["history_sample_size"],
+            )
 
         # NT: liga standings kosong ("#?") → surface FIFA ranking sebagai gantinya
         # (data ada di fifa_ranking_service tapi dulu tak pernah dilog di flow).
@@ -842,12 +861,26 @@ class PredictionService:
         # 3b. Opponent-adjusted lambda (Dixon-Coles style). Canonical source
         # arbitration cannot use the mutable legacy TeamStats league baseline:
         # its provider is unknown and would contaminate the selected source.
-        adj_h, adj_a = self._compute_adjusted_lambdas_for_source_context(
-            home_stats,
-            away_stats,
-            match.league,
-            _source_arbitration,
-        )
+        _opponent_adjustment_reason = None
+        if _input_scope.domestic_cup:
+            # A single cup-wide baseline cannot normalize defenses that came
+            # from two different league pyramids.  Phase 2 captures the
+            # counterfactual in shadow; production stays on its prior raw path.
+            adj_h, adj_a = None, None
+            _opponent_adjustment_reason = "DOMESTIC_CUP_PARENT_BASELINE_SHADOW_ONLY"
+            if _input_scope_payload is not None:
+                _input_scope_payload["opponent_xga_adjustment"] = {
+                    "production_effect": "NONE",
+                    "reason_code": _opponent_adjustment_reason,
+                }
+            logger.info("       [CupInputScope] opponent-xGA league adjustment → shadow only")
+        else:
+            adj_h, adj_a = self._compute_adjusted_lambdas_for_source_context(
+                home_stats,
+                away_stats,
+                match.league,
+                _source_arbitration,
+            )
         if _source_arbitration and _source_arbitration.production_selected:
             logger.info(
                 "       [SourceArbitration] legacy league-average lambda "
@@ -1599,10 +1632,6 @@ class PredictionService:
             f"cai={away_sc['cai']} ibq={away_sc['ibq']} tci={away_sc['tci']}"
         )
 
-        # 8b. Team BTTS venue rates for refined baseline
-        _home_btts_rate = get_team_btts_rate(match.home_team, match.league, self.db, venue="home", **_history_scope)
-        _away_btts_rate = get_team_btts_rate(match.away_team, match.league, self.db, venue="away", **_history_scope)
-
         # 8c-WS. WhoScored + FotMob + H2H features — replace/supplement sc_* Sofascore.
         # Club: ws_cache JSON | NT: PlayerStats aggregate. Non-critical, silent on failure.
         _ws_features: dict = {}
@@ -1680,6 +1709,9 @@ class PredictionService:
                 _feature_snapshot["competition_context"] = _competition_payload
                 _source_snapshot["team_stats_cutover"] = _competition_stats_cutover
                 _feature_snapshot["team_stats_cutover"] = _competition_stats_cutover
+            if _input_scope_payload is not None:
+                _source_snapshot["domestic_cup_input_scope"] = _input_scope_payload
+                _feature_snapshot["domestic_cup_input_scope"] = _input_scope_payload
             logger.info(
                 f"  [Snapshot] source={_source_snapshot.get('sources',{}).get('team_statistics_home','?')} "
                 f"| form={_source_snapshot.get('sources',{}).get('form_source','?')} "
@@ -1955,6 +1987,29 @@ class PredictionService:
                 "prediction_as_of", _prediction_llm_budget.snapshot().get("prediction_started_at")
             )
 
+        if _input_scope_payload is not None:
+            try:
+                from backend.core.prediction.domestic_cup_strength_shadow import (
+                    build_strength_shadow,
+                )
+                _domestic_cup_strength_shadow = build_strength_shadow(
+                    input_scope=_input_scope,
+                    competition_context=(
+                        _competition_context.to_dict() if _competition_context else None
+                    ),
+                    production_poisson=result.get("poisson_probs"),
+                    kickoff_at=match.match_date,
+                    captured_at=_now_wib_naive(),
+                )
+                if _feature_snapshot:
+                    _feature_snapshot["domestic_cup_strength_shadow"] = (
+                        _domestic_cup_strength_shadow)
+            except Exception as _cup_shadow_err:
+                logger.warning(
+                    "       [CupStrengthShadow] capture failed (production unaffected): %s",
+                    _cup_shadow_err,
+                )
+
         # Tulis snapshot vote (APPEND-ONLY). Ditulis DI SINI, bukan di llm_service,
         # supaya modul itu tetap bebas-DB. Gagal menulis TIDAK boleh menjatuhkan
         # prediksi — ini observabilitas, bukan jalur keputusan.
@@ -2023,6 +2078,22 @@ class PredictionService:
                     _competition_context.to_dict() if _competition_context else None
                 ),
             )
+            if _input_scope_payload is not None:
+                _scope_advisories = [
+                    code
+                    for side in ("home", "away")
+                    for code in _input_scope_payload[side].get("reason_codes", [])
+                ]
+                if _scope_advisories:
+                    _advisory = list(
+                        _prediction_readiness.get("advisory_reason_codes") or [])
+                    _advisory = list(dict.fromkeys([*_advisory, *_scope_advisories]))
+                    _blocking = list(
+                        _prediction_readiness.get("blocking_reason_codes") or [])
+                    _prediction_readiness["advisory_reason_codes"] = _advisory
+                    _prediction_readiness["reason_codes"] = list(dict.fromkeys([
+                        *_blocking, *_advisory,
+                    ]))
             if _analysis_only:
                 # Analysis-only is a publication boundary, not a probability
                 # mutation. Keep the model analysis but remove all executable
@@ -2663,6 +2734,28 @@ class PredictionService:
             except Exception as _sp_err:
                 logger.warning(f"       [Snapshot] persist to DB failed (non-critical): {_sp_err}")
 
+        # Persist research only after production rows and their snapshots have
+        # committed, so a missing shadow schema cannot roll back a prediction.
+        if persist and not backtest and _domestic_cup_strength_shadow is not None:
+            try:
+                from backend.services.domestic_cup_strength_shadow_service import (
+                    persist_strength_shadow,
+                )
+                from backend.services.match_competition_context import RESOLVER_VERSION
+                persist_strength_shadow(
+                    self.db,
+                    prediction_id=llm_budget_id,
+                    match=match,
+                    shadow=_domestic_cup_strength_shadow,
+                    context_resolver_version=RESOLVER_VERSION,
+                )
+            except Exception as _cup_shadow_persist_err:
+                self.db.rollback()
+                logger.warning(
+                    "       [CupStrengthShadow] persist failed (production unaffected): %s",
+                    _cup_shadow_persist_err,
+                )
+
         out = {
             "match_id": match_id,
             "home_team": match.home_team,
@@ -2724,6 +2817,8 @@ class PredictionService:
                 else None
             ),
             "source_arbitration_eval": _source_arbitration_eval,
+            "domestic_cup_input_scope": _input_scope_payload,
+            "domestic_cup_strength_shadow": _domestic_cup_strength_shadow,
         }
         _dq = out["data_quality"]
         logger.info(
@@ -4909,13 +5004,34 @@ class PredictionService:
             )
         return result
 
-    def _get_standing(self, team_name: str, league: str, *, historical_strict: bool = False) -> dict | None:
+    def _get_standing(
+        self,
+        team_name: str,
+        league: str,
+        *,
+        season: str | None = None,
+        canonical_team_id: int | None = None,
+        cutoff_at: datetime | None = None,
+        historical_strict: bool = False,
+    ) -> dict | None:
         if historical_strict:
             return None
-        standing = (
-            self.db.query(Standing)
-            .filter(Standing.team_name == team_name, Standing.league == league)
-            .first()
+        from backend.services.team_identity_service import (
+            identity_team_names,
+            normalize_team_name,
+        )
+
+        query = self.db.query(Standing).filter(Standing.league == league)
+        if season is not None:
+            query = query.filter(Standing.season == season)
+        if cutoff_at is not None:
+            query = query.filter(Standing.updated_at <= cutoff_at)
+        rows = query.order_by(Standing.updated_at.desc(), Standing.id.desc()).all()
+        accepted_names = {team_name, *identity_team_names(self.db, canonical_team_id)}
+        normalized_names = {normalize_team_name(name) for name in accepted_names if name}
+        standing = next(
+            (row for row in rows if normalize_team_name(row.team_name) in normalized_names),
+            None,
         )
         if not standing:
             return None
@@ -4923,6 +5039,12 @@ class PredictionService:
             "position": standing.position,
             "points": standing.points,
             "goal_difference": standing.goal_difference,
+            "source": {
+                "competition_key": standing.league,
+                "season_key": standing.season,
+                "team_name": standing.team_name,
+                "updated_at": standing.updated_at.isoformat() if standing.updated_at else None,
+            },
         }
 
     def _get_match_stats_avg(
@@ -4935,66 +5057,16 @@ class PredictionService:
         cutoff_at: datetime | None = None,
         exclude_match_id: int | None = None,
     ) -> dict:
-        """
-        Hitung rata-rata possession, shots, corners dari MatchStatistics
-        untuk last_n pertandingan terakhir tim ini (home + away).
-        Return dict dengan prefix 'ms_' agar tidak konflik dengan TeamStats.
-        """
-        query = (
-            self.db.query(Match)
-            .filter(
-                Match.league == league,
-                Match.status == "finished",
-                (Match.home_team == team_name) | (Match.away_team == team_name),
-            )
+        """Compatibility adapter to the canonical scoped-history loader."""
+        return scoped_match_stats_average(
+            self.db,
+            team_name=team_name,
+            competition_key=league,
+            season_key=season,
+            cutoff_at=cutoff_at,
+            exclude_match_id=exclude_match_id,
+            last_n=last_n,
         )
-        if season:
-            try:
-                season_start, season_end = season_date_bounds(season)
-            except (TypeError, ValueError):
-                return {}
-            query = query.filter(Match.match_date >= season_start, Match.match_date <= season_end)
-        if cutoff_at is not None:
-            query = query.filter(Match.match_date < cutoff_at)
-        if exclude_match_id is not None:
-            query = query.filter(Match.id != exclude_match_id)
-        matches = query.order_by(Match.match_date.desc()).limit(last_n).all()
-
-        poss_list, shots_list, sot_list, corners_list = [], [], [], []
-        pass_acc_list, yellow_list, red_list = [], [], []
-        for m in matches:
-            ms = self.db.query(MatchStatistics).filter(MatchStatistics.match_id == m.id).first()
-            if not ms:
-                continue
-            is_home = m.home_team == team_name
-            poss     = ms.home_possession    if is_home else ms.away_possession
-            shots    = ms.home_shots         if is_home else ms.away_shots
-            sot      = ms.home_shots_on_target if is_home else ms.away_shots_on_target
-            corners  = ms.home_corners       if is_home else ms.away_corners
-            pass_acc = ms.home_pass_accuracy if is_home else ms.away_pass_accuracy
-            yellow   = ms.home_yellow_cards  if is_home else ms.away_yellow_cards
-            red      = ms.home_red_cards     if is_home else ms.away_red_cards
-            if poss     is not None: poss_list.append(poss)
-            if shots    is not None: shots_list.append(shots)
-            if sot      is not None: sot_list.append(sot)
-            if corners  is not None: corners_list.append(corners)
-            if pass_acc is not None: pass_acc_list.append(pass_acc)
-            if yellow   is not None: yellow_list.append(yellow)
-            if red      is not None: red_list.append(red)
-
-        def _avg(lst):
-            return round(sum(lst) / len(lst), 1) if lst else None
-
-        return {
-            "ms_avg_possession": _avg(poss_list),
-            "ms_avg_shots":      _avg(shots_list),
-            "ms_avg_sot":        _avg(sot_list),
-            "ms_avg_corners":    _avg(corners_list),
-            "ms_avg_pass_acc":   _avg(pass_acc_list),
-            "ms_avg_yellow":     _avg(yellow_list),
-            "ms_avg_red":        _avg(red_list),
-            "ms_matches":        len(poss_list),
-        }
 
     def _get_h2h(self, home_team: str, away_team: str, *, cutoff_at: datetime | None = None) -> list[dict]:
         """Return the canonical H2H sample shared with prompt WS features."""

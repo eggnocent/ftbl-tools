@@ -155,6 +155,31 @@ Domestic cup, continental club, dan national team tetap shadow-only. Readiness
 report tidak pernah mengubah mode secara otomatis; promosi ke canary harus
 dilakukan manual setelah seluruh gate bukti lolos.
 
+## Domestic Cup Input Scope
+
+Domestic cup menggunakan liga induk masing-masing tim untuk form, record,
+venue form, clean sheet, AH/BTTS history, match statistics, dan standings.
+Fallback dilakukan per sisi bila membership stale, ambigu, unresolved, atau
+berbeda musim. `rest_days` dan H2H tetap lintas kompetisi.
+
+`DOMESTIC_CUP_PARENT_INPUT_SCOPE_MODE=legacy` tersedia sebagai rollback; default
+`active`. Normalisasi beda divisi tetap research-only dan tidak dapat mengubah
+lambda, probability, market selection, atau Best Bet produksi.
+
+```bash
+# Coverage liga induk vs sampel cup (read-only)
+venv/bin/python -m backend.tools.audit_domestic_cup_input_scope
+
+# Migration ledger shadow append-only
+venv/bin/python -m backend.tools.migrate_domestic_cup_strength_shadow --db football.db
+venv/bin/python -m backend.tools.migrate_domestic_cup_strength_shadow --db football.db --apply
+
+# Evaluasi historical/forward; penulisan artefak selalu eksplisit
+venv/bin/python -m backend.tools.evaluate_domestic_cup_strength_shadow --mode historical
+venv/bin/python -m backend.tools.evaluate_domestic_cup_strength_shadow --mode forward
+venv/bin/python -m backend.tools.settle_domestic_cup_strength_shadow
+```
+
 Backfill legacy sengaja memakai `coverage_end_at=NULL`, sehingga tidak pernah
 lolos guard point-in-time. Snapshot tanpa canonical identity juga tetap
 terisolasi dari resolver sampai mapping exact disetujui; hanya dual-write baru
