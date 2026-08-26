@@ -90,6 +90,14 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
                     result_period_status = "REGULATION_90"
 
     season = _provider_season(league_name, event.get("season"))
+    round_info = event.get("roundInfo") or {}
+    stage_info = event.get("stage") or {}
+    if isinstance(stage_info, dict):
+        stage_name = stage_info.get("name") or stage_info.get("slug")
+        stage_id = stage_info.get("id")
+    else:
+        stage_name = stage_info
+        stage_id = None
 
     return {
         # Sofascore event ID disimpan di kolom sofascore_id (key "espn_id" untuk kompatibilitas _upsert_fixtures)
@@ -107,8 +115,14 @@ def _parse_event(event: dict, league_name: str, league_id_str: str) -> dict | No
         "competition_context": {
             "source": "sofascore_fixture",
             "provider_match_id": str(event.get("id", "")),
-            "round_name": (event.get("roundInfo") or {}).get("name"),
-            "round_number": (event.get("roundInfo") or {}).get("round"),
+            "stage_name": stage_name,
+            "stage_id": stage_id,
+            "round_name": round_info.get("name") or round_info.get("slug"),
+            "round_number": round_info.get("round"),
+            "matchday_number": round_info.get("round"),
+            "leg_number": event.get("cupMatchInRound") or round_info.get("leg"),
+            "provider_tie_id": event.get("tieId") or event.get("seriesId"),
+            "twoLegged": event.get("twoLegged"),
             "neutral_site": event.get("neutralGround") if isinstance(event.get("neutralGround"), bool) else None,
             "regulation_home_score": regulation_home_score,
             "regulation_away_score": regulation_away_score,

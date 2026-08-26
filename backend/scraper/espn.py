@@ -890,6 +890,16 @@ def _event_competition_observation(event: dict, comp: dict | None = None) -> dic
         round_number = week if isinstance(week, int) else None
     season_info = event.get("season") or {}
     season_round = season_info.get("slug") if isinstance(season_info, dict) else None
+    stage_info = comp.get("stage") or event.get("stage") or {}
+    if isinstance(stage_info, dict):
+        stage_name = (
+            stage_info.get("name") or stage_info.get("displayName")
+            or stage_info.get("description") or stage_info.get("slug")
+        )
+        stage_id = stage_info.get("id")
+    else:
+        stage_name = stage_info
+        stage_id = None
     round_name = (
         event.get("roundName") or comp.get("roundName")
         or event.get("round") or comp.get("round")
@@ -917,10 +927,17 @@ def _event_competition_observation(event: dict, comp: dict | None = None) -> dic
     return {
         "source": "espn_scoreboard",
         "provider_match_id": str(event.get("id") or ""),
+        "stage_name": str(stage_name).strip() if stage_name not in (None, "") else None,
+        "stage_id": str(stage_id).strip() if stage_id not in (None, "") else None,
         "round_name": str(round_name).strip() if round_name not in (None, "") else None,
         "round_number": _safe_int(round_number),
+        "matchday_number": _safe_int(round_number),
         "tie_format": tie_format,
         "leg_number": _safe_int(leg_number),
+        "provider_tie_id": str(
+            comp.get("tieId") or event.get("tieId")
+            or comp.get("seriesId") or event.get("seriesId") or ""
+        ).strip() or None,
         "neutral_site": neutral if isinstance(neutral, bool) else None,
         "venue_name": venue.get("fullName") or venue.get("name") if isinstance(venue, dict) else None,
         "venue_city": address.get("city") if isinstance(address, dict) else None,

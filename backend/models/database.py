@@ -351,6 +351,92 @@ class DomesticCupMatchStateObservation(Base):
     )
 
 
+class MatchCompetitionObservation(Base):
+    """Immutable provider evidence for provider-neutral competition state."""
+
+    __tablename__ = "match_competition_observations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    observation_id = Column(Text, nullable=False, unique=True, index=True)
+    match_id = Column(Integer, ForeignKey("matches.id"), nullable=False, index=True)
+    provider = Column(Text, nullable=False, index=True)
+    provider_match_id = Column(Text, nullable=True, index=True)
+    source = Column(Text, nullable=False)
+    evidence_mode = Column(Text, nullable=False, index=True)
+    competition_code = Column(Text, nullable=False, index=True)
+    season_key = Column(Text, nullable=True, index=True)
+    observed_at = Column(DateTime, nullable=False, index=True)
+    ingested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    raw_context_json = Column(JSON, nullable=False, default=dict)
+    raw_payload_hash = Column(String(64), nullable=False, index=True)
+    stage_code = Column(Text, nullable=True, index=True)
+    round_code = Column(Text, nullable=True, index=True)
+    qualifying_path = Column(Text, nullable=True)
+    matchday_number = Column(Integer, nullable=True)
+    leg_number = Column(Integer, nullable=True)
+    provider_tie_id = Column(Text, nullable=True)
+    match_format_hint = Column(Text, nullable=False, default="UNKNOWN")
+    neutral_site = Column(Boolean, nullable=True)
+
+    match_status = Column(Text, nullable=True)
+    home_score = Column(Integer, nullable=True)
+    away_score = Column(Integer, nullable=True)
+    regulation_home_score = Column(Integer, nullable=True)
+    regulation_away_score = Column(Integer, nullable=True)
+    result_period_status = Column(Text, nullable=False, default="UNKNOWN")
+
+    normalization_status = Column(Text, nullable=False, default="UNRESOLVED", index=True)
+    normalizer_version = Column(Text, nullable=False)
+    reason_codes_json = Column(JSON, nullable=False, default=list)
+    provenance_json = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "evidence_mode IN ('FORWARD_PIT','RECONSTRUCTED')",
+            name="ck_match_comp_obs_evidence_mode",
+        ),
+        CheckConstraint(
+            "competition_code IN ('UCL','UEL','UECL')",
+            name="ck_match_comp_obs_competition",
+        ),
+        CheckConstraint(
+            "stage_code IS NULL OR stage_code IN "
+            "('QUALIFYING','LEAGUE_PHASE','KNOCKOUT_PHASE')",
+            name="ck_match_comp_obs_stage",
+        ),
+        CheckConstraint(
+            "match_format_hint IN "
+            "('LEAGUE_SINGLE_MATCH','TWO_LEG','SINGLE_LEG_EXCEPTION',"
+            "'SINGLE_LEG_FINAL','UNKNOWN')",
+            name="ck_match_comp_obs_format",
+        ),
+        CheckConstraint(
+            "leg_number IS NULL OR leg_number IN (1,2)",
+            name="ck_match_comp_obs_leg",
+        ),
+        CheckConstraint(
+            "normalization_status IN ('READY','PARTIAL','UNRESOLVED','CONFLICT')",
+            name="ck_match_comp_obs_status",
+        ),
+        CheckConstraint(
+            "result_period_status IN "
+            "('REGULATION_90','EXTRA_TIME','PENALTIES','UNKNOWN')",
+            name="ck_match_comp_obs_result_period",
+        ),
+        Index("ix_match_comp_obs_match_time", "match_id", "observed_at"),
+        Index(
+            "ix_match_comp_obs_comp_season_round",
+            "competition_code", "season_key", "stage_code", "round_code",
+        ),
+        Index(
+            "ix_match_comp_obs_provider_identity",
+            "provider", "provider_match_id", "observed_at",
+        ),
+    )
+
+
 class DomesticCupMatchStateShadowSnapshot(Base):
     """Immutable prematch counterfactual for domestic-cup match state."""
 
@@ -1150,6 +1236,7 @@ for _append_only_model in (
     TeamStatSnapshot,
     TeamStatValue,
     SourceArbitrationEvalSnapshot,
+    MatchCompetitionObservation,
     DomesticCupPolicyDecisionRow,
     DomesticCupPolicyResult,
     DomesticCupEvidenceRun,

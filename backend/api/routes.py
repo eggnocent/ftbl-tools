@@ -583,6 +583,7 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         "backtest": backtest,
     }
     detail["competition_context"] = _match_competition_context_payload(db, match)
+    detail["competition_match_state"] = _competition_match_state_payload(db, match)
     detail["domestic_cup_match_state"] = _domestic_cup_match_state_payload(
         db, match, detail["competition_context"],
     )
@@ -734,6 +735,27 @@ def _match_competition_context_payload(db: Session, match: Match) -> dict | None
     except Exception as exc:
         logger.warning(
             "Competition context unavailable for match_id=%s: %s",
+            getattr(match, "id", None),
+            exc,
+        )
+        return None
+
+
+def _competition_match_state_payload(db: Session, match: Match) -> dict | None:
+    """Expose additive UEFA state without feeding it into prediction yet."""
+    try:
+        from backend.services.competition_state import (
+            resolve_competition_match_state,
+        )
+        state = resolve_competition_match_state(
+            db,
+            match,
+            as_of_utc=availability_cutoff_utc(match.match_date),
+        )
+        return state.to_dict() if state else None
+    except Exception as exc:
+        logger.warning(
+            "Competition match state unavailable for match_id=%s: %s",
             getattr(match, "id", None),
             exc,
         )
@@ -7861,6 +7883,24 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
 
 
 def _persist_fixture_competition_context(db: Session, match: Match, fixture: dict) -> None:
+    try:
+        from backend.services.competition_state_ingestion import (
+            persist_fixture_competition_evidence,
+        )
+        result = persist_fixture_competition_evidence(db, match, fixture)
+        if result.get("applicable") and not result.get("captured"):
+            logger.warning(
+                "[%s competition-state] evidence not captured for match_id=%s: %s",
+                fixture.get("provider") or "fixture",
+                match.id,
+                result.get("reason_codes") or [],
+            )
+    except Exception as exc:
+        # The fixture itself remains durable during an additive schema rollout.
+        logger.warning(
+            "[%s competition-state] persistence failed for match_id=%s: %s",
+            fixture.get("provider") or "fixture", match.id, exc,
+        )
     try:
         from backend.services.domestic_cup_ingestion_service import (
             persist_fixture_domestic_cup_evidence,

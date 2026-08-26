@@ -992,8 +992,20 @@ def _parse_event_fixture(event: dict, league_name: str) -> dict | None:
             "competition_context": {
                 "source": "sofascore_fixture",
                 "provider_match_id": str(event["id"]),
+                "stage_name": (
+                    (event.get("stage") or {}).get("name")
+                    if isinstance(event.get("stage"), dict) else event.get("stage")
+                ),
+                "stage_id": (
+                    (event.get("stage") or {}).get("id")
+                    if isinstance(event.get("stage"), dict) else None
+                ),
                 "round_name": round_info.get("name"),
                 "round_number": round_info.get("round"),
+                "matchday_number": round_info.get("round"),
+                "leg_number": event.get("cupMatchInRound") or round_info.get("leg"),
+                "provider_tie_id": event.get("tieId") or event.get("seriesId"),
+                "twoLegged": event.get("twoLegged"),
                 "neutral_site": (
                     event.get("neutralGround")
                     if isinstance(event.get("neutralGround"), bool) else None

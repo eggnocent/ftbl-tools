@@ -934,6 +934,13 @@ class WhoscoredIdScanner:
                 "updated_at": now,
             }.items():
                 setattr(row, key, value)
+            # Capture provider state only when this provider match has already
+            # been verified against a local match. Unmapped scan rows remain
+            # discovery data and can never manufacture local identity.
+            from backend.services.competition_state_ingestion import (
+                capture_mapped_whoscored_match,
+            )
+            capture_mapped_whoscored_match(db, row, observed_at=now)
         db.commit()
 
 

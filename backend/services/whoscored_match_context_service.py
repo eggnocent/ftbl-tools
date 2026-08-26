@@ -23,6 +23,7 @@ from backend.models.database import (
     TeamAliasCanonical,
     TeamCanonical,
     TeamProviderId,
+    WhoScoredMatch,
     WhoScoredMatchContextRaw,
 )
 from backend.services.match_identity_service import MatchIdentityService
@@ -1008,6 +1009,17 @@ def _persist_validated_whoscored_url(
         source="validated_dom_scrape",
         force=True,
     )
+    provider_row = db.query(WhoScoredMatch).filter(
+        WhoScoredMatch.provider == "whoscored",
+        WhoScoredMatch.whoscored_match_id == int(whoscored_match_id),
+    ).one_or_none()
+    if provider_row is not None:
+        from backend.services.competition_state_ingestion import (
+            capture_mapped_whoscored_match,
+        )
+        capture_mapped_whoscored_match(
+            db, provider_row, observed_at=datetime.utcnow(),
+        )
 
 
 def _name_matches_local_team(db: Session, canonical_team_id: int | None, local_name: str | None, scraped_name: str | None) -> bool:
