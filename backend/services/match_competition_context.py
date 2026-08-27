@@ -503,6 +503,14 @@ def _existing_observation(
     if not after_cutoff and row.observed_at > as_of:
         return {}
     provenance = dict(row.provenance_json or {})
+    metadata_evidence_mode = (
+        "RECONSTRUCTED" if after_cutoff
+        else provenance.get("match_metadata_evidence_mode") or "RECONSTRUCTED"
+    )
+    format_evidence_mode = (
+        "RECONSTRUCTED" if after_cutoff
+        else provenance.get("format_rule_evidence_mode") or metadata_evidence_mode
+    )
     return {
         "stage_code": getattr(row, "stage_code", None),
         "round_name": row.round_name,
@@ -517,10 +525,8 @@ def _existing_observation(
         "observed_at": row.observed_at,
         # A current-row backfill is not contemporaneous evidence merely because
         # it was written before a later API read.  Preserve its explicit mode.
-        "evidence_mode": (
-            "RECONSTRUCTED" if after_cutoff
-            else provenance.get("match_metadata_evidence_mode") or "RECONSTRUCTED"
-        ),
+        "evidence_mode": metadata_evidence_mode,
+        "format_rule_evidence_mode": format_evidence_mode,
     }
 
 
@@ -542,6 +548,7 @@ def _merge_observations(
     merged: dict[str, Any] = {}
     sources: list[str] = []
     evidence_modes: list[str] = []
+    format_evidence_modes: list[str] = []
     field_sources: dict[str, str] = {}
     field_evidence_modes: dict[str, str] = {}
     observed_at_values: list[datetime] = []
@@ -569,6 +576,17 @@ def _merge_observations(
         mode = str(item.get("evidence_mode") or "FORWARD_PIT").upper()
         if mode not in evidence_modes:
             evidence_modes.append(mode)
+        format_mode = str(
+            item.get("format_rule_evidence_mode") or mode
+        ).upper()
+        # Evidence learned after the requested cutoff is reconstructed even if
+        # its source row was originally captured forward-PIT.
+        if mode == "RECONSTRUCTED" or format_mode not in {
+            "FORWARD_PIT", "RECONSTRUCTED",
+        }:
+            format_mode = "RECONSTRUCTED"
+        if format_mode not in format_evidence_modes:
+            format_evidence_modes.append(format_mode)
     if sources:
         merged["source"] = sources[0]
         merged["sources"] = sources
@@ -576,6 +594,14 @@ def _merge_observations(
         merged["observed_at"] = max(observed_at_values)
     merged["evidence_mode"] = (
         "RECONSTRUCTED" if "RECONSTRUCTED" in evidence_modes else "FORWARD_PIT"
+    )
+    # Only observations that contributed a field participate.  A superseded
+    # reconstructed snapshot therefore cannot permanently taint a later,
+    # complete forward capture; sparse captures remain conservative.
+    merged["format_rule_evidence_mode"] = (
+        "RECONSTRUCTED"
+        if "RECONSTRUCTED" in format_evidence_modes
+        else "FORWARD_PIT"
     )
     merged["field_sources"] = field_sources
     merged["field_evidence_modes"] = field_evidence_modes
@@ -731,10 +757,8 @@ def resolve_match_competition_context(
     metadata_evidence_mode = str(
         observation.get("evidence_mode") or "FORWARD_PIT"
     ).upper()
-    persisted_provenance = dict(getattr(persisted, "provenance_json", None) or {})
     format_evidence_mode = str(
-        incoming_observation.get("format_rule_evidence_mode")
-        or persisted_provenance.get("format_rule_evidence_mode")
+        observation.get("format_rule_evidence_mode")
         or metadata_evidence_mode
     ).upper()
     if format_evidence_mode not in {"FORWARD_PIT", "RECONSTRUCTED"}:
