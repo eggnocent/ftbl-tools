@@ -1,6 +1,6 @@
 {
-  "artifact_checksum": "a78b2fb3a4984025872336725e261b9e0d7ebd6970bbddc28eac029e42b711ee",
-  "artifact_version": "uefa_phase_coefficients_20260826_v1",
+  "artifact_checksum": "387c00f2dede6c532d0a4025bd8b2cd719b9675ddd6cb2bb68eebeb8147636c9",
+  "artifact_version": "uefa_phase_coefficients_20260828_v2",
   "dataset": {
     "competitions": ["UCL", "UECL", "UEL"],
     "evidence_mode": "RECONSTRUCTED_RESEARCH_ONLY",
@@ -34,7 +34,7 @@
       "shrinkage_prior_matches": 30.0,
       "structural_only": false,
       "train_matches": 66,
-      "venue_blend": 0.8449
+      "venue_blend": 0.0
     },
     "ALL:LEAGUE_PHASE": {
       "btts_logit_delta": 0.142353,
@@ -94,7 +94,7 @@
       "shrinkage_prior_matches": 30.0,
       "structural_only": false,
       "train_matches": 106,
-      "venue_blend": 0.9222
+      "venue_blend": 0.0
     },
     "ALL:QUALIFYING_LEG2_LEVEL": {
       "btts_logit_delta": -0.029147,
@@ -109,7 +109,7 @@
       "shrinkage_prior_matches": 30.0,
       "structural_only": false,
       "train_matches": 44,
-      "venue_blend": 0.0113
+      "venue_blend": 0.0
     },
     "UCL:LEAGUE_PHASE": {
       "btts_logit_delta": -0.006676,
@@ -199,7 +199,7 @@
       "shrinkage_prior_matches": 30.0,
       "structural_only": false,
       "train_matches": 64,
-      "venue_blend": 0.3663
+      "venue_blend": 0.0
     },
     "UEL:LEAGUE_PHASE": {
       "btts_logit_delta": 0.118247,
@@ -214,7 +214,7 @@
       "shrinkage_prior_matches": 30.0,
       "structural_only": false,
       "train_matches": 144,
-      "venue_blend": 0.0099
+      "venue_blend": 0.0
     },
     "UEL:QUALIFYING_LEG1": {
       "btts_logit_delta": -0.317005,
@@ -229,7 +229,7 @@
       "shrinkage_prior_matches": 30.0,
       "structural_only": false,
       "train_matches": 40,
-      "venue_blend": 0.0633
+      "venue_blend": 0.0
     }
   },
   "generic_profiles": {
@@ -299,7 +299,7 @@
       "one_x_two_prior": {"away": 28.1117, "draw": 23.4319, "home": 48.4565},
       "over_2_5_logit_delta": -0.158081,
       "raw_rates": {"away_goals": 0.9333, "btts": 0.5, "home_goals": 1.4333, "over_2_5": 0.433333},
-      "sample_source": "COMPETITION_EXACT_PHASE", "shrinkage_prior_matches": 30.0, "structural_only": false, "train_matches": 30, "venue_blend": 0.0073
+      "sample_source": "COMPETITION_EXACT_PHASE", "shrinkage_prior_matches": 30.0, "structural_only": false, "train_matches": 30, "venue_blend": 0.0
     },
     "UEL:LEAGUE_PHASE": {
       "btts_logit_delta": 0.118247, "btts_threshold": 50.0, "eligible": true, "holdout_matches": 144,
@@ -307,7 +307,7 @@
       "one_x_two_prior": {"away": 27.5413, "draw": 23.6401, "home": 48.8185},
       "over_2_5_logit_delta": 0.007157,
       "raw_rates": {"away_goals": 1.1944, "btts": 0.548611, "home_goals": 1.6389, "over_2_5": 0.548611},
-      "sample_source": "COMPETITION_EXACT_PHASE", "shrinkage_prior_matches": 30.0, "structural_only": false, "train_matches": 144, "venue_blend": 0.0099
+      "sample_source": "COMPETITION_EXACT_PHASE", "shrinkage_prior_matches": 30.0, "structural_only": false, "train_matches": 144, "venue_blend": 0.0
     }
   },
   "reason_codes": [],

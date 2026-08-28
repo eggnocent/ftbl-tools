@@ -96,7 +96,11 @@ def test_league_phase_is_standalone_and_active():
     policy = _resolve(_state())
     assert policy.status == "ACTIVE"
     assert policy.phase_key == "LEAGUE_PHASE"
-    assert policy.venue_blend == 0.2
+    # The fixture profile still carries venue_blend=0.2, but a league-phase
+    # fixture is played at a real home ground.  Neutrality is structural, so the
+    # artifact value is ignored rather than compressing the home-away gap a
+    # second time on top of lambda_factors.
+    assert policy.venue_blend == 0.0
     assert policy.phase_adjustment_applied is True
     assert "standalone" in format_uefa_phase_prompt(policy, "A", "B")
 

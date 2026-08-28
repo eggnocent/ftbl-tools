@@ -117,7 +117,7 @@ def test_match_endpoint_and_detail_expose_the_same_frozen_decision():
         engine.dispose()
 
 
-def test_health_reports_artifact_and_ledger_counts(monkeypatch):
+def test_health_reports_artifact_and_ledger_counts(ready_uefa_artifact, monkeypatch):
     monkeypatch.delenv("UEFA_PHASE_POLICY_KILL_SWITCH", raising=False)
     api, db, engine = _client()
     try:

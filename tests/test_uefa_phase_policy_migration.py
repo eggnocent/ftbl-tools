@@ -22,7 +22,7 @@ def _base_database(path: Path) -> None:
     connection.close()
 
 
-def test_migration_is_idempotent_and_ledgers_are_append_only(tmp_path):
+def test_migration_is_idempotent_and_ledgers_are_append_only(ready_uefa_artifact, tmp_path):
     database = tmp_path / "football.db"
     _base_database(database)
     first = apply_migration(database, backup_dir=tmp_path / "backups")

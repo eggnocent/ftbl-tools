@@ -11,6 +11,10 @@ deterministik ke `GENERIC_FALLBACK`.
 
 - `LEAGUE_PHASE` adalah fixture tunggal tanpa aggregate.
 - `FINAL_NEUTRAL` adalah fixture tunggal dengan venue blend 100%.
+- Venue blend adalah **fakta struktural, bukan koefisien hasil fit**. Runtime
+  menurunkannya dari competition state (`neutral_site`, atau format
+  `SINGLE_LEG_FINAL`) dan mengabaikan nilai `venue_blend` di profil artifact.
+  Netralitas yang tak diketahui tetap tertutup (0.0).
 - Qualifying play-offs dan knockout phase play-offs memiliki identity berbeda.
 - Tie dua leg memakai `tie_id`, `leg_number`, round, serta aggregate sebelum
   kickoff. Proximity tanggal tidak menjadi evidence.
@@ -39,16 +43,83 @@ baris ditandai `RECONSTRUCTED` dan tidak pernah memenuhi admission runtime.
 Fitter memakai empirical-Bayes shrinkage dengan prior 30 match. Exact/family
 profile memerlukan minimal 30 training match dan 15 holdout match. Publication
 memerlukan minimum 500 row per split, coverage profile minimal 90%, coefficient
-di dalam bound, holdout degradation di dalam toleransi yang dibekukan, dan
-minimal dua metric membaik. Profile sparse tidak dipublikasikan dan otomatis
-memakai generic UEFA.
+di dalam bound, seluruh delta holdout di dalam toleransi, dan — yang menentukan
+— **bukti interval**: paired percentile bootstrap 95% atas delta rata-rata
+`candidate − control` per metrik. Profile sparse tidak dipublikasikan dan
+otomatis memakai generic UEFA.
 
-Artifact saat implementasi ini berstatus `READY`, coverage holdout `0.931322`,
-dan checksum:
+### Gate bukti holdout
+
+Dua gate memegang authority produksi:
+
+| gate | kriteria |
+|---|---|
+| `no_holdout_metric_significantly_degrades` | batas BAWAH CI ≤ 0 untuk SETIAP metrik |
+| `primary_holdout_metrics_improve_significantly` | batas ATAS CI < 0 untuk `poisson_nll` dan `brier_1x2` |
+
+Pasangan metrik primer dan statistiknya sengaja SAMA dengan evidence gate
+domestic cup (`domestic_cup_policy_evaluator`) — dua rollout tidak boleh
+menjawab "apakah ini menolong?" dengan statistik berbeda. Satu perbedaan
+disengaja: di sini batasnya `< 0`, bukan `<= 0`. Di domestic cup kedua arm
+adalah prediksi settled terpisah sehingga delta nol-eksak tak terjangkau; di
+fitter sebuah profil bisa identik secara numerik dengan control dan
+menghasilkan interval degenerate `(0.0, 0.0)`, yang lolos `<= 0`. "Tak ada
+bedanya sama sekali" bukan "terbukti lebih baik".
+
+Empat gate toleransi lama di-rename `*_within_tolerance`. Namanya dulu
+`*_non_degrading` padahal kriterianya `delta <= toleransi` (0,01–0,05), jadi ia
+lolos SAMBIL memburuk. Gate itu dipertahankan sebagai jaring pengaman kasar,
+bukan sebagai bukti.
+
+`load_uefa_phase_artifact` menolak authority yang diberikan validasi lama:
+artifact tanpa `holdout.ci95_candidate_minus_control` atau tanpa kedua gate di
+atas bernilai `true` diturunkan ke `INSUFFICIENT_EVIDENCE` dengan reason code
+`UEFA_PHASE_HOLDOUT_CI_MISSING` / `UEFA_PHASE_HOLDOUT_EVIDENCE_GATE_MISSING`.
+Bukti yang hilang bukan kelulusan; ia pertanyaan yang belum dijawab.
+
+Artifact yang ter-commit menyimpan `status: READY` sebagai catatan sejarah apa
+yang disimpulkan gate LAMA. Ia **tidak** memegang authority: gate bukti di atas
+menurunkannya saat load karena artifact itu tak memuat interval. Statusnya
+sengaja tidak diedit di file — mengubahnya akan menghapus jejak klaim aslinya,
+sementara reason code sudah menjelaskan kenapa klaim itu tidak diterima.
+
+Angka yang jadi dasar penolakan (delta = candidate − control, makin kecil makin
+baik): `poisson_nll` +0,001979 · `log_loss_1x2` +0,002436 · `brier_btts`
++0,002609 · `brier_over_2_5` +0,002699 — keempatnya MEMBURUK; `goal_mae`
+−0,002248 dan `brier_1x2` −0,000022 membaik. Gate lama lolos karena toleransinya
+0,01–0,05, dan "minimal dua metric membaik" dipenuhi oleh pergerakan 2,2e-05
+(0,003% relatif) yang tak bisa dibedakan dari derau pada n=961.
+
+Coverage holdout `0.931322`, dan checksum:
 
 ```text
-a78b2fb3a4984025872336725e261b9e0d7ebd6970bbddc28eac029e42b711ee
+387c00f2dede6c532d0a4025bd8b2cd719b9675ddd6cb2bb68eebeb8147636c9
 ```
+
+### Koreksi `uefa_phase_coefficients_20260828_v2`
+
+Versi `..._20260826_v1` mem-fit `venue_blend` per profil dari `shrunk_means`
+yang **sama** dengan sumber `lambda_factors`, sehingga ia adalah encoding kedua
+atas satu selisih home-away. `paired_uefa_lambdas` menerapkan blend **sebelum**
+factors, jadi selisih itu terkompresi dua kali — sementara evaluasi holdout di
+fitter hanya memakai factors. Produksi karena itu menjalankan transform yang
+tidak pernah divalidasi (contoh λ 1.60/1.20 di `ALL:KNOCKOUT_LEG1`: fitter
+menghitung 1.410/1.393, runtime memublikasikan 1.261/1.589 — favoritnya
+terbalik).
+
+v2 menolkan `venue_blend` pada delapan profil hasil fit dan mempertahankan 1.0
+hanya pada entri struktural `ALL:FINAL_NEUTRAL`. **Ini bukan perubahan model:**
+`venue_blend` tak pernah dibaca `_probabilities`, `_metrics`, gate, maupun
+coverage di fitter, sehingga seluruh metrik holdout, validation gate, dan
+`lambda_factors` identik byte-per-byte dengan v1 — v2 justru membuat artifact
+mendeskripsikan transform yang memang diukur. Yang berubah hanya delapan nilai
+`venue_blend`, `artifact_version`, dan `artifact_checksum`.
+
+Konsekuensi operasional: `load_uefa_rollout_authority` mengunci event rollout ke
+`(artifact_version, artifact_checksum)`, jadi authority `CANARY 10%` yang
+dibekukan untuk v1 **tidak** diwarisi v2. Authority efektif kembali ke `SHADOW`
+0% dan pemberian ulang adalah tindakan operator eksplisit. Event v1 tetap utuh
+di ledger append-only.
 
 Reproduksi tanpa menulis artifact:
 
@@ -69,7 +140,13 @@ venv/bin/python -m backend.tools.fit_uefa_phase_policy \
 ```
 
 Perubahan artifact harus direview sebagai perubahan model: checksum, dataset
-fingerprint, sample per profile, gate, dan holdout delta wajib ikut diperiksa.
+fingerprint, sample per profile, gate, holdout delta, dan **CI95** wajib ikut
+diperiksa.
+
+Untuk memulihkan authority UEFA, artifact harus di-fit ULANG di bawah gate
+bukti (butuh cache provider; `--refresh` mengambilnya dari Sofascore). Selama
+belum, seluruh pertandingan UEFA memakai `GENERIC_FALLBACK` — dan berdasarkan
+delta di atas, hasil refit kemungkinan besar tetap `INSUFFICIENT_EVIDENCE`.
 
 ## Install schema dan bootstrap Phase 5
 
@@ -121,7 +198,9 @@ BTTS Brier, dan O2.5 Brier untuk CONTROL, PHASE, serta arm terpublikasi.
 
 Semua prediksi eligible menghitung CONTROL dan PHASE dari baseline lambda yang
 sama. Hash `policy_checksum + match_id` menetapkan cohort secara deterministik;
-pada authority awal hanya bucket `<10%` yang memublikasikan PHASE.
+hanya bucket di bawah `canary_percent` yang memublikasikan PHASE. Authority
+untuk `uefa_phase_coefficients_20260828_v2` saat ini `SHADOW` 0%, jadi seluruh
+match publikasi CONTROL sampai operator memberi authority baru.
 
 ```bash
 # Evaluasi read-only (exit 2 selama FULL gate belum lengkap)

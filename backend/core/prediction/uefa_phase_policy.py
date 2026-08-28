@@ -21,6 +21,15 @@ DEFAULT_ARTIFACT_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "uefa_phase_policy_v1.json"
 )
 
+# Holdout evidence an artifact must carry before it may claim production
+# authority.  Defined here, not in the fitter, so the loader and the fitter
+# cannot drift into disagreeing about what counts as evidence.
+UEFA_PRIMARY_HOLDOUT_METRICS = ("poisson_nll", "brier_1x2")
+UEFA_REQUIRED_EVIDENCE_GATES = (
+    "no_holdout_metric_significantly_degrades",
+    "primary_holdout_metrics_improve_significantly",
+)
+
 _GENERIC_SOURCE_FACTORS = {
     "UCL": {"home": 0.97, "away": 0.94},
     "UEL": {"home": 0.95, "away": 0.90},
@@ -102,6 +111,7 @@ def load_uefa_phase_artifact(path: str | Path | None = None) -> dict[str, Any]:
         reasons.append("UEFA_PHASE_POLICY_VERSION_MISMATCH")
     if not expected or expected != actual:
         reasons.append("UEFA_PHASE_ARTIFACT_CHECKSUM_MISMATCH")
+    reasons.extend(_holdout_evidence_reasons(payload))
     if reasons:
         payload["status"] = "INSUFFICIENT_EVIDENCE"
         payload["production_allowed"] = False
@@ -109,6 +119,34 @@ def load_uefa_phase_artifact(path: str | Path | None = None) -> dict[str, Any]:
     payload["artifact_path"] = str(selected.resolve())
     payload["computed_checksum"] = actual
     return payload
+
+
+def _holdout_evidence_reasons(payload: Mapping[str, Any]) -> list[str]:
+    """Reject production authority granted by a validation we no longer trust.
+
+    An artifact fitted under the previous gate set could claim ``READY`` while
+    four of six holdout metrics degraded: the gates named ``*_non_degrading``
+    actually tested "degrades by less than a tolerance", and the "two metrics
+    improve" gate was satisfied by a 2.2e-05 move that the sample cannot
+    resolve.  Authority therefore requires interval evidence to be present and
+    passing.  Missing evidence is not a pass; it is an unanswered question.
+    """
+    reasons: list[str] = []
+    gates = payload.get("validation_gates")
+    gates = dict(gates) if isinstance(gates, Mapping) else {}
+    if not all(gates.get(key) is True for key in UEFA_REQUIRED_EVIDENCE_GATES):
+        reasons.append("UEFA_PHASE_HOLDOUT_EVIDENCE_GATE_MISSING")
+    holdout = payload.get("holdout")
+    holdout = dict(holdout) if isinstance(holdout, Mapping) else {}
+    intervals = holdout.get("ci95_candidate_minus_control")
+    intervals = dict(intervals) if isinstance(intervals, Mapping) else {}
+    if not all(
+        isinstance(intervals.get(metric), (list, tuple))
+        and len(intervals[metric]) == 2
+        for metric in UEFA_PRIMARY_HOLDOUT_METRICS
+    ):
+        reasons.append("UEFA_PHASE_HOLDOUT_CI_MISSING")
+    return reasons
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -378,10 +416,7 @@ def resolve_uefa_phase_policy(
         phase_key=str(exact_key),
         profile_key=selected_key,
         evidence_mode="FORWARD_PIT",
-        venue_blend=(
-            1.0 if exact_key == "FINAL_NEUTRAL"
-            else _bounded(profile.get("venue_blend"), 0.0, 1.0, 0.0)
-        ),
+        venue_blend=_structural_venue_blend(state, exact_key),
         source_lambda_factors=generic.source_lambda_factors,
         lambda_factors={
             "home": _bounded(lambdas.get("home"), 0.5, 1.5, 1.0),
@@ -400,6 +435,23 @@ def resolve_uefa_phase_policy(
         used_for_final_prediction=True,
         phase_adjustment_applied=True,
     )
+
+
+def _structural_venue_blend(
+    state: Mapping[str, Any], phase_key: str | None,
+) -> float:
+    """Neutrality is a fact about the venue, never a fitted coefficient.
+
+    ``paired_uefa_lambdas`` applies this blend *before* ``lambda_factors``, and
+    the factors already carry the phase effect on the home-away gap in full.  A
+    value taken from a fitted profile would therefore compress that gap twice,
+    inside a transform the artifact's own holdout never evaluated.  Only
+    structural evidence may open this channel: a registry-declared or
+    provider-observed neutral site, or a single-match final.
+    """
+    if phase_key == "FINAL_NEUTRAL" or state.get("match_format") == "SINGLE_LEG_FINAL":
+        return 1.0
+    return 1.0 if state.get("neutral_site") is True else 0.0
 
 
 def _default_prompt_facts(state: Mapping[str, Any], phase_key: str) -> tuple[str, ...]:

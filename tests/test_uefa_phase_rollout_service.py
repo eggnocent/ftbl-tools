@@ -25,7 +25,7 @@ def _hash(value: dict) -> str:
     ).encode()).hexdigest()
 
 
-def test_canary_is_bounded_and_full_requires_valid_evidence():
+def test_canary_is_bounded_and_full_requires_valid_evidence(ready_uefa_artifact):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()

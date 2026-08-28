@@ -8,6 +8,7 @@ forward point-in-time evidence for an individual prediction.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import random
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -16,6 +17,7 @@ from typing import Any, Iterable, Mapping
 
 from backend.core.prediction.uefa_phase_policy import (
     UEFA_PHASE_POLICY_VERSION,
+    UEFA_PRIMARY_HOLDOUT_METRICS as PRIMARY_METRICS,
     artifact_checksum,
     phase_identity,
 )
@@ -28,6 +30,10 @@ MIN_EXACT_HOLDOUT = 15
 MIN_FAMILY_TRAIN = 30
 MIN_FAMILY_HOLDOUT = 15
 PRIOR_MATCHES = 30.0
+# PRIMARY_METRICS is imported from uefa_phase_policy: the loader enforces the
+# same pair it is fitted against.  Same statistic as the domestic-cup gate.
+BOOTSTRAP_SAMPLES = 2000
+BOOTSTRAP_SEED = 20260828
 
 _SOURCE_FACTORS = {
     "UCL": {"home": 0.97, "away": 0.94},
@@ -225,19 +231,21 @@ def _profile(
     base_btts, base_o25 = float(baseline["btts_rate"]), float(baseline["over_2_5_rate"])
     shrunk_btts = weight * raw_btts + (1.0 - weight) * base_btts
     shrunk_o25 = weight * raw_o25 + (1.0 - weight) * base_o25
-    base_diff = float(base_means["home"]) - float(base_means["away"])
-    phase_diff = shrunk_means["home"] - shrunk_means["away"]
-    venue_blend = (
-        max(0.0, min(1.0, 1.0 - phase_diff / base_diff))
-        if base_diff > 0.10 else 0.0
-    )
+    # venue_blend is NOT fitted here.  It would be a second encoding of the
+    # very same home-away gap that ``lambda_factors`` already carries in full
+    # (both are derived from ``shrunk_means``), and runtime applies the blend
+    # *before* the factors -- so a fitted value compresses the gap twice.  The
+    # holdout evaluation below never applied it either, which means a fitted
+    # value would ship a transform that was never validated.  Neutrality is a
+    # structural rule read from competition state at runtime, exactly as the
+    # ALL:FINAL_NEUTRAL profile below already documents.
     return {
         "eligible": bool(eligible),
         "structural_only": False,
         "sample_source": sample_source,
         "train_matches": n,
         "shrinkage_prior_matches": PRIOR_MATCHES,
-        "venue_blend": round(venue_blend, 4),
+        "venue_blend": 0.0,
         "lambda_factors": {
             side: round(shrunk_means[side] / max(float(base_means[side]), 0.05), 4)
             for side in ("home", "away")
@@ -282,33 +290,84 @@ def _probabilities(profile: Mapping[str, Any], baseline: Mapping[str, Any]) -> d
     return {"p1x2": p1x2, "btts": btts, "over_2_5": o25, "goal_means": means}
 
 
+def _row_metrics(row: Mapping[str, Any], pred: Mapping[str, Any]) -> dict[str, float]:
+    """Per-match metric values, so holdout deltas can be bootstrapped pairwise."""
+    outcome = str(row["result_1x2"])
+    poisson_nll = goal_mae = 0.0
+    for side in ("home", "away"):
+        lam = max(float(pred["goal_means"][side]), 1e-6)
+        goals = int(row[f"{side}_goals"])
+        poisson_nll += lam - goals * math.log(lam) + math.lgamma(goals + 1)
+        goal_mae += abs(lam - goals)
+    return {
+        "log_loss_1x2": -math.log(max(float(pred["p1x2"][outcome]), 1e-12)),
+        "brier_1x2": sum(
+            (float(probability) - float(key == outcome)) ** 2
+            for key, probability in pred["p1x2"].items()
+        ),
+        "brier_btts": (float(pred["btts"]) - float(row["btts"])) ** 2,
+        "brier_over_2_5": (float(pred["over_2_5"]) - float(row["over_2_5"])) ** 2,
+        "poisson_nll": poisson_nll / 2.0,
+        "goal_mae": goal_mae / 2.0,
+    }
+
+
+def _paired_row_metrics(
+    rows: list[Mapping[str, Any]], control, candidate,
+) -> list[tuple[dict[str, float], dict[str, float]]]:
+    return [
+        (_row_metrics(row, control(row)), _row_metrics(row, candidate(row)))
+        for row in rows
+    ]
+
+
 def _metrics(
     rows: list[Mapping[str, Any]],
     selector,
 ) -> dict[str, float]:
     totals = Counter()
     for row in rows:
-        pred = selector(row)
-        outcome = str(row["result_1x2"])
-        totals["log_loss_1x2"] += -math.log(max(float(pred["p1x2"][outcome]), 1e-12))
-        totals["brier_1x2"] += sum(
-            (float(probability) - float(key == outcome)) ** 2
-            for key, probability in pred["p1x2"].items()
-        )
-        totals["brier_btts"] += (float(pred["btts"]) - float(row["btts"])) ** 2
-        totals["brier_over_2_5"] += (
-            float(pred["over_2_5"]) - float(row["over_2_5"])
-        ) ** 2
-        for side in ("home", "away"):
-            lam = max(float(pred["goal_means"][side]), 1e-6)
-            goals = int(row[f"{side}_goals"])
-            totals["poisson_nll"] += lam - goals * math.log(lam) + math.lgamma(goals + 1)
-            totals["goal_mae"] += abs(lam - goals)
+        for key, value in _row_metrics(row, selector(row)).items():
+            totals[key] += value
     denominator = max(len(rows), 1)
-    return {
-        key: round(value / (denominator * (2 if key in {"poisson_nll", "goal_mae"} else 1)), 6)
-        for key, value in totals.items()
-    }
+    return {key: round(value / denominator, 6) for key, value in totals.items()}
+
+
+def _quantile(values: list[float], fraction: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    position = fraction * (len(ordered) - 1)
+    low = int(math.floor(position))
+    high = min(low + 1, len(ordered) - 1)
+    weight = position - low
+    return ordered[low] * (1.0 - weight) + ordered[high] * weight
+
+
+def _bootstrap_delta_ci(
+    pairs: list[tuple[Mapping[str, float], Mapping[str, float]]],
+    metric: str,
+    *,
+    samples: int = BOOTSTRAP_SAMPLES,
+    random_seed: int = BOOTSTRAP_SEED,
+) -> tuple[float, float]:
+    """Paired percentile bootstrap of the mean candidate-minus-control delta.
+
+    Mirrors ``domestic_cup_policy_evaluator._bootstrap_ci`` deliberately: the
+    two rollouts must not answer "did this help?" with different statistics.
+    """
+    if not pairs:
+        return (0.0, 0.0)
+    deltas = [candidate[metric] - control[metric] for control, candidate in pairs]
+    rng = random.Random(f"{random_seed}:{metric}:{len(pairs)}")
+    size = len(deltas)
+    means: list[float] = []
+    for _ in range(max(100, int(samples))):
+        total = 0.0
+        for _ in range(size):
+            total += deltas[rng.randrange(size)]
+        means.append(total / size)
+    return (round(_quantile(means, 0.025), 6), round(_quantile(means, 0.975), 6))
 
 
 def _dataset_fingerprint(rows: list[Mapping[str, Any]]) -> str:
@@ -330,6 +389,7 @@ def fit_uefa_phase_artifact(
     *,
     training_season: str = TRAINING_SEASON,
     holdout_season: str = HOLDOUT_SEASON,
+    bootstrap_samples: int = BOOTSTRAP_SAMPLES,
 ) -> dict[str, Any]:
     """Fit shrinkage profiles and evaluate a fixed later-season holdout."""
     all_rows = [dict(row) for row in rows]
@@ -455,6 +515,13 @@ def fit_uefa_phase_artifact(
         key: round(candidate_metrics[key] - control_metrics[key], 6)
         for key in control_metrics
     }
+    # A point estimate cannot say whether a delta in the third decimal is a
+    # real effect or resampling noise, so every gate below reads the interval.
+    paired = _paired_row_metrics(holdout, control, candidate)
+    ci95 = {
+        key: _bootstrap_delta_ci(paired, key, samples=bootstrap_samples)
+        for key in control_metrics
+    }
     # Coverage is an availability property, not a numerical-difference test.
     # A valid structural profile (or a fitted profile whose coefficients happen
     # to be neutral) still covers the state even when its predictions equal the
@@ -469,17 +536,35 @@ def fit_uefa_phase_artifact(
         for profile in [*profiles.values(), *fallback_profiles.values()]
         for value in dict(profile.get("lambda_factors") or {}).values()
     )
+    # Gate names state what they test.  The former "*_non_degrading" keys
+    # actually tested "degrades by less than a tolerance" and passed while four
+    # of six holdout metrics degraded; the former
+    # "at_least_two_holdout_metrics_improve" was satisfied by a 2.2e-05 move in
+    # brier_1x2, which is noise at this sample size.
     gates = {
         "chronological_split": leakage_guard,
         "minimum_training_rows": len(train) >= 500,
         "minimum_holdout_rows": len(holdout) >= 500,
         "profile_coverage_at_least_90pct": coverage >= 0.90,
         "coefficient_bounds": bounds_valid,
-        "holdout_1x2_logloss_non_degrading": deltas["log_loss_1x2"] <= 0.02,
-        "holdout_btts_brier_non_degrading": deltas["brier_btts"] <= 0.01,
-        "holdout_ou_brier_non_degrading": deltas["brier_over_2_5"] <= 0.01,
-        "holdout_poisson_nll_non_degrading": deltas["poisson_nll"] <= 0.05,
-        "at_least_two_holdout_metrics_improve": sum(value < 0 for value in deltas.values()) >= 2,
+        "holdout_1x2_logloss_within_tolerance": deltas["log_loss_1x2"] <= 0.02,
+        "holdout_btts_brier_within_tolerance": deltas["brier_btts"] <= 0.01,
+        "holdout_ou_brier_within_tolerance": deltas["brier_over_2_5"] <= 0.01,
+        "holdout_poisson_nll_within_tolerance": deltas["poisson_nll"] <= 0.05,
+        # Safety: no metric may be significantly worse than control.
+        "no_holdout_metric_significantly_degrades": all(
+            interval[0] <= 0.0 for interval in ci95.values()
+        ),
+        # Evidence: the primary pair must be significantly better, not merely
+        # pointing the right way in a decimal place the sample cannot resolve.
+        # Strictly below zero, unlike the domestic-cup evidence gate: there the
+        # arms are separate settled predictions and an exactly-zero delta is not
+        # reachable, while here a profile can be numerically identical to
+        # control, which yields the degenerate interval (0.0, 0.0).  "No
+        # difference at all" must not be read as "significantly better".
+        "primary_holdout_metrics_improve_significantly": all(
+            ci95[metric][1] < 0.0 for metric in PRIMARY_METRICS
+        ),
     }
     production_allowed = all(gates.values())
     published_profiles = {
@@ -511,6 +596,12 @@ def fit_uefa_phase_artifact(
         },
         "validation_gates": gates,
         "holdout": {
+            "ci95_candidate_minus_control": {
+                key: list(value) for key, value in ci95.items()
+            },
+            "bootstrap_samples": max(100, int(bootstrap_samples)),
+            "bootstrap_seed": BOOTSTRAP_SEED,
+            "primary_metrics": list(PRIMARY_METRICS),
             "control": control_metrics,
             "candidate": candidate_metrics,
             "delta_candidate_minus_control": deltas,

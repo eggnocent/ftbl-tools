@@ -24,7 +24,7 @@ from backend.services.uefa_phase_policy_service import (
 )
 
 
-def test_primary_regression_on_thirty_canary_rows_appends_automatic_kill():
+def test_primary_regression_on_thirty_canary_rows_appends_automatic_kill(ready_uefa_artifact, ):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
