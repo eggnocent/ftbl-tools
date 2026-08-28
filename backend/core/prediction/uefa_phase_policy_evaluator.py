@@ -240,9 +240,23 @@ def evaluate_uefa_phase_evidence(
         reasons.append("UEFA_PHASE_SUBGROUP_REGRESSION")
 
     eligible = not reasons
+    # Two tiers, deliberately different questions.  CANARY exposes 10% of real
+    # matches and only needs proof the phase arm is not HARMFUL on production
+    # lambda; FULL needs proof it HELPS.  Kept separate from
+    # ``paired_sample_gate_passed`` on purpose: a flag named "non regressive"
+    # must not also secretly mean "enough samples".
+    paired_primary_non_regressive = bool(bootstrap_ci) and all(
+        interval[0] <= 0.0 for interval in bootstrap_ci.values()
+    )
+    paired_sample_gate_passed = len(pairs) >= MIN_PAIRED_SETTLED
     return {
         "status": "FULL_READY" if eligible else "CANARY_MONITORING",
         "eligible_for_full": eligible,
+        "eligible_for_canary": bool(
+            paired_sample_gate_passed and paired_primary_non_regressive
+        ),
+        "paired_primary_non_regressive": paired_primary_non_regressive,
+        "paired_sample_gate_passed": paired_sample_gate_passed,
         "reason_codes": list(dict.fromkeys(reasons)),
         "settled_paired": len(pairs),
         "minimum_settled_paired": MIN_PAIRED_SETTLED,

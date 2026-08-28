@@ -596,6 +596,26 @@ def fit_uefa_phase_artifact(
         },
         "validation_gates": gates,
         "holdout": {
+            # What this holdout actually compares.  Both arms are CONSTANTS:
+            # control is the competition-level goal/outcome baseline, candidate
+            # is the phase-level one.  Production instead multiplies the same
+            # factors onto a PER-MATCH lambda that already carries xG, DC team
+            # ratings and venue splits -- so passing here does not establish
+            # that the phase factor improves production.  Worse, the research
+            # rows carry no team identity, so a "phase effect" cannot be
+            # separated from the phase simply containing different teams; that
+            # component is already inside the production lambda and would be
+            # applied twice.  The instrument that answers the production
+            # question is the forward evidence cycle, which compares CONTROL
+            # and PHASE on the same production lambda per match.
+            "control_definition": "competition_level_constant",
+            "candidate_definition": "phase_level_constant",
+            "team_identity_available": False,
+            "limitations": [
+                "UEFA_PHASE_HOLDOUT_IS_CONSTANT_VS_CONSTANT",
+                "UEFA_PHASE_HOLDOUT_HAS_NO_TEAM_IDENTITY",
+                "UEFA_PHASE_HOLDOUT_IS_NOT_A_PRODUCTION_LAMBDA_COMPARISON",
+            ],
             "ci95_candidate_minus_control": {
                 key: list(value) for key, value in ci95.items()
             },

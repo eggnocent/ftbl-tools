@@ -48,6 +48,48 @@ di dalam bound, seluruh delta holdout di dalam toleransi, dan — yang menentuka
 `candidate − control` per metrik. Profile sparse tidak dipublikasikan dan
 otomatis memakai generic UEFA.
 
+### Apa yang SEBENARNYA diukur holdout offline
+
+Kedua arm-nya **konstanta**: control = baseline level-kompetisi, candidate =
+baseline level-fase. Produksi mengalikan factors yang sama ke λ **per-match**
+yang sudah membawa xG, DC team ratings, dan venue split. Jadi lolos di sini
+TIDAK menetapkan bahwa faktor fase memperbaiki produksi.
+
+Yang lebih tajam: baris riset tidak memuat identitas tim sama sekali (team id
+dibaca dari event Sofascore hanya untuk orientasi aggregate, lalu dibuang). Jadi
+"efek fase" tak bisa dipisahkan dari "fase ini berisi tim yang berbeda
+kekuatannya" — dan komponen itu SUDAH ada di dalam λ produksi, sehingga akan
+diterapkan dua kali. Ini kelas kesalahan yang sama dengan double-count
+`venue_blend`, satu tingkat di atasnya.
+
+Artifact menyatakannya secara eksplisit di `holdout.control_definition`,
+`holdout.team_identity_available`, dan `holdout.limitations` supaya gate ini tak
+bisa disalahbaca sebagai perbandingan pipeline.
+
+Instrumen yang menjawab pertanyaan produksi adalah **evidence cycle forward**,
+yang membandingkan CONTROL dan PHASE pada λ produksi yang SAMA per match.
+Counterfactual berpasangan itu dihitung untuk setiap prediksi eligible dan tidak
+digerbangi arm — jadi bukti forward menumpuk selama `SHADOW`, tanpa
+memublikasikan apa pun. (Selama artifact belum `READY`, kedua arm identik, jadi
+`READY` adalah prasyarat untuk MENGUKUR, bukan untuk menerbitkan.)
+
+**Karena itu publikasi PHASE butuh evidence forward di KEDUA tingkat.**
+Sebelumnya `CANARY` 10% cukup dengan `artifact.status == READY` saja, sehingga
+proxy konstanta-lawan-konstanta di atas adalah satu-satunya gate kuantitatif
+menuju traffic nyata. Sekarang:
+
+| target | syarat |
+|---|---|
+| `SHADOW` / `KILLED` | tak ada — rollback tak pernah digerbangi bukti |
+| `CANARY` | evidence run ber-`eligible_for_canary`: paired ≥ `MIN_PAIRED_SETTLED` DAN metrik primer **tidak lebih buruk** secara signifikan di λ produksi (`ci_lo <= 0`) |
+| `FULL` | seluruh gate FULL, termasuk metrik primer **terbukti lebih baik** (`ci_hi <= 0`), 30 canary settled, 14 hari, previous == `CANARY` |
+
+Dua tingkat itu sengaja menanyakan hal berbeda: CANARY mengekspos 10% match
+nyata dan hanya perlu bukti bahwa arm PHASE tidak MERUGIKAN; FULL perlu bukti
+bahwa ia MENOLONG. `paired_primary_non_regressive` dan
+`paired_sample_gate_passed` dilaporkan terpisah — flag bernama "non regressive"
+tidak boleh diam-diam juga berarti "sampelnya cukup".
+
 ### Gate bukti holdout
 
 Dua gate memegang authority produksi:
@@ -162,9 +204,16 @@ venv/bin/python -m backend.tools.migrate_uefa_phase_policy \
 Migration `20260826_006` idempotent dan dicatat bersama checksum manifest di
 `schema_migrations`. Ia menambah paired decision fields, evidence/rollout
 ledger, trigger append-only, lalu membekukan authority awal sebagai
-`CANARY 10%`. Baris Phase 4 tetap terbaca sebagai `LEGACY_UNPAIRED` tetapi tidak
-boleh masuk evidence forward. Checksum drift atau schema parsial menghentikan
-proses.
+**`SHADOW` 0%**. Baris Phase 4 tetap terbaca sebagai `LEGACY_UNPAIRED` tetapi
+tidak boleh masuk evidence forward. Checksum drift atau schema parsial
+menghentikan proses.
+
+Sebelumnya migration ini menyemai `CANARY 10%` — dan melakukannya dengan
+meng-INSERT event rollout langsung, melewati `plan_uefa_rollout_change` beserta
+gate-nya, atas dasar holdout offline saja. Migration skema memasang tabel; ia
+tidak boleh memberi authority produksi. `MIGRATION_CHECKSUM` diturunkan dari
+manifest SKEMA (tabel/kolom/trigger), jadi perubahan seeding ini tidak menggeser
+checksum dan tidak memutus idempotensi.
 
 ## Decision ledger dan settlement
 
@@ -210,6 +259,11 @@ venv/bin/python -m backend.tools.run_uefa_phase_evidence_cycle \
 # Settle, persist evidence run immutable, dan jalankan safety auto-kill
 venv/bin/python -m backend.tools.run_uefa_phase_evidence_cycle \
   --db football.db --apply
+
+# CANARY kini juga butuh evidence run ber-eligible_for_canary
+venv/bin/python -m backend.tools.manage_uefa_phase_rollout \
+  --db football.db --target CANARY --percent 10 --evidence-run-id RUN_ID \
+  --reason "forward evidence non-regressive" --actor operator --apply
 
 # Semua perubahan authority dry-run secara default
 venv/bin/python -m backend.tools.manage_uefa_phase_rollout \

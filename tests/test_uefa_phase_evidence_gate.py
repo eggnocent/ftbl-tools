@@ -318,3 +318,44 @@ def test_shipped_artifact_states_why_it_holds_no_authority():
     loaded = load_uefa_phase_artifact()
     assert loaded["production_allowed"] is False
     assert "UEFA_PHASE_HOLDOUT_CI_MISSING" in loaded["reason_codes"]
+
+
+# --- the offline holdout must not be mistaken for a pipeline comparison ------
+
+def test_artifact_states_that_the_holdout_control_is_a_constant():
+    """The gate compares a phase constant with a competition constant, on rows
+    that carry no team identity.  Production multiplies the same factors onto a
+    per-match lambda that already knows the teams, so a phase effect which is
+    really team composition would be applied twice.  An artifact that does not
+    say so invites exactly that misreading."""
+    holdout = _fit(_homogeneous_rows())["holdout"]
+    assert holdout["control_definition"] == "competition_level_constant"
+    assert holdout["candidate_definition"] == "phase_level_constant"
+    assert holdout["team_identity_available"] is False
+    assert set(holdout["limitations"]) == {
+        "UEFA_PHASE_HOLDOUT_IS_CONSTANT_VS_CONSTANT",
+        "UEFA_PHASE_HOLDOUT_HAS_NO_TEAM_IDENTITY",
+        "UEFA_PHASE_HOLDOUT_IS_NOT_A_PRODUCTION_LAMBDA_COMPARISON",
+    }
+
+
+def test_research_rows_still_carry_no_team_identity():
+    """Locks the premise of the limitation above.  If team ids are ever emitted
+    into research rows, `team_identity_available` becomes a lie and the
+    confound can finally be tested -- both of which must be deliberate."""
+    from backend.core.prediction.uefa_phase_fit import reconstruct_sofascore_rows
+
+    rows = reconstruct_sofascore_rows([{
+        "competition_code": "UCL", "season_key": "2024-2025",
+        "events": [{
+            "id": 1, "startTimestamp": 1726689600,  # Sep 2024: league phase
+            "status": {"type": "finished"},
+            "roundInfo": {"round": 1, "name": "League phase"},
+            "homeTeam": {"id": 11}, "awayTeam": {"id": 22},
+            "homeScore": {"normaltime": 2}, "awayScore": {"normaltime": 1},
+        }],
+    }])
+    assert rows, "fixture must produce a row"
+    assert not any(
+        "team" in key for row in rows for key in row
+    ), sorted(rows[0])

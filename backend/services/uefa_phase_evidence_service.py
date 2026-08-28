@@ -249,6 +249,7 @@ def run_uefa_phase_evidence_cycle(
         report_checksum=_canonical_hash(report),
         gate_json={
             "eligible_for_full": bool(report.get("eligible_for_full")),
+            "eligible_for_canary": bool(report.get("eligible_for_canary")),
             "gate_version": report.get("gate_version"),
         },
         reason_codes_json=list(report.get("reason_codes") or []),

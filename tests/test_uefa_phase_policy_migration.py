@@ -22,7 +22,7 @@ def _base_database(path: Path) -> None:
     connection.close()
 
 
-def test_migration_is_idempotent_and_ledgers_are_append_only(ready_uefa_artifact, tmp_path):
+def test_migration_is_idempotent_and_ledgers_are_append_only(tmp_path):
     database = tmp_path / "football.db"
     _base_database(database)
     first = apply_migration(database, backup_dir=tmp_path / "backups")
@@ -76,7 +76,10 @@ def test_migration_is_idempotent_and_ledgers_are_append_only(ready_uefa_artifact
         ).fetchone()
     finally:
         connection.close()
-    assert bootstrap == ("SHADOW", "CANARY", 10.0)
+    # A schema migration installs tables; it must not grant production
+    # authority.  It used to seed CANARY 10% on the offline holdout alone, by
+    # inserting the rollout event directly and bypassing the evidence gate.
+    assert bootstrap == ("SHADOW", "SHADOW", 0.0)
     assert legacy == ("LEGACY_UNPAIRED", "CONTROL", 0)
 
 

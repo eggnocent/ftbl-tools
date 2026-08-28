@@ -137,6 +137,19 @@ def plan_uefa_rollout_change(
                 reasons.append("UEFA_PHASE_EVIDENCE_CHECKSUM_MISMATCH")
             if evidence.artifact_checksum != artifact.get("computed_checksum"):
                 reasons.append("UEFA_PHASE_EVIDENCE_ARTIFACT_DRIFT")
+    # Publishing PHASE requires forward evidence measured on the SAME production
+    # lambda, at both tiers.  The offline holdout that grants
+    # ``artifact.status == READY`` compares a phase constant with a competition
+    # constant on rows carrying no team identity, so on its own it cannot tell a
+    # structural phase effect from the phase simply containing different teams --
+    # a component production lambda already holds, which would then be applied
+    # twice.  Demotions (SHADOW/KILLED) deliberately require nothing: rollback
+    # must never be gated on evidence.
+    if target in {"CANARY", "FULL"}:
+        if evidence is None:
+            reasons.append("UEFA_PHASE_FORWARD_EVIDENCE_REQUIRED")
+        elif dict(evidence.gate_json or {}).get("eligible_for_canary") is not True:
+            reasons.append("UEFA_PHASE_FORWARD_EVIDENCE_GATE_FAILED")
     if target == "FULL":
         if previous != "CANARY":
             reasons.append("UEFA_PHASE_FULL_REQUIRES_CANARY")

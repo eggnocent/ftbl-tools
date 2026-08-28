@@ -230,19 +230,25 @@ def apply_migration(
         audit = _audit(connection)
         if not _schema_complete(audit):
             raise RuntimeError(f"UEFA phase schema incomplete: {audit}")
+        # A schema migration installs tables; it must not grant production
+        # authority.  This previously seeded CANARY 10% on the strength of the
+        # offline holdout alone -- a constant-vs-constant comparison on rows
+        # with no team identity -- and did so by inserting the rollout event
+        # directly, bypassing plan_uefa_rollout_change and its evidence gate.
+        # Authority now starts SHADOW; publishing PHASE requires forward
+        # evidence on production lambda through the audited CLI.
         artifact = load_uefa_phase_artifact()
-        if artifact.get("status") != "READY" or not artifact.get("computed_checksum"):
-            raise RuntimeError(
-                "UEFA phase artifact must be READY before seeding the 10% canary"
-            )
         bootstrap_material = {
             "previous_state": "SHADOW",
-            "target_state": "CANARY",
-            "canary_percent": 10.0,
+            "target_state": "SHADOW",
+            "canary_percent": 0.0,
             "policy_version": UEFA_PHASE_POLICY_VERSION,
             "artifact_version": artifact.get("artifact_version"),
             "artifact_checksum": artifact.get("computed_checksum"),
-            "operator_reason": "Phase-5 bootstrap canary approved from Phase-4 holdout",
+            "operator_reason": (
+                "Phase-5 bootstrap: authority starts SHADOW; canary requires "
+                "a forward evidence run"
+            ),
             "actor": "uefa-phase5-migration",
             "automatic": False,
         }
@@ -252,8 +258,8 @@ def apply_migration(
         connection.execute(UefaPhaseRolloutEvent.__table__.insert().values(
             event_id=bootstrap_event_id,
             previous_state="SHADOW",
-            target_state="CANARY",
-            canary_percent=10.0,
+            target_state="SHADOW",
+            canary_percent=0.0,
             evidence_run_id=None,
             evidence_checksum=None,
             policy_version=UEFA_PHASE_POLICY_VERSION,
