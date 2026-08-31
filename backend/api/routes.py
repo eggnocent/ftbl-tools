@@ -3082,6 +3082,16 @@ def trigger_sofascore_stats_all_tier(
                     verified_nonparticipant = int(
                         (save_summary or {}).get("verified_nonparticipant_teams") or 0
                     )
+                    # Peserta yang belum memainkan satu laga pun tidak bisa
+                    # punya statistik musim — itu sampel nol, bukan lubang
+                    # coverage. Dihitung terpisah dari non-peserta supaya
+                    # laporannya tetap membedakan "tak ikut" dari "belum main".
+                    verified_zero_played = int(
+                        (save_summary or {}).get("verified_zero_played_teams") or 0
+                    )
+                    verified_zero_played_names = list(
+                        (save_summary or {}).get("verified_zero_played_team_names") or []
+                    )
                     unresolved_absent = int(
                         (save_summary or {}).get("unresolved_absent_teams")
                         if (save_summary or {}).get("unresolved_absent_teams") is not None
@@ -3091,7 +3101,9 @@ def trigger_sofascore_stats_all_tier(
                         (save_summary or {}).get("unresolved_absent_team_names")
                         or (absent_names if unresolved_absent else [])
                     )
-                    accountable = max(expected - verified_nonparticipant, 0)
+                    accountable = max(
+                        expected - verified_nonparticipant - verified_zero_played, 0
+                    )
                     target_season = (save_summary or {}).get("target_season")
                     provider_season = (save_summary or {}).get("provider_season")
                     season_stale = bool(
@@ -3132,6 +3144,13 @@ def trigger_sofascore_stats_all_tier(
                             "non-participant",
                             _tag, lg, verified_nonparticipant,
                         )
+                    if verified_zero_played:
+                        logger.info(
+                            "%s %s: %d peserta belum memainkan satu laga pun "
+                            "(sampel nol, bukan lubang coverage): %s",
+                            _tag, lg, verified_zero_played,
+                            verified_zero_played_names,
+                        )
                     if season_stale:
                         stale_leagues[lg] = {
                             **(save_summary or {}),
@@ -3155,6 +3174,7 @@ def trigger_sofascore_stats_all_tier(
                                 f"incomplete team coverage: fetched={fetched}/"
                                 f"accountable={accountable} (roster={expected}, "
                                 f"verified_nonparticipant={verified_nonparticipant}, "
+                                f"verified_zero_played={verified_zero_played}, "
                                 f"unresolved_absent={unresolved_absent}, "
                                 f"unavailable={unavailable}), saved={saved}, "
                                 f"snapshots={snapshot_count}"
@@ -9467,6 +9487,15 @@ def _save_sofascore_team_stats(
          if item.get("_verified_nonparticipant_team_names")),
         [],
     )
+    verified_zero_played = max(
+        (int(item.get("_verified_zero_played_count") or 0) for item in stats_list),
+        default=0,
+    )
+    verified_zero_played_names = next(
+        (list(item.get("_verified_zero_played_team_names") or []) for item in stats_list
+         if item.get("_verified_zero_played_team_names")),
+        [],
+    )
     unresolved_absent = max(
         (int(item.get("_unresolved_absent_count") or 0) for item in stats_list),
         default=absent,
@@ -9480,7 +9509,7 @@ def _save_sofascore_team_stats(
         bool(item.get("_participation_evidence_complete", not absent))
         for item in stats_list
     )
-    accountable = max(expected - verified_nonparticipant, 0)
+    accountable = max(expected - verified_nonparticipant - verified_zero_played, 0)
     provider_season_name = next(
         (str(item.get("season_name")) for item in stats_list if item.get("season_name")),
         None,
@@ -9505,6 +9534,8 @@ def _save_sofascore_team_stats(
         "absent_team_names": absent_names,
         "verified_nonparticipant_teams": verified_nonparticipant,
         "verified_nonparticipant_team_names": verified_nonparticipant_names,
+        "verified_zero_played_teams": verified_zero_played,
+        "verified_zero_played_team_names": verified_zero_played_names,
         "unresolved_absent_teams": unresolved_absent,
         "unresolved_absent_team_names": unresolved_absent_names,
         "participation_evidence_complete": participation_evidence_complete,

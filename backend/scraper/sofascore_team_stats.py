@@ -88,19 +88,41 @@ def _season_event_count(session, tournament_id: int, season_id: int) -> int:
     return len((d or {}).get("events", []))
 
 
+def _event_has_result(event: dict) -> bool:
+    """Apakah event ini sudah menghasilkan angka yang bisa masuk statistik musim.
+
+    Diturunkan dari PROPERTI DATA (ada skor numerik), bukan dari daftar nama
+    status yang harus diingat manusia — kelas bug yang sama dengan
+    `_XGA_LEAGUES` dan pemetaan status ESPN. Terverifikasi di API: event
+    `finished` mengirim `homeScore.current`, sedangkan `notstarted` dan
+    `postponed` sama-sama mengirim `{}`.
+    """
+    for side in ("homeScore", "awayScore"):
+        value = (event.get(side) or {}).get("current")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+    return True
+
+
 def _season_participant_evidence(
     session,
     tournament_id: int,
     season_id: int,
-) -> tuple[set[str], bool]:
+) -> tuple[set[str], set[str], bool]:
     """Enumerate exact-season participants independently from the roster.
 
     A 404 from the team-statistics endpoint is only proof that that endpoint has
     no row.  It is not proof that the club did not participate.  This second
     source walks both historical and scheduled event feeds; any incomplete
     enumeration fails closed and leaves every 404 unresolved.
+
+    Return `(participant_ids, played_ids, complete)`. `played_ids` hanya memuat
+    tim yang punya event BER-HASIL: peserta yang laganya baru dijadwalkan atau
+    ditunda memang belum bisa punya baris statistik musim, jadi 404-nya bukan
+    lubang coverage melainkan sampel nol.
     """
     participant_ids: set[str] = set()
+    played_ids: set[str] = set()
     complete = True
     for direction in ("last", "next"):
         page = 0
@@ -111,25 +133,37 @@ def _season_participant_evidence(
                 f"{int(season_id)}/events/{direction}/{page}",
             )
             if outcome == OUTCOME_ABSENT:
-                # A missing event feed is not a complete empty enumeration.
-                # Without both directions we cannot prove non-participation.
-                complete = False
+                # 404 di HALAMAN PERTAMA = feed-nya memang tak ada → tak bisa
+                # membuktikan apa pun, gagal tertutup. 404 di halaman
+                # BERIKUTNYA = akhir paginasi: halaman sebelumnya sudah terbaca
+                # utuh, dan provider memang menandai ujung dengan 404.
+                #
+                # Terukur di Liga DIMAYOR 2026: `next/0..3` masing-masing 30
+                # event dan SEMUANYA mengirim `hasNextPage: true`, lalu `next/4`
+                # 404. Menganggap itu "feed hilang" membuat enumerasi liga mana
+                # pun yang jumlah eventnya kelipatan 30 selalu gagal tertutup —
+                # dan setiap 404 statistik tim ikut tak pernah bisa dijelaskan.
+                if page == 0:
+                    complete = False
                 break
             if outcome != OUTCOME_OK or payload is None:
                 complete = False
                 break
             events = payload.get("events", [])
             for event in events:
+                has_result = _event_has_result(event)
                 for side in ("homeTeam", "awayTeam"):
                     team_id = (event.get(side) or {}).get("id")
                     if team_id not in (None, ""):
                         participant_ids.add(str(team_id))
+                        if has_result:
+                            played_ids.add(str(team_id))
             if not payload.get("hasNextPage", False):
                 break
             page += 1
         else:
             complete = False
-    return participant_ids, complete
+    return participant_ids, played_ids, complete
 
 
 def _pick_reporting_season(session, tournament_id: int) -> tuple[int | None, str | None]:
@@ -423,23 +457,40 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
     absent_names = [t["sofascore_team_name"] for t in absent_teams]
     unavailable_names = [t["sofascore_team_name"] for t in unavailable_teams]
     participant_ids: set[str] = set()
+    played_ids: set[str] = set()
     participation_evidence_complete = True
     if absent_teams:
-        participant_ids, participation_evidence_complete = _season_participant_evidence(
-            session,
-            tournament_id,
-            int(season_id),
+        participant_ids, played_ids, participation_evidence_complete = (
+            _season_participant_evidence(
+                session,
+                tournament_id,
+                int(season_id),
+            )
         )
     verified_nonparticipants = [
         team for team in absent_teams
         if participation_evidence_complete
         and str(team["sofascore_team_id"]) not in participant_ids
     ]
+    # Peserta yang BELUM memainkan satu laga pun (pembuka ditunda, jadwal
+    # mulai belakangan) tak mungkin punya baris statistik musim: 404-nya
+    # adalah sampel nol, bukan data hilang. Dipisah dari
+    # `verified_nonparticipant` supaya tetap jujur — klub ini MEMANG peserta.
+    verified_zero_played = [
+        team for team in absent_teams
+        if participation_evidence_complete
+        and team not in verified_nonparticipants
+        and str(team["sofascore_team_id"]) not in played_ids
+    ]
     unresolved_absent = [
-        team for team in absent_teams if team not in verified_nonparticipants
+        team for team in absent_teams
+        if team not in verified_nonparticipants and team not in verified_zero_played
     ]
     verified_nonparticipant_names = [
         team["sofascore_team_name"] for team in verified_nonparticipants
+    ]
+    verified_zero_played_names = [
+        team["sofascore_team_name"] for team in verified_zero_played
     ]
     unresolved_absent_names = [
         team["sofascore_team_name"] for team in unresolved_absent
@@ -449,6 +500,8 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
             f"[SofaStats] roster={expected_team_count} ok={len(results)} "
             f"absent={len(absent_teams)}{absent_names or ''} "
             f"verified_nonparticipant={len(verified_nonparticipants)} "
+            f"verified_zero_played={len(verified_zero_played)}"
+            f"{verified_zero_played_names or ''} "
             f"unresolved_absent={len(unresolved_absent)} "
             f"unavailable={len(unavailable_teams)}{unavailable_names or ''}"
         )
@@ -461,6 +514,8 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
         result["_participation_evidence_complete"] = participation_evidence_complete
         result["_verified_nonparticipant_count"] = len(verified_nonparticipants)
         result["_verified_nonparticipant_team_names"] = verified_nonparticipant_names
+        result["_verified_zero_played_count"] = len(verified_zero_played)
+        result["_verified_zero_played_team_names"] = verified_zero_played_names
         result["_unresolved_absent_count"] = len(unresolved_absent)
         result["_unresolved_absent_team_names"] = unresolved_absent_names
 

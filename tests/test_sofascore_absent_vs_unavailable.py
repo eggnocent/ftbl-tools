@@ -247,17 +247,81 @@ def test_404_is_verified_nonparticipant_only_after_complete_event_enumeration():
     assert rows[0]["_unresolved_absent_count"] == 0
 
 
-def test_404_for_team_seen_in_exact_season_events_remains_unresolved():
+def _played(home: int, away: int) -> dict:
+    """Event yang SUDAH menghasilkan angka — skor numerik, seperti API asli."""
+    return {
+        "homeTeam": {"id": home},
+        "awayTeam": {"id": away},
+        "homeScore": {"current": 1},
+        "awayScore": {"current": 0},
+    }
+
+
+def _unplayed(home: int, away: int) -> dict:
+    """Event tanpa hasil (notstarted/postponed) — API mengirim skor `{}`."""
+    return {
+        "homeTeam": {"id": home},
+        "awayTeam": {"id": away},
+        "homeScore": {},
+        "awayScore": {},
+    }
+
+
+def test_404_for_team_with_played_events_remains_unresolved():
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(200, {"events": [_played(1, 2)], "hasNextPage": False}),
+    )
+    assert rows[0]["_verified_nonparticipant_count"] == 0
+    assert rows[0]["_verified_zero_played_count"] == 0
+    assert rows[0]["_unresolved_absent_count"] == 1
+    assert rows[0]["_unresolved_absent_team_names"] == ["Tim 2"]
+
+
+def test_participant_without_a_single_result_is_zero_sample_not_a_gap():
+    """Pembuka ditunda → peserta belum punya statistik musim yang BISA diambil.
+
+    Kasus riil (Super League 26/27): Panathinaikos peserta sah, satu-satunya
+    laganya DITUNDA, endpoint statistik 404 — dan seluruh liga dilaporkan gagal.
+    """
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(200, {"events": [_unplayed(2, 3)], "hasNextPage": False}),
+        next_=_Resp(200, {"events": [_unplayed(1, 2)], "hasNextPage": False}),
+    )
+    assert rows[0]["_verified_zero_played_count"] == 1
+    assert rows[0]["_verified_zero_played_team_names"] == ["Tim 2"]
+    assert rows[0]["_unresolved_absent_count"] == 0
+    # Tetap jujur: klub ini PESERTA, bukan non-peserta.
+    assert rows[0]["_verified_nonparticipant_count"] == 0
+
+
+def test_zero_played_needs_complete_evidence_too():
+    """Enumerasi yang gagal tak boleh dipakai membuktikan "belum main"."""
+    rows = _scrape_with_events(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        last=_Resp(503),
+    )
+    assert rows[0]["_verified_zero_played_count"] == 0
+    assert rows[0]["_unresolved_absent_count"] == 1
+
+
+def test_one_played_event_is_enough_to_stay_accountable():
+    """Kontrol diskriminatif: satu hasil saja mengembalikannya jadi lubang.
+
+    Tanpa kontrol ini, implementasi "peserta yang 404 selalu sampel nol" juga
+    lolos hijau — dan setiap klub yang statistiknya benar-benar hilang akan
+    diam-diam dikeluarkan dari penyebut coverage.
+    """
     rows = _scrape_with_events(
         {1: _stats(), 2: _Resp(404, {"error": {}})},
         last=_Resp(200, {
-            "events": [{"homeTeam": {"id": 1}, "awayTeam": {"id": 2}}],
+            "events": [_unplayed(2, 3), _played(1, 2)],
             "hasNextPage": False,
         }),
     )
-    assert rows[0]["_verified_nonparticipant_count"] == 0
+    assert rows[0]["_verified_zero_played_count"] == 0
     assert rows[0]["_unresolved_absent_count"] == 1
-    assert rows[0]["_unresolved_absent_team_names"] == ["Tim 2"]
 
 
 def test_incomplete_event_evidence_fails_closed():
@@ -342,6 +406,54 @@ def test_absent_only_league_is_not_a_failure(monkeypatch):
     assert payload["success_count"] == 2      # team_stats + freshness
     assert payload["status"] == "SUCCESS"
     assert not (payload["result_json"] or {}).get("partial_team_stats")
+
+
+def test_zero_played_participant_does_not_fail_the_league(monkeypatch):
+    """Kelas Super League 26/27: peserta yang laganya ditunda, belum main.
+
+    `fetched=13/roster=14` dulu dilaporkan gagal padahal tak ada satu pun
+    statistik yang bisa diambil untuk klub ke-14.
+    """
+    payload = _run_gate(monkeypatch, {
+        **_QATAR,
+        "expected_teams": 14, "fetched_teams": 13, "saved_teams": 13,
+        "absent_teams": 1, "absent_team_names": ["Panathinaikos FC"],
+        "verified_nonparticipant_teams": 0,
+        "verified_nonparticipant_team_names": [],
+        "verified_zero_played_teams": 1,
+        "verified_zero_played_team_names": ["Panathinaikos FC"],
+        "unresolved_absent_teams": 0,
+        "unresolved_absent_team_names": [],
+        "accountable_teams": 13,
+    })
+    assert payload["failed_count"] == 0
+    assert payload["status"] == "SUCCESS"
+    assert not (payload["result_json"] or {}).get("partial_team_stats")
+
+
+def test_zero_played_does_not_excuse_a_genuinely_missing_club(monkeypatch):
+    """KONTROL: satu klub belum main TIDAK menutupi klub lain yang datanya hilang.
+
+    Tanpa test ini, implementasi yang mengurangi seluruh sisa roster dari
+    penyebut juga lolos hijau dan alarm coverage mati.
+    """
+    payload = _run_gate(monkeypatch, {
+        **_QATAR,
+        "expected_teams": 14, "fetched_teams": 12, "saved_teams": 12,
+        "absent_teams": 2,
+        "absent_team_names": ["Panathinaikos FC", "PAOK"],
+        "verified_nonparticipant_teams": 0,
+        "verified_nonparticipant_team_names": [],
+        "verified_zero_played_teams": 1,
+        "verified_zero_played_team_names": ["Panathinaikos FC"],
+        "unresolved_absent_teams": 1,
+        "unresolved_absent_team_names": ["PAOK"],
+        "accountable_teams": 13,
+    })
+    assert payload["failed_count"] == 1
+    partial = (payload["result_json"] or {})["partial_team_stats"]["League One"]
+    assert "verified_zero_played=1" in partial["error"]
+    assert "unresolved_absent=1" in partial["error"]
 
 
 def test_unresolved_absent_team_fails_the_league(monkeypatch):
@@ -442,3 +554,65 @@ def test_complete_league_is_still_a_success(monkeypatch):
     })
     assert payload["failed_count"] == 0
     assert payload["status"] == "SUCCESS"
+
+
+# ── D. Akhir paginasi vs feed yang hilang ────────────────────────────────────
+
+def _scrape_paged(team_responses: dict[int, _Resp], pages: dict[str, _Resp]) -> list[dict]:
+    roster = {"teams": [{"id": tid, "name": f"Tim {tid}"} for tid in team_responses]}
+    routes_map = {"/season/99/teams": _Resp(200, roster), **pages}
+    for tid, resp in team_responses.items():
+        routes_map[f"/team/{tid}/"] = resp
+    return sts._scrape(1, _Sess(routes_map), season_id=99)
+
+
+def test_404_on_a_later_page_is_end_of_feed_not_missing_evidence():
+    """Sofascore menandai ujung paginasi dengan 404 walau `hasNextPage` true.
+
+    Terukur di Liga DIMAYOR 2026: `next/0..3` semuanya `hasNextPage: true`,
+    `next/4` → 404. Sebelum perbaikan ini, setiap liga dengan pola itu selalu
+    `participation_evidence_complete=False` sehingga 404 statistik tim TAK
+    PERNAH bisa dijelaskan.
+    """
+    rows = _scrape_paged(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        {
+            "/events/last/0": _Resp(200, {
+                "events": [_played(1, 3)], "hasNextPage": True,
+            }),
+            "/events/last/1": _Resp(404, {"error": {}}),
+            "/events/next/0": _Resp(200, {"events": [], "hasNextPage": False}),
+        },
+    )
+    assert rows[0]["_participation_evidence_complete"] is True
+    assert rows[0]["_verified_nonparticipant_count"] == 1
+    assert rows[0]["_unresolved_absent_count"] == 0
+
+
+def test_404_on_the_first_page_still_fails_closed():
+    """KONTROL: tanpa ini, "404 = akhir feed" akan memaafkan feed yang HILANG."""
+    rows = _scrape_paged(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        {
+            "/events/last/0": _Resp(404, {"error": {}}),
+            "/events/next/0": _Resp(200, {"events": [], "hasNextPage": False}),
+        },
+    )
+    assert rows[0]["_participation_evidence_complete"] is False
+    assert rows[0]["_unresolved_absent_count"] == 1
+
+
+def test_transport_failure_on_a_later_page_still_fails_closed():
+    """KONTROL: 404 itu jawaban provider; 5xx/timeout bukan — jangan disamakan."""
+    rows = _scrape_paged(
+        {1: _stats(), 2: _Resp(404, {"error": {}})},
+        {
+            "/events/last/0": _Resp(200, {
+                "events": [_played(1, 3)], "hasNextPage": True,
+            }),
+            "/events/last/1": _Resp(503),
+            "/events/next/0": _Resp(200, {"events": [], "hasNextPage": False}),
+        },
+    )
+    assert rows[0]["_participation_evidence_complete"] is False
+    assert rows[0]["_unresolved_absent_count"] == 1

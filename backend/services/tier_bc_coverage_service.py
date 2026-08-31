@@ -305,6 +305,17 @@ def _league_coverage(db: Session, league: str, tier: Tier) -> dict:
         )
         or 0
     )
+    verified_zero_played_names = list(
+        _metadata(snapshots, "_verified_zero_played_team_names", []) or []
+    )
+    verified_zero_played = int(
+        _metadata(
+            snapshots,
+            "_verified_zero_played_count",
+            len(verified_zero_played_names),
+        )
+        or 0
+    )
     unresolved_absent = int(
         _metadata(snapshots, "_unresolved_absent_count", len(unresolved_absent_names)) or 0
     )
@@ -359,7 +370,11 @@ def _league_coverage(db: Session, league: str, tier: Tier) -> dict:
         seasonal_status = "stale"
         issues.append(_issue("PROVIDER_SEASON_STALE"))
     else:
-        accountable = max(expected - verified_nonparticipant, 0)
+        # Peserta tanpa satu pun laga ber-hasil tak punya statistik musim untuk
+        # diambil — dikeluarkan dari penyebut, sama seperti non-peserta.
+        accountable = max(
+            expected - verified_nonparticipant - verified_zero_played, 0
+        )
         provider_set_matches = row_provider_ids == snapshot_provider_ids
         complete = (
             fetched == accountable
