@@ -38,11 +38,47 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from dataclasses import dataclass, field
 
-from backend.models.database import (SessionLocal, Match, TeamStats, TeamCanonical,
-                                     TeamProviderId, init_db)
+from backend.models.database import (SessionLocal, Match, TeamStats, TeamAliasCanonical,
+                                     TeamCanonical, TeamProviderId, init_db)
 from backend.services.team_identity_merge import merge_canonical_entities
 from backend.services.team_identity_service import normalize_team_name
+
+
+@dataclass(frozen=True)
+class ManualMerge:
+    """Kembar yang nama kanoniknya BERBEDA — tak terjangkau deteksi otomatis.
+
+    Deteksi di bawah sengaja hanya menerima nama yang identik setelah
+    normalisasi. Klub yang terdaftar dua kali dengan dua ejaan resmi berbeda
+    (`Fortaleza FC` vs `Fortaleza CEIF`) karena itu harus dieja manusia.
+    """
+    survivor_id: int
+    loser_id: int
+    reason: str
+    # Alias yang HARUS hilang dari pemenang setelah merge. Ini bukan kerapian:
+    # sebuah alias yang sebenarnya milik KLUB LAIN membuat pemenang ikut masuk
+    # ke `alias_map[nama]`, dan `backfill_team_identity_from_espn_matches`
+    # memindahkan kunci sintetis `name:<nama>` ke entitas dengan pemetaan
+    # provider terverifikasi TERBANYAK. Merge menambah pemetaan, jadi merge
+    # yang membawa alias asing bisa MENCURI kunci itu dari pemiliknya yang sah.
+    drop_aliases_on_survivor: tuple[str, ...] = field(default_factory=tuple)
+
+
+# Diverifikasi manual 2026-08-31.
+VERIFIED_MANUAL_MERGES: tuple[ManualMerge, ...] = (
+    ManualMerge(
+        survivor_id=1878, loser_id=739,
+        reason=(
+            "Fortaleza CEIF (Kolombia) terdaftar dua kali: cid 1878 memegang 33 "
+            "laga Liga BetPlay + 2 baris team_stats, cid 739 memegang 20 laga di "
+            "label liga lama `Colombian Primera A`. Pemenang = pemetaan provider "
+            "terbanyak (aturan `best_canonical_id_for_name`)."
+        ),
+        drop_aliases_on_survivor=("Fortaleza",),
+    ),
+)
 
 # Nilai `country` yang BUKAN negara. Diturunkan dari data (`teams_canonical`
 # hanya memuat None, "International", dan "Europe" sebagai label non-negara),
@@ -69,13 +105,68 @@ def _clusters(db) -> dict[tuple[str, bool], list[TeamCanonical]]:
     return {k: v for k, v in g.items() if len(v) > 1}
 
 
+def _apply_manual_merges(db, stat: dict, apply: bool) -> None:
+    """Kembar ber-nama berbeda: hanya dari daftar yang diverifikasi manusia."""
+    for entry in VERIFIED_MANUAL_MERGES:
+        survivor = db.get(TeamCanonical, entry.survivor_id)
+        loser = db.get(TeamCanonical, entry.loser_id)
+        if survivor is None or loser is None:
+            print(f"  SKIP manual {entry.loser_id}→{entry.survivor_id}: entitas tak ada")
+            continue
+        if survivor.status == "MERGED":
+            print(f"  SKIP manual {entry.loser_id}→{entry.survivor_id}: "
+                  f"pemenang berstatus MERGED")
+            continue
+        for alias in entry.drop_aliases_on_survivor:
+            # Jangan pernah membuang nama pemenang sendiri.
+            if normalize_team_name(alias) == normalize_team_name(survivor.canonical_name or ""):
+                raise ValueError(
+                    f"drop_aliases_on_survivor memuat nama kanonik pemenang "
+                    f"({survivor.canonical_name!r})"
+                )
+        if loser.status != "MERGED":
+            print(f"  MANUAL {loser.id}:{loser.canonical_name!r} → "
+                  f"{survivor.id}:{survivor.canonical_name!r}")
+            print(f"         {entry.reason}")
+            if apply:
+                res = merge_canonical_entities(db, survivor.id, loser.id)
+                for key in ("aliases", "providers", "refs"):
+                    stat[key] += res[key]
+                stat["merged"] += 1
+        if not apply:
+            continue
+        # Pembuangan alias dijalankan SETIAP kali, bukan hanya bersama merge:
+        # ia adalah pernyataan berdiri sendiri ("nama ini bukan milik klub ini")
+        # dan harus bisa menyembuhkan DB yang sudah ter-merge sebagian.
+        #
+        # `flush()` WAJIB: `SessionLocal` produksi dibuat `autoflush=False`,
+        # jadi alias yang baru di-`add` oleh merge TIDAK terlihat oleh query di
+        # bawah — salinan alias asing akan lolos dan justru meninggalkan DB
+        # dalam keadaan yang fitur ini ada untuk mencegahnya. (Terjadi nyata
+        # 2026-08-31; test-nya luput karena memakai sessionmaker default yang
+        # autoflush=True — alat ukur yang berbeda dari produksi.)
+        db.flush()
+        wanted = {normalize_team_name(a) for a in entry.drop_aliases_on_survivor}
+        for row in db.query(TeamAliasCanonical).filter(
+                TeamAliasCanonical.canonical_team_id == survivor.id).all():
+            if normalize_team_name(row.alias or "") in wanted:
+                print(f"         DROP alias {row.alias!r} (provider={row.provider!r})")
+                db.delete(row)
+                stat["aliases_dropped"] += 1
+
+
 def run(apply: bool = False) -> dict:
     init_db()
     db = SessionLocal()
     stat = {"clusters": 0, "eligible": 0, "rejected": 0,
-            "merged": 0, "refs": 0, "aliases": 0, "providers": 0}
+            "merged": 0, "refs": 0, "aliases": 0, "providers": 0,
+            "aliases_dropped": 0}
     rejected = []
     try:
+        if VERIFIED_MANUAL_MERGES:
+            print("=== merge manual (kembar ber-nama berbeda)")
+            _apply_manual_merges(db, stat, apply)
+            print()
         pv: dict[int, int] = defaultdict(int)
         for (i,) in db.query(TeamProviderId.canonical_team_id).all():
             pv[int(i)] += 1
@@ -111,6 +202,7 @@ def run(apply: bool = False) -> dict:
         print(f"  DITOLAK (negara beda)  : {stat['rejected']}")
         print(f"  entitas digabung       : {stat['merged']}")
         print(f"  referensi dipindah     : {stat['refs']}  | alias disalin: {stat['aliases']}"
+              f"  | alias dibuang: {stat['aliases_dropped']}"
               f"  | provider dipindah: {stat['providers']}")
         if rejected:
             print("\n  DITOLAK — klub berbeda yang kebetulan senama:")

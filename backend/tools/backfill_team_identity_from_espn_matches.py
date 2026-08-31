@@ -7,6 +7,9 @@ import json
 from collections import defaultdict
 
 from backend.models.database import Match, SessionLocal, TeamAliasCanonical, TeamCanonical, TeamProviderId, init_db
+from backend.services.team_identity_league_pins import (
+    resolve_pin as resolve_team_league_pin,
+)
 from backend.services.team_identity_service import VERIFIED_STATUSES, TeamIdentityService, normalize_team_name
 
 INTERNATIONAL_LEAGUE_TOKENS = (
@@ -171,6 +174,15 @@ def backfill(update_matches: bool = True, international_only: bool = False, db=N
                 for side in ("home", "away"):
                     espn_id = getattr(match, f"{side}_team_espn_id", None)
                     name = getattr(match, f"{side}_team")
+                    # Nama yang dipakai DUA klub berbeda tak bisa dipisahkan oleh
+                    # `name:<nama>`: kuncinya unik global, jadi satu klub pasti
+                    # salah. Pin (liga, nama) yang sudah diverifikasi manusia
+                    # menang di sini — kalau tidak, perbaikan identitasnya akan
+                    # ditimpa lagi setiap `POST /scrape/espn/all`.
+                    pinned = resolve_team_league_pin(match.league, name)
+                    if pinned is not None:
+                        setattr(match, f"{side}_canonical_team_id", pinned)
+                        continue
                     provider_id = espn_id or f"name:{name}"
                     canonical_id = svc.resolve_team_by_provider("espn", provider_id, production_only=True)
                     setattr(match, f"{side}_canonical_team_id", canonical_id)
