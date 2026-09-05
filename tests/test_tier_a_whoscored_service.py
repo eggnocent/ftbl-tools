@@ -153,11 +153,25 @@ def test_resolver_selects_regular_stage_and_excludes_playoff(db) -> None:
         _stage(stage_id="25555", stage_name="Regular Season"),
         _stage(stage_id="25556", stage_name="Promotion Play-off"),
         _stage(stage_id="25557", stage_name="Relegation Round"),
+        _stage(stage_id="25558", stage_name="Championship Group"),
+        _stage(stage_id="25559", stage_name="Championship-Round"),
     ])
 
     resolved = resolve_stage(db, "eng.1", "2026-2027", discovery=discovery)
 
     assert resolved.stage_id == 25555
+
+
+def test_resolver_accepts_championship_competition_as_regular_stage(db) -> None:
+    discovery = FakeDiscovery([
+        _stage(tournament_id=7, stage_name="Championship", stage_slug="england-championship-2026-2027"),
+        _stage(tournament_id=7, stage_id="25556", stage_name="Championship Play-offs", stage_slug="england-championship-play-offs-2026-2027"),
+    ])
+
+    resolved = resolve_stage(db, "eng.2", "2026-2027", discovery=discovery)
+
+    assert resolved.stage_id == 25555
+    assert resolved.provider_season == "2026-2027"
 
 
 def test_resolver_fails_when_regular_stage_is_ambiguous(db) -> None:

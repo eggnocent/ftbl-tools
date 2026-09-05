@@ -399,7 +399,25 @@ def test_tier_a_persist_commits_legacy_rows_and_snapshots_together(monkeypatch) 
     engine.dispose()
 
 
-def test_tier_a_team_count_mismatch_rolls_back_all_stats_writes(monkeypatch) -> None:
+def test_tier_a_duplicate_team_target_rolls_back_bootstrap(monkeypatch) -> None:
+    from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
+
+    engine, db, _season = _tier_a_db()
+    records = _complete_whoscored_records()
+    records[1]["team_name"] = records[0]["team_name"]
+    monkeypatch.setattr(WhoScoredTeamStatsAdapter, "fetch", lambda _self, **_kwargs: records)
+    try:
+        with pytest.raises(HTTPException) as error:
+            routes.scrape_whoscored_team_stats(league="eng.1", scopes="Overall", persist=True, db=db)
+        assert error.value.detail["code"] == "TEAM_PERSIST_COUNT_MISMATCH"
+        assert db.query(TeamStats).count() == 0
+        assert db.query(TeamStatSnapshot).count() == 0
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_tier_a_missing_season_team_is_created_atomically(monkeypatch) -> None:
     from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
 
     engine, db, season = _tier_a_db()
@@ -412,27 +430,26 @@ def test_tier_a_team_count_mismatch_rolls_back_all_stats_writes(monkeypatch) -> 
         lambda _self, **_kwargs: _complete_whoscored_records(),
     )
 
-    with pytest.raises(HTTPException) as exc_info:
-        routes.scrape_whoscored_team_stats(
-            league="eng.1",
-            scopes="Overall",
-            persist=True,
-            db=db,
-        )
+    response = routes.scrape_whoscored_team_stats(
+        league="eng.1", scopes="Overall", persist=True, db=db,
+    )
 
     db.refresh(row)
-    assert exc_info.value.status_code == 502
-    assert exc_info.value.detail["code"] == "TEAM_PERSIST_COUNT_MISMATCH"
-    assert exc_info.value.detail["n_teams"] == 2
-    assert exc_info.value.detail["saved_teams"] == 1
-    assert row.ws_xg_per_match is None
-    assert db.query(TeamStatSnapshot).count() == 0
+    assert response["n_teams"] == response["saved_teams"] == 2
+    assert response["persisted"]["created_rows"] == 1
+    assert row.ws_xg_per_match == pytest.approx(1.7)
+    assert db.query(TeamStats).count() == 2
+    assert db.query(TeamStatSnapshot).count() == 2
+    new = db.query(TeamStats).filter_by(team_name="Beta").one()
+    assert new.ws_xga_per_match == pytest.approx(1.2)
+    assert new.goals_against is None
 
     db.close()
     engine.dispose()
 
 
-def test_tier_a_snapshot_count_mismatch_rolls_back_legacy_stats(monkeypatch) -> None:
+@pytest.mark.parametrize("existing_team_stats", [True, False])
+def test_tier_a_snapshot_count_mismatch_rolls_back_legacy_stats(monkeypatch, existing_team_stats) -> None:
     from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
     from backend.services import team_stat_ingestion_service
 
@@ -441,7 +458,8 @@ def test_tier_a_snapshot_count_mismatch_rolls_back_legacy_stats(monkeypatch) -> 
         TeamStats(team_name="Alpha", league="Premier League", season=season),
         TeamStats(team_name="Beta", league="Premier League", season=season),
     ]
-    db.add_all(rows)
+    if existing_team_stats:
+        db.add_all(rows)
     db.commit()
     monkeypatch.setattr(
         WhoScoredTeamStatsAdapter,
@@ -462,9 +480,10 @@ def test_tier_a_snapshot_count_mismatch_rolls_back_legacy_stats(monkeypatch) -> 
             db=db,
         )
 
-    for row in rows:
+    for row in rows if existing_team_stats else []:
         db.refresh(row)
         assert row.ws_xg_per_match is None
+    assert db.query(TeamStats).count() == (2 if existing_team_stats else 0)
     assert exc_info.value.detail["code"] == "SNAPSHOT_COUNT_MISMATCH"
     assert exc_info.value.detail["n_records"] == 2
     assert exc_info.value.detail["snapshot_count"] == 1

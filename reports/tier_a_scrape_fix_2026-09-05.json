@@ -1,0 +1,683 @@
+{
+  "original_job_id": 1738,
+  "identity_matching": [
+    {
+      "league": "League Two",
+      "provider_teams": 24,
+      "before_saved": 23,
+      "before_unmatched": [
+        "York(0.62)"
+      ],
+      "after_saved": 24,
+      "after_unmatched": []
+    },
+    {
+      "league": "2. Bundesliga",
+      "provider_teams": 18,
+      "before_saved": 17,
+      "before_unmatched": [
+        "Hertha Berlin(0.70)"
+      ],
+      "after_saved": 18,
+      "after_unmatched": []
+    },
+    {
+      "league": "Pro League",
+      "provider_teams": 18,
+      "before_saved": 17,
+      "before_unmatched": [
+        "Sporting Charleroi(0.67)"
+      ],
+      "after_saved": 18,
+      "after_unmatched": []
+    },
+    {
+      "league": "Russian Premier League",
+      "provider_teams": 16,
+      "before_saved": 15,
+      "before_unmatched": [
+        "Krylya Sovetov Samara(0.74)"
+      ],
+      "after_saved": 16,
+      "after_unmatched": []
+    }
+  ],
+  "championship_provider_discovery": [
+    {
+      "region_id": 252,
+      "tournament_id": 7,
+      "season_id": "11184",
+      "stage_id": "25588",
+      "provider_season": "2026-2027",
+      "stage_name": "Summary",
+      "stage_slug": "england-championship-2026-2027",
+      "url": "https://www.whoscored.com/regions/252/tournaments/7/seasons/11184/stages/25588/show/england-championship-2026-2027",
+      "discovery_source": "seed_page"
+    }
+  ],
+  "live_retry_job_id": 1783,
+  "identity_replay_mode": "identity_matching_only_placeholder_metrics_in_memory",
+  "live_retry": {
+    "id": 1783,
+    "job_type": "TIER_A_TEAM_STATS",
+    "scope_type": "all",
+    "scope_key": "whoscored-tier-a-subset",
+    "mode": "force_refresh",
+    "status": "SUCCESS",
+    "total_items": 10,
+    "processed_items": 10,
+    "success_count": 10,
+    "failed_count": 0,
+    "skipped_count": 0,
+    "progress_percent": 100.0,
+    "payload_json": {
+      "provider": "whoscored",
+      "league_keys": [
+        "eng.1",
+        "eng.2",
+        "eng.4",
+        "esp.1",
+        "ita.1",
+        "ger.1",
+        "ger.2",
+        "fra.1",
+        "bel.1",
+        "rus.1"
+      ]
+    },
+    "result_json": {
+      "provider": "whoscored",
+      "items": [
+        {
+          "league_key": "eng.1",
+          "competition": "Premier League",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25544,
+          "season_id": 11141,
+          "n_teams": 20,
+          "saved_teams": 20,
+          "snapshot_count": 60,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "eng.2",
+          "competition": "Championship",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25588,
+          "season_id": 11184,
+          "n_teams": 24,
+          "saved_teams": 24,
+          "snapshot_count": 72,
+          "identity_unmapped": 0,
+          "discovery_source": "seed_page",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "eng.4",
+          "competition": "League Two",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25590,
+          "season_id": 11186,
+          "n_teams": 24,
+          "saved_teams": 24,
+          "snapshot_count": 72,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "esp.1",
+          "competition": "La Liga",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25662,
+          "season_id": 11213,
+          "n_teams": 20,
+          "saved_teams": 20,
+          "snapshot_count": 59,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "ita.1",
+          "competition": "Serie A",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25518,
+          "season_id": 11126,
+          "n_teams": 20,
+          "saved_teams": 20,
+          "snapshot_count": 58,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "ger.1",
+          "competition": "Bundesliga",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25666,
+          "season_id": 11217,
+          "n_teams": 18,
+          "saved_teams": 18,
+          "snapshot_count": 38,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "ger.2",
+          "competition": "2. Bundesliga",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25667,
+          "season_id": 11218,
+          "n_teams": 18,
+          "saved_teams": 18,
+          "snapshot_count": 54,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "fra.1",
+          "competition": "Ligue 1",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25554,
+          "season_id": 11150,
+          "n_teams": 18,
+          "saved_teams": 18,
+          "snapshot_count": 53,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "bel.1",
+          "competition": "Pro League",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25564,
+          "season_id": 11160,
+          "n_teams": 18,
+          "saved_teams": 18,
+          "snapshot_count": 54,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        },
+        {
+          "league_key": "rus.1",
+          "competition": "Russian Premier League",
+          "target_season": "2026-2027",
+          "provider_season": "2026-2027",
+          "stage_id": 25631,
+          "season_id": 11195,
+          "n_teams": 16,
+          "saved_teams": 16,
+          "snapshot_count": 48,
+          "identity_unmapped": 0,
+          "discovery_source": "cache",
+          "status": "SUCCESS"
+        }
+      ]
+    },
+    "error_summary": null,
+    "worker_id": null,
+    "created_at": "2026-09-05T06:04:27.780105",
+    "started_at": "2026-09-05T06:04:27.873310",
+    "finished_at": "2026-09-05T06:11:57.210608",
+    "heartbeat_at": "2026-09-05T06:11:57.210608",
+    "updated_at": "2026-09-05T06:11:57.210608"
+  },
+  "coverage_after_retry": [
+    {
+      "league_key": "eng.1",
+      "name": "Premier League",
+      "country": "England",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 20,
+      "logical_team_count": 20,
+      "provider_team_count": 20,
+      "ws_complete_count": 20,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:05:18.536847",
+      "status": "ready"
+    },
+    {
+      "league_key": "eng.2",
+      "name": "Championship",
+      "country": "England",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 24,
+      "logical_team_count": 24,
+      "provider_team_count": 24,
+      "ws_complete_count": 24,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:06:25.489228",
+      "status": "ready"
+    },
+    {
+      "league_key": "eng.4",
+      "name": "League Two",
+      "country": "England",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 24,
+      "logical_team_count": 24,
+      "provider_team_count": 24,
+      "ws_complete_count": 24,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:07:03.414072",
+      "status": "ready"
+    },
+    {
+      "league_key": "esp.1",
+      "name": "La Liga",
+      "country": "Spain",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 20,
+      "logical_team_count": 20,
+      "provider_team_count": 20,
+      "ws_complete_count": 20,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:07:48.988271",
+      "status": "ready"
+    },
+    {
+      "league_key": "ita.1",
+      "name": "Serie A",
+      "country": "Italy",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 20,
+      "logical_team_count": 20,
+      "provider_team_count": 20,
+      "ws_complete_count": 20,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:08:31.363875",
+      "status": "ready"
+    },
+    {
+      "league_key": "ger.1",
+      "name": "Bundesliga",
+      "country": "Germany",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 18,
+      "logical_team_count": 18,
+      "provider_team_count": 18,
+      "ws_complete_count": 18,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:09:09.598260",
+      "status": "ready"
+    },
+    {
+      "league_key": "ger.2",
+      "name": "2. Bundesliga",
+      "country": "Germany",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 18,
+      "logical_team_count": 18,
+      "provider_team_count": 18,
+      "ws_complete_count": 18,
+      "identity_unmapped": 0,
+      "identity_conflicts": 1,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:09:48.735732",
+      "status": "partial"
+    },
+    {
+      "league_key": "fra.1",
+      "name": "Ligue 1",
+      "country": "France",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 18,
+      "logical_team_count": 18,
+      "provider_team_count": 18,
+      "ws_complete_count": 18,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:10:29.107801",
+      "status": "ready"
+    },
+    {
+      "league_key": "bel.1",
+      "name": "Pro League",
+      "country": "Belgium",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 18,
+      "logical_team_count": 18,
+      "provider_team_count": 18,
+      "ws_complete_count": 18,
+      "identity_unmapped": 0,
+      "identity_conflicts": 0,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:11:08.017934",
+      "status": "ready"
+    },
+    {
+      "league_key": "rus.1",
+      "name": "Russian Premier League",
+      "country": "Russia",
+      "continent": "europe",
+      "season_mode": "split",
+      "target_season": "2026-2027",
+      "latest_provider_season": "2026-2027",
+      "raw_team_rows": 16,
+      "logical_team_count": 16,
+      "provider_team_count": 16,
+      "ws_complete_count": 16,
+      "identity_unmapped": 0,
+      "identity_conflicts": 3,
+      "duplicate_logical_rows": 0,
+      "merged_redirect_missing": 0,
+      "coverage_pct": 100.0,
+      "last_scraped": "2026-09-05T06:11:56.291731",
+      "status": "partial"
+    }
+  ],
+  "snapshot_counts_by_scope": [
+    {
+      "competition_key": "2. Bundesliga",
+      "scope": "away",
+      "snapshots": 18,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "2. Bundesliga",
+      "scope": "home",
+      "snapshots": 18,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "2. Bundesliga",
+      "scope": "overall",
+      "snapshots": 18,
+      "min_sample": 3.0
+    },
+    {
+      "competition_key": "Bundesliga",
+      "scope": "away",
+      "snapshots": 10,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Bundesliga",
+      "scope": "home",
+      "snapshots": 10,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Bundesliga",
+      "scope": "overall",
+      "snapshots": 18,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Championship",
+      "scope": "away",
+      "snapshots": 24,
+      "min_sample": 2.0
+    },
+    {
+      "competition_key": "Championship",
+      "scope": "home",
+      "snapshots": 24,
+      "min_sample": 2.0
+    },
+    {
+      "competition_key": "Championship",
+      "scope": "overall",
+      "snapshots": 24,
+      "min_sample": 4.0
+    },
+    {
+      "competition_key": "La Liga",
+      "scope": "away",
+      "snapshots": 20,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "La Liga",
+      "scope": "home",
+      "snapshots": 19,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "La Liga",
+      "scope": "overall",
+      "snapshots": 20,
+      "min_sample": 3.0
+    },
+    {
+      "competition_key": "League Two",
+      "scope": "away",
+      "snapshots": 24,
+      "min_sample": 2.0
+    },
+    {
+      "competition_key": "League Two",
+      "scope": "home",
+      "snapshots": 24,
+      "min_sample": 2.0
+    },
+    {
+      "competition_key": "League Two",
+      "scope": "overall",
+      "snapshots": 24,
+      "min_sample": 4.0
+    },
+    {
+      "competition_key": "Ligue 1",
+      "scope": "away",
+      "snapshots": 17,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Ligue 1",
+      "scope": "home",
+      "snapshots": 18,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Ligue 1",
+      "scope": "overall",
+      "snapshots": 18,
+      "min_sample": 2.0
+    },
+    {
+      "competition_key": "Premier League",
+      "scope": "away",
+      "snapshots": 20,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Premier League",
+      "scope": "home",
+      "snapshots": 20,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Premier League",
+      "scope": "overall",
+      "snapshots": 20,
+      "min_sample": 2.0
+    },
+    {
+      "competition_key": "Pro League",
+      "scope": "away",
+      "snapshots": 18,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Pro League",
+      "scope": "home",
+      "snapshots": 18,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Pro League",
+      "scope": "overall",
+      "snapshots": 18,
+      "min_sample": 4.0
+    },
+    {
+      "competition_key": "Russian Premier League",
+      "scope": "away",
+      "snapshots": 16,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Russian Premier League",
+      "scope": "home",
+      "snapshots": 16,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Russian Premier League",
+      "scope": "overall",
+      "snapshots": 16,
+      "min_sample": 6.0
+    },
+    {
+      "competition_key": "Serie A",
+      "scope": "away",
+      "snapshots": 19,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Serie A",
+      "scope": "home",
+      "snapshots": 19,
+      "min_sample": 1.0
+    },
+    {
+      "competition_key": "Serie A",
+      "scope": "overall",
+      "snapshots": 20,
+      "min_sample": 2.0
+    }
+  ],
+  "snapshot_quality_counts": [
+    {
+      "quality_status": "ELIGIBLE",
+      "snapshots": 396
+    },
+    {
+      "quality_status": "INSUFFICIENT_SAMPLE",
+      "snapshots": 172
+    }
+  ],
+  "live_verification_summary": {
+    "successful_leagues": 10,
+    "saved_teams": 196,
+    "persisted_snapshots": 568,
+    "all_reported_leagues_xg_xga_coverage_pct": 100.0,
+    "ready_leagues": 8,
+    "partial_leagues": [
+      "ger.2",
+      "rus.1"
+    ],
+    "identity_unmapped": 0,
+    "identity_conflicts": 4,
+    "duplicate_logical_rows": 0
+  },
+  "remaining_cross_provider_canonical_conflicts": [
+    {
+      "team_stats_id": 3678,
+      "league": "2. Bundesliga",
+      "team_name": "Eintracht Braunschweig",
+      "whoscored_canonical_id": 1604,
+      "sofascore_team_id": 2557,
+      "sofascore_canonical_id": 641
+    },
+    {
+      "team_stats_id": 3684,
+      "league": "Russian Premier League",
+      "team_name": "Akron Togliatti",
+      "whoscored_canonical_id": 1705,
+      "sofascore_team_id": 285689,
+      "sofascore_canonical_id": 300
+    },
+    {
+      "team_stats_id": 3692,
+      "league": "Russian Premier League",
+      "team_name": "FC Rostov",
+      "whoscored_canonical_id": 1703,
+      "sofascore_team_id": 2326,
+      "sofascore_canonical_id": 699
+    },
+    {
+      "team_stats_id": 3694,
+      "league": "Russian Premier League",
+      "team_name": "FC Krasnodar",
+      "whoscored_canonical_id": 1702,
+      "sofascore_team_id": 34425,
+      "sofascore_canonical_id": 688
+    }
+  ]
+}

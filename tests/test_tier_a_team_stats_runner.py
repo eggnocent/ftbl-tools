@@ -17,7 +17,8 @@ from backend.models.database import (
 from backend.services.tier_a_whoscored_service import TierAWhoScoredError
 
 
-def test_runner_owns_one_league_fetch_validation_and_atomic_persist(monkeypatch) -> None:
+@pytest.mark.parametrize("existing_team_stats", [True, False])
+def test_runner_owns_one_league_fetch_validation_and_atomic_persist(monkeypatch, existing_team_stats) -> None:
     from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
     from backend.services.tier_a_team_stats_runner import run_tier_a_team_stats
 
@@ -48,10 +49,11 @@ def test_runner_owns_one_league_fetch_validation_and_atomic_persist(monkeypatch)
         scan_status="OK",
         status="OK",
     ))
-    db.add_all([
-        TeamStats(team_name="Alpha", league="Premier League", season=season),
-        TeamStats(team_name="Beta", league="Premier League", season=season),
-    ])
+    if existing_team_stats:
+        db.add_all([
+            TeamStats(team_name="Alpha", league="Premier League", season=season),
+            TeamStats(team_name="Beta", league="Premier League", season=season),
+        ])
     db.commit()
     records = [
         {"scope": "Overall", "team_id": 101, "team_name": "Alpha", "xg_pm": 1.7, "xga_pm": 1.1, "apps": 3},
@@ -81,9 +83,43 @@ def test_runner_owns_one_league_fetch_validation_and_atomic_persist(monkeypatch)
         snapshots = db.query(TeamStatSnapshot).all()
         assert len(snapshots) == 2
         assert {snapshot.scrape_job_id for snapshot in snapshots} == {417}
+        assert db.query(TeamStats).count() == 2
+        if not existing_team_stats:
+            for row in db.query(TeamStats):
+                assert row.matches_played == 3
+                assert row.wins is None
+                assert row.goals_against is None
+                assert row.xg_per_match is None
+                assert row.ws_xg_per_match is not None
+        current_ids = {row.id for row in db.query(TeamStats)}
+        second = run_tier_a_team_stats(db, "eng.1", scopes=("Overall",))
+        assert second["saved_teams"] == 2
+        assert second["persisted"]["created_rows"] == 0
+        assert {row.id for row in db.query(TeamStats)} == current_ids
     finally:
         db.close()
         engine.dispose()
+
+
+@pytest.mark.parametrize("linked_row", [True, False])
+def test_compatibility_writer_matches_verified_provider_id_before_fuzzy_name(linked_row):
+    from backend.services.tier_a_team_stats_runner import save_whoscored_team_stats_club
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, autoflush=False)() as db:
+        club = TeamCanonical(canonical_name="York City")
+        db.add(club)
+        db.flush()
+        db.add(TeamProviderId(canonical_team_id=club.id, provider="whoscored",
+            provider_team_id="100", provider_team_name="York", status="AUTO_VERIFIED"))
+        db.add(TeamStats(team_name="York City", league="League Two", season="2026-2027",canonical_team_id=club.id if linked_row else None))
+        db.commit()
+        result = save_whoscored_team_stats_club(db,[{"scope":"Overall","team_id":100,
+            "team_name":"York","xg_pm":1.2,"xga_pm":1.1,"apps":4}],"League Two","2026-2027")
+        assert result["saved_teams"] == 1
+        assert result["unmatched"] == []
+        assert db.query(TeamStats).one().ws_xg_per_match == pytest.approx(1.2)
+    engine.dispose()
 
 
 def test_runner_rolls_back_team_stats_when_provider_identity_conflicts(monkeypatch) -> None:

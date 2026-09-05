@@ -120,7 +120,7 @@ class StageDiscovery(Protocol):
 _SPLIT_SEASON_RE = re.compile(r"(20\d{2})\s*[/\-]\s*(20\d{2}|\d{2})")
 _CALENDAR_SEASON_RE = re.compile(r"\b(20\d{2})\b")
 _NON_REGULAR_STAGE_RE = re.compile(
-    r"\b(?:play[ -]?offs?|promotion|relegation|championship(?: round| group)?|"
+    r"\b(?:play[ -]?offs?|promotion|relegation|championship[ -](?:round|group)|"
     r"conference league|finals?)\b",
     re.IGNORECASE,
 )

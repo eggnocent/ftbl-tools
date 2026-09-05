@@ -15,6 +15,7 @@ import unicodedata
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 
 from backend.core.tier_a_catalog import get_tier_a_league_by_key
@@ -22,7 +23,7 @@ from backend.models.database import TeamCanonical, TeamProviderId, TeamStats
 from backend.scraper.espn import canonical_season
 from backend.scraper.whoscored_http import WhoScoredChallengeError, close_session
 from backend.scraper.whoscored_team_stats import WhoScoredTeamStatsAdapter
-from backend.services.team_identity_service import VERIFIED_STATUSES
+from backend.services.team_identity_service import VERIFIED_STATUSES, identity_team_names
 from backend.services import team_stat_ingestion_service
 from backend.services.tier_a_whoscored_service import (
     TierAWhoScoredError,
@@ -90,14 +91,19 @@ def save_whoscored_team_stats_club(
     season: str,
     *,
     commit: bool = True,
+    create_missing: bool = False,
 ) -> dict[str, Any]:
-    """Update compatibility TeamStats rows without creating sparse rows."""
+    """Write WhoScored-owned fields; Tier A may bootstrap missing season rows.
+
+    Bootstrap is opt-in after provider validation. Other providers' generic
+    xG/goals/results remain unknown, never copied from a previous season.
+    """
     rows = (
         db.query(TeamStats)
         .filter(TeamStats.league == league_display, TeamStats.season == season)
         .all()
     )
-    if not rows:
+    if not rows and not create_missing:
         logger.warning(
             "[WS-STATS/club] '%s' season %s: no TeamStats rows",
             league_display,
@@ -135,6 +141,7 @@ def save_whoscored_team_stats_club(
 
     normalized_rows = {row: normalize_team_name(row.team_name) for row in rows}
     saved = 0
+    created = 0
     unmatched: list[str] = []
     matched: list[str] = []
     identity_repairs: list[dict[str, Any]] = []
@@ -181,6 +188,19 @@ def save_whoscored_team_stats_club(
 
     pending: list[dict[str, Any]] = []
     for record in prepared:
+        canonical_id = record.get("_canonical_team_id")
+        identity_rows = [row for row in rows if row.id not in used_ids
+                         and canonical_id is not None and row.canonical_team_id == canonical_id]
+        if not identity_rows and canonical_id is not None:
+            names = {normalize_team_name(name) for name in identity_team_names(db, canonical_id)}
+            identity_rows = [row for row, name in normalized_rows.items()
+                             if row.id not in used_ids and name in names]
+        if len(identity_rows) == 1:
+            apply(record, identity_rows[0], 1.0)
+            continue
+        if len(identity_rows) > 1:
+            unmatched.append(f"{record['_ws_name']}(ambiguous canonical identity)")
+            continue
         exact = [
             row
             for row, normalized in normalized_rows.items()
@@ -201,6 +221,31 @@ def save_whoscored_team_stats_club(
             if ratio > best_ratio:
                 best, best_ratio = row, ratio
         if best is None or best_ratio < 0.86:
+            if create_missing:
+                canonical = (db.get(TeamCanonical, record['_canonical_team_id'])
+                             if record.get('_canonical_team_id') is not None else None)
+                if any(
+                    normalized_rows[row] == record['_wn']
+                    or (canonical is not None and row.canonical_team_id == canonical.id)
+                    for row in rows
+                ):
+                    unmatched.append(f"{record['_ws_name']}(duplicate or ambiguous target)")
+                    continue
+                row = TeamStats(
+                    team_name=canonical.canonical_name if canonical else record['_ws_name'],
+                    canonical_team_id=record.get('_canonical_team_id'),
+                    league=league_display, season=season,
+                    matches_played=int(record['apps']) if record.get('apps') is not None else null(),
+                    wins=null(), draws=null(), losses=null(),
+                    goals_for=null(), goals_against=null(),
+                )
+                db.add(row)
+                db.flush()
+                rows.append(row)
+                normalized_rows[row] = normalize_team_name(row.team_name)
+                created += 1
+                apply(record, row, 1.0)
+                continue
             unmatched.append(f"{record['_ws_name']}({best_ratio:.2f})")
             continue
         apply(record, best, best_ratio)
@@ -218,7 +263,8 @@ def save_whoscored_team_stats_club(
     )
     return {
         "saved_teams": saved,
-        "updated_rows": saved,
+        "updated_rows": saved - created,
+        "created_rows": created,
         "unmatched": unmatched,
         "matched": matched,
         "identity_repairs": identity_repairs,
@@ -335,6 +381,7 @@ def run_tier_a_team_stats(
                 resolved.competition,
                 resolved.target_season,
                 commit=False,
+                create_missing=True,
             )
             saved_teams = int(persist_result.get("saved_teams") or 0)
             unmatched = persist_result.get("unmatched") or []

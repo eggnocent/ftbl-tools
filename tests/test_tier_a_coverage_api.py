@@ -87,6 +87,56 @@ def _coverage_by_name(api: TestClient, name: str) -> dict:
     return next(league for league in payload["leagues"] if league["name"] == name)
 
 
+@pytest.mark.parametrize("old_id,current_id,sofa_id,ws_id,name,current_name,league_key,league", [
+    (641, 1604, 2557, "1138", "Eintracht Braunschweig", "TSV Eintracht Braunschweig", "ger.2", "2. Bundesliga"),
+    (300, 1705, 285689, "28586", "Akron Togliatti", "Akron Tolyatti", "rus.1", "Russian Premier League"),
+    (699, 1703, 2326, "562", "FC Rostov", "Rostov", "rus.1", "Russian Premier League"),
+    (688, 1702, 34425, "7164", "FC Krasnodar", "Krasnodar", "rus.1", "Russian Premier League"),
+])
+def test_reviewed_provider_merge_clears_coverage_and_survives_reingestion(
+    old_id, current_id, sofa_id, ws_id, name, current_name, league_key, league,
+):
+    from backend.services.team_identity_merge import merge_canonical_entities
+    from backend.services.canonical_identity_resolver import effective_snapshot_canonical_id
+    from backend.services.tier_a_team_stats_runner import save_whoscored_team_stats_club
+
+    api, db, engine = _client()
+    try:
+        season = canonical_season(league)
+        db.add_all([
+            TeamCanonical(id=old_id, canonical_name=name),
+            TeamCanonical(id=current_id, canonical_name=current_name),
+            TeamProviderId(canonical_team_id=old_id, provider="sofascore", provider_team_id=str(sofa_id), provider_team_name=name, status="AUTO_VERIFIED"),
+            TeamProviderId(canonical_team_id=current_id, provider="whoscored", provider_team_id=ws_id, provider_team_name=name, status="AUTO_VERIFIED"),
+            TeamStats(team_name=name, canonical_team_id=current_id, sofascore_team_id=sofa_id, league=league, season=season, ws_xg_per_match=1.2, ws_xga_per_match=1.1),
+        ])
+        # A historical snapshot keeps its original canonical ID after the merge.
+        snapshot = _snapshot(snapshot_key="reviewed-merge", run_id="merge-run", provider_team_id=ws_id, provider_team_name=name, canonical_team_id=old_id, season=season, scraped_at=datetime.utcnow(), league_key=league_key, league_name=league)
+        db.add(snapshot)
+        db.commit()
+        before = _coverage_by_name(api, league)
+        assert before["identity_conflicts"] == 1
+        assert before["status"] == "partial"
+        original_snapshot = {column.name: getattr(snapshot, column.name) for column in TeamStatSnapshot.__table__.columns}
+
+        assert merge_canonical_entities(db, current_id, old_id)["redirects"] == 1
+        db.commit()
+        after = _coverage_by_name(api, league)
+        assert after["identity_conflicts"] == 0
+        assert after["status"] == "ready"
+        assert effective_snapshot_canonical_id(db, snapshot) == current_id
+        assert {column.name: getattr(snapshot, column.name) for column in TeamStatSnapshot.__table__.columns} == original_snapshot
+
+        result = save_whoscored_team_stats_club(db, [{"team_name": name, "team_id": ws_id, "scope": "Overall", "apps": 5, "xg_pm": 1.3, "xga_pm": 1.0}], league, season, create_missing=True)
+        assert result["saved_teams"] == 1
+        assert result["created_rows"] == 0
+        assert _coverage_by_name(api, league)["status"] == "ready"
+        assert merge_canonical_entities(db, current_id, old_id)["skipped"] is True
+    finally:
+        db.close()
+        engine.dispose()
+
+
 def test_tier_a_coverage_does_not_enable_the_sofascore_bulk_helper() -> None:
     with pytest.raises(HTTPException) as exc:
         routes._tier_league_list("A")
