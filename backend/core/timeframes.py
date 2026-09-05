@@ -13,6 +13,18 @@ from zoneinfo import ZoneInfo
 WIB = ZoneInfo("Asia/Jakarta")
 
 
+def utc_naive(value: datetime | str | None) -> datetime | None:
+    """Observation timestamps: naive means UTC; offsets are converted, never dropped."""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
 def wib_naive_to_utc_naive(value: datetime) -> datetime:
     """Convert the DB kickoff contract to the UTC-naive availability contract."""
     if value.tzinfo is None:

@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.core.math.ensemble import _compute_ensemble_markets
+from backend.core.ou_probability import probability
 from backend.core.prediction.uefa_phase_policy import apply_logit_delta
 from backend.core.prediction.uefa_phase_rollout import configure_uefa_phase_rollout
 from backend.services.llm_service import predict_match
@@ -62,8 +63,8 @@ def test_active_policy_adjusts_btts_and_totals_once_and_freezes_effects():
         "Away": 40.0,
     }
     assert effects["btts_probability_delta_pp"] > 0
-    assert effects["over_2_5_probability_delta_pp"] > 0
-    assert effects["over_2_5_probability"] == apply_logit_delta(before_over, 0.35)
+    assert effects["over_2_5_probability_delta_pp"] == 0.0
+    assert effects["over_2_5_probability"] == probability(poisson["total_distribution"], "Over", 2.5) * 100
     assert poisson["p_btts_production"]["uefa_phase_effect"] == round(
         apply_logit_delta(before_btts, 0.4) - before_btts,
         4,
@@ -105,7 +106,7 @@ def test_generic_fallback_has_no_phase_probability_delta():
     assert effects["status"] == "GENERIC_FALLBACK"
     assert effects["btts_probability_delta_pp"] == 0.0
     assert effects["over_2_5_probability_delta_pp"] == 0.0
-    assert effects["over_2_5_probability"] == before_over
+    assert effects["over_2_5_probability"] == probability(poisson["total_distribution"], "Over", 2.5) * 100
     assert poisson["p_btts_production"]["yes"] == before_btts
 
 

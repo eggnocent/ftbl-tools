@@ -1,0 +1,260 @@
+{
+  "match_id": 45831,
+  "prediction_id": 303144,
+  "fixture": "Reading vs Mansfield Town",
+  "match_date": "2026-09-02 02:00:00.000000",
+  "league": "League One",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "LOSS",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "2.03",
+    "pnl": "-1",
+    "model_probability": 0.63
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 0.98,
+        "xg_per_match": 1.06
+      },
+      "matches_played": 2,
+      "stats_source": "League One",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.1283,
+        "xg_per_match": 1.23
+      },
+      "matches_played": 2,
+      "stats_source": "League One",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.2,
+  "lambda_away": 1.25,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7686318153726364,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 8.5,
+    "entry_odds": 1.36,
+    "market_probability": 0.6838,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.04533927,
+    "brier": 0.5907948676030346,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.45 H2H avg=3.0 O2.5%=50% GAP=43.0% blend=43.4% DCI=0.56(2c); Under 3.5 model=76.9% vs implied=68.4% → edge=+8.5%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.45
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 43.4
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.8414
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.5567,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 76.86318153726363
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7559999999999999,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 7.2,
+    "entry_odds": 1.36,
+    "market_probability": 0.6838,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.04533927,
+    "brier": 0.5715359999999998,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.45 H2H avg=3.0 O2.5%=50% GAP=43.0% blend=43.8% DCI=0.56(2c); Under 3.5 model=75.6% vs implied=68.4% → edge=+7.2%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.45
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 43.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.8414
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.5567,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 75.6
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "6085cbaf90a49f74225f4909814f19ad8299cb22c6bdb42696f7bce6eebe293e",
+  "total_goals": 5,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.4427804188556084,
+      "legacy": 0.456,
+      "market": 0.5378
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.23136818462736372,
+      "legacy": 0.244,
+      "market": 0.3162
+    }
+  },
+  "seconds": 12.69
+}

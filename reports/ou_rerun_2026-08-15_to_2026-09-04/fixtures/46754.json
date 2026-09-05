@@ -1,0 +1,260 @@
+{
+  "match_id": 46754,
+  "prediction_id": 303030,
+  "fixture": "Henan vs Chongqing Tonglianglong",
+  "match_date": "2026-08-29 19:00:00.000000",
+  "league": "Chinese Super League",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "WIN",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "1.885",
+    "pnl": "0.885",
+    "model_probability": 0.621
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.7034,
+        "xg_per_match": 1.4333
+      },
+      "matches_played": 23,
+      "stats_source": "Chinese Super League",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 0.8,
+        "xg_per_match": 1.099
+      },
+      "matches_played": 24,
+      "stats_source": "Chinese Super League",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.42,
+  "lambda_away": 0.82,
+  "cup": false,
+  "latest": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.6117415861174158,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 10.5,
+    "entry_odds": 1.885,
+    "market_probability": 0.507,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.885,
+    "canonical_ev": 0.15313289,
+    "brier": 0.15074459595062004,
+    "ungated_strategy_pnl": 0.885,
+    "reasoning": "λ_sum=2.24 H2H avg=2.5 O2.5%=50% GAP=47.4% blend=41.4% DCI=0.40(2c); Under 2.5 model=61.2% vs implied=50.7% → edge=+10.5%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.2399999999999998
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 41.4
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.5
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.3986,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 61.17415861174159
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.6,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 9.3,
+    "entry_odds": 1.885,
+    "market_probability": 0.507,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.885,
+    "canonical_ev": 0.15313289,
+    "brier": 0.16000000000000003,
+    "ungated_strategy_pnl": 0.885,
+    "reasoning": "λ_sum=2.24 H2H avg=2.5 O2.5%=50% GAP=47.4% blend=42.2% DCI=0.40(2c); Under 2.5 model=60.0% vs implied=50.7% → edge=+9.3%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.2399999999999998
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 42.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.5
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.3986,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 60.0
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "a646ecc8ae5fff6e5d2248ebec037510486ec54139b7c6af1e44992610f1f8e9",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.38825841388258414,
+      "legacy": 0.4,
+      "market": 0.493
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.18876875188768746,
+      "legacy": 0.19899999999999998,
+      "market": 0.2594
+    }
+  },
+  "seconds": 21.18
+}

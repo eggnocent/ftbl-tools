@@ -1,0 +1,260 @@
+{
+  "match_id": 48514,
+  "prediction_id": 302460,
+  "fixture": "Al-Gharafa vs Al Shamal SC",
+  "match_date": "2026-08-27 21:15:00.000000",
+  "league": "Qatar Stars League",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "1.54",
+    "pnl": "0.54",
+    "model_probability": 0.718
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Qatar Stars League",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Qatar Stars League",
+      "source_observed_at": null
+    },
+    "status": "DEFAULT_LAMBDA_INPUT"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.3,
+  "lambda_away": 1.3,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.73209747,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 10.9,
+    "entry_odds": 1.48,
+    "market_probability": 0.6232,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.08350426,
+    "brier": 0.5359667055804009,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.60 H2H avg=1.4 O2.5%=20% GAP=51.9% blend=50.4%; Under 3.5 model=73.2% vs implied=62.3% → edge=+10.9%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.6
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 50.4
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 1.4
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.8,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 73.209747
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.723,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 10.0,
+    "entry_odds": 1.48,
+    "market_probability": 0.6232,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.08350426,
+    "brier": 0.522729,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.60 H2H avg=1.4 O2.5%=20% GAP=51.9% blend=50.7%; Under 3.5 model=72.3% vs implied=62.3% → edge=+10.0%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.6
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 50.7
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 1.4
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.8,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 72.3
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "6efa15b36dc331a02b249788fcd94f8380ff9ff60cda3c92e81099af9c7f1f78",
+  "total_goals": 4,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.46995808,
+      "legacy": 0.478,
+      "market": 0.6092
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.2679025300000001,
+      "legacy": 0.27699999999999997,
+      "market": 0.3768
+    }
+  },
+  "seconds": 28.71
+}

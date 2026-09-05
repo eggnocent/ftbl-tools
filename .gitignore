@@ -44,3 +44,8 @@ Thumbs.db
 
 # Research logs/output
 logs/
+
+# Local O/U replay inputs and superseded diagnostics; keep compact reports in Git.
+/reports/ou_rerun_2026-08-15_to_2026-09-04/inputs/
+/reports/ou_rerun_2026-08-15_to_2026-09-04_superseded_cache_issue/
+/reports/experiments/crontab_before_ou_validation.txt

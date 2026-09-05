@@ -1,0 +1,12 @@
+{
+  "preserved_economics_rows": 465,
+  "economics_changes": 0,
+  "known_three_week_closes_invalidated": 6,
+  "current_evidence_statuses": {
+    "ELIGIBLE": 295,
+    "INELIGIBLE": 87,
+    "QUARANTINED_PRE_INTEGRITY_FIX": 83
+  },
+  "remaining_valid_closes": 0,
+  "backup_bytes": 5230292992
+}

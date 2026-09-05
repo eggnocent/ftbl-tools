@@ -1,0 +1,260 @@
+{
+  "match_id": 45952,
+  "prediction_id": 302730,
+  "fixture": "Alavés vs Villarreal",
+  "match_date": "2026-08-29 02:30:00.000000",
+  "league": "La Liga",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "LOSS",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "1.877",
+    "pnl": "-1",
+    "model_probability": 0.562
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.48,
+        "xg_per_match": 1.41
+      },
+      "matches_played": 2,
+      "stats_source": "La Liga",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.471,
+        "xg_per_match": 1.812
+      },
+      "matches_played": 2,
+      "stats_source": "La Liga",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.32,
+  "lambda_away": 1.47,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.5295922747040774,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge +0.5% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 0.5,
+    "entry_odds": 1.877,
+    "market_probability": 0.5252,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": -0.0059553,
+    "brier": 0.280467977426239,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.79 H2H avg=0.0 O2.5%=0% GAP=61.4% blend=58.9% DCI=0.22(2c); Over 2.5 model=53.0% vs implied=52.5% → edge=+0.5% [FLOORED] [GATED: OU-EdgeFloor: edge +0.5% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.79
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 58.9
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 0.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.771
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.2196,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 52.95922747040775
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.546,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 2.1,
+    "entry_odds": 1.877,
+    "market_probability": 0.5252,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": -0.0059553,
+    "brier": 0.29811600000000005,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.79 H2H avg=0.0 O2.5%=0% GAP=61.4% blend=59.4% DCI=0.22(2c); Over 2.5 model=54.6% vs implied=52.5% → edge=+2.1%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.79
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 59.4
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 0.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.771
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.2196,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 54.6
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "e64e91488b4b844181c1ceb62322cf65693d6b44336c6f1afee6239593a59a74",
+  "total_goals": 1,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.5295922747040774,
+      "legacy": 0.546,
+      "market": 0.5252
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.3071727669282724,
+      "legacy": 0.324,
+      "market": 0.3024
+    }
+  },
+  "seconds": 19.34
+}

@@ -1,0 +1,258 @@
+{
+  "match_id": 46966,
+  "prediction_id": 302718,
+  "fixture": "Montpellier vs Boulogne",
+  "match_date": "2026-08-29 01:00:00.000000",
+  "league": "Ligue 2",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "WIN",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "1.75",
+    "pnl": "0.75",
+    "model_probability": 0.655
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.5,
+    6.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.44,
+        "xg_per_match": 1.21
+      },
+      "matches_played": 3,
+      "stats_source": "Ligue 2",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.05,
+        "xg_per_match": 0.96
+      },
+      "matches_played": 3,
+      "stats_source": "Ligue 2",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.44,
+  "lambda_away": 0.91,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.788899997889,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "MinOdds: pick odds 1.230 < 1.30 (implied >77%, risk/reward tidak layak)",
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": false,
+    "edge": 2.8,
+    "entry_odds": 1.23,
+    "market_probability": 0.7612,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.22999999999999998,
+    "canonical_ev": -0.029653,
+    "brier": 0.0445632108912642,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.35 H2H avg=2.5 O2.5%=50% GAP=29.0% blend=32.8% DCI=0.40(2c); Under 3.5 model=78.9% vs implied=76.1% → edge=+2.8% [GATED: MinOdds: pick odds 1.230 < 1.30 (implied >77%, risk/reward tidak layak)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.35
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 32.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.5
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.93
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.404,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 78.8899997889
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.777,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "MinOdds: pick odds 1.230 < 1.30 (implied >77%, risk/reward tidak layak)",
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": false,
+    "edge": 1.6,
+    "entry_odds": 1.23,
+    "market_probability": 0.7612,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.22999999999999998,
+    "canonical_ev": -0.029653,
+    "brier": 0.04972899999999999,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.35 H2H avg=2.5 O2.5%=50% GAP=29.0% blend=33.2% DCI=0.40(2c); Under 3.5 model=77.7% vs implied=76.1% → edge=+1.6% [GATED: MinOdds: pick odds 1.230 < 1.30 (implied >77%, risk/reward tidak layak)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.35
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 33.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.5
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.93
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.404,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 77.7
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "70829742ae8e2627850b184c0476af5bddab7112c50a058095f8ea53fff437f5",
+  "total_goals": 0,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.4174385241743853,
+      "legacy": 0.43,
+      "market": 0.4594
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.21110000211100002,
+      "legacy": 0.223,
+      "market": 0.2388
+    }
+  },
+  "seconds": 20.99
+}

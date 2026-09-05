@@ -1,0 +1,260 @@
+{
+  "match_id": 46749,
+  "prediction_id": 302778,
+  "fixture": "Qingdao Hainiu vs Wuhan Three Towns",
+  "match_date": "2026-08-29 16:00:00.000000",
+  "league": "Chinese Super League",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.689",
+    "pnl": "0.6890000000000001",
+    "model_probability": 0.563
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.2933,
+        "xg_per_match": 1.1133
+      },
+      "matches_played": 24,
+      "stats_source": "Chinese Super League",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.4333,
+        "xg_per_match": 1.4875
+      },
+      "matches_played": 22,
+      "stats_source": "Chinese Super League",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.6,
+  "lambda_away": 1.4,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.5759131515182631,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge +0.7% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 0.7,
+    "entry_odds": 1.689,
+    "market_probability": 0.5686,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.6890000000000001,
+    "canonical_ev": -0.02728269,
+    "brier": 0.1798496550551717,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=3.00 H2H avg=2.0 O2.5%=20% GAP=80.2% blend=66.6% DCI=0.43(2c); Over 2.5 model=57.6% vs implied=56.9% → edge=+0.7% [FLOORED] [Totals-Disagree notable Δ=22.6pp conf-0.03] [GATED: OU-EdgeFloor: edge +0.7% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.0
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 66.6
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 2.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 4.69
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.4294,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 57.59131515182631
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.593,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 2.4,
+    "entry_odds": 1.689,
+    "market_probability": 0.5686,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.6890000000000001,
+    "canonical_ev": -0.02728269,
+    "brier": 0.16564900000000002,
+    "ungated_strategy_pnl": 0.6890000000000001,
+    "reasoning": "λ_sum=3.00 H2H avg=2.0 O2.5%=20% GAP=80.2% blend=67.7% DCI=0.43(2c); Over 2.5 model=59.3% vs implied=56.9% → edge=+2.4% [Totals-Disagree notable Δ=20.9pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.0
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 67.7
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 2.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 4.69
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.4294,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 59.3
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "735e016d89b5fd6aaf2c7d9809bc86665014ee45be3efc91f01a88187b83b2cb",
+  "total_goals": 6,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.5759131515182631,
+      "legacy": 0.593,
+      "market": 0.5686
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.3518719370374388,
+      "legacy": 0.371,
+      "market": 0.3382
+    }
+  },
+  "seconds": 10.61
+}

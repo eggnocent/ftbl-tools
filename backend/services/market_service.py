@@ -735,6 +735,10 @@ def _eu_push_trap_probability(
     )
 
 
+from backend.services.ou_replay_service import capture_selector
+
+
+@capture_selector
 def _python_select_markets(
     poisson_data: dict,
     market_odds: dict | None,
@@ -816,6 +820,8 @@ def _python_select_markets(
     one_x_two_policy_mode: str = "bounded",
     one_x_two_experimental_policy_weight: float = 0.015,
     legacy_diagnostic_authorized: bool = False,
+    ou_probability_policy: str = "canonical",
+    ou_disabled_rules: tuple[str, ...] = (),
 ) -> dict:
     """
     Python-driven market selection.  In the bounded 1X2 arm Python owns the
@@ -848,7 +854,20 @@ def _python_select_markets(
     pd_  = float(p1x2.get("draw", 33.3))
     pa   = float(p1x2.get("away", 33.3))
     p_btts_yes = float(poisson_data.get("p_btts", {}).get("yes", 50.0))
-    ou_table = poisson_data.get("ou_table", {})
+    from backend.core.ou_probability import canonical_table, probability as ou_probability, settlement as ou_settlement, PROBABILITY_POLICY_VERSION, LEGACY_POLICY_VERSION
+    if ou_probability_policy not in {"canonical", "legacy_diagnostic"}:
+        raise ValueError("UNKNOWN_OU_PROBABILITY_POLICY")
+    _ou_canonical_error = None
+    try:
+        ou_table = canonical_table(poisson_data.get("total_distribution"))
+    except (ValueError, TypeError) as exc:
+        _ou_canonical_error = str(exc)
+        ou_table = {}  # analysis placeholders are gated before ranking
+    if ou_probability_policy == "legacy_diagnostic":
+        ou_table = dict((poisson_data.get("ou_legacy_diagnostic") or {}).get("ou_table") or poisson_data.get("ou_table") or {})
+    _ou_rules = frozenset(ou_disabled_rules)
+    if not _ou_rules.issubset({"gap", "h2h", "xga", "dci", "pl_redirect", "cross_market"}):
+        raise ValueError("UNKNOWN_OU_ABLATION")
     at_table = poisson_data.get("at_table", {})
     ah_table = poisson_data.get("ah_table", {})
     eu_table = poisson_data.get("eu_table", {})
@@ -2220,7 +2239,7 @@ def _python_select_markets(
     _PL_HIGH_THRESHOLD_LEAGUES = {"Premier League"}
     _policy_o25_probability = float(ou_table.get("2.5", 50.0))
     _uefa_o25_effect = 0.0
-    if _uefa_phase_active:
+    if _uefa_phase_active and ou_probability_policy == "legacy_diagnostic":
         _phase_o25_before = _policy_o25_probability
         _policy_o25_probability = apply_logit_delta(
             _policy_o25_probability,
@@ -2248,6 +2267,8 @@ def _python_select_markets(
         _ou_threshold = 2.65
     if not _uefa_policy:
         ou_dir = "Over" if lam_sum >= _ou_threshold else "Under"
+
+    _ou_rule_trace = [{"rule": "lambda_direction", "direction": ou_dir, "lambda_sum": lam_sum}]
 
     # GAP blend: jika gap_ou_pct tersedia, blend dengan Poisson P(Over 2.5) untuk arah O/U
     # Weight dikontrol oleh GAP_WEIGHT_OU di config.py (default 0.70), tapi disesuaikan
@@ -2278,7 +2299,7 @@ def _python_select_markets(
     else:
         _eff_gap_weight = min(_GAP_WEIGHT_OU, 0.30)         # minimal: shots from goals proxy
 
-    _gap_ou_pct = float(poisson_data.get("gap_ou_pct") or -1)
+    _gap_ou_pct = -1.0 if "gap" in _ou_rules else float(poisson_data.get("gap_ou_pct") or -1)
     _gap_blend_note = ""
     _poi_gap_divergence = None   # #2: di-hoist (dipakai utk disagreement flag/haircut O/U)
     _p_blend_o25: float | None = None
@@ -2318,6 +2339,8 @@ def _python_select_markets(
     elif not cup_context and lam_sum < 2.65 and lam_sum >= 2.5:
         logger.info(f"[OU-1] Threshold 2.65: λ_sum={lam_sum:.2f} in grey zone → Under")
 
+    _ou_rule_trace.append({"rule": "gap", "enabled": "gap" not in _ou_rules, "direction": ou_dir, "blend_over_25_pct": _p_blend_o25})
+
     # H2H override
     h2h_totals = [
         (m.get("home_score", 0) or 0) + (m.get("away_score", 0) or 0)
@@ -2325,7 +2348,7 @@ def _python_select_markets(
         if m.get("home_score") is not None and m.get("away_score") is not None
     ]
     h2h_avg, h2h_o25_rate = 0.0, 0.0
-    if h2h_totals:
+    if h2h_totals and "h2h" not in _ou_rules:
         h2h_avg = sum(h2h_totals) / len(h2h_totals)
         h2h_o25_rate = sum(1 for g in h2h_totals if g > 2.5) / len(h2h_totals) * 100
         # Minimum 3 H2H matches agar bisa override lambda direction
@@ -2360,12 +2383,14 @@ def _python_select_markets(
                 f"[B-H2H-Under] H2H avg={h2h_avg:.2f} gol/match, O2.5%={h2h_o25_rate:.0f}% "
                 f"(≥3 match, avg<2.0, O2.5%≤33%) → force Under (was {prev_ou_dir})"
             )
+    _ou_rule_trace.append({"rule": "h2h", "enabled": "h2h" not in _ou_rules, "direction": ou_dir, "average_total": h2h_avg})
+
     # xGA-implied total cross-check (setelah H2H override, sebelum line scan)
     # h_xga = Villarreal home xGA = expected goals by away team at this venue
     # a_xga = Elche away xGA   = expected goals by home team vs this opponent
     # Divergensi > 0.5 gol antara λ_sum dan xGA-total yang arahnya beda → blend 30% xGA
     _xga_total_implied = h_xga + a_xga  # reuse h_xga/a_xga dari BTTS block di atas
-    if _xga_total_implied > 0.5 and abs(_xga_total_implied - lam_sum) > 0.5:
+    if "xga" not in _ou_rules and _xga_total_implied > 0.5 and abs(_xga_total_implied - lam_sum) > 0.5:
         _xga_ou_dir = "Over" if _xga_total_implied >= 2.5 else "Under"
         if ou_dir != _xga_ou_dir:
             # Arah bertentangan: blend 70% λ_sum + 30% xGA-total untuk keputusan final
@@ -2375,6 +2400,8 @@ def _python_select_markets(
                 f"[PySelect] O/U xGA-cross-check: λ_sum={lam_sum:.2f} "
                 f"xGA-total={_xga_total_implied:.2f} → blend={_blended_total:.2f} → {ou_dir}"
             )
+    _ou_rule_trace.append({"rule": "xga", "enabled": "xga" not in _ou_rules, "direction": ou_dir, "implied_total": _xga_total_implied})
+
     # ── DCI (Defensive Convergence Index) — tactical equilibrium override ──
     # Empirical validation on 1364 Over + 3143 Under historical predictions:
     #   DCI < 0.55:  Over 61.1% / Under 68.6%  (model well-calibrated, no action)
@@ -2409,7 +2436,7 @@ def _python_select_markets(
         h2h=h2h,
     )
     _dci_score = _dci_result.score
-    _dci_active = _dci_result.n_components >= 2  # require ≥2 real components
+    _dci_active = "dci" not in _ou_rules and _dci_result.n_components >= 2  # require ≥2 real components
     _dci_note = ""
     _dci_flipped = False
     if _dci_active:
@@ -2433,6 +2460,8 @@ def _python_select_markets(
                 f"[DCI] DCI={_dci_score:.2f} components={_dci_result.components} "
                 f"ou_dir={ou_dir} (no flip)"
             )
+
+    _ou_rule_trace.append({"rule": "dci", "enabled": _dci_active, "direction": ou_dir, "score": _dci_score, "flipped": _dci_flipped})
 
     # Scan all lines to find best edge in chosen direction.
     # Hanya gunakan .5 standard lines (1.5, 2.5, 3.5) — EXCLUDE quarter at_table lines.
@@ -2547,7 +2576,7 @@ def _python_select_markets(
     # (P(O)=65 → edge phantom +7 padahal P(U)=35 → edge riil −23).
     _p_o25_default = _policy_o25_probability
     best_ou_line = "2.5"
-    best_ou_model_pct = _p_o25_default if ou_dir == "Over" else round(100.0 - _p_o25_default, 1)
+    best_ou_model_pct = _p_o25_default if ou_dir == "Over" else (100.0 - _p_o25_default)
     best_ou_gap = -999.0
 
     # GAP line cap: jika blend P(O2.5) < 60% → jangan ambil Over 3.5 (terlalu agresif)
@@ -2586,13 +2615,15 @@ def _python_select_markets(
                 best_ou_line = ls
                 best_ou_gap = gap
 
+    _ou_rule_trace.append({"rule": "line_scan", "direction": ou_dir, "line": best_ou_line, "model_pct": best_ou_model_pct})
+
     # Fix H: PL Over 2.5 → Under 3.5 redirect
     # Under 3.5 structurally superior di PL karena xG efficiency = 0.911 (teams create
     # chances tapi konversi rendah → λ_sum overestimate total goals).
     # Backtest 122 PL: Under 3.5 beats Over 2.5 di SEMUA threshold < 3.1.
     # λ_sum ≥ 3.1: Over 2.5 market-level (56%>52%) tapi BB regression (73.8%→70.5%)
     # karena Over 2.5 gets selected as BB (higher edge) with lower accuracy → redirect tetap.
-    if match_league == "Premier League" and ou_dir == "Over" and best_ou_line == "2.5":
+    if "pl_redirect" not in _ou_rules and match_league == "Premier League" and ou_dir == "Over" and best_ou_line == "2.5":
         ou_dir = "Under"
         best_ou_line = "3.5"
         best_ou_model_pct = 100.0 - float(ou_table.get("3.5", 50.0))
@@ -2600,6 +2631,8 @@ def _python_select_markets(
             f"[PL-OU-Redirect] Over 2.5 → Under 3.5 (λ_sum={lam_sum:.2f}, "
             f"model P(U3.5)={best_ou_model_pct:.1f}%)"
         )
+
+    _ou_rule_trace.append({"rule": "pl_redirect", "enabled": "pl_redirect" not in _ou_rules, "direction": ou_dir, "line": best_ou_line})
 
     # implied garis terpilih: prioritas ladder riil → main line → hardcoded.
     implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(float(best_ou_line), ou_dir)
@@ -2723,7 +2756,7 @@ def _python_select_markets(
     # [6] Cross-market consistency check: BTTS=No + O/U Over ≥ 2.5 → contradiction
     # Jika model prediksi clean sheet salah satu tim (BTTS No) tapi juga Over 2.5+,
     # itu artinya butuh 3+ gol dengan 1 tim nol → unlikely. Berlaku untuk SEMUA liga (bukan cup saja).
-    if pick_btts == "No" and ou_dir == "Over" and float(best_ou_line) >= 2.5:
+    if "cross_market" not in _ou_rules and pick_btts == "No" and ou_dir == "Over" and float(best_ou_line) >= 2.5:
         _old_conf_ou = conf_ou
         conf_ou = min(conf_ou, 0.55)
         edge_ou = round(edge_ou * 0.7, 1)  # shrink edge juga
@@ -2851,6 +2884,7 @@ def _python_select_markets(
 
     result_ou = {
         "prediction": ou_dir, "line": best_ou_line,
+        "rule_trace": _ou_rule_trace,
         "confidence": conf_ou,
         "model_pct":  round(best_ou_model_pct, 1),
         "edge":       edge_ou,
@@ -2866,11 +2900,15 @@ def _python_select_markets(
         ),
     }
 
+    if ou_probability_policy == "canonical" and _ou_canonical_error:
+        result_ou.update(gated=True, gate_reason="INVALID_CANONICAL_OU_DISTRIBUTION",
+                         bb_excluded=True, best_bet_eligible=False)
+
     # ── Cross-market validation: BTTS Yes + Under 2.5 ──
     # BTTS Yes + Under 2.5 hanya valid untuk skor persis 1-1.
     # Jika P(1-1) rendah → kombinasi ini "phantom edge" yang menghasilkan 25% accuracy.
     # Fix: jika P(1-1) < 8%, flip pick dengan edge lebih lemah.
-    if pick_btts == "Yes" and ou_dir == "Under" and best_ou_line == "2.5":
+    if "cross_market" not in _ou_rules and pick_btts == "Yes" and ou_dir == "Under" and best_ou_line == "2.5":
         _top_scores = poisson_data.get("top_scores") or []
         _p_1_1_raw = poisson_data.get("p_1_1_pct")
         if _p_1_1_raw is None:
@@ -2933,7 +2971,7 @@ def _python_select_markets(
                 # dikomplemen ke arah baru, implied via ladder (_ou_implied_pct),
                 # edge floor di-recheck, result dict disinkronkan.
                 ou_dir = "Over"
-                best_ou_model_pct = round(100.0 - best_ou_model_pct, 1)
+                best_ou_model_pct = (ou_probability(poisson_data.get("total_distribution"), "Over", float(best_ou_line)) * 100.0 if ou_probability_policy == "canonical" and not _ou_canonical_error else 100.0 - best_ou_model_pct)
                 implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(
                     float(best_ou_line), "Over")
                 _ou_has_real_odds = _ou_implied_real
@@ -5795,9 +5833,22 @@ def _python_select_markets(
                             return observed
                 except (TypeError, ValueError):
                     continue
+        if market == "over_under":
+            return None
         observed = (market_odds or {}).get("fetched_at")
         return observed if isinstance(observed, str) and observed else None
 
+    _ou_rule_trace.append({"rule": "final", "direction": result_ou["prediction"], "line": result_ou["line"], "gated": bool(result_ou.get("gated")), "confidence": result_ou.get("confidence"), "cross_market_enabled": "cross_market" not in _ou_rules})
+    result_ou["probability_policy_version"] = PROBABILITY_POLICY_VERSION if ou_probability_policy == "canonical" else LEGACY_POLICY_VERSION
+    if ou_probability_policy == "canonical" and not _ou_canonical_error:
+        result_ou["settlement_probabilities"] = ou_settlement(poisson_data["total_distribution"], result_ou["prediction"], float(result_ou["line"]))
+        result_ou["model_probability"] = result_ou["settlement_probabilities"]["win"]
+        result_ou["model_pct"] = round(result_ou["model_probability"] * 100, 1)
+    elif ou_probability_policy == "legacy_diagnostic":
+        result_ou["model_probability"] = best_ou_model_pct / 100.0
+    else:
+        result_ou["model_probability"] = None
+        result_ou.update(gated=True, execution_status="INVALID_CANONICAL_OU_DISTRIBUTION", bb_excluded=True)
     _quote_stale = bool((market_odds or {}).get("quote_stale"))
     for _market_name, _market_result in _final_markets.items():
         _status = annotate_market_economics(

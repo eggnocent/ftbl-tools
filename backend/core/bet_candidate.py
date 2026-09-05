@@ -97,10 +97,10 @@ def ou_settlement_probabilities(
         if state is None:
             raise ValueError("INVALID_SETTLEMENT_STATE")
         result[state] += probability
-    return _validated_states(result)
+    return _validated_states(result, rounded=False)
 
 
-def _validated_states(raw: dict[str, Any]) -> dict[str, float]:
+def _validated_states(raw: dict[str, Any], *, rounded: bool = True) -> dict[str, float]:
     states: dict[str, float] = {}
     for outcome in SETTLEMENT_OUTCOMES:
         try:
@@ -115,7 +115,7 @@ def _validated_states(raw: dict[str, Any]) -> dict[str, float]:
         raise ValueError("SETTLEMENT_PROBABILITY_MASS_INVALID")
     # eight decimal places is enough for persistence while preserving mass to
     # the tolerance enforced above (the unrounded values are used for economics).
-    return {outcome: round(states[outcome], 8) for outcome in SETTLEMENT_OUTCOMES}
+    return {outcome: round(states[outcome], 8) if rounded else states[outcome] for outcome in SETTLEMENT_OUTCOMES}
 
 
 def settlement_economics(

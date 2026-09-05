@@ -1,0 +1,260 @@
+{
+  "match_id": 48515,
+  "prediction_id": 302466,
+  "fixture": "Al-Wakrah vs Al-Rayyan",
+  "match_date": "2026-08-27 23:30:00.000000",
+  "league": "Qatar Stars League",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "1.49",
+    "pnl": "0.49",
+    "model_probability": 0.763
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.25,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Qatar Stars League",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Qatar Stars League",
+      "source_observed_at": null
+    },
+    "status": "DEFAULT_LAMBDA_INPUT"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.3,
+  "lambda_away": 1.3,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.48157043,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -13.6% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -13.6,
+    "entry_odds": 1.49,
+    "market_probability": 0.6182,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.49,
+    "canonical_ev": -0.28246006,
+    "brier": 0.2687692190503849,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.60 H2H avg=3.8 O2.5%=80% GAP=54.9% blend=52.9%; Over 2.5 model=48.2% vs implied=61.8% → edge=-13.6% [FLOORED] [GATED: OU-EdgeFloor: edge -13.6% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.6
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 52.9
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.8
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Over",
+        "score": 0.2,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 48.157043
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.496,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -12.2% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -12.2,
+    "entry_odds": 1.49,
+    "market_probability": 0.6182,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.49,
+    "canonical_ev": -0.28246006,
+    "brier": 0.254016,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.60 H2H avg=3.8 O2.5%=80% GAP=54.9% blend=53.3%; Over 2.5 model=49.6% vs implied=61.8% → edge=-12.2% [FLOORED] [GATED: OU-EdgeFloor: edge -12.2% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.6
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 53.3
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.8
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Over",
+        "score": 0.2,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 49.6
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "721fbec61039f5d4c8d8b46012025124cfe7686a9617891bccd579b329b4259e",
+  "total_goals": 3,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.48157043,
+      "legacy": 0.496,
+      "market": 0.6182
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.26399835999999993,
+      "legacy": 0.27899999999999997,
+      "market": 0.3958
+    }
+  },
+  "seconds": 27.07
+}

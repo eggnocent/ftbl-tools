@@ -1,0 +1,265 @@
+{
+  "match_id": 49368,
+  "prediction_id": 303288,
+  "fixture": "Cagliari vs Hellas Verona",
+  "match_date": "2026-09-04 02:00:00.000000",
+  "league": "Coppa Italia",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "LOSS",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "1.672",
+    "pnl": "-1",
+    "model_probability": 0.65
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.5,
+    6.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "competition_context",
+    "team_stats_cutover",
+    "domestic_cup_input_scope",
+    "domestic_cup_policy",
+    "domestic_cup_strength_shadow",
+    "domestic_cup_match_state",
+    "domestic_cup_match_state_shadow",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.133,
+        "xg_per_match": 1.151
+      },
+      "matches_played": 1,
+      "stats_source": "Serie A",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.226,
+        "xg_per_match": 1.283
+      },
+      "matches_played": 1,
+      "stats_source": "Serie B",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 0.96,
+  "lambda_away": 1.1,
+  "cup": true,
+  "latest": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.6604409733955903,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 8.8,
+    "entry_odds": 1.672,
+    "market_probability": 0.5717,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.10425731,
+    "brier": 0.43618227933971476,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.06 H2H avg=2.6 O2.5%=40% GAP=56.4% blend=42.9% DCI=0.61(3c); Under 2.5 model=66.0% vs implied=57.2% → edge=+8.8% [Totals-Disagree notable Δ=22.4pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.06
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 42.9
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.848
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.6134,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 66.04409733955903
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.65,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 7.8,
+    "entry_odds": 1.672,
+    "market_probability": 0.5717,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.10425731,
+    "brier": 0.42250000000000004,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.06 H2H avg=2.6 O2.5%=40% GAP=56.4% blend=43.6% DCI=0.61(3c); Under 2.5 model=65.0% vs implied=57.2% → edge=+7.8% [Totals-Disagree notable Δ=21.4pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.06
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 43.6
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.848
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.6134,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 65.0
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "e84e0df6c9ee4625e141dff56d14e1e7486e006c9f39aae1bf8a4beb95ffab6d",
+  "total_goals": 3,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.33955902660440973,
+      "legacy": 0.35,
+      "market": 0.4283
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.153862498461375,
+      "legacy": 0.162,
+      "market": 0.2107
+    }
+  },
+  "seconds": 16.29
+}

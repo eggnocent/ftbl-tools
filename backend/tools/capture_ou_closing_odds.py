@@ -7,7 +7,9 @@ from datetime import datetime, timedelta
 
 from backend.models.database import Match, OuForwardEvaluation, SessionLocal
 from backend.services.odds_service import fetch_closing_odds
-from backend.services.ou_forward_evaluation_service import settle_finished_evaluations
+from backend.services.ou_forward_evaluation_service import settle_finished_evaluations, capture_closing_snapshots
+from backend.core.timeframes import utc_naive, WIB
+from datetime import timezone
 
 
 CLOSE_OPEN_BEFORE = timedelta(minutes=15)
@@ -15,7 +17,7 @@ CLOSE_OPEN_AFTER = timedelta(minutes=5)
 
 
 def run(*, limit: int = 30, settle: bool = True, now: datetime | None = None) -> dict:
-    current = (now or datetime.utcnow()).replace(tzinfo=None)
+    current = utc_naive(now or datetime.utcnow())
     earliest_kickoff = current - CLOSE_OPEN_AFTER
     latest_kickoff = current + CLOSE_OPEN_BEFORE
     db = SessionLocal()
@@ -24,8 +26,8 @@ def run(*, limit: int = 30, settle: bool = True, now: datetime | None = None) ->
             db.query(Match)
             .join(OuForwardEvaluation, OuForwardEvaluation.match_id == Match.id)
             .filter(
-                Match.match_date >= earliest_kickoff,
-                Match.match_date <= latest_kickoff,
+                Match.match_date >= earliest_kickoff.replace(tzinfo=timezone.utc).astimezone(WIB).replace(tzinfo=None),
+                Match.match_date <= latest_kickoff.replace(tzinfo=timezone.utc).astimezone(WIB).replace(tzinfo=None),
                 OuForwardEvaluation.evidence_status == "ELIGIBLE",
                 OuForwardEvaluation.entry_status == "VALID",
                 OuForwardEvaluation.closing_status == "PENDING",
@@ -43,6 +45,12 @@ def run(*, limit: int = 30, settle: bool = True, now: datetime | None = None) ->
             except Exception as exc:
                 db.rollback()
                 results.append({"match_id": match.id, "error": str(exc)})
+        overdue = (db.query(Match).join(OuForwardEvaluation, OuForwardEvaluation.match_id == Match.id)
+                   .filter(Match.match_date < earliest_kickoff.replace(tzinfo=timezone.utc).astimezone(WIB).replace(tzinfo=None),
+                           OuForwardEvaluation.evidence_status == "ELIGIBLE", OuForwardEvaluation.entry_status == "VALID",
+                           OuForwardEvaluation.closing_status == "PENDING").distinct().all())
+        for match in overdue:
+            capture_closing_snapshots(db, match=match, closing_odds=None, captured_at=current)
         settlement = settle_finished_evaluations(db) if settle else {"settled": 0}
         return {
             "window_utc": [earliest_kickoff.isoformat(), latest_kickoff.isoformat()], "matches_found": len(matches),

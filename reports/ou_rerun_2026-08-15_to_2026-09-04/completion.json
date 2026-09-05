@@ -1,0 +1,20 @@
+{
+  "status": "COMPLETE",
+  "fixtures": 286,
+  "production_model_changed": false,
+  "thresholds_tuned": false,
+  "sha256": {
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/comparison.md": "89b22e74d711b770c73a993b19391b02e00e81384902a629a6b9308c2c939d1c",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/comparison.csv": "cdd7c0e1938e4fe742b290dc73163d135883efc3055b186422e35ec678f43ee1",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/comparison.json": "2c027d91b2685a60d19800a205ea8896f937a09790e6f8e0b9e5382dbc7610ea",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/run_manifest.json": "290cfb3259b7bd46c79c325f11f35b841bfc51d1437f36f754e56062f86a4b22",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/verification.json": "cb43dc20b676c19b9fcca87ed4eebaf4e3c651ab345c73e89215ab21607fc615",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/preview.html": "1eb49cabee8b074bc6f0df132f098912e6f7c401cdf8c6f896fddada8aa55659",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/preview_verification.json": "182c62b85d9a3801204f49389b5f2f585773746b6c778f46f4a9778c1850dc35",
+    "reports/ou_rerun_2026-08-15_to_2026-09-04/production_preservation.json": "9457871176aad628ad25e1a1975ea8e5b0f62bb364dd69dbd2b7c675605c8e72",
+    "reports/rerun_ou_three_weeks.py": "27adbc35bbb862b029759baca9760562c97e5c5a049366bd7e95e5639f29c355",
+    "reports/summarize_ou_three_week_rerun.py": "ad2e3af4291373391b2e4ef3e1897c13062bea3390d9e8003fee5cd8a3f11735",
+    "reports/verify_ou_reconstructed_run.py": "b7af0b0c459d7fc6ea65de58fad0dc7e733c2fe857618a8de1207d8b14c156f5",
+    "reports/preview_ou_three_week_rerun.py": "888a3ae341d0e5d0348f486e4aec5e52fa64963556366655b2e66e339f2178eb"
+  }
+}

@@ -10001,6 +10001,8 @@ def _prediction_to_dict(p: Prediction) -> dict:
         "execution_status": p.execution_status,
         "quote_source": p.quote_source,
         "entry_odds": p.entry_odds,
+        "model_probability": p.model_probability,
+        "probability_policy_version": p.probability_policy_version,
         "odds": p.entry_odds,
         "is_gated": bool(p.is_gated),
         "created_at": p.created_at.isoformat() if p.created_at else None,

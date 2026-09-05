@@ -1,0 +1,244 @@
+{
+  "match_id": 48740,
+  "prediction_id": 302124,
+  "fixture": "Al-Faisaly vs Neom SC",
+  "match_date": "2026-08-19 01:00:00.000000",
+  "league": "King's Cup",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 3.5",
+    "outcome": "LOSS",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "1.56",
+    "pnl": "-1",
+    "model_probability": 0.635
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    2.5,
+    3.0,
+    3.5,
+    4.0,
+    4.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "King's Cup",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.35,
+        "xg_per_match": 1.35
+      },
+      "matches_played": 1,
+      "stats_source": "Saudi Pro League",
+      "source_observed_at": null
+    },
+    "status": "DEFAULT_LAMBDA_INPUT"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.3,
+  "lambda_away": 1.35,
+  "cup": true,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.72508309,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 13.0,
+    "entry_odds": 1.56,
+    "market_probability": 0.5953,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.13112962,
+    "brier": 0.5257454874039481,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.65 H2H avg=4.0 O2.5%=100%; Under 3.5 model=72.5% vs implied=59.5% → edge=+13.0%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.6500000000000004
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": null
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 4.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.5,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 72.508309
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.71,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 11.5,
+    "entry_odds": 1.56,
+    "market_probability": 0.5953,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.13112962,
+    "brier": 0.5041,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.65 H2H avg=4.0 O2.5%=100%; Under 3.5 model=71.0% vs implied=59.5% → edge=+11.5%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.6500000000000004
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": null
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 4.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.5,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 71.0
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "3e590a214120780709e9a352e764be54a62e8c07d5a5798f67fe74de39308c26",
+  "total_goals": 4,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.49404901,
+      "legacy": 0.509,
+      "market": 0.648
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.27491691,
+      "legacy": 0.29,
+      "market": 0.4047
+    }
+  },
+  "seconds": 22.52
+}

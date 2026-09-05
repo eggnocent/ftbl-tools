@@ -1,0 +1,258 @@
+{
+  "match_id": 46955,
+  "prediction_id": 302226,
+  "fixture": "Boulogne vs Red Star FC 93",
+  "match_date": "2026-08-22 01:00:00.000000",
+  "league": "Ligue 2",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "WIN",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "1.79",
+    "pnl": "0.79",
+    "model_probability": 0.655
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.5,
+    6.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 0.87,
+        "xg_per_match": 0.96
+      },
+      "matches_played": 2,
+      "stats_source": "Ligue 2",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.15,
+        "xg_per_match": 1.14
+      },
+      "matches_played": 2,
+      "stats_source": "Ligue 2",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 0.82,
+  "lambda_away": 1.28,
+  "cup": false,
+  "latest": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.6493613270127734,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 12.1,
+    "entry_odds": 1.79,
+    "market_probability": 0.5281,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.79,
+    "canonical_ev": 0.16235678,
+    "brier": 0.12294747899424324,
+    "ungated_strategy_pnl": 0.79,
+    "reasoning": "λ_sum=2.10 H2H avg=3.0 O2.5%=80% GAP=30.4% blend=31.8% DCI=0.47(2c); Under 2.5 model=64.9% vs implied=52.8% → edge=+12.1%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.1
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 31.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.96
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.472,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 64.93613270127736
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.638,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 11.0,
+    "entry_odds": 1.79,
+    "market_probability": 0.5281,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.79,
+    "canonical_ev": 0.16235678,
+    "brier": 0.131044,
+    "ungated_strategy_pnl": 0.79,
+    "reasoning": "λ_sum=2.10 H2H avg=3.0 O2.5%=80% GAP=30.4% blend=32.1% DCI=0.47(2c); Under 2.5 model=63.8% vs implied=52.8% → edge=+11.0%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.1
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 32.1
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.96
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.472,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 63.8
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "e9bcb665f666388100a03be06e985fbec498987bfc4716b4285c1fc82a101922",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.3506386729872264,
+      "legacy": 0.36200000000000004,
+      "market": 0.4719
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.16154621676907568,
+      "legacy": 0.171,
+      "market": 0.2515
+    }
+  },
+  "seconds": 21.38
+}

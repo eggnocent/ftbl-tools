@@ -1,0 +1,260 @@
+{
+  "match_id": 46826,
+  "prediction_id": 301998,
+  "fixture": "Brøndby IF vs Sønderjyske Fodbold",
+  "match_date": "2026-08-18 00:00:00.000000",
+  "league": "Danish Superliga",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.53",
+    "pnl": "0.53",
+    "model_probability": 0.43700000000000006
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.25,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 0.9267,
+        "xg_per_match": 0.9267
+      },
+      "matches_played": 3,
+      "stats_source": "Danish Superliga",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 0.5,
+        "xg_per_match": 0.5
+      },
+      "matches_played": 3,
+      "stats_source": "Danish Superliga",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.13,
+  "lambda_away": 0.61,
+  "cup": false,
+  "latest": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.7463629674636296,
+    "confidence": 0.55,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 34.9,
+    "entry_odds": 2.23,
+    "market_probability": 0.3974,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.66438942,
+    "brier": 0.557057679201115,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=1.74 H2H avg=3.0 O2.5%=60% GAP=54.9% blend=37.2% DCI=0.76(2c); Under 2.5 model=74.6% vs implied=39.7% → edge=+34.9% [Totals-Disagree severe Δ=29.5pp conf-0.06]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 1.7399999999999998
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 37.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.7567
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.76,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 74.63629674636297
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.55,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 2.5",
+    "direction": "Under",
+    "line": 2.5,
+    "model_probability": 0.738,
+    "confidence": 0.55,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 34.1,
+    "entry_odds": 2.23,
+    "market_probability": 0.3974,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.66438942,
+    "brier": 0.544644,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=1.74 H2H avg=3.0 O2.5%=60% GAP=54.9% blend=37.7% DCI=0.76(2c); Under 2.5 model=73.8% vs implied=39.7% → edge=+34.1% [Totals-Disagree severe Δ=28.7pp conf-0.06]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 1.7399999999999998
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 37.7
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.7567
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.76,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "2.5",
+        "model_pct": 73.8
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.55,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "bd9fe309717e7d52b2d9d6a98efbeaf8342f874c9a5331216532da37ac01242f",
+  "total_goals": 5,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.2536370325363703,
+      "legacy": 0.262,
+      "market": 0.6026
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.0994178609941786,
+      "legacy": 0.10400000000000001,
+      "market": 0.3773
+    }
+  },
+  "seconds": 15.6
+}

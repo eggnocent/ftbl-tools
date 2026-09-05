@@ -1,0 +1,16 @@
+{
+  "release_identity_unchanged": {
+    "code_hash": true,
+    "config_hash": true,
+    "artifact_hash": true
+  },
+  "complete_cohort": true,
+  "expected_fixtures": 286,
+  "missing_match_ids": [],
+  "checked": 286,
+  "baseline_reproduced": 286,
+  "probability_consistent": 286,
+  "ev_checked": 261,
+  "ev_consistent": 261,
+  "failures": []
+}

@@ -1,0 +1,260 @@
+{
+  "match_id": 47134,
+  "prediction_id": 302682,
+  "fixture": "Jong Ajax vs Helmond Sport",
+  "match_date": "2026-08-29 01:00:00.000000",
+  "league": "Eerste Divisie",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.49",
+    "pnl": "0.49",
+    "model_probability": 0.519
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.25,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.233,
+        "xg_per_match": 1.13
+      },
+      "matches_played": 3,
+      "stats_source": "Eerste Divisie",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.274,
+        "xg_per_match": 1.22
+      },
+      "matches_played": 3,
+      "stats_source": "Eerste Divisie",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.5,
+  "lambda_away": 1.13,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.4900720701985585,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -12.8% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -12.8,
+    "entry_odds": 1.49,
+    "market_probability": 0.6182,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.49,
+    "canonical_ev": -0.26979262,
+    "brier": 0.26002649359158386,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.63 H2H avg=3.2 O2.5%=60% GAP=64.2% blend=59.6% DCI=0.36(2c); Over 2.5 model=49.0% vs implied=61.8% → edge=-12.8% [FLOORED] [Totals-Disagree notable Δ=15.2pp conf-0.03] [GATED: OU-EdgeFloor: edge -12.8% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.63
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 59.6
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 3.527
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.3572,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 49.00720701985585
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.505,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -11.3% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -11.3,
+    "entry_odds": 1.49,
+    "market_probability": 0.6182,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.49,
+    "canonical_ev": -0.26979262,
+    "brier": 0.245025,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.63 H2H avg=3.2 O2.5%=60% GAP=64.2% blend=60.1% DCI=0.36(2c); Over 2.5 model=50.5% vs implied=61.8% → edge=-11.3% [FLOORED] [GATED: OU-EdgeFloor: edge -11.3% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.63
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 60.1
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 3.527
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.3572,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 50.5
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "f9e34b7447074d1125305e98bebe6110023897377147b66d870be3dc5aa92609",
+  "total_goals": 5,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.4900720701985585,
+      "legacy": 0.505,
+      "market": 0.6182
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.27141456457170865,
+      "legacy": 0.28600000000000003,
+      "market": 0.3961
+    }
+  },
+  "seconds": 24.61
+}

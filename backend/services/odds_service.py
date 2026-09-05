@@ -9,6 +9,7 @@ Flow:
 """
 
 import logging
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -678,9 +679,19 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
 
         if implied_prob is not None:
             # Gunakan model probability (P(pick) dari PySelect), bukan confidence (calibrated score)
-            model_prob = _parse_model_prob(pred)
-            if model_prob is None:
-                model_prob = pred.confidence or 0.0  # fallback jika reasoning tidak ada
+            if pred.prediction_type == "over_under" and pred.probability_policy_version:
+                # Versioned rows never fall back to reasoning/confidence.
+                model_prob = pred.model_probability
+                if model_prob is None or not math.isfinite(model_prob) or not 0 <= model_prob <= 1:
+                    pred.is_value_bet = False
+                    pred.value_bet_edge = None
+                    pred.market_implied_prob = implied_prob
+                    continue
+            else:
+                # Explicit compatibility path for unversioned historical rows.
+                model_prob = _parse_model_prob(pred)
+                if model_prob is None:
+                    model_prob = pred.confidence or 0.0
             edge = model_prob - implied_prob
             is_value = edge >= VALUE_BET_THRESHOLD and not _is_guard_suppressed(pred)
 
@@ -1235,6 +1246,18 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
         logger.warning(f"[CLV] Match {match_id}: no closing odds returned (1xBet)")
         return 0
 
+    # O/U evidence uses only this fetch batch, never the historical summary.
+    batch_at = datetime.now(timezone.utc)
+    ou_batch = {"totals_lines": []}
+    for item in markets:
+        if item.get("market") == "totals" and item.get("home_odds") and item.get("away_odds"):
+            over, under = float(item["home_odds"]), float(item["away_odds"])
+            if over > 1 and under > 1:
+                po, pu = _shin_devig([1 / over, 1 / under])
+                ou_batch["totals_lines"].append({"line": item.get("over_under_line"),
+                    "over": over, "under": under, "implied_over": po, "implied_under": pu,
+                    "fetched_at": batch_at.isoformat(), "market_state": item.get("market_state", "UNKNOWN")})
+
     # Simpan ke MatchOdds juga (baris baru, beda fetched_at)
     for mkt in markets:
         db.add(MatchOdds(
@@ -1282,7 +1305,7 @@ def fetch_closing_odds(match_id: int, db: Session) -> int:
     db.commit()
     try:
         from backend.services.ou_forward_evaluation_service import capture_closing_snapshots
-        ou_result = capture_closing_snapshots(db, match=match, closing_odds=close_summary)
+        ou_result = capture_closing_snapshots(db, match=match, closing_odds=ou_batch)
         logger.info(
             "[OU-FwdEval] closing match %s: valid=%s retry=%s missing=%s outside_window=%s",
             match_id, ou_result["valid"], ou_result["retry_pending"],

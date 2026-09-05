@@ -748,6 +748,9 @@ class PredictionService:
         )
         logger.info(f"       xG/M → {match.home_team}: {h_xg} | {match.away_team}: {a_xg}")
 
+        _ou_venue_keys = ("xg_home_pm", "xg_away_pm", "xg_home_last5", "xg_away_last5", "xga_home_pm", "xga_away_pm")
+        _ou_venue_before = [{k: stats.get(k) for k in _ou_venue_keys} for stats in (home_stats, away_stats)]
+        _CUP_VENUE_BLEND = 0.0
         # [Cup-C] Home advantage damp — blend venue stats toward overall for cup/knockout
         # Fully neutral tournaments (WC Finals, continental cups, friendlies): blend=1.0
         # Qualifiers/Nations League: blend=0.50 (some home advantage remains)
@@ -786,6 +789,9 @@ class PredictionService:
             logger.info(
                 f"  [Cup-C] Venue blend={_CUP_VENUE_BLEND:.0%} ({match.league})"
             )
+
+        for _idx, _stats in enumerate((home_stats, away_stats)):
+            _stats["_ou_pre_venue"] = {"before": _ou_venue_before[_idx], "after": {k: _stats.get(k) for k in _ou_venue_keys}, "blend": _CUP_VENUE_BLEND}
 
         # [HA-Cal] Domestic league: blend venue stats toward overall when HA is weak
         # Research: PL ha_ratio=1.006 (zero HA) but stats encode HA +0.527 → λ_home overinflated.
@@ -1217,8 +1223,10 @@ class PredictionService:
             _pre_h, _pre_a = home_stats["adj_lambda"], away_stats["adj_lambda"]
             if _skip_sides in ("both", "home"):
                 home_stats["adj_lambda"] = _raw_h
+                home_stats["_ou_adj_skip_raw"] = True
             if _skip_sides in ("both", "away"):
                 away_stats["adj_lambda"] = _raw_a
+                away_stats["_ou_adj_skip_raw"] = True
             logger.info(
                 f"       [AdjSkip-DC:{_skip_sides}] adj_λ {_pre_h}/{_pre_a} → "
                 f"{home_stats['adj_lambda']}/{away_stats['adj_lambda']} "
@@ -1823,6 +1831,7 @@ class PredictionService:
                 old_lam = away_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 away_stats["adj_lambda"] = new_lam
+                away_stats.setdefault("_ou_adj_factors", []).append(f)
                 logger.info(f"       DVI[{match.home_team}={home_sc['dvi']}] → λ_{match.away_team} {old_lam}→{new_lam} (×{f:.3f})")
         if (_apply_sc_lambda and away_sc["dvi"] is not None
                 and "adj_lambda" in home_stats and not _abl_sc("dvi")):
@@ -1831,6 +1840,7 @@ class PredictionService:
                 old_lam = home_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 home_stats["adj_lambda"] = new_lam
+                home_stats.setdefault("_ou_adj_factors", []).append(f)
                 logger.info(f"       DVI[{match.away_team}={away_sc['dvi']}] → λ_{match.home_team} {old_lam}→{new_lam} (×{f:.3f})")
 
         # Apply IBQ (in-box quality) → refine λ_self (clinical teams convert better)
@@ -1841,6 +1851,7 @@ class PredictionService:
                 old_lam = home_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 home_stats["adj_lambda"] = new_lam
+                home_stats.setdefault("_ou_adj_factors", []).append(f)
                 logger.info(f"       IBQ[{match.home_team}={home_sc['ibq']}] → λ_self {old_lam}→{new_lam} (×{f:.3f})")
         if (_apply_sc_lambda and away_sc["ibq"] is not None
                 and "adj_lambda" in away_stats and not _abl_sc("ibq")):
@@ -1849,6 +1860,7 @@ class PredictionService:
                 old_lam = away_stats["adj_lambda"]
                 new_lam = round(max(0.3, min(4.5, old_lam * f)), 3)
                 away_stats["adj_lambda"] = new_lam
+                away_stats.setdefault("_ou_adj_factors", []).append(f)
                 logger.info(f"       IBQ[{match.away_team}={away_sc['ibq']}] → λ_self {old_lam}→{new_lam} (×{f:.3f})")
 
         logger.info(
@@ -2449,6 +2461,9 @@ class PredictionService:
                 }
             result["best_bet"] = None
 
+        from backend.services.ou_forward_evaluation_service import enforce_entry_contract
+        enforce_entry_contract(result, match, market_odds)
+
         # Explicit production cutover: robust EV replaces the legacy Best Bet
         # only after global readiness has passed.  Its own exact-quote and
         # per-market gates are rechecked inside the economic selector; an
@@ -2566,6 +2581,7 @@ class PredictionService:
             "best_bet_selection_status",
             "DEEPSEEK_PICK" if (result.get("deepseek_best_bet") or {}).get("validated") else "NO_BET",
         )
+        enforce_entry_contract(result, match, market_odds)
         _canary_diag = result.get("production_canary") or {}
         if _canary_diag.get("status") == "CANARY_APPLIED":
             _control_arm = _canary_diag.get("control") or {}
@@ -2642,16 +2658,37 @@ class PredictionService:
         if persist and not _analysis_only:
             try:
                 from backend.services.ou_forward_evaluation_service import capture_entry_snapshot
+                from backend.services.ou_replay_service import persist_snapshot
+                _ou_captured_at = datetime.utcnow()
+                enforce_entry_contract(result, match, market_odds, captured_at=_ou_captured_at)
+                if not result.get("_ou_replay"):
+                    from backend.services.ou_forward_evaluation_service import block_execution
+                    block_execution(result, "MISSING_OU_REPLAY_SNAPSHOT")
+                persist_snapshot(self.db, match, result, captured_at=_ou_captured_at,
+                                 input_quality={"source": _source_snapshot, "features": _feature_snapshot, "audit": _audit_snapshot, "readiness": _prediction_readiness})
                 _ou_eval = capture_entry_snapshot(
-                    self.db, match=match, result=result, market_odds=market_odds,
+                    self.db, match=match, result=result, market_odds=market_odds, captured_at=_ou_captured_at,
                 )
+                if (result.get("over_under") or {}).get("gated"):
+                    _ou_blocked = result["over_under"]
+                    self.db.query(Prediction).filter_by(match_id=match.id, prediction_type="over_under").update({
+                        "is_gated": True, "confidence": _ou_blocked.get("confidence"),
+                        "raw_confidence": _ou_blocked.get("raw_confidence"),
+                        "execution_status": _ou_blocked.get("execution_status")})
+                self.db.commit()
                 if _ou_eval:
                     logger.info(
                         "       [OU-FwdEval] entry=%s line=%s %s",
                         _ou_eval.entry_status, _ou_eval.line, _ou_eval.direction,
                     )
             except Exception as _ou_eval_error:
-                logger.warning("       [OU-FwdEval] entry snapshot failed (non-critical): %s", _ou_eval_error)
+                self.db.rollback()
+                from backend.services.ou_forward_evaluation_service import block_execution
+                block_execution(result, "OU_EVIDENCE_PERSISTENCE_FAILED")
+                self.db.query(Prediction).filter_by(match_id=match.id, prediction_type="over_under").update({
+                    "is_gated": True, "confidence": .52, "raw_confidence": .52, "execution_status": "UNAVAILABLE_OU_INTEGRITY"})
+                self.db.commit()
+                logger.warning("       [OU-FwdEval] execution blocked; entry snapshot failed: %s", _ou_eval_error)
             try:
                 from backend.services.eu_forward_evaluation_service import capture_entry_snapshot
                 _eu_eval = capture_entry_snapshot(
@@ -4104,39 +4141,14 @@ class PredictionService:
         if lg_avg_xga_home <= 0 or lg_avg_xga_away <= 0:
             return None, None
 
-        # Raw season λ.  L5 is a separate, once-only momentum transform in
-        # llm_service; using it here would feed the same recent sample twice.
-        raw_home = float(_first_not_none(
-            home_stats.get("xg_home_pm"),
-            home_stats.get("xg_per_match"),
-            1.3,
-        ))
-        raw_away = float(_first_not_none(
-            away_stats.get("xg_away_pm"),
-            away_stats.get("xg_per_match"),
-            1.3,
-        ))
+        _ou_reference = {"home": lg_avg_xga_home, "away": lg_avg_xga_away,
+                         "teams": len(league_rows), "league": league,
+                         "available_as_of": available_as_of.isoformat() if available_as_of else None}
+        home_stats["_ou_opponent_reference"] = dict(_ou_reference)
+        away_stats["_ou_opponent_reference"] = dict(_ou_reference)
 
-        # Opponent defense factor (1.0 = league average defense)
-        away_def_factor = a_xga_away / lg_avg_xga_away   # <1 = kuat, >1 = lemah
-        home_def_factor = h_xga_home / lg_avg_xga_home   # <1 = kuat, >1 = lemah
-
-        adj_home = raw_home * away_def_factor
-        adj_away = raw_away * home_def_factor
-
-        # Blend 65% adjusted + 35% raw
-        BLEND = 0.65
-        blended_home = BLEND * adj_home + (1 - BLEND) * raw_home
-        blended_away = BLEND * adj_away + (1 - BLEND) * raw_away
-
-        # Cap at ±20% from raw lambda to prevent Dixon-Coles overcorrection
-        blended_home = max(raw_home * 0.80, min(raw_home * 1.20, blended_home))
-        blended_away = max(raw_away * 0.80, min(raw_away * 1.20, blended_away))
-
-        final_home = round(max(0.3, min(4.5, blended_home)), 3)
-        final_away = round(max(0.3, min(4.5, blended_away)), 3)
-
-        return final_home, final_away
+        from backend.core.ou_upstream import opponent_adjusted_lambdas
+        return opponent_adjusted_lambdas(home_stats, away_stats, _ou_reference)
 
     def _compute_league_ha_ratio(
         self,
@@ -5970,6 +5982,8 @@ class PredictionService:
                 # pre-Platt (tier table + gates/caps) — sumber refit Platt;
                 # None utk jalur single-shot LLM (tak lewat _python_select_markets)
                 raw_confidence=pred_data.get("raw_confidence"),
+                model_probability=pred_data.get("model_probability"),
+                probability_policy_version=(pred_data.get("probability_policy_version") or "ou_total_distribution_v1") if pred_type == "over_under" else pred_data.get("probability_policy_version"),
                 is_gated=bool(pred_data.get("gated")),
                 execution_status=pred_data.get("execution_status"),
                 quote_source=pred_data.get("quote_source"),

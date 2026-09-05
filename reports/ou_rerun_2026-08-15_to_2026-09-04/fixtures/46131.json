@@ -1,0 +1,261 @@
+{
+  "match_id": 46131,
+  "prediction_id": 301476,
+  "fixture": "Fortuna Sittard vs SC Cambuur",
+  "match_date": "2026-08-16 02:00:00.000000",
+  "league": "Eredivisie",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "1.44",
+    "pnl": "0.43999999999999995",
+    "model_probability": 0.78
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.25,
+    5.5,
+    6.5,
+    7.5,
+    8.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.3438,
+        "xg_per_match": 1.3438
+      },
+      "matches_played": 1,
+      "stats_source": "Eredivisie",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Eerste Divisie",
+      "source_observed_at": null
+    },
+    "status": "DEFAULT_LAMBDA_INPUT"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.64,
+  "lambda_away": 1.3,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.66089559,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 8.4,
+    "entry_odds": 1.672,
+    "market_probability": 0.5772,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.10501743,
+    "brier": 0.43678298088144807,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.94 H2H avg=3.0 O2.5%=80% GAP=49.0% blend=51.2%; Under 3.5 model=66.1% vs implied=57.7% → edge=+8.4%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.94
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 51.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.371
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.2,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 66.089559
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.642,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 6.5,
+    "entry_odds": 1.672,
+    "market_probability": 0.5772,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.10501743,
+    "brier": 0.41216400000000003,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.94 H2H avg=3.0 O2.5%=80% GAP=49.0% blend=51.7%; Under 3.5 model=64.2% vs implied=57.7% → edge=+6.5%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.94
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 51.7
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.371
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.2,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 64.2
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "b40970741aa89b36f63dcce34c14bd6f6d00fbfe26d2e44c9b40cd7762fa5227",
+  "total_goals": 4,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.56300541,
+      "legacy": 0.58,
+      "market": 0.6431
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.33910441,
+      "legacy": 0.358,
+      "market": 0.4228
+    }
+  },
+  "seconds": 26.93
+}

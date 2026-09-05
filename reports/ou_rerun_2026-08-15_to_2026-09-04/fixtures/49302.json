@@ -1,0 +1,265 @@
+{
+  "match_id": 49302,
+  "prediction_id": 303318,
+  "fixture": "Grêmio vs Internacional",
+  "match_date": "2026-09-04 06:00:00.000000",
+  "league": "Copa do Brasil",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "LOSS",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "1.563",
+    "pnl": "-1",
+    "model_probability": 0.6579999999999999
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.5,
+    6.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "competition_context",
+    "team_stats_cutover",
+    "domestic_cup_input_scope",
+    "domestic_cup_policy",
+    "domestic_cup_strength_shadow",
+    "domestic_cup_match_state",
+    "domestic_cup_match_state_shadow",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Brasileirão Série A",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "Brasileirão Série A",
+      "source_observed_at": null
+    },
+    "status": "DEFAULT_LAMBDA_INPUT"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.21,
+  "lambda_away": 1.17,
+  "cup": true,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7831005478310055,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -2.7% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -2.7,
+    "entry_odds": 1.162,
+    "market_probability": 0.8098,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": -0.09003716,
+    "brier": 0.6132464680132209,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.38 H2H avg=2.2 O2.5%=40% GAP=40.1% blend=40.8%; Under 3.5 model=78.3% vs implied=81.0% → edge=-2.7% [FLOORED] [GATED: OU-EdgeFloor: edge -2.7% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.38
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 40.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.6,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 78.31005478310055
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7709999999999999,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -3.9% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -3.9,
+    "entry_odds": 1.162,
+    "market_probability": 0.8098,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": -0.09003716,
+    "brier": 0.5944409999999999,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.38 H2H avg=2.2 O2.5%=40% GAP=40.1% blend=41.2%; Under 3.5 model=77.1% vs implied=81.0% → edge=-3.9% [FLOORED] [GATED: OU-EdgeFloor: edge -3.9% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.38
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 41.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": false,
+        "direction": "Under",
+        "score": 0.6,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 77.1
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "32c4ba7ddf9f114f39e0b6bc14f045208c45b7d22b72235fae9bbd84d3b3d6c3",
+  "total_goals": 4,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.42479515424795145,
+      "legacy": 0.43799999999999994,
+      "market": 0.3866
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.21689945216899453,
+      "legacy": 0.22899999999999998,
+      "market": 0.1902
+    }
+  },
+  "seconds": 12.69
+}

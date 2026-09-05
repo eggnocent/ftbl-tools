@@ -1,0 +1,256 @@
+{
+  "match_id": 46430,
+  "prediction_id": 301542,
+  "fixture": "Toronto FC vs New England Revolution",
+  "match_date": "2026-08-16 06:30:00.000000",
+  "league": "MLS",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 3.5",
+    "outcome": "WIN",
+    "confidence": "0.727",
+    "is_gated": "0",
+    "entry_odds": "1.511",
+    "pnl": "0.5109999999999999",
+    "model_probability": 0.7020000000000001
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.25,
+    5.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.0819,
+        "xg_per_match": 0.7575
+      },
+      "matches_played": 18,
+      "stats_source": "MLS",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.4194,
+        "xg_per_match": 1.4194
+      },
+      "matches_played": 18,
+      "stats_source": "MLS",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.25,
+  "lambda_away": 1.43,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7198158043963161,
+    "confidence": 0.732,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 8.9,
+    "entry_odds": 1.511,
+    "market_probability": 0.6309,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.5109999999999999,
+    "canonical_ev": 0.08764168,
+    "brier": 0.0785031834660834,
+    "ungated_strategy_pnl": 0.5109999999999999,
+    "reasoning": "λ_sum=2.68 H2H avg=1.2 O2.5%=0% GAP=44.8% blend=46.4% DCI=0.60(2c); Under 3.5 model=72.0% vs implied=63.1% → edge=+8.9%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.6799999999999997
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 46.4
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 1.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.5995,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 71.98158043963161
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.732,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.705,
+    "confidence": 0.727,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 7.4,
+    "entry_odds": 1.511,
+    "market_probability": 0.6309,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.5109999999999999,
+    "canonical_ev": 0.08764168,
+    "brier": 0.08702500000000002,
+    "ungated_strategy_pnl": 0.5109999999999999,
+    "reasoning": "λ_sum=2.68 H2H avg=1.2 O2.5%=0% GAP=44.8% blend=46.8% DCI=0.60(2c); Under 3.5 model=70.5% vs implied=63.1% → edge=+7.4%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.6799999999999997
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 46.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 1.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.5995,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 70.5
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.727,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "5059b8bdc36c8967b354aad6744f0acddbb0d917139d50ecb82219a4dcea3719",
+  "total_goals": 3,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.49998511999970224,
+      "legacy": 0.515,
+      "market": 0.5744
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.2801841956036838,
+      "legacy": 0.295,
+      "market": 0.3691
+    }
+  },
+  "seconds": 7.2
+}

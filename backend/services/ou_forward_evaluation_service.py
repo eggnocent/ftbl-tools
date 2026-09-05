@@ -13,12 +13,15 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.models.database import Match, OuForwardEvaluation, Prediction
+from backend.core.timeframes import utc_naive, wib_naive_to_utc_naive
+from backend.core.ou_evidence import entry_status, close_status, TIME_POLICY_VERSION
+from backend.core.ou_probability import probability, settlement, PROBABILITY_POLICY_VERSION
 
 
 BOOKMAKER = "1xBet"
 CLOSE_OPEN_BEFORE = timedelta(minutes=15)
 CLOSE_OPEN_AFTER = timedelta(minutes=5)
-DEFAULT_SELECTOR_ARM = "production_exact_v1"
+DEFAULT_SELECTOR_ARM = "production_canonical_v1"
 EVIDENCE_ELIGIBLE = "ELIGIBLE"
 EVIDENCE_INELIGIBLE = "INELIGIBLE"
 
@@ -31,15 +34,7 @@ def _as_float(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _as_datetime(value: Any) -> datetime | None:
-    if isinstance(value, datetime):
-        return value.replace(tzinfo=None)
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
-        except ValueError:
-            return None
-    return None
+_as_datetime = utc_naive
 
 
 def _exact_totals_quote(summary: dict[str, Any] | None, line: float, direction: str) -> dict[str, Any] | None:
@@ -56,19 +51,16 @@ def _exact_totals_quote(summary: dict[str, Any] | None, line: float, direction: 
                 "devig_implied": implied,
                 "line": item_line,
                 "snapshot_at": _as_datetime(item.get("fetched_at")),
+                "market_state": str(item.get("market_state") or "UNKNOWN").upper(),
             }
     return None
 
 
 def _exact_model_probability(result: dict[str, Any], line: float, direction: str) -> float | None:
-    poisson = result.get("poisson_probs") or {}
-    raw = _as_float((poisson.get("ou_table") or {}).get(str(line)))
-    if raw is None:
+    try:
+        return probability((result.get("poisson_probs") or {}).get("total_distribution"), direction, line)
+    except (ValueError, TypeError):
         return None
-    probability = raw / 100.0 if raw > 1.0 else raw
-    if not 0.0 <= probability <= 1.0:
-        return None
-    return probability if direction == "Over" else 1.0 - probability
 
 
 def capture_entry_snapshot(
@@ -90,7 +82,7 @@ def capture_entry_snapshot(
     line = _as_float(selected.get("line"))
     if direction not in {"Over", "Under"} or line is None:
         return None
-    now = (captured_at or datetime.utcnow()).replace(tzinfo=None)
+    now = utc_naive(captured_at or datetime.utcnow())
     prediction = (
         db.query(Prediction)
         .filter(Prediction.match_id == match.id, Prediction.prediction_type == "over_under")
@@ -98,14 +90,10 @@ def capture_entry_snapshot(
         .first()
     )
     quote = _exact_totals_quote(market_odds, line, direction)
-    snapshot_at = (quote or {}).get("snapshot_at") or _as_datetime((market_odds or {}).get("fetched_at")) or now
-    kickoff_at = _as_datetime(match.match_date)
-    status = "VALID"
-    debug: dict[str, Any] = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat()}
-    if not kickoff_at or snapshot_at >= kickoff_at or now >= kickoff_at:
-        status = "EXCLUDED_NOT_PRE_KICKOFF"
-    elif quote is None:
-        status = "MISSING_EXACT_QUOTE"
+    snapshot_at = (quote or {}).get("snapshot_at")
+    status = entry_status(match.match_date, snapshot_at, now, (quote or {}).get("market_state")) if quote else "MISSING_EXACT_QUOTE"
+    debug: dict[str, Any] = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat(),
+                             "market_state": (quote or {}).get("market_state", "UNKNOWN"), "time_policy_version": TIME_POLICY_VERSION}
     evidence_status = EVIDENCE_ELIGIBLE if status == "VALID" else EVIDENCE_INELIGIBLE
     # Every state is idempotent. A later transition (e.g. missing → valid) is
     # still recorded because it has a different entry_status, while repeated
@@ -131,6 +119,11 @@ def capture_entry_snapshot(
         direction=direction,
         line=line,
         model_probability=_exact_model_probability(result, line, direction),
+        probability_policy_version=PROBABILITY_POLICY_VERSION,
+        time_policy_version=TIME_POLICY_VERSION,
+        replay_snapshot_id=result.get("ou_replay_snapshot_id"),
+        settlement_probabilities=(settlement(result["poisson_probs"]["total_distribution"], direction, line)
+                                  if _exact_model_probability(result, line, direction) is not None else None),
         model_edge=_as_float(selected.get("edge")),
         confidence=_as_float(selected.get("confidence")),
         is_gated=bool(selected.get("gated")),
@@ -153,14 +146,14 @@ def capture_closing_snapshots(
     captured_at: datetime | None = None,
 ) -> dict[str, int]:
     """Attach only matching exact-line closing quotes to pending forward rows."""
-    now = (captured_at or datetime.utcnow()).replace(tzinfo=None)
+    now = utc_naive(captured_at or datetime.utcnow())
     rows = db.query(OuForwardEvaluation).filter(
         OuForwardEvaluation.match_id == match.id,
         OuForwardEvaluation.evidence_status == EVIDENCE_ELIGIBLE,
         OuForwardEvaluation.entry_status == "VALID",
         OuForwardEvaluation.closing_status == "PENDING",
     ).all()
-    kickoff_at = _as_datetime(match.match_date)
+    kickoff_at = wib_naive_to_utc_naive(match.match_date) if match.match_date else None
     stats = {
         "updated": 0,
         "valid": 0,
@@ -171,25 +164,20 @@ def capture_closing_snapshots(
     for row in rows:
         quote = _exact_totals_quote(closing_odds, float(row.line), row.direction)
         snapshot_at = quote.get("snapshot_at") if quote else None
-        snapshot_at = snapshot_at or _as_datetime((closing_odds or {}).get("fetched_at")) or now
-        row.closing_snapshot_at = snapshot_at
-        row.closing_debug_json = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat()}
-        if quote is None:
-            if kickoff_at and now <= kickoff_at + CLOSE_OPEN_AFTER:
-                stats["retry_pending"] += 1
-            else:
-                row.closing_status = "MISSING_EXACT_QUOTE"
-                stats["missing_exact_quote"] += 1
-        elif not kickoff_at or not (kickoff_at - CLOSE_OPEN_BEFORE <= snapshot_at <= kickoff_at + CLOSE_OPEN_AFTER):
-            row.closing_odds = quote["odds"]
-            row.closing_devig_implied_prob = quote["devig_implied"]
-            row.closing_status = "EXCLUDED_OUTSIDE_CLOSE_WINDOW"
-            stats["outside_window"] += 1
+        reason = close_status(match.match_date, snapshot_at, now, (quote or {}).get("market_state", "UNKNOWN")) if quote else "MISSING_EXACT_QUOTE"
+        row.closing_debug_json = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat(),
+                                  "market_state": (quote or {}).get("market_state", "UNKNOWN"),
+                                  "time_policy_version": TIME_POLICY_VERSION, "last_attempt_reason": reason}
+        if reason != "VALID" and kickoff_at and now <= kickoff_at + CLOSE_OPEN_AFTER:
+            stats["retry_pending"] += 1
         else:
-            row.closing_odds = quote["odds"]
-            row.closing_devig_implied_prob = quote["devig_implied"]
-            row.closing_status = "VALID"
-            stats["valid"] += 1
+            row.closing_snapshot_at = snapshot_at
+            row.closing_status = reason
+            row.time_policy_version = TIME_POLICY_VERSION
+            if quote:
+                row.closing_odds = quote["odds"]
+                row.closing_devig_implied_prob = quote["devig_implied"]
+            stats["valid" if reason == "VALID" else "missing_exact_quote" if reason == "MISSING_EXACT_QUOTE" else "outside_window"] += 1
         stats["updated"] += 1
     if rows:
         db.commit()
@@ -234,3 +222,35 @@ def settle_finished_evaluations(db: Session, *, limit: int | None = None) -> dic
     if settled:
         db.commit()
     return {"settled": settled}
+
+
+def block_execution(result, reason):
+    """Fail closed without offering a legacy O/U Best Bet fallback."""
+    item = result.get('over_under')
+    if not isinstance(item, dict):
+        return
+    item.update(gated=True, gate_reason=reason, best_bet_eligible=False, bb_excluded=True, confidence=.52, raw_confidence=.52,
+                economics_status='UNAVAILABLE_OU_INTEGRITY', execution_status='UNAVAILABLE_OU_INTEGRITY')
+    for key in ('python_expected_return', 'python_fair_odds', 'python_price_edge', 'robust_ev', 'market_candidate_id'):
+        item[key] = None
+    result['bb_excluded_markets'] = sorted(set(result.get('bb_excluded_markets') or []) | {'over_under'})
+    if (result.get('best_bet') or {}).get('market') == 'over_under':
+        result['best_bet_suppressed'] = {'candidate': result['best_bet'], 'blocking_reason_codes': [reason]}
+        result['best_bet'] = None
+
+
+def enforce_entry_contract(result, match, market_odds, *, captured_at=None):
+    item = result.get('over_under') or {}
+    try:
+        line, direction = float(item['line']), item['prediction']
+        p = probability((result.get('poisson_probs') or {}).get('total_distribution'), direction, line)
+        if item.get('model_probability') is None or not math.isfinite(float(item['model_probability'])) or abs(float(item['model_probability']) - p) > 1e-12:
+            raise ValueError('CANONICAL_OU_PROBABILITY_MISMATCH')
+    except (ValueError, TypeError, KeyError) as exc:
+        block_execution(result, 'INVALID_CANONICAL_OU_PROBABILITY')
+        return 'INVALID_CANONICAL_OU_PROBABILITY'
+    quote = _exact_totals_quote(market_odds, line, direction)
+    status = entry_status(match.match_date, (quote or {}).get('snapshot_at'), captured_at or datetime.utcnow(), (quote or {}).get('market_state')) if quote else 'MISSING_EXACT_QUOTE'
+    if status != 'VALID':
+        block_execution(result, status)
+    return status

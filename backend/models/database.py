@@ -1575,6 +1575,8 @@ class Prediction(Base):
     # Refit Platt fit di kolom ini — kalau fit di `confidence` terkalibrasi,
     # fit berikutnya belajar dari output kalibrasi sebelumnya (double-cal drift).
     raw_confidence = Column(Float, nullable=True)
+    model_probability = Column(Float, nullable=True)
+    probability_policy_version = Column(String, nullable=True)
     # True bila confidence di-collapse 0.52 oleh gate struktural (excluded dari
     # best-bet) — beda makna dgn 0.52 "memang lemah". Detail gate di reasoning [GATED: ...].
     is_gated = Column(Boolean, nullable=True, default=False)
@@ -1609,6 +1611,18 @@ class Prediction(Base):
     accuracy = relationship("AccuracyLog", back_populates="prediction", uselist=False)
 
 
+class OuReplaySnapshot(Base):
+    """Append-only selector input/output; independent of replaceable predictions."""
+    __tablename__ = "ou_replay_snapshots"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False, index=True)
+    captured_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    input_hash = Column(String, nullable=False)
+    code_hash = Column(String, nullable=False)
+    probability_policy_version = Column(String, nullable=False)
+    payload = Column(JSON, nullable=False)
+
+
 class OuForwardEvaluation(Base):
     """Frozen forward O/U entry, closing quote, and settlement evidence.
 
@@ -1628,6 +1642,10 @@ class OuForwardEvaluation(Base):
     direction = Column(String, nullable=False)  # Over | Under
     line = Column(Float, nullable=False)
     model_probability = Column(Float, nullable=True)  # exact selected event probability
+    probability_policy_version = Column(String, nullable=True)
+    time_policy_version = Column(String, nullable=True)
+    settlement_probabilities = Column(JSON, nullable=True)
+    replay_snapshot_id = Column(Integer, ForeignKey("ou_replay_snapshots.id", ondelete="RESTRICT"), nullable=True)
     model_edge = Column(Float, nullable=True)
     confidence = Column(Float, nullable=True)
     is_gated = Column(Boolean, nullable=False, default=False)
@@ -3857,10 +3875,22 @@ class GraphShadowWatchlistSnapshot(Base):
 
 def init_db():
     Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            for operation in ("UPDATE", "DELETE"):
+                conn.execute(text(f"""CREATE TRIGGER IF NOT EXISTS ou_replay_no_{operation.lower()}
+                    BEFORE {operation} ON ou_replay_snapshots
+                    BEGIN SELECT RAISE(ABORT, 'immutable O/U replay snapshot'); END"""))
     PlayerStats.__table__.create(bind=engine, checkfirst=True)
     # Tambah kolom baru ke tabel yang sudah ada (ALTER TABLE SQLite)
     with engine.connect() as conn:
         for table, col, typedef in [
+            ("predictions", "model_probability", "REAL"),
+            ("predictions", "probability_policy_version", "TEXT"),
+            ("ou_forward_evaluations", "probability_policy_version", "TEXT"),
+            ("ou_forward_evaluations", "time_policy_version", "TEXT"),
+            ("ou_forward_evaluations", "settlement_probabilities", "JSON"),
+            ("ou_forward_evaluations", "replay_snapshot_id", "INTEGER REFERENCES ou_replay_snapshots(id)"),
             ("predictions",  "is_value_bet",          "BOOLEAN"),
             ("predictions",  "value_bet_edge",         "REAL"),
             ("predictions",  "market_implied_prob",    "REAL"),

@@ -1,0 +1,238 @@
+{
+  "match_id": 46827,
+  "prediction_id": 302346,
+  "fixture": "AGF vs Odense Boldklub",
+  "match_date": "2026-08-22 00:00:00.000000",
+  "league": "Danish Superliga",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "",
+    "pnl": "",
+    "model_probability": 0.609
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.945,
+        "xg_per_match": 1.8192
+      },
+      "matches_played": 3,
+      "stats_source": "Danish Superliga",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 0.545,
+        "xg_per_match": 1.5212
+      },
+      "matches_played": 4,
+      "stats_source": "Danish Superliga",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.94,
+  "lambda_away": 0.48,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.43524739,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "UNAVAILABLE_MISSING_EXACT_QUOTE",
+    "best_bet_eligible": false,
+    "edge": 0.0,
+    "entry_odds": null,
+    "market_probability": null,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": null,
+    "canonical_ev": null,
+    "brier": 0.3189455105018121,
+    "ungated_strategy_pnl": null,
+    "reasoning": "λ_sum=2.42 H2H avg=0.0 O2.5%=0% GAP=55.2% blend=51.7% DCI=0.40(2c); Over 2.5 model=43.5% vs implied=53.0% → edge=+0.0% [OU-no-odds src=constant: implied konstanta, edge di-nol-kan]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.42
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 51.7
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 0.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.8
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.404,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 43.524739000000004
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.44799999999999995,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "UNAVAILABLE_MISSING_EXACT_QUOTE",
+    "best_bet_eligible": false,
+    "edge": 0.0,
+    "entry_odds": null,
+    "market_probability": null,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": null,
+    "canonical_ev": null,
+    "brier": 0.30470400000000003,
+    "ungated_strategy_pnl": null,
+    "reasoning": "λ_sum=2.42 H2H avg=0.0 O2.5%=0% GAP=55.2% blend=52.1% DCI=0.40(2c); Over 2.5 model=44.8% vs implied=53.0% → edge=+0.0% [OU-no-odds src=constant: implied konstanta, edge di-nol-kan]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.42
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 52.1
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 0.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.8
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.404,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 44.8
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "213f2e5f14cb536daf7debf57bbf839c1a3cf313bd47ff74e413719699112205",
+  "total_goals": 4,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.43524739,
+      "legacy": 0.44799999999999995,
+      "market": null
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.22525769,
+      "legacy": 0.237,
+      "market": null
+    }
+  },
+  "seconds": 25.8
+}

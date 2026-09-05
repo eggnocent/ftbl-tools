@@ -1,0 +1,260 @@
+{
+  "match_id": 45902,
+  "prediction_id": 303186,
+  "fixture": "Northampton Town vs Crawley Town",
+  "match_date": "2026-09-02 01:45:00.000000",
+  "league": "League Two",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 2.5",
+    "outcome": "WIN",
+    "confidence": "0.6",
+    "is_gated": "0",
+    "entry_odds": "1.93",
+    "pnl": "0.9299999999999999",
+    "model_probability": 0.611
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.4261,
+        "xg_per_match": 1.2096
+      },
+      "matches_played": 2,
+      "stats_source": "League Two",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.048,
+        "xg_per_match": 1.18
+      },
+      "matches_played": 2,
+      "stats_source": "League Two",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.43,
+  "lambda_away": 0.86,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.8023694219763058,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 9.2,
+    "entry_odds": 1.31,
+    "market_probability": 0.7104,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.31000000000000005,
+    "canonical_ev": 0.05110394,
+    "brier": 0.039057845369979485,
+    "ungated_strategy_pnl": 0.31000000000000005,
+    "reasoning": "λ_sum=2.29 H2H avg=2.6 O2.5%=60% GAP=42.4% blend=41.7% DCI=0.37(2c); Under 3.5 model=80.2% vs implied=71.0% → edge=+9.2%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.29
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 41.7
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.8031
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.3704,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 80.23694219763058
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7909999999999999,
+    "confidence": 0.6,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 8.1,
+    "entry_odds": 1.31,
+    "market_probability": 0.7104,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.31000000000000005,
+    "canonical_ev": 0.05110394,
+    "brier": 0.04368100000000003,
+    "ungated_strategy_pnl": 0.31000000000000005,
+    "reasoning": "λ_sum=2.29 H2H avg=2.6 O2.5%=60% GAP=42.4% blend=42.0% DCI=0.37(2c); Under 3.5 model=79.1% vs implied=71.0% → edge=+8.1%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.29
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 42.0
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.8031
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.3704,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 79.1
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.6,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "3df9aaa840e17ba3db9e91a94bfd7657a299e5dd2928d4c8978040517f8eee23",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.4000061359999386,
+      "legacy": 0.41200000000000003,
+      "market": 0.5142
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.19763057802369424,
+      "legacy": 0.209,
+      "market": 0.2896
+    }
+  },
+  "seconds": 14.28
+}

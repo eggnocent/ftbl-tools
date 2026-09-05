@@ -1,0 +1,260 @@
+{
+  "match_id": 47168,
+  "prediction_id": 301890,
+  "fixture": "Molde vs Tromso",
+  "match_date": "2026-08-16 22:00:00.000000",
+  "league": "Eliteserien",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.698",
+    "is_gated": "0",
+    "entry_odds": "1.664",
+    "pnl": "0.6639999999999999",
+    "model_probability": 0.6509999999999999
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.5246,
+        "xg_per_match": 1.5246
+      },
+      "matches_played": 16,
+      "stats_source": "Eliteserien",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.4349,
+        "xg_per_match": 1.4349
+      },
+      "matches_played": 16,
+      "stats_source": "Eliteserien",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.73,
+  "lambda_away": 1.78,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.6806299400000001,
+    "confidence": 0.685,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 10.3,
+    "entry_odds": 1.664,
+    "market_probability": 0.5775,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.6639999999999999,
+    "canonical_ev": 0.13256822,
+    "brier": 0.10199723522440354,
+    "ungated_strategy_pnl": 0.6639999999999999,
+    "reasoning": "λ_sum=3.51 H2H avg=3.0 O2.5%=20% GAP=47.5% blend=59.8% DCI=0.34(2c); Over 2.5 model=68.1% vs implied=57.8% → edge=+10.3% [Totals-Disagree notable Δ=20.6pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.51
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 59.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.3362,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 68.062994
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.685,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.701,
+    "confidence": 0.698,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 12.3,
+    "entry_odds": 1.664,
+    "market_probability": 0.5775,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.6639999999999999,
+    "canonical_ev": 0.13256822,
+    "brier": 0.08940100000000002,
+    "ungated_strategy_pnl": 0.6639999999999999,
+    "reasoning": "λ_sum=3.51 H2H avg=3.0 O2.5%=20% GAP=47.5% blend=61.1% DCI=0.34(2c); Over 2.5 model=70.1% vs implied=57.8% → edge=+12.3% [Totals-Disagree notable Δ=22.6pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.51
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 61.1
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.3362,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 70.1
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.698,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "9d9b255a6d1318052a78311ba6cc8794b75841709dc3a4bab4ee5f8fae17c391",
+  "total_goals": 5,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.6806299400000001,
+      "legacy": 0.701,
+      "market": 0.5775
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.46509263000000006,
+      "legacy": 0.491,
+      "market": 0.3569
+    }
+  },
+  "seconds": 17.82
+}

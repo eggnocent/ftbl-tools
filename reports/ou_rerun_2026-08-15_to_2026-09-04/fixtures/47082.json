@@ -1,0 +1,260 @@
+{
+  "match_id": 47082,
+  "prediction_id": 302808,
+  "fixture": "Kawasaki Frontale vs JEF United Ichihara-Chiba",
+  "match_date": "2026-08-29 17:00:00.000000",
+  "league": "J1 League",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.593",
+    "pnl": "0.593",
+    "model_probability": 0.588
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.586,
+        "xg_per_match": 1.542
+      },
+      "matches_played": 5,
+      "stats_source": "J1 League",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.235,
+        "xg_per_match": 1.2908
+      },
+      "matches_played": 5,
+      "stats_source": "J1 League",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.64,
+  "lambda_away": 0.96,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.73752383,
+    "confidence": 0.724,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 11.4,
+    "entry_odds": 1.48,
+    "market_probability": 0.6242,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.09153527,
+    "brier": 0.5439413998178689,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.60 H2H avg=8.5 O2.5%=100% GAP=50.7% blend=48.8% DCI=0.07(2c); Under 3.5 model=73.8% vs implied=62.4% → edge=+11.4%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.5999999999999996
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 48.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 8.5
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.667
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.0716,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 73.752383
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.724,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.7240000000000001,
+    "confidence": 0.724,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 10.0,
+    "entry_odds": 1.48,
+    "market_probability": 0.6242,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.09153527,
+    "brier": 0.5241760000000001,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.60 H2H avg=8.5 O2.5%=100% GAP=50.7% blend=49.8% DCI=0.07(2c); Under 3.5 model=72.4% vs implied=62.4% → edge=+10.0%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.5999999999999996
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 49.8
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 8.5
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.667
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.0716,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 72.4
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.724,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "9e350c8062d1510b13bf4dde2973a394409e6ed0b51fd7b229429fe51dafc5fc",
+  "total_goals": 6,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.47981168999999996,
+      "legacy": 0.494,
+      "market": 0.6041
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.26247617,
+      "legacy": 0.276,
+      "market": 0.3758
+    }
+  },
+  "seconds": 34.74
+}

@@ -1,0 +1,258 @@
+{
+  "match_id": 47079,
+  "prediction_id": 302790,
+  "fixture": "Mito Hollyhock vs Machida Zelvia",
+  "match_date": "2026-08-29 16:00:00.000000",
+  "league": "J1 League",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "LOSS",
+    "confidence": "0.676",
+    "is_gated": "0",
+    "entry_odds": "2.342",
+    "pnl": "-1",
+    "model_probability": 0.598
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.5,
+    6.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.346,
+        "xg_per_match": 1.2908
+      },
+      "matches_played": 5,
+      "stats_source": "J1 League",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.352,
+        "xg_per_match": 1.404
+      },
+      "matches_played": 5,
+      "stats_source": "J1 League",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.0,
+  "lambda_away": 1.86,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.5451931,
+    "confidence": 0.647,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 14.2,
+    "entry_odds": 2.342,
+    "market_probability": 0.4033,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.27684224,
+    "brier": 0.29723551628760997,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.86 H2H avg=3.6 O2.5%=80% GAP=39.2% blend=49.9% DCI=0.20(2c); Over 2.5 model=54.5% vs implied=40.3% → edge=+14.2% [Totals-Disagree notable Δ=15.3pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.8600000000000003
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 49.9
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.327
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.2008,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 54.51931
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.647,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.561,
+    "confidence": 0.662,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 15.8,
+    "entry_odds": 2.342,
+    "market_probability": 0.4033,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.27684224,
+    "brier": 0.3147210000000001,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=2.86 H2H avg=3.6 O2.5%=80% GAP=39.2% blend=51.0% DCI=0.20(2c); Over 2.5 model=56.1% vs implied=40.3% → edge=+15.8% [Totals-Disagree notable Δ=16.9pp conf-0.03]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.8600000000000003
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 51.0
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.327
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.2008,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 56.1
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.662,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "46b4a0799e1365093d92609e2f43154219600a9e57ebc50b82c7beb1f1c087e2",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.5451931,
+      "legacy": 0.561,
+      "market": 0.4033
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.32188379000000006,
+      "legacy": 0.34,
+      "market": 0.1869
+    }
+  },
+  "seconds": 35.17
+}

@@ -14,6 +14,17 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from backend.models.database import Match, OuForwardEvaluation, SessionLocal
+from backend.core.ou_evidence import entry_status, close_status
+
+
+def _valid_entry(row, match):
+    debug = row.entry_debug_json or {}
+    return row.evidence_status == "ELIGIBLE" and row.entry_status == "VALID" and entry_status(match.match_date, row.entry_snapshot_at, debug.get("captured_at"), debug.get("market_state")) == "VALID"
+
+
+def _valid_close(row, match):
+    debug = row.closing_debug_json or {}
+    return row.closing_status == "VALID" and close_status(match.match_date, row.closing_snapshot_at, debug.get("captured_at"), debug.get("market_state", "UNKNOWN")) == "VALID"
 
 
 STANDARD_STRATA = ("Over 2.5", "Under 2.5", "Over 3.5", "Under 3.5")
@@ -70,14 +81,15 @@ def _binary_actual(row: OuForwardEvaluation) -> int | None:
 def _metrics(rows: list[tuple[OuForwardEvaluation, Match]]) -> dict[str, Any]:
     settled = [row for row, _ in rows]
     pnl = [float(row.profit_units) for row in settled if row.profit_units is not None]
+    valid_closes = [row for row, match in rows if _valid_close(row, match)]
     clv_pp = [
         (float(row.closing_devig_implied_prob) - float(row.entry_devig_implied_prob)) * 100
-        for row in settled
+        for row in valid_closes
         if row.entry_devig_implied_prob is not None and row.closing_devig_implied_prob is not None
     ]
     log_clv = [
         math.log(float(row.entry_odds) / float(row.closing_odds))
-        for row in settled
+        for row in valid_closes
         if row.entry_odds and row.closing_odds and row.entry_odds > 1 and row.closing_odds > 1
     ]
     probs: list[float] = []
@@ -93,6 +105,7 @@ def _metrics(rows: list[tuple[OuForwardEvaluation, Match]]) -> dict[str, Any]:
     logloss = _average(-math.log(probability if actual else 1 - probability) for probability, actual in zip(probs, actuals))
     return {
         "n": len(settled),
+        "clv_n": len(valid_closes),
         "settlement": dict(outcomes),
         "roi_flat_stake": _average(pnl),
         "total_pnl_units": round(sum(pnl), 6) if pnl else None,
@@ -124,7 +137,7 @@ def run(*, include_gated: bool = False) -> dict[str, Any]:
         }
         valid = [
             pair for pair in rows
-            if pair[0].entry_status == "VALID" and pair[0].closing_status == "VALID"
+            if _valid_entry(*pair)
             and pair[0].settlement_status == "SETTLED" and pair[0].profit_units is not None
             and pair[0].evidence_status == "ELIGIBLE"
             and (include_gated or not pair[0].is_gated)
@@ -141,10 +154,10 @@ def run(*, include_gated: bool = False) -> dict[str, Any]:
         missing_strata = [name for name in STANDARD_STRATA if strata.get(name, {}).get("n", 0) < 50]
         max_league_share = max((len(items) / len(valid) for items in by_league.values()), default=0.0)
         activation = {
-            "min_settled": len(valid) >= 300,
+            "min_settled": len({row.match_id for row, _ in valid}) >= 300,
             "min_standard_strata": not missing_strata,
             "positive_book_clv_ci": (overall["book_clv_bootstrap_ci95_low"] or 0) > 0,
-            "nonnegative_roi_ci": (overall["roi_bootstrap_ci95_low"] or -1) >= 0,
+            "nonnegative_roi_ci": (overall["roi_bootstrap_ci95_low"] if overall["roi_bootstrap_ci95_low"] is not None else -1) >= 0,
             "league_concentration_ok": max_league_share <= 0.40,
         }
         return {

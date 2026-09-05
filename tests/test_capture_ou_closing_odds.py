@@ -14,8 +14,8 @@ def test_runner_uses_the_t_minus_15_to_t_plus_5_close_window(monkeypatch):
     db = sessionmaker(bind=engine)()
     now = datetime(2026, 8, 8, 12, 0)
     db.add_all([
-        Match(id=1, home_team="Future", away_team="Team", league="Demo", match_date=now + timedelta(minutes=10)),
-        Match(id=2, home_team="Late", away_team="Team", league="Demo", match_date=now - timedelta(minutes=10)),
+        Match(id=1, home_team="Future", away_team="Team", league="Demo", match_date=now + timedelta(hours=7, minutes=10)),
+        Match(id=2, home_team="Late", away_team="Team", league="Demo", match_date=now + timedelta(hours=7) - timedelta(minutes=10)),
         OuForwardEvaluation(match_id=1, direction="Under", line=3.5, entry_status="VALID", closing_status="PENDING"),
         OuForwardEvaluation(match_id=2, direction="Under", line=3.5, entry_status="VALID", closing_status="PENDING"),
     ])

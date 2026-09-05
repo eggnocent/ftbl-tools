@@ -1,0 +1,258 @@
+{
+  "match_id": 45999,
+  "prediction_id": 302394,
+  "fixture": "Bologna vs Lazio",
+  "match_date": "2026-08-24 23:30:00.000000",
+  "league": "Serie A",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 3.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.22",
+    "pnl": "0.21999999999999997",
+    "model_probability": 0.765
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    0.75,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    5.5,
+    6.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.399,
+        "xg_per_match": 1.317
+      },
+      "matches_played": 0,
+      "stats_source": "Serie A",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.139,
+        "xg_per_match": 1.215
+      },
+      "matches_played": 0,
+      "stats_source": "Serie A",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.4,
+  "lambda_away": 1.01,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.776420602235794,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -0.1% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -0.1,
+    "entry_odds": 1.22,
+    "market_probability": 0.7769,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.21999999999999997,
+    "canonical_ev": -0.05276687,
+    "brier": 0.04998774710460504,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.41 H2H avg=2.8 O2.5%=40% GAP=38.9% blend=40.2% DCI=0.50(3c); Under 3.5 model=77.6% vs implied=77.7% → edge=-0.1% [FLOORED] [GATED: OU-EdgeFloor: edge -0.1% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.41
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 40.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.8
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.7357
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.503,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 77.64206022357939
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.764,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -1.3% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -1.3,
+    "entry_odds": 1.22,
+    "market_probability": 0.7769,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.21999999999999997,
+    "canonical_ev": -0.05276687,
+    "brier": 0.055695999999999996,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.41 H2H avg=2.8 O2.5%=40% GAP=38.9% blend=40.6% DCI=0.50(3c); Under 3.5 model=76.4% vs implied=77.7% → edge=-1.3% [FLOORED] [GATED: OU-EdgeFloor: edge -1.3% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Under",
+        "lambda_sum": 2.41
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 40.6
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 2.8
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 2.7357
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.503,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 76.4
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "6b197c4721b3df5336079c91515b76d497fd8830c78f1e78cf1b2ea5bb586a0c",
+  "total_goals": 1,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.4331625556683744,
+      "legacy": 0.446,
+      "market": 0.4296
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.22357939776420602,
+      "legacy": 0.23600000000000002,
+      "market": 0.2231
+    }
+  },
+  "seconds": 10.4
+}

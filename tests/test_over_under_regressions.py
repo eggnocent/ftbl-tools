@@ -370,7 +370,9 @@ def test_smile_switch_controls_asian_total_lines(monkeypatch):
     monkeypatch.setattr(config, "SMILE_CORRECTION", False)
     disabled = _compute_ensemble_markets(1.5, 1.2)
 
-    assert disabled["at_table"]["3.75"] < enabled["at_table"]["3.75"]
+    assert disabled["at_table"] == enabled["at_table"]
+    assert disabled["ou_table"] == enabled["ou_table"]
+    assert disabled["ou_legacy_diagnostic"]["at_table"]["3.75"] < enabled["ou_legacy_diagnostic"]["at_table"]["3.75"]
 
 
 def test_whole_number_total_push_is_not_recorded_as_loss():

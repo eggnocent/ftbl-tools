@@ -1,0 +1,2700 @@
+{
+  "evidence_mode": "RECONSTRUCTED_NOT_HISTORICAL_REPLAY",
+  "fixtures_requested": 286,
+  "completed": 286,
+  "statuses": {
+    "RECONSTRUCTED": 286
+  },
+  "quality": {
+    "DEFAULT_LAMBDA_INPUT": 112,
+    "RECONSTRUCTED_INPUTS_AVAILABLE": 174
+  },
+  "provenance": {
+    "PIT_PROVENANCE_UNKNOWN": 286
+  },
+  "groups": {
+    "all_reconstructed": {
+      "fixtures": 286,
+      "matched_exact_quote_n": 261,
+      "same_input_matched_quote_n": 261,
+      "new_pick_changed_vs_stored": 99,
+      "new_pick_changed_vs_legacy_same_input": 10,
+      "new_gate_changed_vs_legacy_same_input": 15,
+      "new_gate_changed_vs_stored": 75,
+      "all_available": {
+        "old": {
+          "n": 286,
+          "wins": 184,
+          "hit_pct": 64.33566433566433,
+          "gated": 123,
+          "quoted_n": 264,
+          "pnl_units": -5.919000000000002,
+          "roi_pct": -2.2420454545454547,
+          "roi_ci95_pct": [
+            -12.059375,
+            7.399356060606058
+          ],
+          "brier_selected_contract": 0.23891634265734266,
+          "probability_n": 286,
+          "picks": {
+            "Under 2.5": 42,
+            "Over 2.5": 151,
+            "Under 3.5": 80,
+            "Over 3.5": 13
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 286,
+          "wins": 171,
+          "hit_pct": 59.79020979020979,
+          "gated": 125,
+          "quoted_n": 261,
+          "pnl_units": -35.819,
+          "roi_pct": -13.723754789272032,
+          "roi_ci95_pct": [
+            -22.80087164750958,
+            -4.736312260536399
+          ],
+          "brier_selected_contract": 0.24399204195804194,
+          "probability_n": 286,
+          "picks": {
+            "Under 3.5": 140,
+            "Over 2.5": 111,
+            "Under 2.5": 26,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 286,
+          "wins": 167,
+          "hit_pct": 58.39160839160839,
+          "gated": 130,
+          "quoted_n": 261,
+          "pnl_units": -42.845,
+          "roi_pct": -16.415708812260537,
+          "roi_ci95_pct": [
+            -25.44568965517241,
+            -7.4655076628352495
+          ],
+          "brier_selected_contract": 0.250738371228653,
+          "probability_n": 286,
+          "picks": {
+            "Under 3.5": 140,
+            "Over 2.5": 112,
+            "Under 2.5": 29,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 261,
+          "wins": 163,
+          "hit_pct": 62.45210727969349,
+          "gated": 122,
+          "quoted_n": 261,
+          "pnl_units": -7.5390000000000015,
+          "roi_pct": -2.8885057471264366,
+          "roi_ci95_pct": [
+            -12.436800766283527,
+            6.464118773946359
+          ],
+          "brier_selected_contract": 0.24496863218390805,
+          "probability_n": 261,
+          "picks": {
+            "Over 2.5": 135,
+            "Under 3.5": 74,
+            "Under 2.5": 40,
+            "Over 3.5": 12
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 261,
+          "wins": 154,
+          "hit_pct": 59.00383141762452,
+          "gated": 125,
+          "quoted_n": 261,
+          "pnl_units": -35.819,
+          "roi_pct": -13.723754789272032,
+          "roi_ci95_pct": [
+            -22.80087164750958,
+            -4.736312260536399
+          ],
+          "brier_selected_contract": 0.2461073141762452,
+          "probability_n": 261,
+          "picks": {
+            "Over 2.5": 99,
+            "Under 3.5": 128,
+            "Under 2.5": 25,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 261,
+          "wins": 150,
+          "hit_pct": 57.47126436781609,
+          "gated": 130,
+          "quoted_n": 261,
+          "pnl_units": -42.845,
+          "roi_pct": -16.415708812260537,
+          "roi_ci95_pct": [
+            -25.44568965517241,
+            -7.4655076628352495
+          ],
+          "brier_selected_contract": 0.25337186644947157,
+          "probability_n": 261,
+          "picks": {
+            "Over 2.5": 100,
+            "Under 3.5": 128,
+            "Under 2.5": 28,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 139,
+          "wins": 74,
+          "hit_pct": 53.23741007194245,
+          "gated": 0,
+          "quoted_n": 139,
+          "pnl_units": -15.371,
+          "roi_pct": -11.058273381294965,
+          "roi_ci95_pct": [
+            -25.067661870503592,
+            3.121169064748197
+          ],
+          "brier_selected_contract": 0.26672375539568344,
+          "probability_n": 139,
+          "picks": {
+            "Under 3.5": 28,
+            "Under 2.5": 34,
+            "Over 2.5": 65,
+            "Over 3.5": 12
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 136,
+          "wins": 65,
+          "hit_pct": 47.794117647058826,
+          "gated": 0,
+          "quoted_n": 136,
+          "pnl_units": -31.598000000000003,
+          "roi_pct": -23.23382352941177,
+          "roi_ci95_pct": [
+            -36.89360294117647,
+            -9.49027573529412
+          ],
+          "brier_selected_contract": 0.2847185441176471,
+          "probability_n": 136,
+          "picks": {
+            "Under 3.5": 62,
+            "Under 2.5": 20,
+            "Over 2.5": 45,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 131,
+          "wins": 62,
+          "hit_pct": 47.32824427480916,
+          "gated": 0,
+          "quoted_n": 131,
+          "pnl_units": -32.383,
+          "roi_pct": -24.719847328244278,
+          "roi_ci95_pct": [
+            -38.58509541984733,
+            -10.835858778625955
+          ],
+          "brier_selected_contract": 0.29066856654287926,
+          "probability_n": 131,
+          "picks": {
+            "Under 3.5": 65,
+            "Under 2.5": 22,
+            "Over 2.5": 39,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 261,
+          "wins": 154,
+          "hit_pct": 59.00383141762452,
+          "gated": 125,
+          "quoted_n": 261,
+          "pnl_units": -35.819,
+          "roi_pct": -13.723754789272032,
+          "roi_ci95_pct": [
+            -22.80087164750958,
+            -4.736312260536399
+          ],
+          "brier_selected_contract": 0.2461073141762452,
+          "probability_n": 261,
+          "picks": {
+            "Over 2.5": 99,
+            "Under 3.5": 128,
+            "Under 2.5": 25,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 261,
+          "wins": 150,
+          "hit_pct": 57.47126436781609,
+          "gated": 130,
+          "quoted_n": 261,
+          "pnl_units": -42.845,
+          "roi_pct": -16.415708812260537,
+          "roi_ci95_pct": [
+            -25.44568965517241,
+            -7.4655076628352495
+          ],
+          "brier_selected_contract": 0.25337186644947157,
+          "probability_n": 261,
+          "picks": {
+            "Over 2.5": 100,
+            "Under 3.5": 128,
+            "Under 2.5": 28,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 261,
+        "pnl_units": -17.012,
+        "per_fixture_delta": -0.0651800766283525,
+        "ci95": [
+          -0.13726350574712645,
+          0.005854789272030643
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 261,
+        "pnl_units": -0.7849999999999999,
+        "per_fixture_delta": -0.0030076628352490417,
+        "ci95": [
+          -0.028011877394636016,
+          0.02269750957854406
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 261,
+            "brier": 0.2558483095538705,
+            "bias_pp": -7.810314235479146,
+            "logloss": 0.7062771886562095
+          },
+          "legacy": {
+            "n": 261,
+            "brier": 0.2543226858237548,
+            "bias_pp": -6.288505747126438,
+            "logloss": 0.7037389502299718
+          },
+          "market": {
+            "n": 261,
+            "brier": 0.23434196980842914,
+            "bias_pp": -4.458850574712644,
+            "logloss": 0.6608495481561276
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.001525623730115657,
+            "ci95": [
+              -0.00033130295890739956,
+              0.0033447717519675263
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.02150633974544133,
+            "ci95": [
+              0.007795783990725385,
+              0.0352621845526729
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 261,
+            "brier": 0.23333266553537396,
+            "bias_pp": -5.487190726499608,
+            "logloss": 0.6644691426481645
+          },
+          "legacy": {
+            "n": 261,
+            "brier": 0.2325102950191571,
+            "bias_pp": -3.8340996168582384,
+            "logloss": 0.6622302935135067
+          },
+          "market": {
+            "n": 261,
+            "brier": 0.22199290704980842,
+            "bias_pp": -2.907049808429118,
+            "logloss": 0.6337130273149929
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0008223705162168787,
+            "ci95": [
+              -0.0013309651322015162,
+              0.003015909732237847
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.011339758485565543,
+            "ci95": [
+              -0.0017725552804753351,
+              0.024872794425462225
+            ]
+          }
+        }
+      }
+    },
+    "both_lambda_inputs_available": {
+      "fixtures": 174,
+      "matched_exact_quote_n": 162,
+      "same_input_matched_quote_n": 162,
+      "new_pick_changed_vs_stored": 40,
+      "new_pick_changed_vs_legacy_same_input": 9,
+      "new_gate_changed_vs_legacy_same_input": 15,
+      "new_gate_changed_vs_stored": 33,
+      "all_available": {
+        "old": {
+          "n": 174,
+          "wins": 115,
+          "hit_pct": 66.0919540229885,
+          "gated": 83,
+          "quoted_n": 163,
+          "pnl_units": 2.7399999999999984,
+          "roi_pct": 1.6809815950920248,
+          "roi_ci95_pct": [
+            -10.325828220858899,
+            13.556457055214722
+          ],
+          "brier_selected_contract": 0.2367436724137931,
+          "probability_n": 174,
+          "picks": {
+            "Over 2.5": 98,
+            "Under 3.5": 41,
+            "Under 2.5": 26,
+            "Over 3.5": 9
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 174,
+          "wins": 103,
+          "hit_pct": 59.195402298850574,
+          "gated": 81,
+          "quoted_n": 162,
+          "pnl_units": -21.195,
+          "roi_pct": -13.083333333333332,
+          "roi_ci95_pct": [
+            -24.91257716049383,
+            -1.2222067901234568
+          ],
+          "brier_selected_contract": 0.24688833908045982,
+          "probability_n": 174,
+          "picks": {
+            "Over 2.5": 90,
+            "Under 3.5": 57,
+            "Under 2.5": 18,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 174,
+          "wins": 100,
+          "hit_pct": 57.47126436781609,
+          "gated": 86,
+          "quoted_n": 162,
+          "pnl_units": -26.234,
+          "roi_pct": -16.19382716049383,
+          "roi_ci95_pct": [
+            -28.10341049382716,
+            -4.26655864197531
+          ],
+          "brier_selected_contract": 0.2556624006406145,
+          "probability_n": 174,
+          "picks": {
+            "Over 2.5": 92,
+            "Under 3.5": 56,
+            "Under 2.5": 21,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 162,
+          "wins": 105,
+          "hit_pct": 64.81481481481481,
+          "gated": 83,
+          "quoted_n": 162,
+          "pnl_units": 2.4299999999999984,
+          "roi_pct": 1.5000000000000002,
+          "roi_ci95_pct": [
+            -10.56399691358025,
+            13.702577160493822
+          ],
+          "brier_selected_contract": 0.24304773456790124,
+          "probability_n": 162,
+          "picks": {
+            "Over 2.5": 90,
+            "Under 3.5": 38,
+            "Under 2.5": 26,
+            "Over 3.5": 8
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 162,
+          "wins": 94,
+          "hit_pct": 58.0246913580247,
+          "gated": 81,
+          "quoted_n": 162,
+          "pnl_units": -21.195,
+          "roi_pct": -13.083333333333332,
+          "roi_ci95_pct": [
+            -24.91257716049383,
+            -1.2222067901234568
+          ],
+          "brier_selected_contract": 0.2513443271604938,
+          "probability_n": 162,
+          "picks": {
+            "Over 2.5": 80,
+            "Under 3.5": 56,
+            "Under 2.5": 17,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 162,
+          "wins": 91,
+          "hit_pct": 56.17283950617284,
+          "gated": 86,
+          "quoted_n": 162,
+          "pnl_units": -26.234,
+          "roi_pct": -16.19382716049383,
+          "roi_ci95_pct": [
+            -28.10341049382716,
+            -4.26655864197531
+          ],
+          "brier_selected_contract": 0.2606688983260794,
+          "probability_n": 162,
+          "picks": {
+            "Over 2.5": 82,
+            "Under 3.5": 55,
+            "Under 2.5": 20,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 79,
+          "wins": 41,
+          "hit_pct": 51.89873417721519,
+          "gated": 0,
+          "quoted_n": 79,
+          "pnl_units": -9.926000000000002,
+          "roi_pct": -12.56455696202532,
+          "roi_ci95_pct": [
+            -31.57056962025316,
+            6.35465189873417
+          ],
+          "brier_selected_contract": 0.2663143797468354,
+          "probability_n": 79,
+          "picks": {
+            "Over 2.5": 40,
+            "Under 3.5": 10,
+            "Under 2.5": 21,
+            "Over 3.5": 8
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 81,
+          "wins": 36,
+          "hit_pct": 44.44444444444444,
+          "gated": 0,
+          "quoted_n": 81,
+          "pnl_units": -20.968,
+          "roi_pct": -25.886419753086425,
+          "roi_ci95_pct": [
+            -44.17830246913581,
+            -7.390123456790144
+          ],
+          "brier_selected_contract": 0.2960552345679012,
+          "probability_n": 81,
+          "picks": {
+            "Under 3.5": 18,
+            "Under 2.5": 15,
+            "Over 2.5": 39,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 76,
+          "wins": 33,
+          "hit_pct": 43.42105263157895,
+          "gated": 0,
+          "quoted_n": 76,
+          "pnl_units": -21.753,
+          "roi_pct": -28.62236842105263,
+          "roi_ci95_pct": [
+            -47.1067105263158,
+            -9.169078947368432
+          ],
+          "brier_selected_contract": 0.3056779604743043,
+          "probability_n": 76,
+          "picks": {
+            "Under 3.5": 21,
+            "Under 2.5": 17,
+            "Over 2.5": 33,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 162,
+          "wins": 94,
+          "hit_pct": 58.0246913580247,
+          "gated": 81,
+          "quoted_n": 162,
+          "pnl_units": -21.195,
+          "roi_pct": -13.083333333333332,
+          "roi_ci95_pct": [
+            -24.91257716049383,
+            -1.2222067901234568
+          ],
+          "brier_selected_contract": 0.2513443271604938,
+          "probability_n": 162,
+          "picks": {
+            "Over 2.5": 80,
+            "Under 3.5": 56,
+            "Under 2.5": 17,
+            "Over 3.5": 9
+          }
+        },
+        "latest": {
+          "n": 162,
+          "wins": 91,
+          "hit_pct": 56.17283950617284,
+          "gated": 86,
+          "quoted_n": 162,
+          "pnl_units": -26.234,
+          "roi_pct": -16.19382716049383,
+          "roi_ci95_pct": [
+            -28.10341049382716,
+            -4.26655864197531
+          ],
+          "brier_selected_contract": 0.2606688983260794,
+          "probability_n": 162,
+          "picks": {
+            "Over 2.5": 82,
+            "Under 3.5": 55,
+            "Under 2.5": 20,
+            "Over 3.5": 5
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 162,
+        "pnl_units": -11.827,
+        "per_fixture_delta": -0.07300617283950617,
+        "ci95": [
+          -0.1372037037037037,
+          -0.008807870370370377
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 162,
+        "pnl_units": -0.7849999999999999,
+        "per_fixture_delta": -0.004845679012345679,
+        "ci95": [
+          -0.04409305555555555,
+          0.03527376543209873
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 162,
+            "brier": 0.256599345908591,
+            "bias_pp": -9.119481814099915,
+            "logloss": 0.7091636031718667
+          },
+          "legacy": {
+            "n": 162,
+            "brier": 0.2547634012345679,
+            "bias_pp": -7.531481481481482,
+            "logloss": 0.7064408904231204
+          },
+          "market": {
+            "n": 162,
+            "brier": 0.2350811097530864,
+            "bias_pp": -7.128271604938273,
+            "logloss": 0.6629540950020529
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.001835944674023146,
+            "ci95": [
+              -0.0006630985031336809,
+              0.004305391984401472
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.021518236155504623,
+            "ci95": [
+              0.005870408384823773,
+              0.03736596263803529
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 162,
+            "brier": 0.2434872319089879,
+            "bias_pp": -6.627247678223425,
+            "logloss": 0.6878180901175118
+          },
+          "legacy": {
+            "n": 162,
+            "brier": 0.24235295679012345,
+            "bias_pp": -4.868518518518519,
+            "logloss": 0.6847591006575267
+          },
+          "market": {
+            "n": 162,
+            "brier": 0.23085883395061726,
+            "bias_pp": -5.7108641975308645,
+            "logloss": 0.6535321518736634
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0011342751188644497,
+            "ci95": [
+              -0.0018734767709874547,
+              0.004177073104333798
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.012628397958370625,
+            "ci95": [
+              -0.002783579752182861,
+              0.028186775000686917
+            ]
+          }
+        }
+      }
+    },
+    "default_lambda_input": {
+      "fixtures": 112,
+      "matched_exact_quote_n": 99,
+      "same_input_matched_quote_n": 99,
+      "new_pick_changed_vs_stored": 59,
+      "new_pick_changed_vs_legacy_same_input": 1,
+      "new_gate_changed_vs_legacy_same_input": 0,
+      "new_gate_changed_vs_stored": 42,
+      "all_available": {
+        "old": {
+          "n": 112,
+          "wins": 69,
+          "hit_pct": 61.60714285714286,
+          "gated": 40,
+          "quoted_n": 101,
+          "pnl_units": -8.659,
+          "roi_pct": -8.573267326732674,
+          "roi_ci95_pct": [
+            -24.078019801980197,
+            7.095099009900991
+          ],
+          "brier_selected_contract": 0.24229174107142862,
+          "probability_n": 112,
+          "picks": {
+            "Under 2.5": 16,
+            "Under 3.5": 39,
+            "Over 2.5": 53,
+            "Over 3.5": 4
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 112,
+          "wins": 68,
+          "hit_pct": 60.71428571428571,
+          "gated": 44,
+          "quoted_n": 99,
+          "pnl_units": -14.624,
+          "roi_pct": -14.771717171717173,
+          "roi_ci95_pct": [
+            -28.615202020202023,
+            -0.8858333333333317
+          ],
+          "brier_selected_contract": 0.23949243750000002,
+          "probability_n": 112,
+          "picks": {
+            "Under 3.5": 83,
+            "Over 2.5": 21,
+            "Under 2.5": 8
+          }
+        },
+        "latest": {
+          "n": 112,
+          "wins": 67,
+          "hit_pct": 59.82142857142857,
+          "gated": 44,
+          "quoted_n": 99,
+          "pnl_units": -16.611,
+          "roi_pct": -16.778787878787877,
+          "roi_ci95_pct": [
+            -30.846742424242425,
+            -2.7029040404040425
+          ],
+          "brier_selected_contract": 0.24308853982078432,
+          "probability_n": 112,
+          "picks": {
+            "Under 3.5": 84,
+            "Over 2.5": 20,
+            "Under 2.5": 8
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 99,
+          "wins": 58,
+          "hit_pct": 58.58585858585859,
+          "gated": 39,
+          "quoted_n": 99,
+          "pnl_units": -9.969000000000001,
+          "roi_pct": -10.069696969696972,
+          "roi_ci95_pct": [
+            -25.838383838383837,
+            5.3891414141414105
+          ],
+          "brier_selected_contract": 0.24811191919191916,
+          "probability_n": 99,
+          "picks": {
+            "Under 3.5": 36,
+            "Over 2.5": 45,
+            "Under 2.5": 14,
+            "Over 3.5": 4
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 99,
+          "wins": 60,
+          "hit_pct": 60.60606060606061,
+          "gated": 44,
+          "quoted_n": 99,
+          "pnl_units": -14.624,
+          "roi_pct": -14.771717171717173,
+          "roi_ci95_pct": [
+            -28.615202020202023,
+            -0.8858333333333317
+          ],
+          "brier_selected_contract": 0.23753765656565654,
+          "probability_n": 99,
+          "picks": {
+            "Under 3.5": 72,
+            "Over 2.5": 19,
+            "Under 2.5": 8
+          }
+        },
+        "latest": {
+          "n": 99,
+          "wins": 59,
+          "hit_pct": 59.59595959595959,
+          "gated": 44,
+          "quoted_n": 99,
+          "pnl_units": -16.611,
+          "roi_pct": -16.778787878787877,
+          "roi_ci95_pct": [
+            -30.846742424242425,
+            -2.7029040404040425
+          ],
+          "brier_selected_contract": 0.24143126883320423,
+          "probability_n": 99,
+          "picks": {
+            "Under 3.5": 73,
+            "Over 2.5": 18,
+            "Under 2.5": 8
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 60,
+          "wins": 33,
+          "hit_pct": 55.00000000000001,
+          "gated": 0,
+          "quoted_n": 60,
+          "pnl_units": -5.445,
+          "roi_pct": -9.074999999999998,
+          "roi_ci95_pct": [
+            -30.54775,
+            12.761541666666643
+          ],
+          "brier_selected_contract": 0.26726276666666665,
+          "probability_n": 60,
+          "picks": {
+            "Under 3.5": 18,
+            "Under 2.5": 13,
+            "Over 2.5": 25,
+            "Over 3.5": 4
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 55,
+          "wins": 29,
+          "hit_pct": 52.72727272727272,
+          "gated": 0,
+          "quoted_n": 55,
+          "pnl_units": -10.629999999999999,
+          "roi_pct": -19.327272727272728,
+          "roi_ci95_pct": [
+            -39.78563636363636,
+            1.1230909090908918
+          ],
+          "brier_selected_contract": 0.26802269090909087,
+          "probability_n": 55,
+          "picks": {
+            "Under 3.5": 44,
+            "Under 2.5": 5,
+            "Over 2.5": 6
+          }
+        },
+        "latest": {
+          "n": 55,
+          "wins": 29,
+          "hit_pct": 52.72727272727272,
+          "gated": 0,
+          "quoted_n": 55,
+          "pnl_units": -10.629999999999999,
+          "roi_pct": -19.327272727272728,
+          "roi_ci95_pct": [
+            -39.78563636363636,
+            1.1230909090908918
+          ],
+          "brier_selected_contract": 0.26992831311036464,
+          "probability_n": 55,
+          "picks": {
+            "Under 3.5": 44,
+            "Under 2.5": 5,
+            "Over 2.5": 6
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 99,
+          "wins": 60,
+          "hit_pct": 60.60606060606061,
+          "gated": 44,
+          "quoted_n": 99,
+          "pnl_units": -14.624,
+          "roi_pct": -14.771717171717173,
+          "roi_ci95_pct": [
+            -28.615202020202023,
+            -0.8858333333333317
+          ],
+          "brier_selected_contract": 0.23753765656565654,
+          "probability_n": 99,
+          "picks": {
+            "Under 3.5": 72,
+            "Over 2.5": 19,
+            "Under 2.5": 8
+          }
+        },
+        "latest": {
+          "n": 99,
+          "wins": 59,
+          "hit_pct": 59.59595959595959,
+          "gated": 44,
+          "quoted_n": 99,
+          "pnl_units": -16.611,
+          "roi_pct": -16.778787878787877,
+          "roi_ci95_pct": [
+            -30.846742424242425,
+            -2.7029040404040425
+          ],
+          "brier_selected_contract": 0.24143126883320423,
+          "probability_n": 99,
+          "picks": {
+            "Under 3.5": 73,
+            "Over 2.5": 18,
+            "Under 2.5": 8
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 99,
+        "pnl_units": -5.1850000000000005,
+        "per_fixture_delta": -0.05237373737373738,
+        "ci95": [
+          -0.2075800505050505,
+          0.10128484848484845
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 99,
+        "pnl_units": 0.0,
+        "per_fixture_delta": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 99,
+            "brier": 0.25461934097341854,
+            "bias_pp": -5.66804001591789,
+            "logloss": 0.7015539649033159
+          },
+          "legacy": {
+            "n": 99,
+            "brier": 0.25360151515151513,
+            "bias_pp": -4.254545454545456,
+            "logloss": 0.6993175935502741
+          },
+          "market": {
+            "n": 99,
+            "brier": 0.2331324680808081,
+            "bias_pp": -0.09070707070707103,
+            "logloss": 0.6574057442264314
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0010178258219034017,
+            "ci95": [
+              -0.0018006926770601723,
+              0.0038323585823785526
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.021486872892610476,
+            "ci95": [
+              -0.003941520188241628,
+              0.04680929972529872
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 99,
+            "brier": 0.21671610237855116,
+            "bias_pp": -3.621642987315179,
+            "logloss": 0.6262617740619596
+          },
+          "legacy": {
+            "n": 99,
+            "brier": 0.21640412121212121,
+            "bias_pp": -2.141414141414146,
+            "logloss": 0.625364972732383
+          },
+          "market": {
+            "n": 99,
+            "brier": 0.20748502666666666,
+            "bias_pp": 1.6810101010101002,
+            "logloss": 0.6012817325826226
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.00031198116642994515,
+            "ci95": [
+              -0.002693716677635282,
+              0.0032852201829586015
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.009231075711884505,
+            "ci95": [
+              -0.015206904738534982,
+              0.034783630617861
+            ]
+          }
+        }
+      }
+    },
+    "stored_under_35": {
+      "fixtures": 80,
+      "matched_exact_quote_n": 74,
+      "same_input_matched_quote_n": 74,
+      "new_pick_changed_vs_stored": 14,
+      "new_pick_changed_vs_legacy_same_input": 2,
+      "new_gate_changed_vs_legacy_same_input": 2,
+      "new_gate_changed_vs_stored": 11,
+      "all_available": {
+        "old": {
+          "n": 80,
+          "wins": 56,
+          "hit_pct": 70.0,
+          "gated": 47,
+          "quoted_n": 76,
+          "pnl_units": -9.074,
+          "roi_pct": -11.93947368421053,
+          "roi_ci95_pct": [
+            -25.722401315789472,
+            1.4040131578947357
+          ],
+          "brier_selected_contract": 0.21144156249999999,
+          "probability_n": 80,
+          "picks": {
+            "Under 3.5": 80
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 80,
+          "wins": 49,
+          "hit_pct": 61.25000000000001,
+          "gated": 42,
+          "quoted_n": 74,
+          "pnl_units": -16.108,
+          "roi_pct": -21.767567567567568,
+          "roi_ci95_pct": [
+            -37.02202702702703,
+            -6.747263513513513
+          ],
+          "brier_selected_contract": 0.22431317499999998,
+          "probability_n": 80,
+          "picks": {
+            "Under 3.5": 68,
+            "Under 2.5": 5,
+            "Over 2.5": 7
+          }
+        },
+        "latest": {
+          "n": 80,
+          "wins": 48,
+          "hit_pct": 60.0,
+          "gated": 40,
+          "quoted_n": 74,
+          "pnl_units": -17.273,
+          "roi_pct": -23.34189189189189,
+          "roi_ci95_pct": [
+            -38.75543918918918,
+            -8.320777027027038
+          ],
+          "brier_selected_contract": 0.22523008900710684,
+          "probability_n": 80,
+          "picks": {
+            "Under 3.5": 66,
+            "Under 2.5": 7,
+            "Over 2.5": 7
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 74,
+          "wins": 50,
+          "hit_pct": 67.56756756756756,
+          "gated": 46,
+          "quoted_n": 74,
+          "pnl_units": -9.634,
+          "roi_pct": -13.01891891891892,
+          "roi_ci95_pct": [
+            -26.851452702702698,
+            0.743513513513509
+          ],
+          "brier_selected_contract": 0.2220485135135135,
+          "probability_n": 74,
+          "picks": {
+            "Under 3.5": 74
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 74,
+          "wins": 44,
+          "hit_pct": 59.45945945945946,
+          "gated": 42,
+          "quoted_n": 74,
+          "pnl_units": -16.108,
+          "roi_pct": -21.767567567567568,
+          "roi_ci95_pct": [
+            -37.02202702702703,
+            -6.747263513513513
+          ],
+          "brier_selected_contract": 0.2308660135135135,
+          "probability_n": 74,
+          "picks": {
+            "Under 3.5": 64,
+            "Under 2.5": 4,
+            "Over 2.5": 6
+          }
+        },
+        "latest": {
+          "n": 74,
+          "wins": 43,
+          "hit_pct": 58.108108108108105,
+          "gated": 40,
+          "quoted_n": 74,
+          "pnl_units": -17.273,
+          "roi_pct": -23.34189189189189,
+          "roi_ci95_pct": [
+            -38.75543918918918,
+            -8.320777027027038
+          ],
+          "brier_selected_contract": 0.23271040996121145,
+          "probability_n": 74,
+          "picks": {
+            "Under 3.5": 62,
+            "Under 2.5": 6,
+            "Over 2.5": 6
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 28,
+          "wins": 12,
+          "hit_pct": 42.857142857142854,
+          "gated": 0,
+          "quoted_n": 28,
+          "pnl_units": -10.439,
+          "roi_pct": -37.28214285714286,
+          "roi_ci95_pct": [
+            -63.747321428571425,
+            -9.888392857142868
+          ],
+          "brier_selected_contract": 0.33485542857142864,
+          "probability_n": 28,
+          "picks": {
+            "Under 3.5": 28
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 32,
+          "wins": 12,
+          "hit_pct": 37.5,
+          "gated": 0,
+          "quoted_n": 32,
+          "pnl_units": -14.156,
+          "roi_pct": -44.2375,
+          "roi_ci95_pct": [
+            -68.31296875,
+            -18.290234375000004
+          ],
+          "brier_selected_contract": 0.32620831250000004,
+          "probability_n": 32,
+          "picks": {
+            "Under 3.5": 26,
+            "Under 2.5": 3,
+            "Over 2.5": 3
+          }
+        },
+        "latest": {
+          "n": 34,
+          "wins": 13,
+          "hit_pct": 38.23529411764706,
+          "gated": 0,
+          "quoted_n": 34,
+          "pnl_units": -14.658,
+          "roi_pct": -43.111764705882344,
+          "roi_ci95_pct": [
+            -66.40955882352941,
+            -17.511397058823537
+          ],
+          "brier_selected_contract": 0.3233176743467904,
+          "probability_n": 34,
+          "picks": {
+            "Under 3.5": 27,
+            "Under 2.5": 4,
+            "Over 2.5": 3
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 74,
+          "wins": 44,
+          "hit_pct": 59.45945945945946,
+          "gated": 42,
+          "quoted_n": 74,
+          "pnl_units": -16.108,
+          "roi_pct": -21.767567567567568,
+          "roi_ci95_pct": [
+            -37.02202702702703,
+            -6.747263513513513
+          ],
+          "brier_selected_contract": 0.2308660135135135,
+          "probability_n": 74,
+          "picks": {
+            "Under 3.5": 64,
+            "Under 2.5": 4,
+            "Over 2.5": 6
+          }
+        },
+        "latest": {
+          "n": 74,
+          "wins": 43,
+          "hit_pct": 58.108108108108105,
+          "gated": 40,
+          "quoted_n": 74,
+          "pnl_units": -17.273,
+          "roi_pct": -23.34189189189189,
+          "roi_ci95_pct": [
+            -38.75543918918918,
+            -8.320777027027038
+          ],
+          "brier_selected_contract": 0.23271040996121145,
+          "probability_n": 74,
+          "picks": {
+            "Under 3.5": 62,
+            "Under 2.5": 6,
+            "Over 2.5": 6
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 74,
+        "pnl_units": -4.218999999999999,
+        "per_fixture_delta": -0.057013513513513504,
+        "ci95": [
+          -0.13268918918918918,
+          0.014837837837837839
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 74,
+        "pnl_units": -0.502,
+        "per_fixture_delta": -0.006783783783783784,
+        "ci95": [
+          -0.04054054054054054,
+          0.02018918918918919
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 74,
+            "brier": 0.2507528352341519,
+            "bias_pp": -8.098945822179193,
+            "logloss": 0.693374621556381
+          },
+          "legacy": {
+            "n": 74,
+            "brier": 0.24884548648648644,
+            "bias_pp": -6.654054054054055,
+            "logloss": 0.6892040738023539
+          },
+          "market": {
+            "n": 74,
+            "brier": 0.23463321810810817,
+            "bias_pp": -6.364324324324322,
+            "logloss": 0.6597265272805726
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.001907348747665481,
+            "ci95": [
+              -0.0013697648739560491,
+              0.0051495804014565615
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.01611961712604385,
+            "ci95": [
+              -0.008143253427667215,
+              0.03975431156682103
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 74,
+            "brier": 0.23015286083905392,
+            "bias_pp": -5.081934216450111,
+            "logloss": 0.6561460999950787
+          },
+          "legacy": {
+            "n": 74,
+            "brier": 0.22951916216216214,
+            "bias_pp": -3.575675675675679,
+            "logloss": 0.6544247161906757
+          },
+          "market": {
+            "n": 74,
+            "brier": 0.19752812702702705,
+            "bias_pp": -3.5281081081081087,
+            "logloss": 0.5774953597436484
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0006336986768917843,
+            "ci95": [
+              -0.0031035253032976333,
+              0.004221037194971011
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.03262473381202693,
+            "ci95": [
+              0.007675633349289717,
+              0.059666512919833735
+            ]
+          }
+        }
+      }
+    },
+    "cup": {
+      "fixtures": 27,
+      "matched_exact_quote_n": 23,
+      "same_input_matched_quote_n": 23,
+      "new_pick_changed_vs_stored": 5,
+      "new_pick_changed_vs_legacy_same_input": 0,
+      "new_gate_changed_vs_legacy_same_input": 0,
+      "new_gate_changed_vs_stored": 2,
+      "all_available": {
+        "old": {
+          "n": 27,
+          "wins": 15,
+          "hit_pct": 55.55555555555556,
+          "gated": 10,
+          "quoted_n": 24,
+          "pnl_units": -4.9,
+          "roi_pct": -20.416666666666668,
+          "roi_ci95_pct": [
+            -53.333333333333336,
+            14.124999999999998
+          ],
+          "brier_selected_contract": 0.28566255555555553,
+          "probability_n": 27,
+          "picks": {
+            "Under 2.5": 4,
+            "Over 2.5": 12,
+            "Under 3.5": 10,
+            "Over 3.5": 1
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 27,
+          "wins": 14,
+          "hit_pct": 51.85185185185185,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -6.12,
+          "roi_pct": -26.60869565217392,
+          "roi_ci95_pct": [
+            -58.56630434782608,
+            5.435869565217378
+          ],
+          "brier_selected_contract": 0.2906295555555556,
+          "probability_n": 27,
+          "picks": {
+            "Under 3.5": 14,
+            "Over 2.5": 11,
+            "Under 2.5": 2
+          }
+        },
+        "latest": {
+          "n": 27,
+          "wins": 14,
+          "hit_pct": 51.85185185185185,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -6.12,
+          "roi_pct": -26.60869565217392,
+          "roi_ci95_pct": [
+            -58.56630434782608,
+            5.435869565217378
+          ],
+          "brier_selected_contract": 0.29642272059889596,
+          "probability_n": 27,
+          "picks": {
+            "Under 3.5": 14,
+            "Over 2.5": 11,
+            "Under 2.5": 2
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 23,
+          "wins": 11,
+          "hit_pct": 47.82608695652174,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -5.96,
+          "roi_pct": -25.91304347826087,
+          "roi_ci95_pct": [
+            -58.131521739130434,
+            7.088043478260852
+          ],
+          "brier_selected_contract": 0.31701486956521746,
+          "probability_n": 23,
+          "picks": {
+            "Over 2.5": 10,
+            "Under 3.5": 9,
+            "Under 2.5": 3,
+            "Over 3.5": 1
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 23,
+          "wins": 11,
+          "hit_pct": 47.82608695652174,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -6.12,
+          "roi_pct": -26.60869565217392,
+          "roi_ci95_pct": [
+            -58.56630434782608,
+            5.435869565217378
+          ],
+          "brier_selected_contract": 0.30445191304347824,
+          "probability_n": 23,
+          "picks": {
+            "Over 2.5": 10,
+            "Under 3.5": 11,
+            "Under 2.5": 2
+          }
+        },
+        "latest": {
+          "n": 23,
+          "wins": 11,
+          "hit_pct": 47.82608695652174,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -6.12,
+          "roi_pct": -26.60869565217392,
+          "roi_ci95_pct": [
+            -58.56630434782608,
+            5.435869565217378
+          ],
+          "brier_selected_contract": 0.3102696477537337,
+          "probability_n": 23,
+          "picks": {
+            "Over 2.5": 10,
+            "Under 3.5": 11,
+            "Under 2.5": 2
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 13,
+          "wins": 4,
+          "hit_pct": 30.76923076923077,
+          "gated": 0,
+          "quoted_n": 13,
+          "pnl_units": -6.01,
+          "roi_pct": -46.23076923076923,
+          "roi_ci95_pct": [
+            -87.84615384615384,
+            3.000000000000001
+          ],
+          "brier_selected_contract": 0.34362207692307695,
+          "probability_n": 13,
+          "picks": {
+            "Under 3.5": 8,
+            "Under 2.5": 3,
+            "Over 2.5": 1,
+            "Over 3.5": 1
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 13,
+          "wins": 5,
+          "hit_pct": 38.46153846153847,
+          "gated": 0,
+          "quoted_n": 13,
+          "pnl_units": -4.89,
+          "roi_pct": -37.61538461538461,
+          "roi_ci95_pct": [
+            -77.53846153846153,
+            6.386538461538432
+          ],
+          "brier_selected_contract": 0.3166548461538462,
+          "probability_n": 13,
+          "picks": {
+            "Under 3.5": 9,
+            "Under 2.5": 2,
+            "Over 2.5": 2
+          }
+        },
+        "latest": {
+          "n": 13,
+          "wins": 5,
+          "hit_pct": 38.46153846153847,
+          "gated": 0,
+          "quoted_n": 13,
+          "pnl_units": -4.89,
+          "roi_pct": -37.61538461538461,
+          "roi_ci95_pct": [
+            -77.53846153846153,
+            6.386538461538432
+          ],
+          "brier_selected_contract": 0.3239697105955524,
+          "probability_n": 13,
+          "picks": {
+            "Under 3.5": 9,
+            "Under 2.5": 2,
+            "Over 2.5": 2
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 23,
+          "wins": 11,
+          "hit_pct": 47.82608695652174,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -6.12,
+          "roi_pct": -26.60869565217392,
+          "roi_ci95_pct": [
+            -58.56630434782608,
+            5.435869565217378
+          ],
+          "brier_selected_contract": 0.30445191304347824,
+          "probability_n": 23,
+          "picks": {
+            "Over 2.5": 10,
+            "Under 3.5": 11,
+            "Under 2.5": 2
+          }
+        },
+        "latest": {
+          "n": 23,
+          "wins": 11,
+          "hit_pct": 47.82608695652174,
+          "gated": 10,
+          "quoted_n": 23,
+          "pnl_units": -6.12,
+          "roi_pct": -26.60869565217392,
+          "roi_ci95_pct": [
+            -58.56630434782608,
+            5.435869565217378
+          ],
+          "brier_selected_contract": 0.3102696477537337,
+          "probability_n": 23,
+          "picks": {
+            "Over 2.5": 10,
+            "Under 3.5": 11,
+            "Under 2.5": 2
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 23,
+        "pnl_units": 1.1199999999999999,
+        "per_fixture_delta": 0.048695652173913036,
+        "ci95": [
+          -0.06782608695652174,
+          0.1791304347826087
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 23,
+        "pnl_units": 0.0,
+        "per_fixture_delta": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 23,
+            "brier": 0.2775529764960837,
+            "bias_pp": -22.425649612138166,
+            "logloss": 0.7481843398142776
+          },
+          "legacy": {
+            "n": 23,
+            "brier": 0.2720534782608696,
+            "bias_pp": -21.008695652173916,
+            "logloss": 0.7365538892782766
+          },
+          "market": {
+            "n": 23,
+            "brier": 0.21628384695652175,
+            "bias_pp": -7.152173913043476,
+            "logloss": 0.6181126187695576
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.005499498235214101,
+            "ci95": [
+              -0.00022149411323051023,
+              0.01068422009009352
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.06126912953956193,
+            "ci95": [
+              -0.008628293505090184,
+              0.1280702133511885
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 23,
+            "brier": 0.21409182910547073,
+            "bias_pp": -8.739254617882969,
+            "logloss": 0.6166860750549296
+          },
+          "legacy": {
+            "n": 23,
+            "brier": 0.21104034782608694,
+            "bias_pp": -7.304347826086957,
+            "logloss": 0.6096916218779552
+          },
+          "market": {
+            "n": 23,
+            "brier": 0.2258281282608696,
+            "bias_pp": 6.656956521739129,
+            "logloss": 0.6404303417161064
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0030514812793837544,
+            "ci95": [
+              -0.0024204241448948596,
+              0.008779688946785234
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": -0.011736299155398835,
+            "ci95": [
+              -0.08363920244169401,
+              0.066807450356434
+            ]
+          }
+        }
+      }
+    },
+    "week_1": {
+      "fixtures": 116,
+      "matched_exact_quote_n": 102,
+      "same_input_matched_quote_n": 102,
+      "new_pick_changed_vs_stored": 51,
+      "new_pick_changed_vs_legacy_same_input": 1,
+      "new_gate_changed_vs_legacy_same_input": 2,
+      "new_gate_changed_vs_stored": 39,
+      "all_available": {
+        "old": {
+          "n": 116,
+          "wins": 77,
+          "hit_pct": 66.37931034482759,
+          "gated": 50,
+          "quoted_n": 105,
+          "pnl_units": 0.0009999999999998899,
+          "roi_pct": 0.0009523809523827507,
+          "roi_ci95_pct": [
+            -15.150333333333332,
+            15.024785714285716
+          ],
+          "brier_selected_contract": 0.22863606034482759,
+          "probability_n": 116,
+          "picks": {
+            "Under 2.5": 11,
+            "Over 2.5": 67,
+            "Under 3.5": 32,
+            "Over 3.5": 6
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 116,
+          "wins": 74,
+          "hit_pct": 63.793103448275865,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -6.643,
+          "roi_pct": -6.512745098039217,
+          "roi_ci95_pct": [
+            -20.368774509803913,
+            7.781029411764695
+          ],
+          "brier_selected_contract": 0.22830825862068968,
+          "probability_n": 116,
+          "picks": {
+            "Under 3.5": 68,
+            "Over 2.5": 40,
+            "Under 2.5": 7,
+            "Over 3.5": 1
+          }
+        },
+        "latest": {
+          "n": 116,
+          "wins": 73,
+          "hit_pct": 62.93103448275862,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -8.629999999999999,
+          "roi_pct": -8.460784313725494,
+          "roi_ci95_pct": [
+            -22.34561274509804,
+            5.832990196078422
+          ],
+          "brier_selected_contract": 0.23156746302434777,
+          "probability_n": 116,
+          "picks": {
+            "Under 3.5": 69,
+            "Over 2.5": 39,
+            "Under 2.5": 7,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 102,
+          "wins": 64,
+          "hit_pct": 62.745098039215684,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -1.6190000000000002,
+          "roi_pct": -1.587254901960784,
+          "roi_ci95_pct": [
+            -17.14843137254902,
+            13.594117647058827
+          ],
+          "brier_selected_contract": 0.23966450980392157,
+          "probability_n": 102,
+          "picks": {
+            "Over 2.5": 59,
+            "Under 3.5": 27,
+            "Over 3.5": 6,
+            "Under 2.5": 10
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 102,
+          "wins": 65,
+          "hit_pct": 63.725490196078425,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -6.643,
+          "roi_pct": -6.512745098039217,
+          "roi_ci95_pct": [
+            -20.368774509803913,
+            7.781029411764695
+          ],
+          "brier_selected_contract": 0.22896318627450982,
+          "probability_n": 102,
+          "picks": {
+            "Over 2.5": 37,
+            "Under 3.5": 57,
+            "Under 2.5": 7,
+            "Over 3.5": 1
+          }
+        },
+        "latest": {
+          "n": 102,
+          "wins": 64,
+          "hit_pct": 62.745098039215684,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -8.629999999999999,
+          "roi_pct": -8.460784313725494,
+          "roi_ci95_pct": [
+            -22.34561274509804,
+            5.832990196078422
+          ],
+          "brier_selected_contract": 0.23299748263598502,
+          "probability_n": 102,
+          "picks": {
+            "Over 2.5": 36,
+            "Under 3.5": 58,
+            "Under 2.5": 7,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 53,
+          "wins": 32,
+          "hit_pct": 60.37735849056604,
+          "gated": 0,
+          "quoted_n": 53,
+          "pnl_units": 0.853,
+          "roi_pct": 1.609433962264149,
+          "roi_ci95_pct": [
+            -22.06820754716981,
+            25.0191037735849
+          ],
+          "brier_selected_contract": 0.24405711320754717,
+          "probability_n": 53,
+          "picks": {
+            "Under 3.5": 13,
+            "Over 2.5": 25,
+            "Over 3.5": 6,
+            "Under 2.5": 9
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 53,
+          "wins": 31,
+          "hit_pct": 58.490566037735846,
+          "gated": 0,
+          "quoted_n": 53,
+          "pnl_units": -4.6370000000000005,
+          "roi_pct": -8.749056603773584,
+          "roi_ci95_pct": [
+            -29.94929245283019,
+            11.880283018867907
+          ],
+          "brier_selected_contract": 0.2499507547169811,
+          "probability_n": 53,
+          "picks": {
+            "Under 3.5": 37,
+            "Over 2.5": 10,
+            "Under 2.5": 5,
+            "Over 3.5": 1
+          }
+        },
+        "latest": {
+          "n": 53,
+          "wins": 32,
+          "hit_pct": 60.37735849056604,
+          "gated": 0,
+          "quoted_n": 53,
+          "pnl_units": -3.1390000000000002,
+          "roi_pct": -5.922641509433962,
+          "roi_ci95_pct": [
+            -27.09834905660377,
+            14.49882075471697
+          ],
+          "brier_selected_contract": 0.2457690103893051,
+          "probability_n": 53,
+          "picks": {
+            "Under 3.5": 38,
+            "Over 2.5": 9,
+            "Under 2.5": 5,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 102,
+          "wins": 65,
+          "hit_pct": 63.725490196078425,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -6.643,
+          "roi_pct": -6.512745098039217,
+          "roi_ci95_pct": [
+            -20.368774509803913,
+            7.781029411764695
+          ],
+          "brier_selected_contract": 0.22896318627450982,
+          "probability_n": 102,
+          "picks": {
+            "Over 2.5": 37,
+            "Under 3.5": 57,
+            "Under 2.5": 7,
+            "Over 3.5": 1
+          }
+        },
+        "latest": {
+          "n": 102,
+          "wins": 64,
+          "hit_pct": 62.745098039215684,
+          "gated": 49,
+          "quoted_n": 102,
+          "pnl_units": -8.629999999999999,
+          "roi_pct": -8.460784313725494,
+          "roi_ci95_pct": [
+            -22.34561274509804,
+            5.832990196078422
+          ],
+          "brier_selected_contract": 0.23299748263598502,
+          "probability_n": 102,
+          "picks": {
+            "Over 2.5": 36,
+            "Under 3.5": 58,
+            "Under 2.5": 7,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 102,
+        "pnl_units": -3.992,
+        "per_fixture_delta": -0.039137254901960794,
+        "ci95": [
+          -0.18245245098039214,
+          0.101275
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 102,
+        "pnl_units": 1.498,
+        "per_fixture_delta": 0.014686274509803922,
+        "ci95": [
+          0.0,
+          0.0391764705882353
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 102,
+            "brier": 0.24495920669723395,
+            "bias_pp": -8.97634356423975,
+            "logloss": 0.6866903962800508
+          },
+          "legacy": {
+            "n": 102,
+            "brier": 0.24261621568627453,
+            "bias_pp": -7.478431372549017,
+            "logloss": 0.6834865583298253
+          },
+          "market": {
+            "n": 102,
+            "brier": 0.2341479832352941,
+            "bias_pp": -2.9181372549019606,
+            "logloss": 0.6602498641122392
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0023429910109594386,
+            "ci95": [
+              -0.0005937346207130858,
+              0.00519404330377941
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.010811223461939828,
+            "ci95": [
+              -0.012107293429495548,
+              0.033840608232682735
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 102,
+            "brier": 0.21913031604682892,
+            "bias_pp": -6.799056331713123,
+            "logloss": 0.6326971631340859
+          },
+          "legacy": {
+            "n": 102,
+            "brier": 0.2169566666666667,
+            "bias_pp": -5.205882352941179,
+            "logloss": 0.6285089291372724
+          },
+          "market": {
+            "n": 102,
+            "brier": 0.22001248009803925,
+            "bias_pp": -0.8651960784313734,
+            "logloss": 0.6281569762309152
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.002173649380162241,
+            "ci95": [
+              -0.001036248168367455,
+              0.0053429949052231935
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": -0.0008821640512102976,
+            "ci95": [
+              -0.022586403322786087,
+              0.02213801494206381
+            ]
+          }
+        }
+      }
+    },
+    "week_2": {
+      "fixtures": 39,
+      "matched_exact_quote_n": 36,
+      "same_input_matched_quote_n": 36,
+      "new_pick_changed_vs_stored": 9,
+      "new_pick_changed_vs_legacy_same_input": 2,
+      "new_gate_changed_vs_legacy_same_input": 2,
+      "new_gate_changed_vs_stored": 5,
+      "all_available": {
+        "old": {
+          "n": 39,
+          "wins": 20,
+          "hit_pct": 51.28205128205128,
+          "gated": 12,
+          "quoted_n": 36,
+          "pnl_units": -8.806000000000001,
+          "roi_pct": -24.461111111111116,
+          "roi_ci95_pct": [
+            -49.46388888888889,
+            0.5089583333333213
+          ],
+          "brier_selected_contract": 0.27095187179487173,
+          "probability_n": 39,
+          "picks": {
+            "Over 2.5": 18,
+            "Under 2.5": 8,
+            "Under 3.5": 10,
+            "Over 3.5": 3
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 39,
+          "wins": 20,
+          "hit_pct": 51.28205128205128,
+          "gated": 15,
+          "quoted_n": 36,
+          "pnl_units": -10.236,
+          "roi_pct": -28.433333333333334,
+          "roi_ci95_pct": [
+            -52.000555555555565,
+            -4.63326388888889
+          ],
+          "brier_selected_contract": 0.2894009999999999,
+          "probability_n": 39,
+          "picks": {
+            "Over 2.5": 16,
+            "Under 2.5": 3,
+            "Under 3.5": 17,
+            "Over 3.5": 3
+          }
+        },
+        "latest": {
+          "n": 39,
+          "wins": 20,
+          "hit_pct": 51.28205128205128,
+          "gated": 17,
+          "quoted_n": 36,
+          "pnl_units": -10.236,
+          "roi_pct": -28.433333333333334,
+          "roi_ci95_pct": [
+            -52.000555555555565,
+            -4.63326388888889
+          ],
+          "brier_selected_contract": 0.30072400800491667,
+          "probability_n": 39,
+          "picks": {
+            "Over 2.5": 18,
+            "Under 2.5": 3,
+            "Under 3.5": 17,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 36,
+          "wins": 18,
+          "hit_pct": 50.0,
+          "gated": 12,
+          "quoted_n": 36,
+          "pnl_units": -8.806000000000001,
+          "roi_pct": -24.461111111111116,
+          "roi_ci95_pct": [
+            -49.46388888888889,
+            0.5089583333333213
+          ],
+          "brier_selected_contract": 0.2753271388888889,
+          "probability_n": 36,
+          "picks": {
+            "Over 2.5": 16,
+            "Under 2.5": 7,
+            "Under 3.5": 10,
+            "Over 3.5": 3
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 36,
+          "wins": 18,
+          "hit_pct": 50.0,
+          "gated": 15,
+          "quoted_n": 36,
+          "pnl_units": -10.236,
+          "roi_pct": -28.433333333333334,
+          "roi_ci95_pct": [
+            -52.000555555555565,
+            -4.63326388888889
+          ],
+          "brier_selected_contract": 0.2874214722222222,
+          "probability_n": 36,
+          "picks": {
+            "Over 2.5": 14,
+            "Under 2.5": 3,
+            "Under 3.5": 16,
+            "Over 3.5": 3
+          }
+        },
+        "latest": {
+          "n": 36,
+          "wins": 18,
+          "hit_pct": 50.0,
+          "gated": 17,
+          "quoted_n": 36,
+          "pnl_units": -10.236,
+          "roi_pct": -28.433333333333334,
+          "roi_ci95_pct": [
+            -52.000555555555565,
+            -4.63326388888889
+          ],
+          "brier_selected_contract": 0.29832098725471684,
+          "probability_n": 36,
+          "picks": {
+            "Over 2.5": 16,
+            "Under 2.5": 3,
+            "Under 3.5": 16,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 24,
+          "wins": 9,
+          "hit_pct": 37.5,
+          "gated": 0,
+          "quoted_n": 24,
+          "pnl_units": -9.120000000000001,
+          "roi_pct": -37.99999999999999,
+          "roi_ci95_pct": [
+            -69.37708333333335,
+            -4.8750000000000036
+          ],
+          "brier_selected_contract": 0.31818216666666665,
+          "probability_n": 24,
+          "picks": {
+            "Under 2.5": 6,
+            "Under 3.5": 5,
+            "Over 2.5": 10,
+            "Over 3.5": 3
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 21,
+          "wins": 6,
+          "hit_pct": 28.57142857142857,
+          "gated": 0,
+          "quoted_n": 21,
+          "pnl_units": -11.16,
+          "roi_pct": -53.142857142857146,
+          "roi_ci95_pct": [
+            -83.66666666666667,
+            -19.142857142857142
+          ],
+          "brier_selected_contract": 0.34849771428571424,
+          "probability_n": 21,
+          "picks": {
+            "Under 2.5": 3,
+            "Under 3.5": 7,
+            "Over 2.5": 8,
+            "Over 3.5": 3
+          }
+        },
+        "latest": {
+          "n": 19,
+          "wins": 6,
+          "hit_pct": 31.57894736842105,
+          "gated": 0,
+          "quoted_n": 19,
+          "pnl_units": -9.16,
+          "roi_pct": -48.21052631578947,
+          "roi_ci95_pct": [
+            -81.94736842105263,
+            -12.103947368421071
+          ],
+          "brier_selected_contract": 0.3566204462934714,
+          "probability_n": 19,
+          "picks": {
+            "Under 2.5": 3,
+            "Under 3.5": 7,
+            "Over 2.5": 8,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 36,
+          "wins": 18,
+          "hit_pct": 50.0,
+          "gated": 15,
+          "quoted_n": 36,
+          "pnl_units": -10.236,
+          "roi_pct": -28.433333333333334,
+          "roi_ci95_pct": [
+            -52.000555555555565,
+            -4.63326388888889
+          ],
+          "brier_selected_contract": 0.2874214722222222,
+          "probability_n": 36,
+          "picks": {
+            "Over 2.5": 14,
+            "Under 2.5": 3,
+            "Under 3.5": 16,
+            "Over 3.5": 3
+          }
+        },
+        "latest": {
+          "n": 36,
+          "wins": 18,
+          "hit_pct": 50.0,
+          "gated": 17,
+          "quoted_n": 36,
+          "pnl_units": -10.236,
+          "roi_pct": -28.433333333333334,
+          "roi_ci95_pct": [
+            -52.000555555555565,
+            -4.63326388888889
+          ],
+          "brier_selected_contract": 0.29832098725471684,
+          "probability_n": 36,
+          "picks": {
+            "Over 2.5": 16,
+            "Under 2.5": 3,
+            "Under 3.5": 16,
+            "Over 3.5": 1
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 36,
+        "pnl_units": -0.040000000000000036,
+        "per_fixture_delta": -0.0011111111111111122,
+        "ci95": [
+          -0.1525,
+          0.15057638888888858
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 36,
+        "pnl_units": 2.0,
+        "per_fixture_delta": 0.05555555555555555,
+        "ci95": [
+          0.0,
+          0.1388888888888889
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 36,
+            "brier": 0.2812753477264675,
+            "bias_pp": 3.0135620327317607,
+            "logloss": 0.7604653266367892
+          },
+          "legacy": {
+            "n": 36,
+            "brier": 0.2839975555555555,
+            "bias_pp": 4.583333333333332,
+            "logloss": 0.7677290106663199
+          },
+          "market": {
+            "n": 36,
+            "brier": 0.2329168358333333,
+            "bias_pp": 5.9275,
+            "logloss": 0.6592241419604313
+          },
+          "canonical_minus_legacy": {
+            "mean": -0.00272220782908798,
+            "ci95": [
+              -0.008391796524972192,
+              0.0028639223101463492
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.04835851189313424,
+            "ci95": [
+              0.013803567878100054,
+              0.08476237179484297
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 36,
+            "brier": 0.2394599850963428,
+            "bias_pp": 4.160585104801387,
+            "logloss": 0.6771629504576696
+          },
+          "legacy": {
+            "n": 36,
+            "brier": 0.24424100000000004,
+            "bias_pp": 5.916666666666665,
+            "logloss": 0.6858981345965809
+          },
+          "market": {
+            "n": 36,
+            "brier": 0.21950990805555556,
+            "bias_pp": 6.4191666666666665,
+            "logloss": 0.6321961830213314
+          },
+          "canonical_minus_legacy": {
+            "mean": -0.0047810149036572065,
+            "ci95": [
+              -0.010776151981962368,
+              0.0012340035030919325
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.019950077040787256,
+            "ci95": [
+              -0.016064114013465764,
+              0.05858544831957428
+            ]
+          }
+        }
+      }
+    },
+    "week_3": {
+      "fixtures": 131,
+      "matched_exact_quote_n": 123,
+      "same_input_matched_quote_n": 123,
+      "new_pick_changed_vs_stored": 39,
+      "new_pick_changed_vs_legacy_same_input": 7,
+      "new_gate_changed_vs_legacy_same_input": 11,
+      "new_gate_changed_vs_stored": 31,
+      "all_available": {
+        "old": {
+          "n": 131,
+          "wins": 87,
+          "hit_pct": 66.41221374045801,
+          "gated": 61,
+          "quoted_n": 123,
+          "pnl_units": 2.8859999999999983,
+          "roi_pct": 2.3463414634146336,
+          "roi_ci95_pct": [
+            -11.136849593495937,
+            16.05711382113821
+          ],
+          "brier_selected_contract": 0.23848219847328245,
+          "probability_n": 131,
+          "picks": {
+            "Under 3.5": 38,
+            "Under 2.5": 23,
+            "Over 2.5": 66,
+            "Over 3.5": 4
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 131,
+          "wins": 77,
+          "hit_pct": 58.778625954198475,
+          "gated": 61,
+          "quoted_n": 123,
+          "pnl_units": -18.94,
+          "roi_pct": -15.398373983739837,
+          "roi_ci95_pct": [
+            -28.132601626016264,
+            -2.264593495934966
+          ],
+          "brier_selected_contract": 0.2443612748091603,
+          "probability_n": 131,
+          "picks": {
+            "Under 3.5": 55,
+            "Under 2.5": 16,
+            "Over 2.5": 55,
+            "Over 3.5": 5
+          }
+        },
+        "latest": {
+          "n": 131,
+          "wins": 74,
+          "hit_pct": 56.48854961832062,
+          "gated": 64,
+          "quoted_n": 123,
+          "pnl_units": -23.979,
+          "roi_pct": -19.495121951219517,
+          "roi_ci95_pct": [
+            -32.27262195121951,
+            -6.442906504065045
+          ],
+          "brier_selected_contract": 0.25283291716319595,
+          "probability_n": 131,
+          "picks": {
+            "Under 3.5": 54,
+            "Under 2.5": 19,
+            "Over 2.5": 55,
+            "Over 3.5": 3
+          }
+        }
+      },
+      "matched_quotes": {
+        "old": {
+          "n": 123,
+          "wins": 81,
+          "hit_pct": 65.85365853658537,
+          "gated": 61,
+          "quoted_n": 123,
+          "pnl_units": 2.8859999999999983,
+          "roi_pct": 2.3463414634146336,
+          "roi_ci95_pct": [
+            -11.136849593495937,
+            16.05711382113821
+          ],
+          "brier_selected_contract": 0.24048175609756095,
+          "probability_n": 123,
+          "picks": {
+            "Under 3.5": 37,
+            "Under 2.5": 23,
+            "Over 2.5": 60,
+            "Over 3.5": 3
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 123,
+          "wins": 71,
+          "hit_pct": 57.72357723577236,
+          "gated": 61,
+          "quoted_n": 123,
+          "pnl_units": -18.94,
+          "roi_pct": -15.398373983739837,
+          "roi_ci95_pct": [
+            -28.132601626016264,
+            -2.264593495934966
+          ],
+          "brier_selected_contract": 0.24823244715447154,
+          "probability_n": 123,
+          "picks": {
+            "Under 3.5": 55,
+            "Under 2.5": 15,
+            "Over 2.5": 48,
+            "Over 3.5": 5
+          }
+        },
+        "latest": {
+          "n": 123,
+          "wins": 68,
+          "hit_pct": 55.28455284552846,
+          "gated": 64,
+          "quoted_n": 123,
+          "pnl_units": -23.979,
+          "roi_pct": -19.495121951219517,
+          "roi_ci95_pct": [
+            -32.27262195121951,
+            -6.442906504065045
+          ],
+          "brier_selected_contract": 0.25711185669326664,
+          "probability_n": 123,
+          "picks": {
+            "Under 3.5": 54,
+            "Under 2.5": 18,
+            "Over 2.5": 48,
+            "Over 3.5": 3
+          }
+        }
+      },
+      "matched_quotes_ungated_each_arm": {
+        "old": {
+          "n": 62,
+          "wins": 33,
+          "hit_pct": 53.2258064516129,
+          "gated": 0,
+          "quoted_n": 62,
+          "pnl_units": -7.104000000000001,
+          "roi_pct": -11.458064516129033,
+          "roi_ci95_pct": [
+            -32.80072580645161,
+            10.063346774193537
+          ],
+          "brier_selected_contract": 0.2661806935483871,
+          "probability_n": 62,
+          "picks": {
+            "Under 3.5": 10,
+            "Under 2.5": 19,
+            "Over 2.5": 30,
+            "Over 3.5": 3
+          }
+        },
+        "legacy_reconstructed": {
+          "n": 62,
+          "wins": 28,
+          "hit_pct": 45.16129032258064,
+          "gated": 0,
+          "quoted_n": 62,
+          "pnl_units": -15.801,
+          "roi_pct": -25.48548387096774,
+          "roi_ci95_pct": [
+            -46.79362903225806,
+            -4.175766129032261
+          ],
+          "brier_selected_contract": 0.29283677419354837,
+          "probability_n": 62,
+          "picks": {
+            "Under 3.5": 18,
+            "Under 2.5": 12,
+            "Over 2.5": 27,
+            "Over 3.5": 5
+          }
+        },
+        "latest": {
+          "n": 59,
+          "wins": 24,
+          "hit_pct": 40.67796610169492,
+          "gated": 0,
+          "quoted_n": 59,
+          "pnl_units": -20.084,
+          "roi_pct": -34.0406779661017,
+          "roi_ci95_pct": [
+            -54.98326271186441,
+            -13.107203389830527
+          ],
+          "brier_selected_contract": 0.30976332520183136,
+          "probability_n": 59,
+          "picks": {
+            "Under 3.5": 20,
+            "Under 2.5": 14,
+            "Over 2.5": 22,
+            "Over 3.5": 3
+          }
+        }
+      },
+      "same_input_matched_quotes": {
+        "legacy_reconstructed": {
+          "n": 123,
+          "wins": 71,
+          "hit_pct": 57.72357723577236,
+          "gated": 61,
+          "quoted_n": 123,
+          "pnl_units": -18.94,
+          "roi_pct": -15.398373983739837,
+          "roi_ci95_pct": [
+            -28.132601626016264,
+            -2.264593495934966
+          ],
+          "brier_selected_contract": 0.24823244715447154,
+          "probability_n": 123,
+          "picks": {
+            "Under 3.5": 55,
+            "Under 2.5": 15,
+            "Over 2.5": 48,
+            "Over 3.5": 5
+          }
+        },
+        "latest": {
+          "n": 123,
+          "wins": 68,
+          "hit_pct": 55.28455284552846,
+          "gated": 64,
+          "quoted_n": 123,
+          "pnl_units": -23.979,
+          "roi_pct": -19.495121951219517,
+          "roi_ci95_pct": [
+            -32.27262195121951,
+            -6.442906504065045
+          ],
+          "brier_selected_contract": 0.25711185669326664,
+          "probability_n": 123,
+          "picks": {
+            "Under 3.5": 54,
+            "Under 2.5": 18,
+            "Over 2.5": 48,
+            "Over 3.5": 3
+          }
+        }
+      },
+      "paired_ungated_policy_delta_vs_old": {
+        "n": 123,
+        "pnl_units": -12.98,
+        "per_fixture_delta": -0.10552845528455285,
+        "ci95": [
+          -0.18998455284552843,
+          -0.020637398373983807
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "paired_ungated_policy_delta_vs_legacy_reconstructed": {
+        "n": 123,
+        "pnl_units": -4.2829999999999995,
+        "per_fixture_delta": -0.03482113821138211,
+        "ci95": [
+          -0.07996016260162603,
+          0.008749796747967453
+        ],
+        "definition": "1u only when ungated; gated=0; same fixture denominator; not actual Best Bet"
+      },
+      "fixed_contracts": {
+        "2.5": {
+          "canonical": {
+            "n": 123,
+            "brier": 0.2574362373356869,
+            "bias_pp": -10.01132687061745,
+            "logloss": 0.7066599517055373
+          },
+          "legacy": {
+            "n": 123,
+            "brier": 0.255345162601626,
+            "bias_pp": -8.483739837398376,
+            "logloss": 0.7018048185072598
+          },
+          "market": {
+            "n": 123,
+            "brier": 0.23491994910569106,
+            "bias_pp": -8.776422764227643,
+            "logloss": 0.6618225757619949
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0020910747340609024,
+            "ci95": [
+              -0.0005866233504138607,
+              0.004680132943485939
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.022516288229995858,
+            "ci95": [
+              0.0035520898085037887,
+              0.04188875157569766
+            ]
+          }
+        },
+        "3.5": {
+          "canonical": {
+            "n": 123,
+            "brier": 0.2433168618251034,
+            "bias_pp": -7.223041443532592,
+            "logloss": 0.6871013770326672
+          },
+          "legacy": {
+            "n": 123,
+            "brier": 0.24197504878048778,
+            "bias_pp": -5.550406504065042,
+            "logloss": 0.6832671787768011
+          },
+          "market": {
+            "n": 123,
+            "brier": 0.22436194373983734,
+            "bias_pp": -7.329918699186991,
+            "logloss": 0.6387644387389579
+          },
+          "canonical_minus_legacy": {
+            "mean": 0.0013418130446155789,
+            "ci95": [
+              -0.0019997185298455903,
+              0.004491193858864968
+            ]
+          },
+          "canonical_minus_market": {
+            "mean": 0.018954918085265986,
+            "ci95": [
+              4.598417193550409e-05,
+              0.03812575520737028
+            ]
+          }
+        }
+      }
+    }
+  },
+  "errors": [],
+  "limitations": [
+    "Snapshot selector historis lengkap tidak tersedia. Ini rekonstruksi retrospektif, bukan replay identik atas prediksi yang dahulu dipublikasikan.",
+    "Kedua versi rekonstruksi memakai engine/config terbaru yang sama; versi smile/logit hanya mengembalikan koreksi probabilitas lama, bukan seluruh kode historis.",
+    "Input lambda tersedia tidak berarti seluruh input historis lengkap. Provenance waktu yang tidak diketahui tetap dilaporkan.",
+    "Riwayat pertandingan difilter sebelum kickoff. Rekonstruksi ini tidak menjamin seluruh informasi sudah tersedia tepat pada jam prediksi lama dibuat. Persiapan upstream berjalan dalam mode backtest tanpa odds; odds arsip diinjeksi pada batas input model.",
+    "Exact quote hanya dipakai bila waktunya mendahului kickoff dan tidak melewati waktu prediksi. Perbandingan tiga versi juga mensyaratkan odds lama tersimpan sama dengan quote valid untuk line aslinya.",
+    "Yang dibandingkan adalah output selector Python. LLM, readiness dan keputusan final Best Bet tidak diregenerasi. Ungated tidak otomatis eligible Best Bet; P/L adalah simulasi stake 1 unit.",
+    "Skor memakai database lokal seperti analisis awal; pemisahan extra time dan skor provider tidak diverifikasi ulang secara eksternal.",
+    "Interval 95% memakai bootstrap per fixture, 10.000 pengulangan dengan seed tetap; bukan bukti validasi di periode baru.",
+    "Tidak ada tuning threshold, penulisan ke production, permintaan odds live, atau penggantian data historis dengan statistik tim terkini."
+  ]
+}

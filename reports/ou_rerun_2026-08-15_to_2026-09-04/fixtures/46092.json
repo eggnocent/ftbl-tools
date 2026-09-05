@@ -1,0 +1,260 @@
+{
+  "match_id": 46092,
+  "prediction_id": 302334,
+  "fixture": "Marseille vs Strasbourg",
+  "match_date": "2026-08-22 01:45:00.000000",
+  "league": "Ligue 1",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.711",
+    "is_gated": "0",
+    "entry_odds": "1.51",
+    "pnl": "0.51",
+    "model_probability": 0.728
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.25,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 2.253,
+        "xg_per_match": 2.043
+      },
+      "matches_played": 0,
+      "stats_source": "Ligue 1",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.632,
+        "xg_per_match": 1.67
+      },
+      "matches_played": 0,
+      "stats_source": "Ligue 1",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 2.04,
+  "lambda_away": 1.63,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.7097978529020215,
+    "confidence": 0.711,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 8.5,
+    "entry_odds": 1.51,
+    "market_probability": 0.6245,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.51,
+    "canonical_ev": 0.07179476,
+    "brier": 0.08421728618027677,
+    "ungated_strategy_pnl": 0.51,
+    "reasoning": "λ_sum=3.67 H2H avg=2.4 O2.5%=40% GAP=59.9% blend=63.2% DCI=0.27(3c); Over 2.5 model=71.0% vs implied=62.5% → edge=+8.5%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.67
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 63.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 2.4
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.8674999999999997
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.2727,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 70.97978529020214
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.711,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.731,
+    "confidence": 0.711,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 10.6,
+    "entry_odds": 1.51,
+    "market_probability": 0.6245,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.51,
+    "canonical_ev": 0.07179476,
+    "brier": 0.07236100000000001,
+    "ungated_strategy_pnl": 0.51,
+    "reasoning": "λ_sum=3.67 H2H avg=2.4 O2.5%=40% GAP=59.9% blend=63.9% DCI=0.27(3c); Over 2.5 model=73.1% vs implied=62.5% → edge=+10.6%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.67
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 63.9
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 2.4
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 2.8674999999999997
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.2727,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 73.1
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.711,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "cde1262587624108ac72b566a5195f5118d6e2775831e6543bc2bad728f006b2",
+  "total_goals": 4,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.7097978529020215,
+      "legacy": 0.731,
+      "market": 0.6245
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.4999872550001275,
+      "legacy": 0.528,
+      "market": 0.4052
+    }
+  },
+  "seconds": 17.69
+}

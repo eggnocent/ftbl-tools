@@ -1,0 +1,254 @@
+{
+  "match_id": 46427,
+  "prediction_id": 301524,
+  "fixture": "CF Montréal vs D.C. United",
+  "match_date": "2026-08-16 06:30:00.000000",
+  "league": "MLS",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 3.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.498",
+    "pnl": "0.498",
+    "model_probability": 0.642
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.2519,
+        "xg_per_match": 0.7833
+      },
+      "matches_played": 18,
+      "stats_source": "MLS",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.1737,
+        "xg_per_match": 0.9933
+      },
+      "matches_played": 18,
+      "stats_source": "MLS",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.48,
+  "lambda_away": 1.46,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.66111949,
+    "confidence": 0.685,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 2.5,
+    "entry_odds": 1.498,
+    "market_probability": 0.6362,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.498,
+    "canonical_ev": -0.009643,
+    "brier": 0.11484000005786008,
+    "ungated_strategy_pnl": 0.498,
+    "reasoning": "λ_sum=2.94 H2H avg=3.4 O2.5%=40% GAP=43.9% blend=47.6% DCI=0.47(2c); Under 3.5 model=66.1% vs implied=63.6% → edge=+2.5%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.94
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 47.6
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.4
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.4698,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 66.111949
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": false,
+        "confidence": 0.685,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.642,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge +0.6% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": 0.6,
+    "entry_odds": 1.498,
+    "market_probability": 0.6362,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.498,
+    "canonical_ev": -0.009643,
+    "brier": 0.128164,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.94 H2H avg=3.4 O2.5%=40% GAP=43.9% blend=48.1% DCI=0.47(2c); Under 3.5 model=64.2% vs implied=63.6% → edge=+0.6% [FLOORED] [GATED: OU-EdgeFloor: edge +0.6% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.94
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 48.1
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 3.4
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.4698,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 64.2
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "5c117f70fa0a8b04cee79f1f121304f483cc3e89bb6b6ef0ad784d126bd3a4c2",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.56277682,
+      "legacy": 0.58,
+      "market": 0.5698
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.3388805100000001,
+      "legacy": 0.358,
+      "market": 0.3638
+    }
+  },
+  "seconds": 20.01
+}

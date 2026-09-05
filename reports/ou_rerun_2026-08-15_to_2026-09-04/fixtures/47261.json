@@ -1,0 +1,260 @@
+{
+  "match_id": 47261,
+  "prediction_id": 303264,
+  "fixture": "Mjällby AIF vs Djurgården",
+  "match_date": "2026-09-04 00:00:00.000000",
+  "league": "Allsvenskan",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "LOSS",
+    "confidence": "0.711",
+    "is_gated": "0",
+    "entry_odds": "1.66",
+    "pnl": "-1",
+    "model_probability": 0.7170000000000001
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": 2.059,
+        "xg_home_pm": 2.123,
+        "xg_per_match": 1.9767
+      },
+      "matches_played": 16,
+      "stats_source": "Allsvenskan",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": 2.597,
+        "xg_away_pm": 2.359,
+        "xg_per_match": 2.435
+      },
+      "matches_played": 17,
+      "stats_source": "Allsvenskan",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.63,
+  "lambda_away": 2.33,
+  "cup": false,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.7279582627204172,
+    "confidence": 0.711,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 15.6,
+    "entry_odds": 1.66,
+    "market_probability": 0.5718,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.20841072,
+    "brier": 0.5299232322629279,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=3.96 H2H avg=3.2 O2.5%=60% GAP=69.7% blend=70.6% DCI=0.16(2c); Over 2.5 model=72.8% vs implied=57.2% → edge=+15.6%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.96
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 70.6
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 3.362
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.16,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 72.79582627204172
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.711,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.741,
+    "confidence": 0.711,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "AVAILABLE",
+    "best_bet_eligible": true,
+    "edge": 16.9,
+    "entry_odds": 1.66,
+    "market_probability": 0.5718,
+    "actual": 0,
+    "outcome": "LOSS",
+    "pnl": -1.0,
+    "canonical_ev": 0.20841072,
+    "brier": 0.549081,
+    "ungated_strategy_pnl": -1.0,
+    "reasoning": "λ_sum=3.96 H2H avg=3.2 O2.5%=60% GAP=69.7% blend=71.0% DCI=0.16(2c); Over 2.5 model=74.1% vs implied=57.2% → edge=+16.9%",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 3.96
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": 71.0
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 3.2
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 3.362
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.16,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 74.1
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.711,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "a59691b481e8232e08a469ec6094466b03592d76c50ec12af755c4196011b54c",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.7279582627204172,
+      "legacy": 0.741,
+      "market": 0.5718
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.5404817345951826,
+      "legacy": 0.5579999999999999,
+      "market": 0.3471
+    }
+  },
+  "seconds": 34.18
+}

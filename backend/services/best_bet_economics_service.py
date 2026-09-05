@@ -67,16 +67,19 @@ def _execution_status(item: dict, market_odds: dict, *, policy_excluded: bool = 
     must already identify the selected exact quote; otherwise an old result
     dictionary could manufacture an executable candidate after selection.
     """
+    observed = item.get("quote_observed_at")
+    if not item.get("probability_policy_version", "").startswith("ou_"):
+        observed = observed or market_odds.get("fetched_at")
     status = economics_status(
         execution_status=item.get("execution_status"),
         entry_odds=item.get("entry_odds"),
         quote_source=item.get("quote_source"),
-        quote_observed_at=item.get("quote_observed_at") or market_odds.get("fetched_at"),
+        quote_observed_at=observed,
         quote_stale=bool(item.get("quote_stale") or market_odds.get("quote_stale")),
         policy_excluded=policy_excluded,
     )
     item["economics_status"] = status
-    item["quote_observed_at"] = item.get("quote_observed_at") or market_odds.get("fetched_at")
+    item["quote_observed_at"] = observed
     item["best_bet_eligible"] = status == AVAILABLE and not bool(item.get("gated"))
     return status
 
@@ -269,7 +272,13 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
                 else "BEST_BET_EXCLUDED_FOR_MATCH"
             ]
         return True
-    totals = _normalise_margins((result.get("poisson_probs") or {}).get("total_distribution"))
+    from backend.core.ou_probability import settlement as canonical_ou_settlement
+    _raw_totals = (result.get("poisson_probs") or {}).get("total_distribution")
+    try:
+        canonical_ou_settlement(_raw_totals, "Over", 2.5)
+        totals = _normalise_margins(_raw_totals)
+    except (ValueError, TypeError):
+        totals = {}
     # `over_under` juga bisa di-exclude dinamis (4 titik di `market_service`),
     # dan ia dibangun DI LUAR loop kandidat — jadi guard-nya harus dipasang di
     # sini juga, kalau tidak jalur ini jadi satu-satunya yang bocor.

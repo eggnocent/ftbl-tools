@@ -312,6 +312,7 @@ def _compute_ensemble_markets(
         p_over = sum(v for (h, a), v in matrix.items() if h + a > line)
         ou_table[str(line)] = round(p_over * 100, 1)
 
+    canonical_ou_table = dict(ou_table)
     # ── Divos (2020) Intensity Smile Correction ─────────────────────────────────
     # Dari 25.464 pertandingan: distribusi skor sepakbola memiliki heavy tail vs
     # Poisson murni. Implied intensity market meningkat dengan strike K:
@@ -336,6 +337,7 @@ def _compute_ensemble_markets(
         p_hi = sum(v for (h, a), v in matrix.items() if h + a > hi)
         at_table[str(line)] = round((p_lo + p_hi) / 2 * 100, 1)
 
+    canonical_at_table = dict(at_table)
     # Asian Total quarter lines juga di-correct untuk lines ≥ 2.75
     _SMILE_AT = {2.75: 1.024, 3.25: 1.047, 3.75: 1.062, 4.25: 1.076}
     for _ls, _cf in _SMILE_AT.items():
@@ -343,6 +345,9 @@ def _compute_ensemble_markets(
         if _key in at_table:
             _factor = (1.0 + (_cf - 1.0) * _smile_attenuation) if _SMILE_ON else 1.0
             at_table[_key] = round(min(99.0, at_table[_key] * _factor), 1)
+
+    legacy_ou_table, legacy_at_table = ou_table, at_table
+    ou_table, at_table = canonical_ou_table, canonical_at_table
 
     eu_table = {}
     for line in [-2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]:
@@ -402,6 +407,7 @@ def _compute_ensemble_markets(
         "expected_margin": round(_exp_margin, 3),
         "margin_distribution": _margin_distribution,
         "total_distribution": _total_distribution,
+        "ou_legacy_diagnostic": {"ou_table": legacy_ou_table, "at_table": legacy_at_table},
         "model_used":  model_used,
         "var_home":    var_home,
         "var_away":    var_away,

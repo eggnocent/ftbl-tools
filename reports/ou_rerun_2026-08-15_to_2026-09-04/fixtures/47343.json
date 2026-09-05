@@ -1,0 +1,264 @@
+{
+  "match_id": 47343,
+  "prediction_id": 303174,
+  "fixture": "HEBC HAMBURG vs Borussia Dortmund",
+  "match_date": "2026-09-02 01:45:00.000000",
+  "league": "DFB-Pokal",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Over 2.5",
+    "outcome": "WIN",
+    "confidence": "0.62",
+    "is_gated": "0",
+    "entry_odds": "",
+    "pnl": "",
+    "model_probability": 0.5589999999999999
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    6.0,
+    6.5,
+    6.75,
+    7.0,
+    7.25,
+    7.5,
+    7.75,
+    8.0,
+    8.25,
+    8.5,
+    8.75,
+    9.0,
+    9.25,
+    9.5,
+    9.75,
+    10.0,
+    10.25,
+    10.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "competition_context",
+    "team_stats_cutover",
+    "domestic_cup_input_scope",
+    "domestic_cup_policy",
+    "domestic_cup_strength_shadow",
+    "domestic_cup_match_state",
+    "domestic_cup_match_state_shadow",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": false,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": null,
+        "xg_per_match": null
+      },
+      "matches_played": 0,
+      "stats_source": "DFB-Pokal",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.827,
+        "xg_per_match": 1.994
+      },
+      "matches_played": 0,
+      "stats_source": "Bundesliga",
+      "source_observed_at": null
+    },
+    "status": "DEFAULT_LAMBDA_INPUT"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.21,
+  "lambda_away": 1.64,
+  "cup": true,
+  "latest": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.5430835554308354,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "UNAVAILABLE_MISSING_EXACT_QUOTE",
+    "best_bet_eligible": false,
+    "edge": 0.0,
+    "entry_odds": null,
+    "market_probability": null,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": null,
+    "canonical_ev": null,
+    "brier": 0.20877263731772644,
+    "ungated_strategy_pnl": null,
+    "reasoning": "λ_sum=2.85 H2H avg=0.0 O2.5%=0% DCI=0.49(2c); Over 2.5 model=54.3% vs implied=53.0% → edge=+0.0% [OU-line-no-quote src=constant: exact quote tidak tersedia, edge di-nol-kan]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.8499999999999996
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": null
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 0.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.4944,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 54.30835554308354
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Over 2.5",
+    "direction": "Over",
+    "line": 2.5,
+    "model_probability": 0.5589999999999999,
+    "confidence": 0.62,
+    "gated": false,
+    "gate_reason": null,
+    "economics_status": "UNAVAILABLE_MISSING_EXACT_QUOTE",
+    "best_bet_eligible": false,
+    "edge": 0.0,
+    "entry_odds": null,
+    "market_probability": null,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": null,
+    "canonical_ev": null,
+    "brier": 0.19448100000000004,
+    "ungated_strategy_pnl": null,
+    "reasoning": "λ_sum=2.85 H2H avg=0.0 O2.5%=0% DCI=0.49(2c); Over 2.5 model=55.9% vs implied=53.0% → edge=+0.0% [OU-line-no-quote src=constant: exact quote tidak tersedia, edge di-nol-kan]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.8499999999999996
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Over",
+        "blend_over_25_pct": null
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Over",
+        "average_total": 0.0
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Over",
+        "implied_total": 0.0
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Over",
+        "score": 0.4944,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Over",
+        "line": "2.5",
+        "model_pct": 55.9
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Over",
+        "line": "2.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Over",
+        "line": "2.5",
+        "gated": false,
+        "confidence": 0.62,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "cc023167b7430cd85f90c7b52bf9dbc8f32b68f40bffae49394623091a50eedc",
+  "total_goals": 5,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 1,
+      "canonical": 0.5430835554308354,
+      "legacy": 0.5589999999999999,
+      "market": null
+    },
+    "3.5": {
+      "actual": 1,
+      "canonical": 0.31987444319874436,
+      "legacy": 0.33799999999999997,
+      "market": null
+    }
+  },
+  "seconds": 19.79
+}

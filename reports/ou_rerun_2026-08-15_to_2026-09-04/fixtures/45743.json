@@ -1,0 +1,260 @@
+{
+  "match_id": 45743,
+  "prediction_id": 303084,
+  "fixture": "Swansea City vs Watford",
+  "match_date": "2026-09-02 01:45:00.000000",
+  "league": "Championship",
+  "status": "RECONSTRUCTED",
+  "old": {
+    "selection": "Under 3.5",
+    "outcome": "WIN",
+    "confidence": "0.52",
+    "is_gated": "1",
+    "entry_odds": "1.28",
+    "pnl": "0.28",
+    "model_probability": 0.6970000000000001
+  },
+  "quote_exclusions": [],
+  "exact_prematch_lines": [
+    0.5,
+    1.0,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.25,
+    2.5,
+    2.75,
+    3.0,
+    3.25,
+    3.5,
+    3.75,
+    4.0,
+    4.25,
+    4.5,
+    4.75,
+    5.0,
+    5.5,
+    6.5,
+    7.5
+  ],
+  "snapshot_feature_keys": [
+    "feature_version",
+    "team_stats",
+    "home_team_stats_selection",
+    "away_team_stats_selection",
+    "history",
+    "lineup",
+    "player_join",
+    "manager",
+    "national_team",
+    "odds",
+    "data_quality",
+    "graph_features_v1",
+    "team_stats_arbitration",
+    "dc_guard",
+    "btts_probability_v3",
+    "prediction_readiness",
+    "best_bet_selection",
+    "llm_signal",
+    "offeff_pit_v1",
+    "lambda_trace_v1"
+  ],
+  "old_input_snapshot_complete": false,
+  "quality": {
+    "home": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_home_pm": 1.403,
+        "xg_per_match": 1.11
+      },
+      "matches_played": 2,
+      "stats_source": "Championship",
+      "source_observed_at": null
+    },
+    "away": {
+      "lambda_input_available": true,
+      "lambda_inputs": {
+        "adj_lambda": null,
+        "xg_away_pm": 1.227,
+        "xg_per_match": 1.21
+      },
+      "matches_played": 2,
+      "stats_source": "Championship",
+      "source_observed_at": null
+    },
+    "status": "RECONSTRUCTED_INPUTS_AVAILABLE"
+  },
+  "historical_pit_provenance": {
+    "historical_strict": true,
+    "teamstats_status": "PIT_PROVENANCE_UNKNOWN",
+    "policy": "omit_mutable_teamstats_without_source_observed_at"
+  },
+  "lambda_home": 1.54,
+  "lambda_away": 1.23,
+  "cup": false,
+  "latest": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.69993589,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -3.1% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -3.1,
+    "entry_odds": 1.28,
+    "market_probability": 0.7306,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.28,
+    "canonical_ev": -0.10408206,
+    "brier": 0.0900384701100921,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.77 H2H avg=1.6 O2.5%=0% GAP=32.1% blend=44.2% DCI=0.55(2c); Under 3.5 model=70.0% vs implied=73.1% → edge=-3.1% [FLOORED] [Totals-Disagree notable Δ=20.1pp conf-0.03] [GATED: OU-EdgeFloor: edge -3.1% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.77
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 44.2
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 1.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.931
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.548,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 69.99358900000001
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "legacy_reconstructed": {
+    "selection": "Under 3.5",
+    "direction": "Under",
+    "line": 3.5,
+    "model_probability": 0.684,
+    "confidence": 0.52,
+    "gated": true,
+    "gate_reason": "OU-EdgeFloor: edge -4.7% < floor +1.5% (no genuine edge)",
+    "economics_status": "POLICY_EXCLUDED",
+    "best_bet_eligible": false,
+    "edge": -4.7,
+    "entry_odds": 1.28,
+    "market_probability": 0.7306,
+    "actual": 1,
+    "outcome": "WIN",
+    "pnl": 0.28,
+    "canonical_ev": -0.10408206,
+    "brier": 0.09985599999999997,
+    "ungated_strategy_pnl": 0.0,
+    "reasoning": "λ_sum=2.77 H2H avg=1.6 O2.5%=0% GAP=32.1% blend=45.1% DCI=0.55(2c); Under 3.5 model=68.4% vs implied=73.1% → edge=-4.7% [FLOORED] [Totals-Disagree notable Δ=21.7pp conf-0.03] [GATED: OU-EdgeFloor: edge -4.7% < floor +1.5% (no genuine edge)]",
+    "rule_trace": [
+      {
+        "rule": "lambda_direction",
+        "direction": "Over",
+        "lambda_sum": 2.77
+      },
+      {
+        "rule": "gap",
+        "enabled": true,
+        "direction": "Under",
+        "blend_over_25_pct": 45.1
+      },
+      {
+        "rule": "h2h",
+        "enabled": true,
+        "direction": "Under",
+        "average_total": 1.6
+      },
+      {
+        "rule": "xga",
+        "enabled": true,
+        "direction": "Under",
+        "implied_total": 1.931
+      },
+      {
+        "rule": "dci",
+        "enabled": true,
+        "direction": "Under",
+        "score": 0.548,
+        "flipped": false
+      },
+      {
+        "rule": "line_scan",
+        "direction": "Under",
+        "line": "3.5",
+        "model_pct": 68.4
+      },
+      {
+        "rule": "pl_redirect",
+        "enabled": true,
+        "direction": "Under",
+        "line": "3.5"
+      },
+      {
+        "rule": "final",
+        "direction": "Under",
+        "line": "3.5",
+        "gated": true,
+        "confidence": 0.52,
+        "cross_market_enabled": true
+      }
+    ]
+  },
+  "input_hash": "9c5824d2fc6fb5c9030c3a26c9adbfe7cd0a6d4abad288f6cd044eeeefc4008a",
+  "total_goals": 2,
+  "fixed_contracts": {
+    "2.5": {
+      "actual": 0,
+      "canonical": 0.5219210000000002,
+      "legacy": 0.5379999999999999,
+      "market": 0.5
+    },
+    "3.5": {
+      "actual": 0,
+      "canonical": 0.30006410999999994,
+      "legacy": 0.316,
+      "market": 0.2694
+    }
+  },
+  "seconds": 14.89
+}
