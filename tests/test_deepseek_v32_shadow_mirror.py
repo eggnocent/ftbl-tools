@@ -340,3 +340,10 @@ def test_observation_has_no_production_economic_output_columns(db):
     forbidden = {"best_bet", "stake", "fair_odds", "expected_return", "edge", "price_edge"}
     assert forbidden.isdisjoint(row.__table__.columns.keys())
     assert row.production_effect == "NONE"
+
+
+def test_raised_policy_skip_is_not_provider_failure(db):
+    def denied(*args, **kwargs):
+        raise ValueError('V32_RESEARCH_SHADOW_ONLY_REQUIRED')
+    row=collect_v32_shadow_observation(db, request=_request(), assessment_runner=denied)
+    assert row.status=='SKIPPED_GOVERNANCE'

@@ -1,0 +1,74 @@
+[
+  {
+    "match_id": 48382,
+    "team": "Jeju SK",
+    "pit_completed_matches": 13,
+    "sc_matches_played": 25,
+    "dvi": 0.52,
+    "cai": 0.065,
+    "dvi_lambda_factor": 1.0006
+  },
+  {
+    "match_id": 48382,
+    "team": "Ulsan HD",
+    "pit_completed_matches": 12,
+    "sc_matches_played": 26,
+    "dvi": 0.538,
+    "cai": 0.158,
+    "dvi_lambda_factor": 1.00114
+  },
+  {
+    "match_id": 48383,
+    "team": "Jeonbuk Hyundai Motors",
+    "pit_completed_matches": 14,
+    "sc_matches_played": 25,
+    "dvi": 1.36,
+    "cai": 0.24,
+    "dvi_lambda_factor": 1.0258
+  },
+  {
+    "match_id": 48383,
+    "team": "Pohang Steelers",
+    "pit_completed_matches": 12,
+    "sc_matches_played": 25,
+    "dvi": 0.92,
+    "cai": 0.069,
+    "dvi_lambda_factor": 1.0126
+  },
+  {
+    "match_id": 48384,
+    "team": "FC Seoul",
+    "pit_completed_matches": 12,
+    "sc_matches_played": 25,
+    "dvi": 0.52,
+    "cai": 0.169,
+    "dvi_lambda_factor": 1.0006
+  },
+  {
+    "match_id": 48384,
+    "team": "Incheon United",
+    "pit_completed_matches": 12,
+    "sc_matches_played": 24,
+    "dvi": 1.0,
+    "cai": 0.037,
+    "dvi_lambda_factor": 1.015
+  },
+  {
+    "match_id": 48385,
+    "team": "Bucheon FC 1995",
+    "pit_completed_matches": 13,
+    "sc_matches_played": 26,
+    "dvi": 1.462,
+    "cai": 0.171,
+    "dvi_lambda_factor": 1.0288599999999999
+  },
+  {
+    "match_id": 48385,
+    "team": "Daejeon Hana Citizen",
+    "pit_completed_matches": 14,
+    "sc_matches_played": 26,
+    "dvi": 1.0,
+    "cai": 0.071,
+    "dvi_lambda_factor": 1.015
+  }
+]

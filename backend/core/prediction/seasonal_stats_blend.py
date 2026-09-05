@@ -121,6 +121,9 @@ def blend_lambda_inputs(
     recorded; the policy remains useful when one provider lacks venue splits.
     """
     result = dict(current)
+    # Provider totals (errors, fast-break goals) retain their own sample even
+    # when PIT coverage supplies a different count for the lambda blend.
+    result.setdefault("sc_matches_played", current.get("matches_played"))
     n_current = max(0, int(completed_matches or 0))
     current_weight = current_season_weight(n_current)
     prior_weight = round(1.0 - current_weight, 4)

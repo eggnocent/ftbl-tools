@@ -239,11 +239,17 @@ def get_last_request_metadata() -> dict:
     return dict(_last_request_metadata.get() or {})
 
 
+def restore_call_metadata(response: dict | None, request: dict | None) -> None:
+    """Transfer provider provenance from a bounded worker to its caller."""
+    _last_response_metadata.set(dict(response or {}))
+    _last_request_metadata.set(dict(request or {}))
+
+
 def _get_openai_client():
     global _openai_client
     if _openai_client is None:
         from openai import OpenAI
-        _openai_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+        _openai_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL, max_retries=0)
         logger.info(f"OpenAI client initialized (model default: {OPENAI_MODEL})")
     return _openai_client
 
@@ -257,7 +263,7 @@ def _get_openai_beta_client():
     if _openai_beta_client is None:
         from openai import OpenAI
         _base = (OPENAI_BASE_URL or "").rstrip("/") + "/beta"
-        _openai_beta_client = OpenAI(api_key=OPENAI_API_KEY, base_url=_base)
+        _openai_beta_client = OpenAI(api_key=OPENAI_API_KEY, base_url=_base, max_retries=0)
         logger.info(f"OpenAI beta client initialized (strict tool-calling, base={_base})")
     return _openai_beta_client
 
@@ -426,10 +432,29 @@ _DEEPSEEK_TRUNCATION_ESCALATION = float(os.getenv("DEEPSEEK_TRUNCATION_ESCALATIO
 
 def _call_with_truncation_retry(create_fn, oai_kwargs: dict, tok_param: str, budget: int | None):
     """create_fn(**oai_kwargs) → resp, retry dgn budget dieskalasi kalau
-    finish_reason=='length'. `budget=None` (thinking OFF, atau caller tanpa
-    num_predict) → jalur pintas TANPA retry (skip guard mahal utk kasus yang tak
-    pernah butuh ini)."""
-    resp = create_fn(**oai_kwargs)
+    finish_reason=='length'. `budget=None` skips truncation retries. Empty
+    structured responses get one retry at the unchanged token cap; every
+    physical request still consumes the shared deadline/attempt budget."""
+    from backend.core.prediction_llm_budget import provider_request_timeout
+    def request():
+        remaining = provider_request_timeout()
+        kwargs = dict(oai_kwargs)
+        if remaining is not None:
+            kwargs["timeout"] = remaining
+        return create_fn(**kwargs)
+
+    resp = request()
+    choice = (getattr(resp, "choices", None) or [None])[0]
+    message = getattr(choice, "message", None)
+    if (oai_kwargs.get("response_format") and message is not None
+            and getattr(choice, "finish_reason", None) == "stop"
+            and not (getattr(message, "content", None) or "").strip()
+            and not getattr(message, "tool_calls", None)):
+        # A completed reasoning-only answer is not structured output. Retry
+        # once with unchanged generation settings and the remaining budget.
+        _log_usage(oai_kwargs.get("model", "unknown"), getattr(resp, "usage", None))
+        reserve_nested_provider_attempt()
+        resp = request()
     if budget is None:
         return resp
     attempt = 0
@@ -446,7 +471,7 @@ def _call_with_truncation_retry(create_fn, oai_kwargs: dict, tok_param: str, bud
         # each hidden truncation retry is a new physical provider request and
         # must consume the same prediction-global budget.
         reserve_nested_provider_attempt()
-        resp = create_fn(**oai_kwargs)
+        resp = request()
     return resp
 
 

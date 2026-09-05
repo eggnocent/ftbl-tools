@@ -2582,6 +2582,11 @@ class PredictionService:
             "DEEPSEEK_PICK" if (result.get("deepseek_best_bet") or {}).get("validated") else "NO_BET",
         )
         enforce_entry_contract(result, match, market_odds)
+        from backend.services.prediction_readiness_service import finalize_best_bet_readiness
+        _prediction_readiness = finalize_best_bet_readiness(_prediction_readiness, result)
+        result["prediction_readiness"] = _prediction_readiness
+        if _feature_snapshot:
+            _feature_snapshot["prediction_readiness"] = _prediction_readiness
         _canary_diag = result.get("production_canary") or {}
         if _canary_diag.get("status") == "CANARY_APPLIED":
             _control_arm = _canary_diag.get("control") or {}
@@ -4873,6 +4878,7 @@ class PredictionService:
             "league": stats.league,
             "stats_source": stats_source,
             "matches_played": stats.matches_played,
+            "sc_matches_played": stats.matches_played,
             "goals_for": stats.goals_for,
             "goals_against": stats.goals_against,
             "xg": stats.xg,
@@ -5101,6 +5107,11 @@ class PredictionService:
         except (TypeError, ValueError):
             return 0, {}
         cutoff_at = min(match.match_date, _now_wib_naive())
+        # Older fixture imports retained provider display labels. Only accept
+        # labels that identify this exact season, never a neighbouring season
+        # merely because its fixture date lies in the same calendar year.
+        from backend.services.match_season_service import matching_season_labels
+        season_labels = matching_season_labels(self.db, scope_league, season)
         from sqlalchemy import and_
         statistics_join = [MatchStatistics.match_id == Match.id]
         if available_as_of is not None:
@@ -5114,7 +5125,7 @@ class PredictionService:
             .filter(
                 Match.league == scope_league,
                 (
-                    (Match.season == season)
+                    (Match.season.in_(season_labels))
                     | (Match.season.is_(None))
                     | (Match.season == "")
                 ),
@@ -5305,6 +5316,8 @@ class PredictionService:
         # Musimnya ikut kompetisi asal juga: kalender Brasil "2026" ≠ "2026-2027"
         # yang di-resolve dari nama cup.
         stats_league = str(stats.get("stats_source") or "") or match.league
+        if stats_league.startswith(("arbitrated:", "diagnostic:")):
+            stats_league = stats.get("stats_competition") or stats.get("league") or match.league
         season_for_stats = self._resolve_season(stats_league) or season
         if stats_league != match.league:
             logger.info(
@@ -5318,6 +5331,7 @@ class PredictionService:
             available_as_of=available_as_of,
         )
         current = dict(stats)
+        current.setdefault("sc_matches_played", stats.get("matches_played"))
         current_xg_matches = int(observed_rates.get("_current_xg_matches") or 0)
         current_home_xg_matches = int(observed_rates.get("_current_home_xg_matches") or 0)
         current_away_xg_matches = int(observed_rates.get("_current_away_xg_matches") or 0)

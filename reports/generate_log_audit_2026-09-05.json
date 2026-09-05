@@ -1,0 +1,1154 @@
+{
+  "scope": "diagnosis_only_read_only_no_generation_or_data_mutation",
+  "match_ids": [
+    47098,
+    48382,
+    48383,
+    48384,
+    48385
+  ],
+  "matches": [
+    {
+      "match_id": 47098,
+      "prediction_rows": [
+        {
+          "id": 303333,
+          "prediction_type": "double_chance",
+          "prediction_value": "X2",
+          "confidence": 0.778,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:07.284799"
+        },
+        {
+          "id": 303332,
+          "prediction_type": "eu_handicap",
+          "prediction_value": "Away +1",
+          "confidence": 0.65,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:07.284794"
+        },
+        {
+          "id": 303331,
+          "prediction_type": "btts",
+          "prediction_value": "Yes",
+          "confidence": 0.561,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:07.284790"
+        },
+        {
+          "id": 303330,
+          "prediction_type": "over_under",
+          "prediction_value": "Under 3.5",
+          "confidence": 0.52,
+          "is_gated": 1,
+          "model_probability": 0.71365119,
+          "created_at": "2026-09-05 07:51:07.284786"
+        },
+        {
+          "id": 303329,
+          "prediction_type": "asian_handicap",
+          "prediction_value": "Home +0.25",
+          "confidence": 0.52,
+          "is_gated": 1,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:07.284781"
+        },
+        {
+          "id": 303328,
+          "prediction_type": "1x2",
+          "prediction_value": "Away",
+          "confidence": 0.57,
+          "is_gated": 0,
+          "model_probability": 0.376,
+          "created_at": "2026-09-05 07:51:07.284775"
+        }
+      ],
+      "team_stats": {
+        "home": {
+          "xg_per_match": 1.103,
+          "xga_per_match": 1.2115,
+          "shots_per_match": 15.5,
+          "possession": null,
+          "home_away_condition": "home",
+          "apps": 8,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "J1 League",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 8,
+            "current_weight": 0.75,
+            "prior_weight": 0.25,
+            "prior_source": "team_prior",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "gf_home_pm": "current_only",
+              "ga_home_pm": "current_only",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended",
+              "gf_away_pm": "current_only",
+              "ga_away_pm": "current_only"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 2,
+              "home_matches": 2,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "native_sofascore",
+              "estimated": false,
+              "confidence_haircut": 0.0
+            }
+          },
+          "source_arbitration": null
+        },
+        "away": {
+          "xg_per_match": 1.302,
+          "xga_per_match": 1.3453,
+          "shots_per_match": 15.5,
+          "possession": null,
+          "home_away_condition": "away",
+          "apps": 7,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "J1 League",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 7,
+            "current_weight": 0.5,
+            "prior_weight": 0.5,
+            "prior_source": "league_prior_fallback",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "gf_home_pm": "current_only",
+              "ga_home_pm": "current_only",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended",
+              "gf_away_pm": "current_only",
+              "ga_away_pm": "current_only"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 2,
+              "home_matches": 1,
+              "away_matches": 1,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "league_prior_fallback",
+              "estimated": false,
+              "confidence_haircut": 0.0
+            }
+          },
+          "source_arbitration": null
+        }
+      },
+      "best_bet_selection": {
+        "status": "NO_CANDIDATE",
+        "candidate": null,
+        "active": null,
+        "suppressed": {
+          "candidate": null,
+          "blocking_reason_codes": [
+            "ROBUST_EV_NO_EXECUTABLE_POSITIVE_CONTRACT"
+          ],
+          "selector_arm": "robust_ev_production"
+        }
+      },
+      "provider_attempts": [
+        {
+          "purpose": "1x2_context",
+          "status": "LATE_RESPONSE",
+          "latency_ms": 129573,
+          "output_tokens": 16222,
+          "reasoning_tokens": 16042,
+          "late_by_ms": 58419
+        }
+      ],
+      "v32_shadow": [
+        {
+          "status": "SKIPPED_GOVERNANCE",
+          "error_detail": null
+        }
+      ],
+      "ou_runs": {
+        "control": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.71365119,
+          "edge": -5.5,
+          "confidence": 0.52
+        },
+        "legacy": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.698,
+          "edge": -7.1,
+          "confidence": 0.52
+        },
+        "published": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.71365119,
+          "edge": -5.5,
+          "confidence": 0.52
+        }
+      }
+    },
+    {
+      "match_id": 48382,
+      "prediction_rows": [
+        {
+          "id": 303339,
+          "prediction_type": "double_chance",
+          "prediction_value": "X2",
+          "confidence": 0.693,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:21.281552"
+        },
+        {
+          "id": 303338,
+          "prediction_type": "eu_handicap",
+          "prediction_value": "Away +1",
+          "confidence": 0.44,
+          "is_gated": 1,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:21.281548"
+        },
+        {
+          "id": 303337,
+          "prediction_type": "btts",
+          "prediction_value": "Yes",
+          "confidence": 0.481,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:21.281544"
+        },
+        {
+          "id": 303336,
+          "prediction_type": "over_under",
+          "prediction_value": "Over 2.5",
+          "confidence": 0.596,
+          "is_gated": 0,
+          "model_probability": 0.5975367059753669,
+          "created_at": "2026-09-05 07:51:21.281540"
+        },
+        {
+          "id": 303335,
+          "prediction_type": "asian_handicap",
+          "prediction_value": "Home +0.25",
+          "confidence": 0.44,
+          "is_gated": 1,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:51:21.281536"
+        },
+        {
+          "id": 303334,
+          "prediction_type": "1x2",
+          "prediction_value": "Away",
+          "confidence": 0.47,
+          "is_gated": 0,
+          "model_probability": 0.392,
+          "created_at": "2026-09-05 07:51:21.281530"
+        }
+      ],
+      "team_stats": {
+        "home": {
+          "xg_per_match": 1.2073,
+          "xga_per_match": 1.3581,
+          "shots_per_match": 12.88,
+          "possession": null,
+          "home_away_condition": "home",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.875
+            }
+          },
+          "source_arbitration": null
+        },
+        "away": {
+          "xg_per_match": 1.4159,
+          "xga_per_match": 1.1851,
+          "shots_per_match": 14.15,
+          "possession": null,
+          "home_away_condition": "away",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.875
+            }
+          },
+          "source_arbitration": null
+        }
+      },
+      "best_bet_selection": {
+        "status": "NO_CANDIDATE",
+        "candidate": null,
+        "active": null,
+        "suppressed": {
+          "candidate": null,
+          "blocking_reason_codes": [
+            "ROBUST_EV_NO_EXECUTABLE_POSITIVE_CONTRACT"
+          ],
+          "selector_arm": "robust_ev_production"
+        }
+      },
+      "provider_attempts": [
+        {
+          "purpose": "1x2_context",
+          "status": "SUCCESS",
+          "latency_ms": 3578,
+          "output_tokens": 416,
+          "reasoning_tokens": 416,
+          "late_by_ms": null
+        }
+      ],
+      "v32_shadow": [
+        {
+          "status": "PROVIDER_FAILURE",
+          "error_detail": "V32_RESEARCH_SHADOW_ONLY_REQUIRED"
+        }
+      ],
+      "ou_runs": {
+        "control": {
+          "prediction": "Over",
+          "line": "2.5",
+          "model_probability": 0.5975367059753669,
+          "edge": 7.0,
+          "confidence": 0.676
+        },
+        "legacy": {
+          "prediction": "Over",
+          "line": "2.5",
+          "model_probability": 0.616,
+          "edge": 8.8,
+          "confidence": 0.685
+        },
+        "published": {
+          "prediction": "Over",
+          "line": "2.5",
+          "model_probability": 0.5975367059753669,
+          "edge": 7.0,
+          "confidence": 0.596
+        }
+      }
+    },
+    {
+      "match_id": 48383,
+      "prediction_rows": [
+        {
+          "id": 303345,
+          "prediction_type": "double_chance",
+          "prediction_value": "1X",
+          "confidence": 0.703,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:01.383414"
+        },
+        {
+          "id": 303344,
+          "prediction_type": "eu_handicap",
+          "prediction_value": "Away +1",
+          "confidence": 0.57,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:01.383410"
+        },
+        {
+          "id": 303343,
+          "prediction_type": "btts",
+          "prediction_value": "No",
+          "confidence": 0.479,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:01.383406"
+        },
+        {
+          "id": 303342,
+          "prediction_type": "over_under",
+          "prediction_value": "Under 2.5",
+          "confidence": 0.605,
+          "is_gated": 0,
+          "model_probability": 0.6085390260853902,
+          "created_at": "2026-09-05 07:54:01.383402"
+        },
+        {
+          "id": 303341,
+          "prediction_type": "asian_handicap",
+          "prediction_value": "Away +0.25",
+          "confidence": 0.498,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:01.383398"
+        },
+        {
+          "id": 303340,
+          "prediction_type": "1x2",
+          "prediction_value": "Home",
+          "confidence": 0.47,
+          "is_gated": 0,
+          "model_probability": 0.42,
+          "created_at": "2026-09-05 07:54:01.383392"
+        }
+      ],
+      "team_stats": {
+        "home": {
+          "xg_per_match": 1.2809,
+          "xga_per_match": 1.2623,
+          "shots_per_match": 15.24,
+          "possession": null,
+          "home_away_condition": "home",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.875
+            }
+          },
+          "source_arbitration": null
+        },
+        "away": {
+          "xg_per_match": 1.122,
+          "xga_per_match": 1.2527,
+          "shots_per_match": 11.08,
+          "possession": null,
+          "home_away_condition": "away",
+          "apps": 1,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 1,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended",
+              "gf_away_pm": "current_only",
+              "ga_away_pm": "current_only"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.875
+            }
+          },
+          "source_arbitration": null
+        }
+      },
+      "best_bet_selection": {
+        "status": "ACTIVE",
+        "candidate": {
+          "market": "asian_handicap",
+          "selection": "Away +0.25",
+          "confidence": 0.498,
+          "edge": 8.8,
+          "reasoning": "Best edge: Away +0.25 → +8.8% (conf=0.56)",
+          "raw_confidence": 0.56
+        },
+        "active": null,
+        "suppressed": {
+          "candidate": null,
+          "blocking_reason_codes": [
+            "ROBUST_EV_NO_EXECUTABLE_POSITIVE_CONTRACT"
+          ],
+          "selector_arm": "robust_ev_production"
+        }
+      },
+      "provider_attempts": [
+        {
+          "purpose": "1x2_context",
+          "status": "LATE_RESPONSE",
+          "latency_ms": 150806,
+          "output_tokens": 18477,
+          "reasoning_tokens": 18302,
+          "late_by_ms": 69538
+        }
+      ],
+      "v32_shadow": [
+        {
+          "status": "SKIPPED_GOVERNANCE",
+          "error_detail": null
+        }
+      ],
+      "ou_runs": {
+        "control": {
+          "prediction": "Under",
+          "line": "2.5",
+          "model_probability": 0.6085390260853902,
+          "edge": 6.5,
+          "confidence": 0.685
+        },
+        "legacy": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.7979999999999999,
+          "edge": 2.9,
+          "confidence": 0.52
+        },
+        "published": {
+          "prediction": "Under",
+          "line": "2.5",
+          "model_probability": 0.6085390260853902,
+          "edge": 6.5,
+          "confidence": 0.605
+        }
+      }
+    },
+    {
+      "match_id": 48384,
+      "prediction_rows": [
+        {
+          "id": 303351,
+          "prediction_type": "double_chance",
+          "prediction_value": "1X",
+          "confidence": 0.703,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:29.330528"
+        },
+        {
+          "id": 303350,
+          "prediction_type": "eu_handicap",
+          "prediction_value": "Home +1",
+          "confidence": 0.44,
+          "is_gated": 1,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:29.330524"
+        },
+        {
+          "id": 303349,
+          "prediction_type": "btts",
+          "prediction_value": "Yes",
+          "confidence": 0.484,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:29.330520"
+        },
+        {
+          "id": 303348,
+          "prediction_type": "over_under",
+          "prediction_value": "Under 3.5",
+          "confidence": 0.44,
+          "is_gated": 1,
+          "model_probability": 0.6587674131753483,
+          "created_at": "2026-09-05 07:54:29.330516"
+        },
+        {
+          "id": 303347,
+          "prediction_type": "asian_handicap",
+          "prediction_value": "Home -0.25",
+          "confidence": 0.543,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:54:29.330512"
+        },
+        {
+          "id": 303346,
+          "prediction_type": "1x2",
+          "prediction_value": "Home",
+          "confidence": 0.54,
+          "is_gated": 0,
+          "model_probability": 0.565,
+          "created_at": "2026-09-05 07:54:29.330507"
+        }
+      ],
+      "team_stats": {
+        "home": {
+          "xg_per_match": 1.7105,
+          "xga_per_match": 1.1627,
+          "shots_per_match": 13.16,
+          "possession": null,
+          "home_away_condition": "home",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.875
+            }
+          },
+          "source_arbitration": null
+        },
+        "away": {
+          "xg_per_match": 1.2995,
+          "xga_per_match": 1.2784,
+          "shots_per_match": 11.67,
+          "possession": null,
+          "home_away_condition": "away",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "league_prior_fallback",
+            "prior_matches": 29,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "league_prior_fallback",
+              "estimated": true,
+              "confidence_haircut": 0.08
+            }
+          },
+          "source_arbitration": null
+        }
+      },
+      "best_bet_selection": {
+        "status": "ACTIVE",
+        "candidate": {
+          "market": "asian_handicap",
+          "selection": "Home -0.25",
+          "confidence": 0.543,
+          "edge": 4.3,
+          "reasoning": "Best edge: Home -0.25 → +4.3% (conf=0.70)",
+          "raw_confidence": 0.7
+        },
+        "active": null,
+        "suppressed": {
+          "candidate": null,
+          "blocking_reason_codes": [
+            "ROBUST_EV_NO_EXECUTABLE_POSITIVE_CONTRACT"
+          ],
+          "selector_arm": "robust_ev_production"
+        }
+      },
+      "provider_attempts": [
+        {
+          "purpose": "1x2_context",
+          "status": "SUCCESS",
+          "latency_ms": 18892,
+          "output_tokens": 2600,
+          "reasoning_tokens": 2415,
+          "late_by_ms": null
+        }
+      ],
+      "v32_shadow": [
+        {
+          "status": "PROVIDER_FAILURE",
+          "error_detail": "V32_RESEARCH_SHADOW_ONLY_REQUIRED"
+        }
+      ],
+      "ou_runs": {
+        "control": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.6587674131753483,
+          "edge": -7.8,
+          "confidence": 0.52
+        },
+        "legacy": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.648,
+          "edge": -8.9,
+          "confidence": 0.52
+        },
+        "published": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.6587674131753483,
+          "edge": -7.8,
+          "confidence": 0.44
+        }
+      }
+    },
+    {
+      "match_id": 48385,
+      "prediction_rows": [
+        {
+          "id": 303357,
+          "prediction_type": "double_chance",
+          "prediction_value": "X2",
+          "confidence": 0.693,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:55:39.215380"
+        },
+        {
+          "id": 303356,
+          "prediction_type": "eu_handicap",
+          "prediction_value": "Home +1",
+          "confidence": 0.59,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:55:39.215376"
+        },
+        {
+          "id": 303355,
+          "prediction_type": "btts",
+          "prediction_value": "Yes",
+          "confidence": 0.49,
+          "is_gated": 0,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:55:39.215372"
+        },
+        {
+          "id": 303354,
+          "prediction_type": "over_under",
+          "prediction_value": "Under 3.5",
+          "confidence": 0.44,
+          "is_gated": 1,
+          "model_probability": 0.6756591700000001,
+          "created_at": "2026-09-05 07:55:39.215367"
+        },
+        {
+          "id": 303353,
+          "prediction_type": "asian_handicap",
+          "prediction_value": "Home +0.25",
+          "confidence": 0.44,
+          "is_gated": 1,
+          "model_probability": null,
+          "created_at": "2026-09-05 07:55:39.215363"
+        },
+        {
+          "id": 303352,
+          "prediction_type": "1x2",
+          "prediction_value": "Away",
+          "confidence": 0.49,
+          "is_gated": 0,
+          "model_probability": 0.382,
+          "created_at": "2026-09-05 07:55:39.215357"
+        }
+      ],
+      "team_stats": {
+        "home": {
+          "xg_per_match": 1.3177,
+          "xga_per_match": 1.4126,
+          "shots_per_match": 10.31,
+          "possession": null,
+          "home_away_condition": "home",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 3,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.0
+            }
+          },
+          "source_arbitration": null
+        },
+        "away": {
+          "xg_per_match": 1.3325,
+          "xga_per_match": 1.3943,
+          "shots_per_match": 12.0,
+          "possession": null,
+          "home_away_condition": "away",
+          "apps": 0,
+          "stage_name": null,
+          "field_completeness": null,
+          "provider_confidence": null,
+          "stats_source": "K League 1",
+          "seasonal_blend": {
+            "policy": "early_season_v1",
+            "current_completed_matches": 0,
+            "current_weight": 0.1,
+            "prior_weight": 0.9,
+            "prior_source": "team_prior_non_goal_estimate",
+            "prior_matches": 38,
+            "metrics": {
+              "xg_per_match": "blended",
+              "xga_per_match": "blended",
+              "avg_goals_for": "blended",
+              "avg_goals_against": "blended",
+              "xg_home_pm": "blended",
+              "xga_home_pm": "blended",
+              "xg_away_pm": "blended",
+              "xga_away_pm": "blended"
+            },
+            "recent_xg": {
+              "minimum_matches": 3,
+              "overall_matches": 0,
+              "home_matches": 0,
+              "away_matches": 0,
+              "available": false,
+              "reason": "INSUFFICIENT_CURRENT_SEASON_XG"
+            },
+            "prior_xg": {
+              "source": "calibrated_non_goal_v1",
+              "estimated": true,
+              "confidence_haircut": 0.08,
+              "model_version": "non_goal_ridge_v1",
+              "training_cutoff_season": "2026",
+              "training_rows": 68,
+              "feature_coverage": 0.875
+            }
+          },
+          "source_arbitration": null
+        }
+      },
+      "best_bet_selection": {
+        "status": "ACTIVE",
+        "candidate": {
+          "market": "btts",
+          "selection": "Yes",
+          "confidence": 0.49,
+          "edge": 11.1,
+          "reasoning": "Best edge: Yes → +11.1% (conf=0.70)",
+          "raw_confidence": 0.7
+        },
+        "active": {
+          "market": "btts",
+          "selection": "Yes",
+          "confidence": 0.49,
+          "edge": 11.1,
+          "model_probability": 0.636,
+          "implied_probability": 0.5649717514124294,
+          "expected_value": 0.12572000000000005,
+          "robust_expected_value": 0.03222000000000005,
+          "fair_odds": 1.572327044025157,
+          "entry_odds": 1.77,
+          "quote_source": "exact_btts",
+          "quote_observed_at": "2026-09-05T06:48:34.082634",
+          "market_candidate_id": "866a403d2d04d4540dd1675af5d6c393b522b24f051220fa663a264d0dd0beff",
+          "economics_status": "AVAILABLE",
+          "best_bet_eligible": true,
+          "selector_arm": "deepseek",
+          "reasoning": "The BTTS Yes bet has a model probability of 0.636 versus fair odds implying 0.636, and the odds of 1.77 provide positive expected value of 0.126. The robust expected value remains positive at 0.032, indicating the edge holds even under conservative adjustments.",
+          "deepseek_risk_summary": "Single candidate with moderate odds (1.77). Positive EV but robust EV is thin (0.032), so the edge could diminish if the model probability is slightly overestimated."
+        },
+        "suppressed": null
+      },
+      "provider_attempts": [
+        {
+          "purpose": "1x2_context",
+          "status": "SUCCESS",
+          "latency_ms": 58919,
+          "output_tokens": 8134,
+          "reasoning_tokens": 7860,
+          "late_by_ms": null
+        },
+        {
+          "purpose": "legacy_fallback",
+          "status": "SUCCESS",
+          "latency_ms": 2252,
+          "output_tokens": 227,
+          "reasoning_tokens": null,
+          "late_by_ms": null
+        }
+      ],
+      "v32_shadow": [
+        {
+          "status": "PROVIDER_FAILURE",
+          "error_detail": "V32_RESEARCH_SHADOW_ONLY_REQUIRED"
+        }
+      ],
+      "ou_runs": {
+        "control": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.6756591700000001,
+          "edge": -6.1,
+          "confidence": 0.52
+        },
+        "legacy": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.6579999999999999,
+          "edge": -7.9,
+          "confidence": 0.52
+        },
+        "published": {
+          "prediction": "Under",
+          "line": "3.5",
+          "model_probability": 0.6756591700000001,
+          "edge": -6.1,
+          "confidence": 0.44
+        }
+      }
+    }
+  ],
+  "pohang_denominator_repro": {
+    "pipeline_matches_played": 1,
+    "provider_matches_played": 25,
+    "pipeline_features": {
+      "dvi": 23.0,
+      "spt": 2.717,
+      "cai": 1.729,
+      "ibq": 0.087,
+      "tci": 29.015
+    },
+    "same_numerators_with_provider_matches": {
+      "dvi": 0.92,
+      "spt": 2.717,
+      "cai": 0.069,
+      "ibq": 0.087,
+      "tci": 29.015
+    },
+    "pipeline_lambda_factor": 1.1,
+    "provider_denominator_lambda_factor": 1.0126
+  },
+  "k_league_seasons": [
+    {
+      "season": "2024",
+      "status": "finished",
+      "rows": 234
+    },
+    {
+      "season": "2025",
+      "status": "finished",
+      "rows": 234
+    },
+    {
+      "season": "2026",
+      "status": "finished",
+      "rows": 1
+    },
+    {
+      "season": "2026",
+      "status": "scheduled",
+      "rows": 12
+    },
+    {
+      "season": "K-League 1 2026",
+      "status": "cancelled",
+      "rows": 1
+    },
+    {
+      "season": "K-League 1 2026",
+      "status": "finished",
+      "rows": 76
+    },
+    {
+      "season": "K-League 1 2026",
+      "status": "postponed",
+      "rows": 1
+    },
+    {
+      "season": "K-League 1 2026",
+      "status": "scheduled",
+      "rows": 26
+    }
+  ]
+}

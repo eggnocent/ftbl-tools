@@ -7,6 +7,7 @@ from functools import wraps
 import hashlib
 import inspect
 import json
+import logging
 import math
 import os
 import re
@@ -43,7 +44,7 @@ def identity():
     artifacts = {name: (ROOT / name).read_text() if (ROOT / name).exists() else None for name in (
         "platt_coefficients.json", "gap_coefficients.json", "unreliable_leagues.json", "player_glm_coeffs.json")}
     paths = sorted((ROOT / "backend/core").rglob("*.py")) + [ROOT / "backend/services" / name for name in (
-        "market_service.py", "llm_service.py", "prediction_service.py", "best_bet_economics_service.py", "ou_replay_service.py", "odds_service.py", "ou_forward_evaluation_service.py")]
+        "market_service.py", "llm_service.py", "prediction_service.py", "best_bet_economics_service.py", "ou_replay_service.py", "odds_service.py", "ou_forward_evaluation_service.py", "match_season_service.py", "source_arbitration_service.py", "prediction_readiness_service.py")]
     code = {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     env_names = set()
     for path in paths:
@@ -67,12 +68,16 @@ def capture_selector(function):
         bound = inspect.signature(function).bind(*args, **kwargs)
         bound.apply_defaults()
         inputs = copy.deepcopy(dict(bound.arguments))
+        logger = logging.getLogger(__name__)
+        logger.info("[OU-Run] production policy=%s", inputs.get("ou_probability_policy") or "canonical")
         result = function(*args, **kwargs)
         if inputs.get("ou_probability_policy") == "legacy_diagnostic" or inputs.get("ou_disabled_rules"):
             return result
         legacy_inputs = copy.deepcopy(inputs)
         legacy_inputs["ou_probability_policy"] = "legacy_diagnostic"
+        logger.info("[OU-Run] legacy_diagnostic BEGIN — comparison only")
         legacy = function(**legacy_inputs)
+        logger.info("[OU-Run] legacy_diagnostic END — returning production result")
         frozen = json_safe(inputs)
         versions = identity()
         legacy_over = {key: float(value) / 100.0 for key, value in ((inputs.get("poisson_data") or {}).get("ou_legacy_diagnostic") or {}).get("ou_table", {}).items()}

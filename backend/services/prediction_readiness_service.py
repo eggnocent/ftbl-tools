@@ -83,6 +83,16 @@ _CORE_IDENTITY_FAILURE_PREFIXES = (
 )
 
 
+def finalize_best_bet_readiness(readiness: dict, result: dict) -> dict:
+    """Snapshot the final selector outcome after all economic/entry gates."""
+    active = result.get("best_bet")
+    status = "ACTIVE" if isinstance(active, dict) and active.get("market") else (
+        "SUPPRESSED" if result.get("best_bet_suppressed") else "NO_CANDIDATE"
+    )
+    return {**readiness, "selection_status": status,
+            "candidate_market": active.get("market") if status == "ACTIVE" else None}
+
+
 def build_prediction_readiness(
     *,
     audit_snapshot: dict[str, Any] | None,

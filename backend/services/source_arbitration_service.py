@@ -735,6 +735,8 @@ def _decorate_projected_stats(
         core_xg = team_resolution.get_metric("xg_for_pm", "overall")
         if core_xg is None:
             continue
+        projected.setdefault("sc_matches_played", projected.get("matches_played"))
+        projected.setdefault("stats_competition", projected.get("stats_source") or projected.get("league"))
         projected["matches_played"] = int(core_xg.sample_size)
         projected["stats_source"] = f"arbitrated:{core_xg.source_key}"
         projected["provider_confidence"] = core_xg.confidence

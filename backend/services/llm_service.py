@@ -233,6 +233,15 @@ _EVIDENCE_SIGNAL_V2_SCHEMA = {"type":"object","properties":{
     "additionalProperties":False}
 
 
+def _parse_assessment_json(content):
+    if not content or not str(content).strip():
+        raise ValueError("EMPTY_LLM_RESPONSE")
+    try:
+        return json.loads(content)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise ValueError("INVALID_LLM_JSON") from error
+
+
 def _candidate_shadow_assessment(
     *, candidate: dict, evidence_snapshot: dict, use_case: str, model: str,
     budget: PredictionLLMBudget | None = None, priority: str | None = None,
@@ -326,7 +335,7 @@ def _candidate_shadow_assessment(
         return {
             "validation_status":"VALID",
             "raw":validate_claim_assessment(
-                json.loads(content), subject_id=_subject_id,
+                _parse_assessment_json(content), subject_id=_subject_id,
                 evidence_snapshot=evidence_snapshot, use_case=use_case,
                 target_outcome=str(candidate.get("selection") or "") if is_v2 else None,
             ),
@@ -359,7 +368,11 @@ def _candidate_shadow_assessment(
             "subject_id": _subject_id,
             "evidence_snapshot_id": evidence_snapshot["evidence_snapshot_id"],
             "assessment": "unavailable", "claims": [], "analysis": "", "policy_eligible": False,
-        }, "evidence_composition": composition}
+        }, "evidence_composition": composition,
+            "provider_runtime": {
+                **get_last_response_metadata(), "status": status,
+                "physical_request": get_last_request_metadata(),
+            }}
         if generation_policy is not None:
             diagnostic: dict = {}
             try:

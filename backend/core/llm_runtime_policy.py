@@ -10,19 +10,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import random
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from contextvars import copy_context
 from dataclasses import dataclass
 from typing import Any, Callable, TypeVar
 from backend.core.prediction_llm_budget import (
     LLMBudgetError, PredictionLLMBudget, provider_attempt_context,
 )
-from backend.core.llm_provider import get_last_response_metadata
+from backend.core.llm_provider import get_last_response_metadata, get_last_request_metadata, restore_call_metadata
 
 
 T = TypeVar("T")
+logger = logging.getLogger(__name__)
 
 
 class LLMDeferredError(RuntimeError):
@@ -67,6 +71,7 @@ _FAIL_WINDOW_S = max(1.0, float(os.getenv("DEEPSEEK_CIRCUIT_WINDOW_S", "60")))
 _OPEN_S = max(1.0, float(os.getenv("DEEPSEEK_CIRCUIT_OPEN_S", "120")))
 
 _semaphore = threading.BoundedSemaphore(_MAX_INFLIGHT)
+_provider_workers = ThreadPoolExecutor(max_workers=_MAX_INFLIGHT, thread_name_prefix="llm-deadline")
 _state_lock = threading.Lock()
 _failure_times: list[float] = []
 _open_until = 0.0
@@ -219,9 +224,16 @@ def execute_canonical(
     circuit = _circuit_status(started) if critical else _passive_circuit_status(started)
     if circuit == "OPEN":
         raise LLMDeferredError("CIRCUIT_OPEN", "DeepSeek circuit breaker is open")
-    if not _semaphore.acquire(timeout=_QUEUE_TIMEOUT_S):
+    queue_timeout = _QUEUE_TIMEOUT_S
+    if budget is not None:
+        queue_timeout = min(queue_timeout, max(0.0, (budget.absolute_deadline - budget._now()).total_seconds()))
+    if not _semaphore.acquire(timeout=queue_timeout):
         _release_half_open_without_call()
+        if budget is not None and budget._now() >= budget.absolute_deadline:
+            budget.cancel("LLM_DEADLINE_EXCEEDED")
+            raise LLMDeferredError("LLM_DEADLINE_EXCEEDED", "Deadline reached waiting for provider capacity")
         raise LLMDeferredError("QUEUE_TIMEOUT", "DeepSeek concurrency queue timed out")
+    release_slot = True
     try:
         last_error: Exception | None = None
         for attempt in range(1, _MAX_ATTEMPTS + 1):
@@ -231,7 +243,46 @@ def execute_canonical(
                 if budget is not None:
                     budget.reserve_provider_attempt(logical_id=logical_id)
                 with provider_attempt_context(budget, logical_id):
-                    value = call()
+                    restore_call_metadata(None, None)
+                    if budget is None:
+                        value = call()
+                    else:
+                        # A late transport retains its physical slot until it
+                        # exits, but cannot hold the sequential prediction queue.
+                        def invoke():
+                            try:
+                                return call(), None, get_last_response_metadata(), get_last_request_metadata()
+                            except BaseException as error:
+                                return None, error, get_last_response_metadata(), get_last_request_metadata()
+                        future = _provider_workers.submit(copy_context().run, invoke)
+                        remaining = max(0.0, (budget.absolute_deadline - budget._now()).total_seconds())
+                        try:
+                            value, provider_error, response_meta, request_meta = future.result(timeout=remaining)
+                        except FutureTimeout:
+                            release_slot = False
+                            budget.cancel("LLM_DEADLINE_EXCEEDED")
+                            slot = _semaphore
+                            def finish_late(completed):
+                                try:
+                                    _, error, metadata, _ = completed.result()
+                                    # The immutable prediction audit ends at its
+                                    # deadline. Retain later transport usage in
+                                    # operational telemetry without publishing
+                                    # the response or rewriting that audit.
+                                    facts = {key: metadata.get(key) for key in (
+                                        "requested_model", "response_model", "prompt_tokens",
+                                        "completion_tokens", "reasoning_tokens", "cache_hit_tokens",
+                                    )}
+                                    logger.info("[LLM-LateCompletion] logical_id=%s status=%s late_by_ms=%s usage=%s production_effect=NONE",
+                                                logical_id, type(error).__name__ if error else "RESPONSE_DISCARDED",
+                                                budget.response_lateness_ms(), facts)
+                                finally:
+                                    slot.release()
+                            future.add_done_callback(finish_late)
+                            raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+                        restore_call_metadata(response_meta, request_meta)
+                        if provider_error is not None:
+                            raise provider_error
                 # Capture the immutable physical-response facts before deciding
                 # whether the response is still eligible to affect a prediction.
                 # A response can be late/cancelled yet still incur real tokens,
@@ -264,6 +315,8 @@ def execute_canonical(
                     budget.complete(logical_id=logical_id, success=False, latency_ms=round((time.monotonic() - attempt_started) * 1000), error_status="SCHEMA_INVALID")
                 raise
             except LLMBudgetError as exc:
+                if critical:
+                    _release_half_open_without_call()
                 if budget is not None:
                     if provider_response_metadata:
                         provider_response_metadata = dict(provider_response_metadata)
@@ -299,7 +352,8 @@ def execute_canonical(
                 time.sleep(backoff)
         raise LLMDeferredError("PROVIDER_RETRY_EXHAUSTED", str(last_error or "unknown provider failure"))
     finally:
-        _semaphore.release()
+        if release_slot:
+            _semaphore.release()
 
 
 _TURN1_ENUMS = {

@@ -38,6 +38,7 @@ _PROVIDER_FAILURES = {
 }
 _POLICY_SKIP_STATUSES = {
     "V32_RESEARCH_SHADOW_ONLY_REQUIRED",
+    "V32_SHADOW_MIRROR_TREATMENT_MISMATCH",
 }
 
 
@@ -91,11 +92,16 @@ def _budget_skip_reason(budget, config: Mapping[str, Any]) -> str | None:
 
 def _default_assessment_runner(request: Mapping[str, Any], *, budget=None, config=None) -> dict[str, Any]:
     from backend.services.llm_service import _candidate_compact_assessment_v32
+    from backend.core.deepseek_compact_candidate import load_compact_candidate_config, candidate_identity_for_cap
+    generation_config = load_compact_candidate_config()
+    mirror_config = config or load_v32_shadow_mirror_config()
+    if candidate_identity_for_cap(generation_config, 512)["treatment_id"] != mirror_config.get("treatment_id"):
+        raise ValueError("V32_SHADOW_MIRROR_TREATMENT_MISMATCH")
     return _candidate_compact_assessment_v32(
         candidate=copy.deepcopy(dict(request["candidate"])),
         evidence_snapshot=copy.deepcopy(dict(request["evidence_snapshot"])),
         use_case="1x2_context", model="deepseek-v4-flash", physical_max_tokens=512,
-        budget=budget, priority="P3", config=config, purpose="v32_shadow_mirror",
+        budget=budget, priority="P3", config=generation_config, purpose="v32_shadow_mirror",
     )
 
 
@@ -220,10 +226,11 @@ def collect_v32_shadow_observation(
     try:
         assessment = runner(copy.deepcopy(dict(request)), budget=budget, config=config)
     except Exception as exc:  # mirror exceptions are data, never production failures
+        error_code = str(exc).split(":", 1)[0]
         assessment = {
-            "validation_status": "PROVIDER_RUNTIME_ERROR",
+            "validation_status": error_code if error_code in _POLICY_SKIP_STATUSES else "PROVIDER_RUNTIME_ERROR",
             "raw": {"assessment": "unavailable", "claims": []},
-            "provider_runtime": {"status": "PROVIDER_RUNTIME_ERROR", "detail": str(exc)[:500]},
+            "provider_runtime": {"status": error_code if error_code in _POLICY_SKIP_STATUSES else "PROVIDER_RUNTIME_ERROR", "detail": str(exc)[:500]},
             "treatment_id": treatment_id, "production_effect": False,
         }
     status = str(assessment.get("validation_status") or "UNKNOWN")

@@ -7979,6 +7979,13 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
 
 
 def _persist_fixture_competition_context(db: Session, match: Match, fixture: dict) -> None:
+    # Repair legacy display labels when this fixture is refreshed. Preserve
+    # the provider payload passed to append-only observation ingestion.
+    if match.league == "K League 1":
+        from backend.services.match_season_service import normalized_match_season
+        normalized = normalized_match_season(match.league, fixture.get("season") or match.season)
+        if normalized:
+            match.season = normalized
     try:
         from backend.services.competition_state_ingestion import (
             persist_fixture_competition_evidence,

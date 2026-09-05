@@ -77,7 +77,9 @@ def compute_sc_features(stats: dict | None) -> dict:
 
     # 1. Defensive Vulnerability Index
     # Goal-impact weighted: error-to-goal 3x, penalty 2x, error-to-shot 1x
-    matches_played = _positive_float(stats, "matches_played")
+    matches_played = _positive_float(
+        stats, "sc_matches_played" if "sc_matches_played" in stats else "matches_played",
+    )
     els = _optional_float(stats, "sc_errors_leading_to_shot")
     elg = _optional_float(stats, "sc_errors_leading_to_goal")
     pen_c = _optional_float(stats, "sc_penalties_committed")

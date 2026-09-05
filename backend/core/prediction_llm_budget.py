@@ -412,6 +412,15 @@ def reserve_nested_provider_attempt() -> None:
         budget.reserve_provider_attempt(logical_id=logical_id)
 
 
+def provider_request_timeout() -> float | None:
+    """Remaining absolute budget for an admitted physical HTTP request."""
+    budget, logical_id = _current_budget.get(), _current_logical_id.get()
+    if budget is None or logical_id is None:
+        return None
+    budget.assert_response_usable(logical_id=logical_id)
+    return max(0.001, (budget.absolute_deadline - budget._now()).total_seconds())
+
+
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
