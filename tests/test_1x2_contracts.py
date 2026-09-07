@@ -91,17 +91,36 @@ def test_draw_tie_classifies_llm_draw_as_agreement():
 
 
 def test_draw_top_1x2_fix_keeps_handicap_side_policies_independent():
-    """AH follows margin and EU follows the Home/Away side, not 1X2 Draw."""
-    markets = _markets(
-        {"home": 20.1, "draw": 52.7, "away": 27.3},
+    """AH follows margin and EU follows the Home/Away side, not 1X2 Draw.
+
+    ``expected_margin`` is -0.10, so the margin points at Away.  Under
+    ``model_margin_direction_v1`` (2026-09-07) AH backs that side directly; the
+    retired rule reversed to Home whenever ``|margin| < 0.50``.  The contract
+    being asserted is unchanged -- neither handicap market inherits the 1X2
+    ``Draw`` pick -- only the side the margin rule now produces.
+    """
+    kwargs = dict(
         turn1_1x2="Draw",
         turn1_1x2_conv="lean",
         turn1_verdict="strong tactical edge",
     )
+    markets = _markets({"home": 20.1, "draw": 52.7, "away": 27.3}, **kwargs)
 
     assert markets["1x2"]["prediction"] == "Draw"
-    assert markets["asian_handicap"]["side"] == "Home"
+    assert markets["asian_handicap"]["side"] == "Away"
     assert markets["eu_handicap"]["side"] == "Away"
+
+    # Both handicaps now track team strength, so agreement alone no longer
+    # proves they are separate policies.  The retired arm still splits them,
+    # and replaying it keeps that discriminative control alive: a refactor that
+    # collapsed AH into the EU/1X2 side would go unnoticed without it.
+    legacy = _markets(
+        {"home": 20.1, "draw": 52.7, "away": 27.3},
+        ah_direction_policy="legacy_underdog_diagnostic",
+        **kwargs,
+    )
+    assert legacy["asian_handicap"]["side"] == "Home"
+    assert legacy["eu_handicap"]["side"] == "Away"
 
 
 def test_away_top_model_retains_lean_draw_scenario_d_policy():

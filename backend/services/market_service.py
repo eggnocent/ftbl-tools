@@ -18,6 +18,8 @@ from backend.core.totals_quote import resolve_totals_quote
 
 logger = logging.getLogger(__name__)
 
+AH_DIRECTION_POLICY = "model_margin_direction_v1"
+
 # ── Unreliable leagues config (loaded once at module import) ─────────────────
 # Auto-generated via Wilson CI analysis on AccuracyLog.
 # BLOCK = upper 95% CI < random baseline (confirmed anti-predictive).
@@ -822,6 +824,7 @@ def _python_select_markets(
     legacy_diagnostic_authorized: bool = False,
     ou_probability_policy: str = "canonical",
     ou_disabled_rules: tuple[str, ...] = (),
+    ah_direction_policy: str = AH_DIRECTION_POLICY,
 ) -> dict:
     """
     Python-driven market selection.  In the bounded 1X2 arm Python owns the
@@ -3065,34 +3068,32 @@ def _python_select_markets(
     _nt_ah_off = ((match_league in _NT_COMP_AHOFF)
                   and os.environ.get("NT_AH_GATES_OFF", "").lower() in ("1", "true", "yes"))
 
-    # ── Asian Handicap — Margin-Based (Independent from 1x2) ──
-    # AH is about MARGIN (how many goals), not direction (who wins).
-    # Expected margin from ensemble matrix determines side + depth.
-    # Positive margin → Home stronger → back Home (negative lines)
-    # Negative margin → Away stronger → back Away (negative lines)
-    # Near-zero margin → balanced → back underdog (positive lines, draw safety)
-    _exp_margin = poisson_data.get("expected_margin", 0.0)
+    # AH direction follows the model margin. A small advantage is uncertainty,
+    # not evidence that the opposing team offers value. Exact-line quoting and
+    # economic/structural gates below decide whether this analysis is executable.
+    if ah_direction_policy not in (AH_DIRECTION_POLICY, "legacy_underdog_diagnostic"):
+        raise ValueError("UNKNOWN_AH_DIRECTION_POLICY")
+    if ah_direction_policy == "legacy_underdog_diagnostic" and not legacy_diagnostic_authorized:
+        raise ValueError("AH_LEGACY_DIAGNOSTIC_NOT_AUTHORIZED")
+    _raw_ah_margin = poisson_data.get("expected_margin")
+    try:
+        _exp_margin = float(_raw_ah_margin)
+    except (TypeError, ValueError):
+        _exp_margin = float("nan")
+    _ah_direction_available = math.isfinite(_exp_margin) and _exp_margin != 0.0
+    if not math.isfinite(_exp_margin):
+        _exp_margin = 0.0  # numeric carrier only; final hard gate below
     _abs_margin = abs(_exp_margin)
-    # Threshold 0.50: backtest 813 match shows 0.15-0.50 = 48.7% backing fav -0.25
-    # (stuck at shallowest line, draw risk too high). Underdog +0.25 = ~51.3%.
-    # Strong margin (>0.50) can reach -0.50/-0.75 where edge is real (61.4%).
-    _AH_MARGIN_THRESH = 0.50  # |margin| below this → back underdog
-
-    if _abs_margin < _AH_MARGIN_THRESH:
-        # Balanced/moderate match — back underdog for draw protection via push/half-win
+    if ah_direction_policy == "legacy_underdog_diagnostic" and _abs_margin < 0.50:
         ah_side = "Away" if _exp_margin >= 0 else "Home"
         is_ah_fav = False
-        logger.info(
-            f"[AH-Margin] Underdog: margin={_exp_margin:+.3f} (|m|<{_AH_MARGIN_THRESH}) "
-            f"→ underdog={ah_side} +lines (draw safety)"
-        )
     else:
-        # Strong margin — back favourite with negative lines
-        ah_side = "Home" if _exp_margin > 0 else "Away"
+        ah_side = "Home" if _exp_margin >= 0 else "Away"
         is_ah_fav = True
-        logger.info(
-            f"[AH-Margin] Strong fav: margin={_exp_margin:+.3f} → fav={ah_side} -lines"
-        )
+    logger.info(
+        "[AH-Direction] policy=%s margin=%+.3f side=%s available=%s; exact quote and gates required",
+        ah_direction_policy, _exp_margin, ah_side, _ah_direction_available,
+    )
 
     # ── Framework B-AH: LLM as AH direction modulator ──────────────────────
     # LLM 1x2 direction = 60.9% vs Poisson 56.4% (backtest 1228 match).
@@ -3131,6 +3132,12 @@ def _python_select_markets(
         # menurut L* (L*<0 → Home). Pembandingnya harus arah-kekuatan versi
         # margin, BUKAN `ah_side`: `ah_side` adalah sisi yang DITARUHI, dan
         # cabang draw-safety (`|margin| < 0.5`) SENGAJA memilih underdog.
+        # (2026-09-07: cabang itu kini hanya hidup di arm diagnostik
+        # `legacy_underdog_diagnostic`; di arm produksi `ah_side` selalu SAMA
+        # dengan `_margin_dir`. Pemisahan ini TETAP dipertahankan — memakai
+        # `ah_side` di sini akan kembali salah begitu ada jalur mana pun yang
+        # membuat sisi taruhan menyimpang dari arah kekuatan, dan itu justru
+        # jalur yang paling perlu terbaca di metrik shadow.)
         # Versi lama menyamakan keduanya → setiap kali draw-safety fire, SDM
         # melapor CONFLICT walau L* dan margin sebenarnya SEPAKAT. Terukur
         # 2026-08-02 (match 23565): `L*=-0.436` dan `margin=+0.451` dua-duanya
@@ -3435,8 +3442,7 @@ def _python_select_markets(
             pass
 
     # ── Margin-aware confidence scaling (replaces draw gate) ────────────────
-    # With margin-based side selection, |margin| < 0.15 already backs underdog.
-    # No need for draw gate flip. Instead, scale confidence by margin magnitude.
+    # Small model margins retain the existing uncertainty caps; no side flip.
     # Bind price and edge to the exact final line.  A nearby/main-line quote is
     # only market context, never the price of this selected AH contract.
     # Snap ke kuotasi eksak TERDEKAT sebelum mengikat harga (2026-08-09). Garis
@@ -3602,6 +3608,14 @@ def _python_select_markets(
         # shadow *decision*, not a production intervention.
         if 5.0 <= edge_ah <= 8.0 and _llm_ah_valid:
             _llm_side = turn1_ah_side
+            # CAVEAT (2026-09-07): `_margin_is_fav` selalu True di arm produksi
+            # sejak `model_margin_direction_v1`, jadi counterfactual ini SELALU
+            # merekam kontrak LLM di garis +0.25 — bentuk taruhan yang kebijakan
+            # sekarang tak akan pernah pilih. Shadow-nya tak menyentuh produksi,
+            # tapi datanya jadi salah-spesifikasi: ia menjawab "seandainya flip ke
+            # underdog LLM", bukan "seandainya flip ke sisi LLM sebagai favorit".
+            # Membetulkannya = keputusan tersendiri (mengubah apa yang direkam),
+            # jadi dicatat di sini alih-alih diubah diam-diam.
             _llm_is_fav = not _margin_is_fav
             _flip_line_key = "-0.25" if _llm_is_fav else "+0.25"
             if _llm_side == "Home":
@@ -3795,6 +3809,8 @@ def _python_select_markets(
         else f"model={best_ah_pct:.1f}% vs exact quote unavailable → edge=unknown"
     )
     result_ah = {
+        "direction_policy_version": ah_direction_policy,
+        "direction_available": _ah_direction_available,
         "side": ah_side, "line": best_ah_line, "confidence": conf_ah,
         "target_line": _ah_target_line,
         "was_snapped": bool(_ah_snapped_from),
@@ -3849,8 +3865,11 @@ def _python_select_markets(
 
     # ── EU Handicap ──
     # EU side always follows poisson_fav (statistical favorite), independent of AH.
-    # AH Draw-flip backs underdog for draw protection — EU has its own line depth
-    # logic and doesn't need that flip. Research: EU decoupled from AH = correct approach.
+    # Historis: AH Draw-flip dulu membalik ke underdog untuk proteksi seri, dan EU
+    # sengaja TIDAK ikut karena punya logika kedalaman garis sendiri. Sejak
+    # `model_margin_direction_v1` (2026-09-07) AH pun mengikuti arah kekuatan, jadi
+    # keduanya praktis selalu menunjuk sisi yang sama — tapi tetap dipisah, karena
+    # yang membuat keduanya sama sekarang adalah KEBIJAKAN, bukan sambungan kode.
     # Cleanup dead-code (moderate audit, 2026-07-04): `is_eu_fav` dulu didefinisikan
     # sebagai `eu_side == poisson_fav` — TAUTOLOGI (eu_side literally di-assign dari
     # poisson_fav sebaris di atas) → selalu True → semua cabang "underdog EU" di
@@ -4553,6 +4572,15 @@ def _python_select_markets(
         _BB_HARD_EXCLUDED.add("asian_handicap")
         if reason not in _ah_bb_exclusion_reasons:
             _ah_bb_exclusion_reasons.append(reason)
+
+    if ah_direction_policy == AH_DIRECTION_POLICY and not _ah_direction_available:
+        _exclude_ah_from_best_bet("AH_NO_DIRECTIONAL_ADVANTAGE")
+        _gate_reason_ah = "AH_NO_DIRECTIONAL_ADVANTAGE"
+        conf_ah = 0.52
+        result_ah["confidence"] = conf_ah
+        result_ah["gated"] = True
+        result_ah["gate_reason"] = _gate_reason_ah
+        market_confs["asian_handicap"] = conf_ah
 
     if not _ah_has_real_odds:
         # Analysis-only AH has no executable price.  It cannot participate in

@@ -172,9 +172,9 @@ def test_edge_is_percentage_points_not_fraction_or_ev():
 
 # ── 4. sisi tak pernah terbalik ─────────────────────────────────────────────
 
-@pytest.mark.parametrize("margin,expect_side", [(0.20, "Away"), (-0.20, "Home")])
+@pytest.mark.parametrize("margin,expect_side", [(0.20, "Home"), (-0.20, "Away")])
 def test_snap_never_flips_side(margin, expect_side):
-    """|margin|<0.5 → cabang draw-safety memilih UNDERDOG; snap tak boleh mengubahnya."""
+    """Sisi mengikuti margin model, termasuk margin kecil; snap tak boleh membaliknya."""
     r = ah(FULL_TABLE, margin=margin)
     assert r["side"] == expect_side
 
@@ -219,7 +219,7 @@ def test_snap_does_not_use_zero_main_quote_as_fallback():
 
     ah_result = result["asian_handicap"]
     assert ah_result["execution_status"] == "MISSING_ALLOWED_EXACT_QUOTE"
-    assert float(ah_result["line"]) == 0.25
+    assert float(ah_result["line"]) == -0.25
     assert ah_result["entry_odds"] is None
     assert ah_result["quote_source"] == "missing"
     assert ah_result["snap_status"] == "NO_ALLOWED_QUOTE"
@@ -272,9 +272,10 @@ def test_fwb_disagreement_flip_is_quarantined_as_shadow_not_production():
         h2h=[], turn1_verdict="", turn1_ah_side="Home", turn1_ah_conv="strong",
         home_team="A", away_team="B", match_league="Championship",
         n_home_matches=20, n_away_matches=20,
+        ah_direction_policy="legacy_underdog_diagnostic", legacy_diagnostic_authorized=True,
     )["asian_handicap"]
 
-    # Margin's Away contract remains the production recommendation; the old
+    # Explicit legacy replay retains Away; the old
     # 5-8pp FwB flip is preserved only as an auditable counterfactual.
     assert result["side"] == "Away"
     assert result["fwb_policy_shadow"]["fwb_action"] == "FLIP"

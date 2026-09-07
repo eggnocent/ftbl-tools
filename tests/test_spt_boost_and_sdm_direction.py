@@ -12,6 +12,12 @@ LEBIH KUAT menurut L*; `ah_side` = sisi yang DITARUHI, dan cabang draw-safety
 selalu melapor CONFLICT saat draw-safety fire — padahal L* dan margin sepakat.
 SDM adalah metrik SHADOW untuk menilai "apakah L* lebih sering benar daripada
 arah LLM", jadi salah hitung di sini membuat evaluasinya tak terpakai.
+
+Catatan 2026-09-07: cabang draw-safety itu sudah DIPENSIUNKAN dari produksi
+(`model_margin_direction_v1`) dan kini hanya terjangkau lewat arm diagnostik
+`legacy_underdog_diagnostic`. Perbandingan `_sdm_direction` vs `_margin_dir`
+TIDAK berubah — yang berubah cuma frekuensi divergensinya, jadi kasus divergen
+di bawah direplay lewat arm itu supaya kontrolnya tak jadi vacuous.
 """
 from __future__ import annotations
 
@@ -122,9 +128,9 @@ _AH_HOME_STRONG = {"-1.00": 30.0, "-0.50": 45.0, "0.00": 60.0, "+0.50": 72.0}
 _AH_AWAY_STRONG = {"-0.50": 28.0, "0.00": 40.0, "+0.50": 55.0, "+1.00": 68.0}
 
 
-def _sdm_line(caplog, pdata):
+def _sdm_line(caplog, pdata, **kw):
     with caplog.at_level(logging.INFO, logger="backend.services.market_service"):
-        _run(pdata, home_xga_pm=1.2, away_xga_pm=1.2)
+        _run(pdata, home_xga_pm=1.2, away_xga_pm=1.2, **kw)
     return next((r.message for r in caplog.records if r.message.startswith("[SDM]")), None)
 
 
@@ -144,12 +150,28 @@ def test_sdm_agrees_when_lstar_and_margin_point_the_same_way(caplog):
 
 
 def test_sdm_reports_bet_side_separately_from_strength(caplog):
-    """Sisi taruhan tetap tercatat, tapi TERPISAH — dan di kasus draw-safety ia
-    memang berbeda dari arah kekuatan. Tanpa dipisah, pembaca log berikutnya akan
-    mengira keduanya sinonim (persis akar bug ini)."""
+    """Sisi taruhan tetap tercatat TERPISAH dari arah kekuatan.
+
+    Sejak `model_margin_direction_v1` (2026-09-07) arah taruhan produksi MENGIKUTI
+    margin, jadi di arm default keduanya selalu sama dan uji ini tak lagi bisa
+    membedakan "dilaporkan terpisah" dari "kebetulan sama". Kasus divergennya kini
+    hanya hidup di arm diagnostik — dan justru itu yang harus tetap diuji: kalau
+    kelak ada jalur yang lagi-lagi menyamakan kedua semantik, ia harus memerah di
+    sini, bukan diam-diam lolos karena arm produksi memang tak pernah divergen.
+    """
     line = _SDM_RE.search(_sdm_line(caplog, _poisson(margin=0.451, ah_table=_AH_HOME_STRONG)))
-    assert line.group("bet") == "Away", line.group(0)
+    assert line.group("bet") == "Home", line.group(0)
     assert line.group("mdir") == "Home", line.group(0)
+
+    caplog.clear()
+    legacy = _SDM_RE.search(_sdm_line(
+        caplog, _poisson(margin=0.451, ah_table=_AH_HOME_STRONG),
+        ah_direction_policy="legacy_underdog_diagnostic",
+        legacy_diagnostic_authorized=True,
+    ))
+    assert legacy.group("bet") == "Away", legacy.group(0)
+    assert legacy.group("mdir") == "Home", legacy.group(0)
+    assert legacy.group("tag") == "AGREE", legacy.group(0)
 
 
 def test_sdm_still_flags_real_conflict(caplog):

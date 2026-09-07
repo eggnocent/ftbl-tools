@@ -1,0 +1,2614 @@
+{
+  "policy": "model_margin_direction_v1",
+  "cohort": "49 prematch fixtures generated 2026-09-06 WIB; same immutable selector inputs for each arm",
+  "limitation": "Retrospective descriptive replay only; no production writes, no LLM, no threshold selection, not forward validation.",
+  "baseline_matches": 49,
+  "fixtures": 49,
+  "changed_side": 32,
+  "strong_margin_changed": 0,
+  "results": {
+    "legacy_underdog_diagnostic": {
+      "loss": 23,
+      "win": 15,
+      "half_loss": 4,
+      "half_win": 7
+    },
+    "model_margin_direction_v1": {
+      "win": 26,
+      "loss": 12,
+      "half_loss": 11
+    }
+  },
+  "ah_card_roi": {
+    "legacy_underdog_diagnostic": {
+      "all": {
+        "n_priced": 48,
+        "profit": -12.085,
+        "roi_pct": -25.18
+      },
+      "ungated_both_arms": {
+        "n_priced": 20,
+        "profit": -5.478,
+        "roi_pct": -27.39
+      },
+      "ungated_this_arm": {
+        "n_priced": 21,
+        "profit": -4.768,
+        "roi_pct": -22.7
+      }
+    },
+    "model_margin_direction_v1": {
+      "all": {
+        "n_priced": 48,
+        "profit": 3.047,
+        "roi_pct": 6.35
+      },
+      "ungated_both_arms": {
+        "n_priced": 20,
+        "profit": -2.022,
+        "roi_pct": -10.11
+      },
+      "ungated_this_arm": {
+        "n_priced": 33,
+        "profit": 2.414,
+        "roi_pct": 7.32
+      }
+    }
+  },
+  "best_bet_changed": 8,
+  "best_bet_market_mix": {
+    "legacy_underdog_diagnostic": {
+      "btts": 4,
+      "over_under": 17,
+      "asian_handicap": 9,
+      "NO_BET": 19
+    },
+    "model_margin_direction_v1": {
+      "btts": 4,
+      "over_under": 20,
+      "asian_handicap": 5,
+      "NO_BET": 20
+    }
+  },
+  "best_bet_results": {
+    "legacy_underdog_diagnostic": {
+      "win": 14,
+      "loss": 16,
+      "NO_BET": 19
+    },
+    "model_margin_direction_v1": {
+      "win": 17,
+      "loss": 12,
+      "NO_BET": 20
+    }
+  },
+  "ah_bb_exclusions": {
+    "legacy_underdog_diagnostic": {
+      "NEGATIVE_REAL_EDGE": 21,
+      "AWAY_MINUS_QUARTER": 8,
+      "<none>": 18,
+      "COVER_FORM_BELOW_40": 2,
+      "MISSING_EXACT_QUOTE": 1,
+      "PREMIER_LEAGUE_DEPRIORITIZED": 1
+    },
+    "model_margin_direction_v1": {
+      "<none>": 7,
+      "AWAY_MINUS_QUARTER": 26,
+      "NEGATIVE_REAL_EDGE": 22,
+      "COVER_FORM_BELOW_40": 1,
+      "MISSING_EXACT_QUOTE": 1,
+      "PREMIER_LEAGUE_DEPRIORITIZED": 1
+    }
+  },
+  "rows": [
+    {
+      "match_id": 46499,
+      "snapshot_id": 8,
+      "fixture": "Portland Timbers vs Minnesota United FC",
+      "margin": 0.303,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -5.5%/pct 49.5% di bawah carve-out)",
+          "entry_odds": 1.738,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 49.5,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "btts",
+            "selection": "Yes",
+            "confidence": 0.569,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.194,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.5,
+          "outcome": "win",
+          "profit_at_quote": 1.194,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "btts",
+            "selection": "Yes",
+            "confidence": 0.569,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47099,
+      "snapshot_id": 10,
+      "fixture": "Fagiano Okayama vs Sanfrecce Hiroshima",
+      "margin": -0.673,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.666,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 58.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.638,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.666,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 58.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.638,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47100,
+      "snapshot_id": 11,
+      "fixture": "JEF United Ichihara-Chiba vs Gamba Osaka",
+      "margin": -0.646,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.76,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 57.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.698,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.76,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 57.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.698,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47101,
+      "snapshot_id": 12,
+      "fixture": "Kashima Antlers vs Urawa Red Diamonds",
+      "margin": 0.416,
+      "saved_pick": "Away +0.75",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.75",
+          "side": "Away",
+          "line": "+0.75",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.71,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 58.0,
+          "outcome": "win",
+          "profit_at_quote": 0.71,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "btts",
+            "selection": "Yes",
+            "confidence": 0.57,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -5.2%/pct 52.9% di bawah carve-out)",
+          "entry_odds": 1.604,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 52.9,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "btts",
+            "selection": "Yes",
+            "confidence": 0.57,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47102,
+      "snapshot_id": 13,
+      "fixture": "Nagoya Grampus vs Machida Zelvia",
+      "margin": -0.25,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +1.3%/pct 50.6% di bawah carve-out)",
+          "entry_odds": 1.86,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 50.6,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.685,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -1.3%/pct 49.4% di bawah carve-out)",
+          "entry_odds": 1.8,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 49.4,
+          "outcome": "win",
+          "profit_at_quote": 0.8,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.685,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47106,
+      "snapshot_id": 14,
+      "fixture": "Vissel Kobe vs V-Varen Nagasaki",
+      "margin": 0.972,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.402,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 65.2,
+          "outcome": "win",
+          "profit_at_quote": 0.4019999999999999,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.25",
+            "confidence": 0.607,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.402,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 65.2,
+          "outcome": "win",
+          "profit_at_quote": 0.4019999999999999,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.25",
+            "confidence": 0.607,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47105,
+      "snapshot_id": 15,
+      "fixture": "Kawasaki Frontale vs Shimizu S-Pulse",
+      "margin": 0.256,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +7.7%/pct 50.8% di bawah carve-out)",
+          "entry_odds": 2.275,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 50.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -7.7%/pct 49.2% di bawah carve-out)",
+          "entry_odds": 1.646,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 49.2,
+          "outcome": "win",
+          "profit_at_quote": 0.6459999999999999,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47104,
+      "snapshot_id": 16,
+      "fixture": "Kashiwa Reysol vs Yokohama F. Marinos",
+      "margin": 0.171,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +14.3%/pct 52.3% di bawah carve-out)",
+          "entry_odds": 2.516,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 52.3,
+          "outcome": "win",
+          "profit_at_quote": 1.516,
+          "bb_exclusions": [
+            "COVER_FORM_BELOW_40"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.685,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -14.3%/pct 47.7% di bawah carve-out)",
+          "entry_odds": 1.412,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 47.7,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.685,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47103,
+      "snapshot_id": 17,
+      "fixture": "Cerezo Osaka vs Tokyo Verdy 1969",
+      "margin": 0.815,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.585,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 62.3,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "COVER_FORM_BELOW_40"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.585,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 62.3,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "COVER_FORM_BELOW_40"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 48386,
+      "snapshot_id": 18,
+      "fixture": "Gimcheon Sangmu FC vs Gwangju FC",
+      "margin": 0.142,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +19.7%/pct 54.3% di bawah carve-out)",
+          "entry_odds": 2.824,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 54.3,
+          "outcome": "half_win",
+          "profit_at_quote": 0.9119999999999999,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "btts",
+            "selection": "No",
+            "confidence": 0.568,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -19.6%/pct 45.7% di bawah carve-out)",
+          "entry_odds": 1.332,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 45.7,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "btts",
+            "selection": "No",
+            "confidence": 0.568,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 48387,
+      "snapshot_id": 19,
+      "fixture": "FC Anyang vs Gangwon FC",
+      "margin": -0.107,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +5.8%/pct 54.3% di bawah carve-out)",
+          "entry_odds": 1.9,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 54.3,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -5.8%/pct 45.7% di bawah carve-out)",
+          "entry_odds": 1.77,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 45.7,
+          "outcome": "win",
+          "profit_at_quote": 0.77,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46157,
+      "snapshot_id": 20,
+      "fixture": "FC Groningen vs FC Twente",
+      "margin": -0.448,
+      "saved_pick": "Home +0.75",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.75",
+          "side": "Home",
+          "line": "+0.75",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -0.6%/pct 57.0% di bawah carve-out)",
+          "entry_odds": 1.54,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 57.0,
+          "outcome": "win",
+          "profit_at_quote": 0.54,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +0.9%/pct 53.5% di bawah carve-out)",
+          "entry_odds": 1.727,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 53.5,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47107,
+      "snapshot_id": 21,
+      "fixture": "FC Tokyo vs Kyoto Sanga",
+      "margin": 0.835,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -1.9%/pct 61.7% di bawah carve-out)",
+          "entry_odds": 1.373,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 61.7,
+          "outcome": "win",
+          "profit_at_quote": 0.373,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.685,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -1.9%/pct 61.7% di bawah carve-out)",
+          "entry_odds": 1.373,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 61.7,
+          "outcome": "win",
+          "profit_at_quote": 0.373,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.685,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 45761,
+      "snapshot_id": 22,
+      "fixture": "Birmingham City vs Wolverhampton Wanderers",
+      "margin": -0.308,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -2.3%/pct 49.4% di bawah carve-out)",
+          "entry_odds": 1.76,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 49.4,
+          "outcome": "half_win",
+          "profit_at_quote": 0.38,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.909,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.6,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46759,
+      "snapshot_id": 23,
+      "fixture": "Chongqing Tonglianglong vs Shanghai Shenhua",
+      "margin": -0.406,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -0.7%/pct 47.2% di bawah carve-out)",
+          "entry_odds": 1.92,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 47.2,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.62,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.74,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 52.8,
+          "outcome": "win",
+          "profit_at_quote": 0.74,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.62,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46080,
+      "snapshot_id": 24,
+      "fixture": "Hertha Berlin vs 1. FC Magdeburg",
+      "margin": 0.271,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.133,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 50.0,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Away +0.25",
+            "confidence": 0.578,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.664,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.0,
+          "outcome": "win",
+          "profit_at_quote": 0.6639999999999999,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46081,
+      "snapshot_id": 25,
+      "fixture": "SpVgg Greuther Fürth vs 1. FC Heidenheim 1846",
+      "margin": -0.008,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.78,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 55.4,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home +0.25",
+            "confidence": 0.578,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.89,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 44.6,
+          "outcome": "win",
+          "profit_at_quote": 0.8899999999999999,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46082,
+      "snapshot_id": 26,
+      "fixture": "VfL Osnabruck vs TSV Eintracht Braunschweig",
+      "margin": 0.181,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.816,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 52.2,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Away +0.25",
+            "confidence": 0.578,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.929,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 47.8,
+          "outcome": "win",
+          "profit_at_quote": 0.929,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46247,
+      "snapshot_id": 27,
+      "fixture": "Cercle Brugge KSV vs KAA Gent",
+      "margin": -0.104,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.72,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 53.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home +0.25",
+            "confidence": 0.578,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.96,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 46.2,
+          "outcome": "win",
+          "profit_at_quote": 0.96,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46843,
+      "snapshot_id": 28,
+      "fixture": "Sønderjyske Fodbold vs AC Horsens",
+      "margin": -0.343,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -14.2%/pct 48.6% di bawah carve-out)",
+          "entry_odds": 1.41,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 48.6,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Under 3.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.61,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 51.4,
+          "outcome": "win",
+          "profit_at_quote": 1.6099999999999999,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Under 3.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46762,
+      "snapshot_id": 29,
+      "fixture": "Tianjin Jinmen Tiger vs Zhejiang Professional FC",
+      "margin": 0.478,
+      "saved_pick": "Away +0.75",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.75",
+          "side": "Away",
+          "line": "+0.75",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -9.0%/pct 57.2% di bawah carve-out)",
+          "entry_odds": 1.32,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 57.2,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.26,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 54.4,
+          "outcome": "win",
+          "profit_at_quote": 1.2599999999999998,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.25",
+            "confidence": 0.575,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46761,
+      "snapshot_id": 30,
+      "fixture": "Yunnan Yukun vs Liaoning Tieren",
+      "margin": 0.912,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.476,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 62.5,
+          "outcome": "win",
+          "profit_at_quote": 0.476,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.25",
+            "confidence": 0.598,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.476,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 62.5,
+          "outcome": "win",
+          "profit_at_quote": 0.476,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.25",
+            "confidence": 0.598,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46760,
+      "snapshot_id": 31,
+      "fixture": "Henan vs Chengdu Rongcheng",
+      "margin": -0.642,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.18,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 57.8,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.62,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.18,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 57.8,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.62,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47265,
+      "snapshot_id": 32,
+      "fixture": "Örgryte IS vs Hammarby IF",
+      "margin": -1.622,
+      "saved_pick": "Away -0.75",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.75",
+          "side": "Away",
+          "line": "-0.75",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -7.3%/pct 65.5% di bawah carve-out)",
+          "entry_odds": 1.195,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 65.5,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "btts",
+            "selection": "Yes",
+            "confidence": 0.57,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.75",
+          "side": "Away",
+          "line": "-0.75",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -7.3%/pct 65.5% di bawah carve-out)",
+          "entry_odds": 1.195,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 65.5,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "btts",
+            "selection": "Yes",
+            "confidence": 0.57,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46158,
+      "snapshot_id": 33,
+      "fixture": "Heerenveen vs AZ Alkmaar",
+      "margin": -0.277,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +8.1%/pct 50.0% di bawah carve-out)",
+          "entry_odds": 2.25,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 50.0,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -8.1%/pct 50.0% di bawah carve-out)",
+          "entry_odds": 1.53,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.0,
+          "outcome": "win",
+          "profit_at_quote": 0.53,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46159,
+      "snapshot_id": 34,
+      "fixture": "Telstar vs SC Cambuur",
+      "margin": -0.037,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -17.4%/pct 55.6% di bawah carve-out)",
+          "entry_odds": 1.175,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 55.6,
+          "outcome": "half_win",
+          "profit_at_quote": 0.08750000000000002,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +17.4%/pct 44.4% di bawah carve-out)",
+          "entry_odds": 3.92,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 44.4,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 48476,
+      "snapshot_id": 35,
+      "fixture": "KS Cracovia vs Górnik Zabrze",
+      "margin": -0.31,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -8.9%/pct 49.3% di bawah carve-out)",
+          "entry_odds": 1.53,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 49.3,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.26,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.7,
+          "outcome": "win",
+          "profit_at_quote": 1.2599999999999998,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46160,
+      "snapshot_id": 36,
+      "fixture": "ADO Den Haag vs Fortuna Sittard",
+      "margin": -0.104,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -10.6%/pct 53.8% di bawah carve-out)",
+          "entry_odds": 1.37,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 53.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +10.6%/pct 46.2% di bawah carve-out)",
+          "entry_odds": 2.76,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 46.2,
+          "outcome": "win",
+          "profit_at_quote": 1.7599999999999998,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47266,
+      "snapshot_id": 37,
+      "fixture": "IF Brommapojkarna vs IF Elfsborg",
+      "margin": -0.329,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.96,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 48.9,
+          "outcome": "win",
+          "profit_at_quote": 0.96,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home +0.25",
+            "confidence": 0.567,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.72,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 51.1,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46844,
+      "snapshot_id": 38,
+      "fixture": "Odense Boldklub vs F.C. København",
+      "margin": -0.141,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +0.0%/pct 53.4% di bawah carve-out)",
+          "entry_odds": null,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 53.4,
+          "outcome": "loss",
+          "profit_at_quote": null,
+          "bb_exclusions": [
+            "MISSING_EXACT_QUOTE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +0.0%/pct 46.6% di bawah carve-out)",
+          "entry_odds": null,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 46.6,
+          "outcome": "win",
+          "profit_at_quote": null,
+          "bb_exclusions": [
+            "MISSING_EXACT_QUOTE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46248,
+      "snapshot_id": 39,
+      "fixture": "KV Kortrijk vs Zulte-Waregem",
+      "margin": -0.605,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.89,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 57.2,
+          "outcome": "win",
+          "profit_at_quote": 0.8899999999999999,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.89,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 57.2,
+          "outcome": "win",
+          "profit_at_quote": 0.8899999999999999,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46332,
+      "snapshot_id": 40,
+      "fixture": "Dynamo Makhachkala vs Rodina Moscow",
+      "margin": 0.174,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +11.4%/pct 52.7% di bawah carve-out)",
+          "entry_odds": 2.475,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 52.7,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -11.4%/pct 47.3% di bawah carve-out)",
+          "entry_odds": 1.636,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 47.3,
+          "outcome": "win",
+          "profit_at_quote": 0.6359999999999999,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46047,
+      "snapshot_id": 41,
+      "fixture": "Hamburg SV vs Mainz",
+      "margin": -0.152,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -0.2%/pct 53.1% di bawah carve-out)",
+          "entry_odds": 1.727,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 53.1,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.02,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 46.9,
+          "outcome": "win",
+          "profit_at_quote": 1.02,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 48559,
+      "snapshot_id": 42,
+      "fixture": "Al-Nasr Dubai vs Ajman",
+      "margin": 0.059,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.027,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 55.8,
+          "outcome": "win",
+          "profit_at_quote": 1.0270000000000001,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Away +0.25",
+            "confidence": 0.576,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.672,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 44.2,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 45691,
+      "snapshot_id": 43,
+      "fixture": "Everton vs Manchester United",
+      "margin": 0.233,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -13.7%/pct 51.3% di bawah carve-out)",
+          "entry_odds": 1.458,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 51.3,
+          "outcome": "half_win",
+          "profit_at_quote": 0.22899999999999998,
+          "bb_exclusions": [
+            "PREMIER_LEAGUE_DEPRIORITIZED",
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Under 3.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 3.035,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 48.7,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "PREMIER_LEAGUE_DEPRIORITIZED"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Under 3.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46015,
+      "snapshot_id": 44,
+      "fixture": "Frosinone vs Venezia",
+      "margin": 0.323,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -7.7%/pct 49.2% di bawah carve-out)",
+          "entry_odds": 1.695,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 49.2,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.352,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.8,
+          "outcome": "win",
+          "profit_at_quote": 1.3519999999999999,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.25",
+            "confidence": 0.575,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46016,
+      "snapshot_id": 45,
+      "fixture": "Parma vs Monza",
+      "margin": -0.304,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -8.7%/pct 49.9% di bawah carve-out)",
+          "entry_odds": 1.55,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 49.9,
+          "outcome": "half_win",
+          "profit_at_quote": 0.275,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Under 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.33,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 50.1,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Under 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46116,
+      "snapshot_id": 46,
+      "fixture": "Troyes vs Strasbourg",
+      "margin": 0.108,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -6.3%/pct 53.6% di bawah carve-out)",
+          "entry_odds": 1.6,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 53.6,
+          "outcome": "win",
+          "profit_at_quote": 0.6000000000000001,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.564,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 46.4,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46249,
+      "snapshot_id": 47,
+      "fixture": "Anderlecht vs Racing Genk",
+      "margin": -0.603,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.45,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 56.8,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 2.45,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 56.8,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 48472,
+      "snapshot_id": 48,
+      "fixture": "Lech Poznań vs Raków Częstochowa",
+      "margin": 0.55,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.357,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 55.8,
+          "outcome": "win",
+          "profit_at_quote": 0.357,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.357,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 55.8,
+          "outcome": "win",
+          "profit_at_quote": 0.357,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "loss"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46017,
+      "snapshot_id": 49,
+      "fixture": "Bologna vs Sassuolo",
+      "margin": 0.01,
+      "saved_pick": "Away +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away +0.25",
+          "side": "Away",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +10.5%/pct 56.7% di bawah carve-out)",
+          "entry_odds": 2.16,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 56.7,
+          "outcome": "half_win",
+          "profit_at_quote": 0.5800000000000001,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.811,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 43.3,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46845,
+      "snapshot_id": 50,
+      "fixture": "Brøndby IF vs Randers FC",
+      "margin": 0.705,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.315,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 59.9,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.315,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 59.9,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 48338,
+      "snapshot_id": 51,
+      "fixture": "NK Rudeš vs HNK Hajduk Split",
+      "margin": -0.672,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -18.1%/pct 58.4% di bawah carve-out)",
+          "entry_odds": 1.118,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 58.4,
+          "outcome": "win",
+          "profit_at_quote": 0.1180000000000001,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -18.1%/pct 58.4% di bawah carve-out)",
+          "entry_odds": 1.118,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 58.4,
+          "outcome": "win",
+          "profit_at_quote": 0.1180000000000001,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46048,
+      "snapshot_id": 52,
+      "fixture": "Eintracht Frankfurt vs FC Augsburg",
+      "margin": 0.581,
+      "saved_pick": "Home -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.711,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 56.3,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.25",
+          "side": "Home",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.711,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 56.3,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 45692,
+      "snapshot_id": 53,
+      "fixture": "Arsenal vs Chelsea",
+      "margin": -1.182,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 3.9,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 68.3,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 3.9,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 68.3,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47046,
+      "snapshot_id": 54,
+      "fixture": "Hellas Verona vs Arezzo",
+      "margin": -0.027,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -17.7%/pct 56.2% di bawah carve-out)",
+          "entry_odds": 1.163,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 56.2,
+          "outcome": "win",
+          "profit_at_quote": 0.16300000000000003,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 4.1,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 43.8,
+          "outcome": "loss",
+          "profit_at_quote": -1.0,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 46117,
+      "snapshot_id": 55,
+      "fixture": "Angers vs Stade Rennais",
+      "margin": -1.1,
+      "saved_pick": "Away -0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.59,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 67.4,
+          "outcome": "win",
+          "profit_at_quote": 0.5900000000000001,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.59,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 67.4,
+          "outcome": "win",
+          "profit_at_quote": 0.5900000000000001,
+          "bb_exclusions": [
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": "over_under",
+            "selection": "Over 2.5",
+            "confidence": 0.6,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47185,
+      "snapshot_id": 56,
+      "fixture": "Molde vs KFUM Oslo",
+      "margin": 1.76,
+      "saved_pick": "Home -0.75",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home -0.75",
+          "side": "Home",
+          "line": "-0.75",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.32,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 68.6,
+          "outcome": "win",
+          "profit_at_quote": 0.32000000000000006,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.75",
+            "confidence": 0.623,
+            "outcome": "win"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Home -0.75",
+          "side": "Home",
+          "line": "-0.75",
+          "gated": false,
+          "gate_reason": null,
+          "entry_odds": 1.32,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 68.6,
+          "outcome": "win",
+          "profit_at_quote": 0.32000000000000006,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": "asian_handicap",
+            "selection": "Home -0.75",
+            "confidence": 0.623,
+            "outcome": "win"
+          }
+        }
+      }
+    },
+    {
+      "match_id": 47151,
+      "snapshot_id": 57,
+      "fixture": "MVV Maastricht vs Roda JC Kerkrade",
+      "margin": -0.132,
+      "saved_pick": "Home +0.25",
+      "baseline_matches": true,
+      "arms": {
+        "legacy_underdog_diagnostic": {
+          "prediction": "Home +0.25",
+          "side": "Home",
+          "line": "+0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge +3.4%/pct 53.5% di bawah carve-out)",
+          "entry_odds": 1.82,
+          "direction_policy_version": "legacy_underdog_diagnostic",
+          "model_pct": 53.5,
+          "outcome": "half_win",
+          "profit_at_quote": 0.41000000000000003,
+          "bb_exclusions": [],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        },
+        "model_margin_direction_v1": {
+          "prediction": "Away -0.25",
+          "side": "Away",
+          "line": "-0.25",
+          "gated": true,
+          "gate_reason": "AH-Gate: tier MED/LOW collapsed (edge -3.4%/pct 46.5% di bawah carve-out)",
+          "entry_odds": 1.83,
+          "direction_policy_version": "model_margin_direction_v1",
+          "model_pct": 46.5,
+          "outcome": "half_loss",
+          "profit_at_quote": -0.5,
+          "bb_exclusions": [
+            "NEGATIVE_REAL_EDGE",
+            "AWAY_MINUS_QUARTER"
+          ],
+          "best_bet": {
+            "market": null,
+            "selection": null,
+            "confidence": null,
+            "outcome": "NO_BET"
+          }
+        }
+      }
+    }
+  ]
+}
