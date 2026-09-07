@@ -1,5 +1,5 @@
 import os
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -419,6 +419,38 @@ def _run_predict_task(task_id: str, match_id: int, model: str, backtest: bool = 
 
 
 # ─── Health ───────────────────────────────────────────────────────────────────
+
+def _evaluate_finished_matches(db) -> dict:
+    """Skor final sudah masuk: nilai prediksi DAN selesaikan ledger best-bet.
+
+    Dua ledger, satu pemicu. `settle_finished_best_bet_snapshots` sebelumnya
+    HANYA punya pemanggil CLI manual (`backend.tools.settle_best_bet_economic_shadow`),
+    sehingga seluruh 716 baris ledger tetap PENDING walau skornya sudah lengkap —
+    dan `/best-bet/coverage` melaporkan `settled_picks=0`, `roi=null` selamanya.
+    Kebijakan best-bet yang agresif tanpa jalur hasil = menambah volume taruhan
+    tanpa satu pun cara mengetahui apakah ia rugi.
+
+    Settlement-nya idempoten (hanya menyentuh baris `PENDING` di laga finished
+    ber-skor) dan TIDAK menulis odds atau memilih ulang kandidat; kegagalannya
+    tak boleh membatalkan penilaian akurasi, jadi ia dibungkus terpisah.
+    """
+    accuracy = PredictionService(db=db).check_accuracy()
+    try:
+        from backend.services.best_bet_forward_evaluation_service import (
+            settle_finished_best_bet_snapshots,
+        )
+        accuracy = {**accuracy, "best_bet_settlement": settle_finished_best_bet_snapshots(db)}
+    except Exception as exc:  # noqa: BLE001 - ledger tak boleh menjatuhkan akurasi
+        logger.error(f"[Settlement] best-bet ledger gagal: {exc}")
+        accuracy = {**accuracy, "best_bet_settlement": {"error": str(exc)[:200]}}
+    return accuracy
+
+
+@router.get('/best-bet/coverage')
+def get_best_bet_coverage(days: int = Query(21, ge=1, le=365), db: Session = Depends(get_db)):
+    from backend.services.best_bet_coverage_service import coverage_report
+    return coverage_report(db, days=days)
+
 
 @router.get("/health/llm")
 def health_llm():
@@ -2079,8 +2111,7 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
         run_service.update_scrape_job_progress(job_id, processed_delta=1, result={"phase": "recompute_nt_stats", "failed": list(_failed + _failed_nt)})
         # Otomatis evaluasi akurasi setelah semua fixture diupdate
         try:
-            svc = PredictionService(db=run_db)
-            svc.check_accuracy()
+            _evaluate_finished_matches(run_db)
         except Exception as e:
             logger.error(f"[ESPN/All] check_accuracy gagal: {e}")
         run_service.update_scrape_job_progress(job_id, processed_delta=1, result={"phase": "check_accuracy", "failed": list(_failed + _failed_nt)})
@@ -2284,8 +2315,7 @@ def trigger_espn_backfill(
             except Exception as e:
                 logger.error(f"[Backfill] {lg} failed: {e}")
         # Evaluasi akurasi dengan data baru
-        svc = PredictionService(db=db)
-        svc.check_accuracy()
+        _evaluate_finished_matches(db)
         logger.info(f"[Backfill] Done — {total_saved} new records total across {len(target_leagues)} leagues")
 
     background_tasks.add_task(_run_backfill)
@@ -5181,7 +5211,7 @@ def predictions_history(days: int = 14, db: Session = Depends(get_db)):
         best_bet = None
         if match.best_bet:
             try:
-                best_bet = json.loads(match.best_bet)
+                best_bet = _visible_best_bet(match, json.loads(match.best_bet))
             except Exception:
                 pass
         by_date[date_key].append({
@@ -5367,8 +5397,7 @@ def queue_clear():
 @router.post("/accuracy/check")
 def check_accuracy(db: Session = Depends(get_db)):
     """Evaluasi akurasi prediksi yang sudah ada vs hasil aktual."""
-    svc = PredictionService(db=db)
-    return svc.check_accuracy()
+    return _evaluate_finished_matches(db)
 
 
 @router.get("/health/ollama")
@@ -9932,6 +9961,17 @@ def _get_h2h(home_team: str, away_team: str, db: Session) -> list[dict]:
     ]
 
 
+def _visible_best_bet(match, best_bet):
+    """Reject stale stored selections without rewriting prediction/settlement history."""
+    from backend.services.best_bet_aggressive_service import displayed_contract_allowed
+    if not isinstance(best_bet, dict):
+        return None
+    cards = {}
+    for pred in sorted(getattr(match, 'predictions', []) or [], key=lambda p: (p.created_at or datetime.min, p.id or 0)):
+        cards[pred.prediction_type] = {'prediction': pred.prediction_value, 'gated': bool(pred.is_gated)}
+    return best_bet if displayed_contract_allowed(cards, best_bet) else None
+
+
 def _match_to_dict(m: Match) -> dict:
     import json as _json
     best_bet = None
@@ -9951,6 +9991,9 @@ def _match_to_dict(m: Match) -> dict:
             best_bet_suppressed = _json.loads(m.best_bet_suppressed)
         except Exception:
             pass
+    if best_bet and _visible_best_bet(m, best_bet) is None:
+        best_bet_suppressed = {'candidate': best_bet, 'blocking_reason_codes': ['OUTSIDE_DISPLAYED_MARKETS']}
+        best_bet = None
     prediction_readiness = None
     try:
         latest_prediction = max(

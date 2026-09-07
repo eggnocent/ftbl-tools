@@ -1,0 +1,32 @@
+{
+  "policy_version": "aggressive_net_ev_v2",
+  "released_at": "2026-09-06T01:58:31.584855+00:00",
+  "evaluation_start_wib": "2026-09-07T00:00:00+07:00",
+  "evaluation_end_exclusive_wib": "2026-09-28T00:00:00+07:00",
+  "target_coverage": 0.8,
+  "execution_cost_buffer": 0.005,
+  "uncertainty_radius_ranking_only": 0.1,
+  "minimum_decimal_odds": 1.3,
+  "final_selection_reserve_s": 30,
+  "markets": [
+    "1x2",
+    "double_chance",
+    "btts",
+    "over_under",
+    "asian_handicap"
+  ],
+  "denominator": "First policy observation per fixture with valid prematch model and exact quote, before minimum odds and EV preference. Report overall generation coverage separately.",
+  "threshold_policy": "Frozen; target is measured, no quota and no retrospective threshold tuning.",
+  "versions": {
+    "code_hash": "1c34d98a6b301b27efa9248aeb5dff73abf932da1f1bddd09cbc1c904727d9ae",
+    "config_hash": "f7c0b0ac0502df8c700d9fee6f310bb7cfb9e7b543ef0f5cc009d4dfa70511c4",
+    "artifact_hash": "a7ab4698f58a57f6042f437b1fcafc3e1d763ac31a89101fe6a563c98f7ea9b8"
+  },
+  "settlement": "Frozen independent contract; raw flat-stake ROI reported separately from modeled net EV.",
+  "supersedes": "aggressive_net_ev_v1",
+  "evidence_generation_policy": "evidence_structured_bounded_v1",
+  "evidence_physical_max_tokens": 1024,
+  "evidence_thinking": false,
+  "evidence_old_treatment_authority": "not inherited; runtime identity mismatch blocks probability mutation",
+  "manifest_hash": "d6ee9dd9f80a46aebb6a96fbd425168431a99b3407649f2d90b939cac856f0db"
+}

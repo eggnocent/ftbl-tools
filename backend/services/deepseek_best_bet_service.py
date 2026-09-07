@@ -99,6 +99,18 @@ def _publish(result: dict, candidate: dict, response: dict) -> dict:
         "reasoning": response.get("reasoning") or "",
         "risk_summary": response.get("risk_summary") or "",
     }
+    if candidate.get('policy_version'):
+        result['best_bet'].update({
+            'policy_version':candidate['policy_version'], 'line':candidate.get('line'),
+            'confidence':candidate.get('confidence'), 'confidence_source':candidate.get('confidence_source'),
+            'net_expected_value':candidate.get('net_expected_value'),
+            # Use the exact quote economics; confidence belongs to the matching card.
+            'edge':None, 'price_edge':candidate.get('price_edge'),
+            'settlement_contract':copy.deepcopy(candidate.get('settlement_contract')),
+            'preference_advisories':list(candidate.get('preference_advisories') or []),
+            'independent_contract':True,
+        })
+    result['best_bet_suppressed'] = None
     return candidate
 
 
@@ -137,6 +149,11 @@ def select_validated_candidate(
         }
         raise ValueError("selected candidate is not an eligible executable candidate")
 
+    if candidate.get('policy_version'):
+        from backend.services.best_bet_aggressive_service import displayed_contract_allowed
+        if not displayed_contract_allowed(result, candidate):
+            fail_closed(result, 'OUTSIDE_DISPLAYED_MARKETS')
+            raise ValueError('selected contract differs from the displayed market or is gated')
     return _publish(result, candidate, response)
 
 
@@ -152,6 +169,9 @@ def build_selection_messages(home_team: str, away_team: str, candidates: list[di
             "expected_value": row.get("expected_value"),
             "robust_expected_value": row.get("robust_expected_value"),
             "confidence": row.get("confidence"),
+            "net_expected_value": row.get('net_expected_value'),
+            "preference_advisories": row.get('preference_advisories'),
+            "settlement_contract": row.get('settlement_contract') if row.get('policy_version') else None,
         }
         for row in candidates
     ]
@@ -161,7 +181,17 @@ def build_selection_messages(home_team: str, away_team: str, candidates: list[di
             "content": (
                 "You are the final Best Bet selector. Choose exactly one candidate_id "
                 "from the supplied executable candidates, or choose no_bet. Do not "
-                "invent markets, odds, probabilities, or candidate IDs. Return JSON only."
+                "invent markets, odds, probabilities, or candidate IDs. "
+                "Candidates are a subset of the six displayed market predictions. "
+                "Never change their side or line, and never select a gated NO BET prediction. Return JSON only."
+                + (" The active policy is aggressive positive-net-EV selection. All supplied candidates "
+                   "passed execution and positive-net-EV validation. Prefer choosing the strongest candidate. "
+                   "Robust EV and legacy preference warnings inform ranking, not automatic exclusion. "
+                   "For Asian contracts model_probability means full win only; half wins, pushes "
+                   "and half losses are already included in expected_value and net_expected_value. "
+                   "Abstain only for a concrete unresolved issue and state that issue. "
+                   "Do not invent evidence or claim a coverage target proves accuracy."
+                   if any(c.get('policy_version') == 'displayed_markets_net_ev_v3' for c in candidates) else '')
             ),
         },
         {
@@ -197,6 +227,13 @@ def choose_with_deepseek(
     if not candidates:
         fail_closed(result, "NO_EXECUTABLE_CANDIDATE")
         raise NoBetAbstention("NO_EXECUTABLE_CANDIDATE", "no executable candidate available")
+    if diagnostic.get('policy_version') == 'displayed_markets_net_ev_v3':
+        # The complete pool is persisted. Give the final selector the strongest
+        # contract per market to keep ranking concise and bounded.
+        per_market = {}
+        for candidate in sorted(candidates, key=lambda c:(c.get('ranking_score',0),c['expected_value']), reverse=True):
+            per_market.setdefault(candidate['market'], candidate)
+        candidates = list(per_market.values())
     messages = build_selection_messages(home_team, away_team, candidates)
 
     def _call():
@@ -229,8 +266,10 @@ def choose_with_deepseek(
 
 
 def fail_closed(result: dict, reason: str, detail: str | None = None) -> None:
+    prior = result.get('best_bet')
     result["best_bet"] = None
     result["deepseek_best_bet"] = {
         "selector": "deepseek", "validated": False, "reason": reason,
         "detail": (detail or "")[:240],
     }
+    result['best_bet_suppressed'] = {'candidate':prior,'blocking_reason_codes':[reason], 'detail':(detail or '')[:240]}

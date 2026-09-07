@@ -75,7 +75,9 @@ def _budget_skip_reason(budget, config: Mapping[str, Any]) -> str | None:
     if getattr(budget, "status", "ACTIVE") != "ACTIVE":
         return str(getattr(budget, "status", None) or "BUDGET_UNAVAILABLE")
     now = datetime.now(timezone.utc)
-    remaining_s = (budget.absolute_deadline - now).total_seconds()
+    deadline = (budget.deadline_for(purpose='v32_shadow_mirror')
+                if callable(getattr(budget, 'deadline_for', None)) else budget.absolute_deadline)
+    remaining_s = (deadline - now).total_seconds()
     required_headroom = max(
         float(config.get("minimum_safe_remaining_seconds") or 0.0),
         float(getattr(budget.config, "estimated_request_s", 0.0)),
@@ -244,7 +246,7 @@ def collect_v32_shadow_observation(
     )
     if status in _POLICY_SKIP_STATUSES:
         classification = "SKIPPED_GOVERNANCE"
-    elif status in {"PROBE_SKIPPED_BUDGET", "LLM_GLOBAL_BUDGET_EXHAUSTED"}:
+    elif status in {"PROBE_SKIPPED_BUDGET", "LLM_GLOBAL_BUDGET_EXHAUSTED", "LLM_STAGE_DEADLINE_EXCEEDED"}:
         classification = "SKIPPED_BUDGET"
     elif _provider_failure(status):
         classification = "PROVIDER_FAILURE"
@@ -254,7 +256,7 @@ def collect_v32_shadow_observation(
     payload = assessment.get("provider_payload")
     raw = dict(assessment.get("raw") or {})
     row.status = classification
-    if classification == "SKIPPED_GOVERNANCE":
+    if classification in {"SKIPPED_GOVERNANCE", "SKIPPED_BUDGET"}:
         row.skip_reason = status
     row.finish_reason = finish_reason
     row.assessment = raw.get("assessment")

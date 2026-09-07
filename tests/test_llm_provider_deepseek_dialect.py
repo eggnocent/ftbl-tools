@@ -631,6 +631,25 @@ def test_structured_logprobs_retries_on_truncation_when_thinking_enabled(monkeyp
     assert content == '{"pick":"Home","confidence":0.7,"notes":[]}'
 
 
+def test_physical_token_cap_prevents_thinking_headroom_and_retry_escalation(monkeypatch):
+    monkeypatch.setattr(lp, 'LLM_PROVIDER', 'openai')
+    monkeypatch.setattr(lp, '_DEEPSEEK_DIALECT', True)
+    monkeypatch.setattr(lp, 'DEEPSEEK_THINKING_ENABLED', True)
+    monkeypatch.setattr(lp, 'DEEPSEEK_THINKING_TOKEN_HEADROOM', 20000)
+    calls = []
+    def create(**kwargs):
+        calls.append(kwargs)
+        return _FakeResponse(content='', finish_reason='length')
+    monkeypatch.setattr(lp, '_get_openai_client', lambda: type('Client', (), {
+        'chat': type('Chat', (), {'completions': type('Completions', (), {'create': staticmethod(create)})()})()})())
+    lp.chat_structured_logprobs(model='deepseek-v4-flash', messages=_MESSAGES,
+        options={'num_predict':350}, json_schema=_SCHEMA, want_logprobs=False,
+        allow_thinking=True, physical_max_tokens=2048)
+    assert len(calls) == 1
+    assert calls[0]['max_tokens'] == 2048
+    assert calls[0]['extra_body']['thinking']['type'] == 'enabled'
+
+
 def test_structured_logprobs_no_retry_when_thinking_disabled(monkeypatch):
     """Default (thinking OFF) — TAK ADA retry guard sama sekali, walau server
     entah kenapa lapor finish_reason=length (regresi lama tak boleh muncul lagi)."""
@@ -786,9 +805,9 @@ def test_decision_call_sites_do_request_thinking():
     import inspect
     from backend.services import llm_service
     source = inspect.getsource(llm_service)
-    # Canonical Turn 1 plus the Case-3 1X2/AH/O-U shadow assessments.  Consensus
-    # stays non-thinking so its temperature experiment remains meaningful.
-    assert source.count("allow_thinking=True") == 4
+    # Turn 1 and its fallbacks retain thinking. Bounded evidence assessments
+    # use non-thinking structured output, verified by a request-level test.
+    assert source.count("allow_thinking=True") == 3
     assert "allow_thinking=False," in source
 
 

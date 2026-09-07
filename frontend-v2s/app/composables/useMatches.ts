@@ -19,7 +19,9 @@ export interface BestBet {
   market: string
   selection: string
   line?: number | null
-  confidence: number
+  confidence: number | null
+  net_expected_value?: number | null
+  independent_contract?: boolean
   odds?: number | null
 }
 

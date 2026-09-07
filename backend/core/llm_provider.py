@@ -629,6 +629,7 @@ def _structured_logprobs_deepseek_strict_tool(
     model: str, messages: list[dict], options: dict,
     json_schema: dict, schema_name: str, want_logprobs: bool, top_logprobs: int,
     allow_thinking: bool = False,
+    physical_max_tokens: int | None = None,
 ) -> "tuple[str, list | None]":
     """Strict function-calling via endpoint /beta DeepSeek — jaminan schema setara
     json_schema strict OpenAI (BUKAN json_object+hint yang cuma andalan prompt).
@@ -651,6 +652,8 @@ def _structured_logprobs_deepseek_strict_tool(
     }
     oai_kwargs["extra_body"], _budget = _deepseek_thinking_extra_body_and_budget(
         options.get("num_predict"), allow_thinking=allow_thinking)
+    if physical_max_tokens is not None:
+        _budget = min(_budget, physical_max_tokens) if _budget is not None else physical_max_tokens
     if "temperature" in options:
         oai_kwargs["temperature"] = options["temperature"]
     if "top_p" in options:
@@ -661,7 +664,8 @@ def _structured_logprobs_deepseek_strict_tool(
         oai_kwargs["logprobs"] = True
         oai_kwargs["top_logprobs"] = min(top_logprobs, 5)
     _capture_request_metadata(oai_kwargs, transport="deepseek_beta_tool")
-    resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, "max_tokens", _budget)
+    resp = _call_with_truncation_retry(client.chat.completions.create, oai_kwargs, "max_tokens",
+                                      None if physical_max_tokens is not None else _budget)
     _log_usage(model, getattr(resp, "usage", None))
     _capture_response_metadata(resp, model)
     choice = resp.choices[0]
@@ -683,6 +687,7 @@ def chat_structured_logprobs(
     top_logprobs: int = 5,
     allow_thinking: bool = False,
     allow_strict_tool: bool = True,
+    physical_max_tokens: int | None = None,
 ) -> "tuple[str, list | None]":
     """Non-streaming structured call. Return (content_str, logprobs_content|None).
 
@@ -694,7 +699,13 @@ def chat_structured_logprobs(
     distribusi token pick (conviction empiris) — tanpa call kedua.
 
     `allow_thinking` default False — lihat `_deepseek_thinking_on`.
+    `physical_max_tokens` caps the total including reasoning and disables
+    truncation escalation for callers with a bounded latency contract.
     """
+    if physical_max_tokens is not None and (
+        not isinstance(physical_max_tokens, int) or isinstance(physical_max_tokens, bool) or physical_max_tokens <= 0
+    ):
+        raise ValueError('INVALID_PHYSICAL_TOKEN_CAP')
     options = options or {}
     messages = sanitize_provider_payload(messages)
     model = resolve_model(model)
@@ -725,7 +736,7 @@ def chat_structured_logprobs(
             try:
                 return _structured_logprobs_deepseek_strict_tool(
                     model, messages, options, json_schema, schema_name, want_logprobs,
-                    top_logprobs, allow_thinking=allow_thinking)
+                    top_logprobs, allow_thinking=allow_thinking, physical_max_tokens=physical_max_tokens)
             except Exception as e:
                 # Endpoint /beta belum tentu stabil untuk semua kombinasi (mis. /beta
                 # sendiri tak reachable di region tertentu) — turun ke json_object+hint
@@ -767,6 +778,11 @@ def chat_structured_logprobs(
                     _budget = None  # thinking OFF → budget statis 600-2000 selama ini reliable, tak perlu retry-guard
             else:
                 oai_kwargs[_tok_param] = _budget
+        if physical_max_tokens is not None:
+            oai_kwargs[_tok_param] = min(oai_kwargs.get(_tok_param, physical_max_tokens), physical_max_tokens)
+            # A physical ceiling includes thinking tokens and cannot grow on
+            # truncation. The caller observes an incomplete answer explicitly.
+            _budget = None
         if json_schema is not None:
             if _DEEPSEEK_DIALECT:
                 oai_kwargs["response_format"] = {"type": "json_object"}

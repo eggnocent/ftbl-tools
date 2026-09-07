@@ -1,0 +1,21 @@
+{
+  "at": "2026-09-07T03:20:42.992436+00:00",
+  "deleted": [
+    {
+      "path": ".backups/football.20260826_006.1787756098.bak",
+      "bytes": 4006412288,
+      "modified_at": "2026-08-26T14:55:28.491877+00:00"
+    },
+    {
+      "path": ".backups/football.20260827_001.1787785221.bak",
+      "bytes": 4006453248,
+      "modified_at": "2026-08-26T23:00:54.682341+00:00"
+    }
+  ],
+  "retained": [
+    "football.db",
+    ".backups/football_before_provider_conflicts_20260905.db",
+    "backups/football_before_20260905_ou_time_v2_20260905T015224674247.db"
+  ],
+  "reason": "Obsolete August backups; September recovery and referenced audit backups retained."
+}

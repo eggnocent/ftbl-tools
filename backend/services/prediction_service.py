@@ -73,6 +73,29 @@ def _player_module_lambda_skip_reasons(*, apply_enabled: bool, status: str | Non
         reasons.append("adj_lambda_missing")
     return reasons
 
+
+def _apply_player_module_lambda(stats: dict, side: str, multiplier: float, *,
+                                apply_enabled: bool, status: str | None) -> dict:
+    """Apply to the actual baseline without manufacturing opponent-xGA lineage.
+
+    A separate fallback carrier preserves downstream OffEff eligibility and
+    leaves the season xG denominator used by L5 momentum untouched.
+    """
+    import math
+    source = next((key for key in ('adj_lambda', f'xg_{side}_pm', 'xg_per_match')
+                   if isinstance(stats.get(key), (float, int))
+                   and math.isfinite(stats[key]) and stats[key] > 0), None)
+    reasons = _player_module_lambda_skip_reasons(
+        apply_enabled=apply_enabled, status=status, has_adj_lambda=source is not None)
+    if reasons:
+        return {'applied': False, 'source': source, 'reasons': reasons}
+    before = stats[source]
+    after = round(max(0.3, min(4.5, before * multiplier)), 3)
+    carrier = 'adj_lambda' if source == 'adj_lambda' else '_player_module_fallback_lambda'
+    stats[carrier] = after
+    return {'applied': True, 'source': source, 'before': before, 'after': after,
+            'carrier': carrier, 'reasons': []}
+
 # Kompetisi tanpa stats musim penuh yang reliable — dipakai untuk fallback logic.
 #
 # DITURUNKAN dari `espn.CUP_LEAGUES`, tak lagi diketik ulang. Dulu daftar ini
@@ -428,6 +451,10 @@ class PredictionService:
             prediction_id=llm_budget_id, match_id=match.id, kickoff_at=match.match_date,
             prediction_requested_at=prediction_requested_at,
         )
+        from backend.services.best_bet_aggressive_service import enabled as aggressive_best_bet_enabled, FINAL_SELECTION_RESERVE_S
+        _aggressive_best_bet = aggressive_best_bet_enabled()
+        if _aggressive_best_bet:
+            _prediction_llm_budget.reserve_final_selection(FINAL_SELECTION_RESERVE_S)
         _temporal = _prediction_llm_budget.snapshot()
         _analysis_only = bool(analysis_only)
         if _temporal.get("temporal_gate_bypassed"):
@@ -1730,17 +1757,16 @@ class PredictionService:
                     )
                     player_module[side]["production_with_player"] = _chosen
                     player_module[side]["shadow_without_player"] = 1.0
-                    skip_reasons = _player_module_lambda_skip_reasons(
-                        apply_enabled=_apply,
-                        status=player_module[side].get("status"),
-                        has_adj_lambda="adj_lambda" in stats,
-                    )
-                    if not skip_reasons:
-                        stats["adj_lambda"] = round(max(0.3, min(4.5, stats["adj_lambda"] * _chosen)), 3)
+                    injection = _apply_player_module_lambda(
+                        stats, side, _chosen, apply_enabled=_apply,
+                        status=player_module[side].get("status"))
+                    player_module[side]['lambda_injection'] = injection
+                    if injection['applied']:
                         player_module["lambda_applied"][side] = True
-                        applied.append(f"{side}×{_chosen}({_variant_key})")
+                        player_module['base_lambda'][side] = injection['before']
+                        applied.append(f"{side}×{_chosen}({_variant_key}, source={injection['source']})")
                     else:
-                        skipped.append(f"{side}:{','.join(skip_reasons)}")
+                        skipped.append(f"{side}:{','.join(injection['reasons'])}")
 
                 # Do not invent a per-player share of the nonlinear aggregate
                 # multiplier.  Persist each recognized component plus the exact
@@ -1769,8 +1795,8 @@ class PredictionService:
                 logger.info(
                     f"       [PlayerModule→λ] mode={_pm_mode} cap=±{_pm_cap} status "
                     f"H={player_module['home']['status']}/A={player_module['away']['status']} | "
-                    + (f"APPLIED {', '.join(applied)} → adj_λ H={home_stats.get('adj_lambda')} "
-                       f"A={away_stats.get('adj_lambda')}" if applied
+                    + (f"APPLIED {', '.join(applied)} → λ H={player_module['home']['lambda_injection'].get('after')} "
+                       f"A={player_module['away']['lambda_injection'].get('after')}" if applied
                        else f"tak inject ({'; '.join(skipped) or 'no eligible side'}) → report-only"))
             except Exception as e:
                 logger.warning(f"       Player module λ-apply failed (non-critical): {e}")
@@ -2471,6 +2497,16 @@ class PredictionService:
         _legacy_best_bet_for_economics = (
             dict(result["best_bet"]) if isinstance(result.get("best_bet"), dict) else None
         )
+        if _aggressive_best_bet:
+            from backend.services.best_bet_aggressive_service import POLICY_VERSION as _bb_policy
+            result['_best_bet_context'] = {
+                'kickoff_wib':match.match_date.isoformat() if match.match_date else None,
+                'captured_at':datetime.utcnow().isoformat(),
+                'input_eligible':bool(_prediction_readiness.get('ready_for_market_selection')),
+                'analysis_only':_analysis_only,
+                'blocking_reasons':list(_prediction_readiness.get('blocking_reason_codes') or []),
+            }
+            result['best_bet_policy_version'] = _bb_policy
         if _prediction_readiness.get("ready_for_market_selection"):
             try:
                 from backend.services.best_bet_economics_service import apply_configured_selector
@@ -2583,10 +2619,16 @@ class PredictionService:
         )
         enforce_entry_contract(result, match, market_odds)
         from backend.services.prediction_readiness_service import finalize_best_bet_readiness
+        if _aggressive_best_bet:
+            from backend.services.best_bet_aggressive_service import validate_published
+            validate_published(result, market_odds)
         _prediction_readiness = finalize_best_bet_readiness(_prediction_readiness, result)
         result["prediction_readiness"] = _prediction_readiness
         if _feature_snapshot:
             _feature_snapshot["prediction_readiness"] = _prediction_readiness
+            _feature_snapshot['ah_direction_policy_version'] = (result.get('asian_handicap') or {}).get('direction_policy_version')
+            _feature_snapshot['best_bet_policy_version'] = result.get('best_bet_policy_version')
+            _feature_snapshot['best_bet_coverage'] = result.get('best_bet_coverage')
         _canary_diag = result.get("production_canary") or {}
         if _canary_diag.get("status") == "CANARY_APPLIED":
             _control_arm = _canary_diag.get("control") or {}
@@ -2612,18 +2654,6 @@ class PredictionService:
             saved_types = []
             logger.info("       [No-persist] Hasil TIDAK ditulis ke DB (mode backtest/eksperimen)")
         else:
-            # Robust-EV selector is shadow-only until forward promotion criteria
-            # are met. It is intentionally captured before mutable UI fields are
-            # written, and never replaces the legacy production decision here.
-            if not _analysis_only:
-                try:
-                    from backend.services.best_bet_economics_service import capture_economic_shadow
-                    capture_economic_shadow(
-                        self.db, match=match, result=result, market_odds=market_odds,
-                        legacy_best_bet=_legacy_best_bet_for_economics,
-                    )
-                except Exception as _bb_econ_err:
-                    logger.warning("       [BestBet-Econ] shadow snapshot failed (non-critical): %s", _bb_econ_err)
             # Hapus AccuracyLog terkait dulu agar tidak jadi orphan / double-count
             old_pred_ids = [
                 p.id for p in self.db.query(Prediction.id).filter(Prediction.match_id == match_id).all()
@@ -2832,6 +2862,20 @@ class PredictionService:
                     )
             except Exception as _btts_eval_error:
                 logger.warning("       [BTTS-FwdEval] entry snapshot failed (non-critical): %s", _btts_eval_error)
+
+        # Evidence persistence can gate a market after the first validation.
+        # Freeze the final ledger only once all displayed market states are final.
+        if _aggressive_best_bet:
+            validate_published(result, market_odds)
+        if persist and not _analysis_only:
+            try:
+                from backend.services.best_bet_economics_service import capture_economic_shadow
+                capture_economic_shadow(
+                    self.db, match=match, result=result, market_odds=market_odds,
+                    legacy_best_bet=_legacy_best_bet_for_economics,
+                )
+            except Exception as _bb_econ_err:
+                logger.warning("       [BestBet-Econ] shadow snapshot failed (non-critical): %s", _bb_econ_err)
 
         # 10. Simpan best_bet ke kolom Match — HANYA bila persist=True.
         # BB selection is now handled by score system in market_service.py.
@@ -3183,6 +3227,14 @@ class PredictionService:
             "best_bet_selector": result.get("best_bet_selector"),
             "best_bet_selection_status": result.get("best_bet_selection_status"),
             "deepseek_best_bet": result.get("deepseek_best_bet"),
+            # Respons harus bisa menjelaskan KEPUTUSANNYA, bukan cuma hasilnya.
+            # `out` adalah dict TERKURASI (bukan `result`), jadi kunci policy
+            # agresif harus di-forward eksplisit — tanpa ini pembaca API tak
+            # bisa membedakan no-bet karena tak ada kuotasi, karena EV negatif,
+            # atau karena policy-nya memang tidak aktif.
+            "best_bet_policy_version": result.get("best_bet_policy_version"),
+            "best_bet_coverage": result.get("best_bet_coverage"),
+            "best_bet_observability": result.get("best_bet_observability"),
             "model_used": self.model,
             "has_odds": market_odds is not None,
             "value_bets": value_bets,

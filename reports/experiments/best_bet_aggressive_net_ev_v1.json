@@ -1,0 +1,27 @@
+{
+  "policy_version": "aggressive_net_ev_v1",
+  "released_at": "2026-09-06T01:17:03.916385+00:00",
+  "evaluation_start_wib": "2026-09-07T00:00:00+07:00",
+  "evaluation_end_exclusive_wib": "2026-09-28T00:00:00+07:00",
+  "target_coverage": 0.8,
+  "execution_cost_buffer": 0.005,
+  "uncertainty_radius_ranking_only": 0.1,
+  "minimum_decimal_odds": 1.3,
+  "final_selection_reserve_s": 30,
+  "markets": [
+    "1x2",
+    "double_chance",
+    "btts",
+    "over_under",
+    "asian_handicap"
+  ],
+  "denominator": "First policy observation per fixture with valid prematch model and exact quote, before minimum odds and EV preference. Report overall generation coverage separately.",
+  "threshold_policy": "Frozen; target is measured, no quota and no retrospective threshold tuning.",
+  "versions": {
+    "code_hash": "de227fc264401c9cfec3da48e4987e08c21678d4c8a05407af54b05a0d488067",
+    "config_hash": "0275e19cf4752c79894215939efe9ca1319618ac8bf2befe9d09660c24dff9f4",
+    "artifact_hash": "a7ab4698f58a57f6042f437b1fcafc3e1d763ac31a89101fe6a563c98f7ea9b8"
+  },
+  "settlement": "Frozen independent contract; raw flat-stake ROI reported separately from modeled net EV.",
+  "manifest_hash": "085010c5dab5b2b35fbdbfc58c17fda5df4122433ab069e33ec5a7ff0776947e"
+}

@@ -287,7 +287,8 @@ def _candidate_shadow_assessment(
     )
     prompt = (
         "Assess exactly this immutable betting candidate. Do not propose another line, odds, probability, edge, stake, or best bet. "
-        "Return only registered claim_code values supported by the supplied evidence_id values. Do not invent facts or evidence IDs; "
+        "Return only registered claim_code values supported by the supplied evidence_id values. "
+        "Use at most three strongest claims and keep analysis under 40 words. Do not invent facts or evidence IDs; "
         "missing data is not evidence, and probable lineup information is not confirmed. Free-text analysis has no decision authority. "
         + v2_contract + " "
         f"SUBJECT_ID={_subject_id}\n"
@@ -296,12 +297,13 @@ def _candidate_shadow_assessment(
         f"CANDIDATE={json.dumps(_candidate_prompt, sort_keys=True)}\n"
         f"EVIDENCE_ITEMS={json.dumps(prompt_evidence, sort_keys=True)}"
     )
-    # Production V2 continues through these exact defaults.  A research-only
-    # benchmark may supply a fully explicit, treatment-bound generation policy;
-    # there is intentionally no environment/global override at this seam.
+    # Evidence is a bounded structured assessment. Long hidden reasoning used
+    # the entire stage deadline before producing a single JSON token. Record
+    # this new transport contract independently from the old thinking cohort.
     generation = {
-        "temperature": 0.1, "top_p": 0.9, "physical_max_tokens": 350,
-        "allow_thinking": True, "allow_strict_tool": True,
+        "temperature": 0.1, "top_p": 0.9, "physical_max_tokens": 1024,
+        "allow_thinking": False, "allow_strict_tool": True,
+        "version": "evidence_structured_bounded_v1",
         "purpose": f"{use_case}_assessment", "runtime_authorization": "PRODUCTION_DEFAULT",
     }
     if generation_policy is not None:
@@ -318,7 +320,8 @@ def _candidate_shadow_assessment(
                      "num_predict":int(generation["physical_max_tokens"]), "num_ctx":2048},
             json_schema=_EVIDENCE_SIGNAL_V2_SCHEMA if is_v2 else _MARKET_CANDIDATE_SCHEMA,
             want_logprobs=False,
-            allow_thinking=True if generation_policy is None else bool(generation["allow_thinking"]),
+            allow_thinking=bool(generation["allow_thinking"]),
+            physical_max_tokens=1024 if generation_policy is None else None,
             allow_strict_tool=True if generation_policy is None else bool(generation["allow_strict_tool"])),
             critical=call_priority == "P0",
             budget=budget, purpose=str(generation["purpose"]), priority=call_priority,
@@ -332,6 +335,8 @@ def _candidate_shadow_assessment(
                                      "candidate_evaluation_id": _subject_id})
         provider_meta = get_last_response_metadata()
         request_meta = get_last_request_metadata()
+        if provider_meta.get('finish_reason') == 'length':
+            raise ValueError('LLM_OUTPUT_TRUNCATED')
         return {
             "validation_status":"VALID",
             "raw":validate_claim_assessment(
@@ -340,13 +345,16 @@ def _candidate_shadow_assessment(
                 target_outcome=str(candidate.get("selection") or "") if is_v2 else None,
             ),
             "evidence_composition": composition,
-            "provider_runtime": {**_runtime, **provider_meta, "physical_request": request_meta},
+            "provider_runtime": {**_runtime, **provider_meta, "physical_request": request_meta,
+                                 "generation_policy_version": generation.get('version') if generation_policy is None else 'research_explicit'},
             "provider_status": "SUCCESS",
             "runtime_identity": {
                 "provider": provider_meta.get("provider") or provider_identity(),
                 "actual_model": provider_meta.get("response_model") or resolve_model(model),
                 "model": provider_meta.get("response_model") or resolve_model(model),
                 "model_fingerprint": provider_meta.get("system_fingerprint"),
+                "thinking_mode": (request_meta.get('thinking_type') == 'enabled'
+                                  if request_meta.get('thinking_type') else bool(generation['allow_thinking'])),
             },
             "provider_latency_ms": _runtime.get("latency_ms"),
         }
@@ -2312,6 +2320,7 @@ def _react_predict(
                 "provider": _runtime_identity.get("provider"),
                 "model": _runtime_identity.get("actual_model") or _runtime_identity.get("model"),
                 "model_fingerprint": _runtime_identity.get("model_fingerprint"),
+                "thinking_mode": _runtime_identity.get("thinking_mode"),
                 "evidence_mode": (_evidence_snapshot or {}).get("mode"),
                 "odds_mode": (_evidence_snapshot or {}).get("odds_mode"),
                 "feature_snapshot_version": (_evidence_snapshot or {}).get("feature_snapshot_version"),
@@ -2929,12 +2938,14 @@ def predict_match(
     # observations (e.g. season=1.00, L5=1.20 became 1.272 instead of 1.060).
     lam_home_raw = float(_first_not_none(
         home_stats.get("adj_lambda"),
+        home_stats.get("_player_module_fallback_lambda"),
         home_stats.get("xg_home_pm"),
         home_stats.get("xg_per_match"),
         1.3,
     ))
     lam_away_raw = float(_first_not_none(
         away_stats.get("adj_lambda"),
+        away_stats.get("_player_module_fallback_lambda"),
         away_stats.get("xg_away_pm"),
         away_stats.get("xg_per_match"),
         1.3,

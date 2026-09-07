@@ -226,9 +226,12 @@ def execute_canonical(
         raise LLMDeferredError("CIRCUIT_OPEN", "DeepSeek circuit breaker is open")
     queue_timeout = _QUEUE_TIMEOUT_S
     if budget is not None:
-        queue_timeout = min(queue_timeout, max(0.0, (budget.absolute_deadline - budget._now()).total_seconds()))
+        queue_timeout = min(queue_timeout, max(0.0, (budget.deadline_for(logical_id) - budget._now()).total_seconds()))
     if not _semaphore.acquire(timeout=queue_timeout):
         _release_half_open_without_call()
+        if budget is not None and budget._now() >= budget.deadline_for(logical_id):
+            status = budget.expire_call(logical_id)
+            raise LLMDeferredError(status, 'Deadline reached waiting for provider capacity')
         if budget is not None and budget._now() >= budget.absolute_deadline:
             budget.cancel("LLM_DEADLINE_EXCEEDED")
             raise LLMDeferredError("LLM_DEADLINE_EXCEEDED", "Deadline reached waiting for provider capacity")
@@ -255,12 +258,12 @@ def execute_canonical(
                             except BaseException as error:
                                 return None, error, get_last_response_metadata(), get_last_request_metadata()
                         future = _provider_workers.submit(copy_context().run, invoke)
-                        remaining = max(0.0, (budget.absolute_deadline - budget._now()).total_seconds())
+                        remaining = max(0.0, (budget.deadline_for(logical_id) - budget._now()).total_seconds())
                         try:
                             value, provider_error, response_meta, request_meta = future.result(timeout=remaining)
                         except FutureTimeout:
                             release_slot = False
-                            budget.cancel("LLM_DEADLINE_EXCEEDED")
+                            deadline_status = budget.expire_call(logical_id)
                             slot = _semaphore
                             def finish_late(completed):
                                 try:
@@ -279,7 +282,7 @@ def execute_canonical(
                                 finally:
                                     slot.release()
                             future.add_done_callback(finish_late)
-                            raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+                            raise LLMBudgetError(deadline_status)
                         restore_call_metadata(response_meta, request_meta)
                         if provider_error is not None:
                             raise provider_error

@@ -76,6 +76,7 @@ class PredictionLLMBudget:
     deadline_aborted_count: int = 0
     skipped_experiment_count: int = 0
     cumulative_latency_ms: int = 0
+    final_selection_reserve_s: float = 0.0
     attempts_by_purpose: dict[str, int] = field(default_factory=dict)
     logical_by_purpose: dict[str, int] = field(default_factory=dict)
     error_breakdown: dict[str, int] = field(default_factory=dict)
@@ -125,6 +126,30 @@ class PredictionLLMBudget:
         with self._lock:
             self.status = status
 
+    def reserve_final_selection(self, seconds: float) -> None:
+        """Keep wall-clock headroom for the final P0 selector, including HTTP waits."""
+        with self._lock:
+            self.final_selection_reserve_s = max(0.0, float(seconds))
+
+    def deadline_for(self, logical_id: str | None = None, *, purpose: str | None = None) -> datetime:
+        logical = self._logical.get(logical_id) or {}
+        is_final = logical.get('is_final_selection') or purpose == 'deepseek_best_bet_selection'
+        if self.final_selection_reserve_s and not is_final:
+            return self.absolute_deadline - timedelta(seconds=self.final_selection_reserve_s)
+        return self.absolute_deadline
+
+    def _check_stage_locked(self, now, logical_id=None, *, purpose=None):
+        if now >= self.deadline_for(logical_id, purpose=purpose) and now < self.absolute_deadline:
+            self._deny('LLM_STAGE_DEADLINE_EXCEEDED', experimental=True)
+            raise LLMBudgetError('LLM_STAGE_DEADLINE_EXCEEDED')
+
+    def expire_call(self, logical_id: str) -> str:
+        with self._lock:
+            if self.deadline_for(logical_id) < self.absolute_deadline:
+                return 'LLM_STAGE_DEADLINE_EXCEEDED'
+            self.status = 'LLM_DEADLINE_EXCEEDED'
+            return self.status
+
     def admit_logical(self, *, purpose: str, priority: str, logical_id: str, metadata: dict[str, Any] | None = None) -> bool:
         """Atomically reserve one logical operation; True means prior success."""
         with self._lock:
@@ -139,7 +164,8 @@ class PredictionLLMBudget:
                 self.status = "LLM_DEADLINE_EXCEEDED"
                 self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
                 raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
-            remaining_s = (self.absolute_deadline - now).total_seconds()
+            self._check_stage_locked(now, logical_id, purpose=purpose)
+            remaining_s = (self.deadline_for(logical_id, purpose=purpose) - now).total_seconds()
             if remaining_s <= self.config.minimum_provider_budget_s:
                 self._deny("INSUFFICIENT_REMAINING_BUDGET", experimental=experimental)
                 raise LLMBudgetError("INSUFFICIENT_REMAINING_BUDGET")
@@ -152,21 +178,23 @@ class PredictionLLMBudget:
             # scheduled first (for example the optional context brief).  A lower
             # priority caller is denied locally; it must never flip the whole
             # prediction budget into a terminal state and starve canonical work.
+            protected_final = self.final_selection_reserve_s and purpose != 'deepseek_best_bet_selection'
             logical_remaining = self.config.max_logical_calls - self.logical_calls_started
             if self.logical_calls_started >= self.config.max_logical_calls or (
-                priority != "P0" and logical_remaining <= 1
+                (priority != "P0" or protected_final) and logical_remaining <= 1
             ):
                 status = "PROBE_SKIPPED_BUDGET" if priority == "P3" else "LLM_GLOBAL_BUDGET_EXHAUSTED"
-                if status == "LLM_GLOBAL_BUDGET_EXHAUSTED" and priority == "P0":
+                if status == "LLM_GLOBAL_BUDGET_EXHAUSTED" and priority == "P0" and not protected_final:
                     self.status = status
                 self._deny(status, experimental=experimental)
                 raise LLMBudgetError(status)
             remaining = self.config.max_total_calls - self.calls_started
-            if priority != "P0" and remaining <= self.config.canonical_reserved_slots:
+            if (priority != "P0" or protected_final) and remaining <= self.config.canonical_reserved_slots:
                 status = "PROBE_SKIPPED_BUDGET" if priority == "P3" else "LLM_GLOBAL_BUDGET_EXHAUSTED"
                 self._deny(status, experimental=True)
                 raise LLMBudgetError(status)
             self._logical[logical_id] = {"purpose": normalize_purpose(purpose), "priority": priority, "attempts": 0, "completed": False,
+                                         "is_final_selection": purpose == 'deepseek_best_bet_selection',
                                          "started_at": now.isoformat(), "metadata": dict(metadata or {})}
             self.logical_calls_started += 1
             normalized_purpose = self._logical[logical_id]["purpose"]
@@ -190,16 +218,18 @@ class PredictionLLMBudget:
                 self.status = "LLM_DEADLINE_EXCEEDED"
                 self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
                 raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
-            remaining_s = (self.absolute_deadline - now).total_seconds()
+            self._check_stage_locked(now, logical_id)
+            remaining_s = (self.deadline_for(logical_id) - now).total_seconds()
             if remaining_s <= self.config.minimum_provider_budget_s:
                 self._deny("INSUFFICIENT_REMAINING_BUDGET", experimental=experimental)
                 raise LLMBudgetError("INSUFFICIENT_REMAINING_BUDGET")
-            if backoff_s and now + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.absolute_deadline:
+            if backoff_s and now + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.deadline_for(logical_id):
                 self._deny("LLM_RETRY_ABORTED_DEADLINE", experimental=experimental)
                 raise LLMBudgetError("LLM_RETRY_ABORTED_DEADLINE")
-            if self.calls_started >= self.config.max_total_calls:
+            protected_final = self.final_selection_reserve_s and not logical.get('is_final_selection')
+            if self.calls_started >= self.config.max_total_calls or (protected_final and self.calls_started >= self.config.max_total_calls-1):
                 status = "PROBE_SKIPPED_BUDGET" if logical["priority"] == "P3" else "LLM_GLOBAL_BUDGET_EXHAUSTED"
-                if status == "LLM_GLOBAL_BUDGET_EXHAUSTED" and logical["priority"] == "P0":
+                if status == "LLM_GLOBAL_BUDGET_EXHAUSTED" and logical["priority"] == "P0" and not protected_final:
                     self.status = status
                 self._deny(status, experimental=experimental)
                 raise LLMBudgetError(status)
@@ -239,7 +269,7 @@ class PredictionLLMBudget:
             experimental = bool(logical and logical["priority"] in {"P2", "P3"})
             if logical is None or self.status != "ACTIVE":
                 raise LLMBudgetError("LLM_REQUEST_CANCELLED")
-            if self._now() + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.absolute_deadline:
+            if self._now() + timedelta(seconds=backoff_s + self.config.estimated_request_s) >= self.deadline_for(logical_id):
                 self._deny("LLM_RETRY_ABORTED_DEADLINE", experimental=experimental)
                 raise LLMBudgetError("LLM_RETRY_ABORTED_DEADLINE")
 
@@ -259,6 +289,7 @@ class PredictionLLMBudget:
                 self.status = "LLM_DEADLINE_EXCEEDED"
                 self._deny("LLM_DEADLINE_EXCEEDED", experimental=experimental)
                 raise LLMBudgetError("LLM_DEADLINE_EXCEEDED")
+            self._check_stage_locked(self._now(), logical_id)
 
     def response_lateness_ms(self) -> int:
         """How far past the immutable prediction deadline the response arrived."""
@@ -369,6 +400,7 @@ class PredictionLLMBudget:
                 "deadline_lateness_ms": self.deadline_lateness_ms,
                 "temporal_gate_bypassed": self.temporal_gate_bypassed,
                 "max_total_calls": self.config.max_total_calls, "max_logical_calls": self.config.max_logical_calls,
+                "final_selection_reserve_s": self.final_selection_reserve_s,
                 "max_provider_attempts": self.config.max_provider_attempts_per_logical,
                 "max_provider_attempts_per_logical": self.config.max_provider_attempts_per_logical,
                 "calls_started": self.calls_started, "calls_completed": self.calls_completed,
@@ -418,7 +450,7 @@ def provider_request_timeout() -> float | None:
     if budget is None or logical_id is None:
         return None
     budget.assert_response_usable(logical_id=logical_id)
-    return max(0.001, (budget.absolute_deadline - budget._now()).total_seconds())
+    return max(0.001, (budget.deadline_for(logical_id) - budget._now()).total_seconds())
 
 
 def _as_utc(value: datetime | None) -> datetime | None:

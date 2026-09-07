@@ -233,6 +233,9 @@ def build_economic_shadow(result: dict, market_odds: dict | None, *, db=None) ->
     binary cover proxy. EU uses the same margins and is deduplicated against
     its exact DC/1X2/AH equivalent contract.
     """
+    if result.get('_best_bet_context') is not None:
+        from backend.services.best_bet_aggressive_service import build_candidates
+        return build_candidates(result, market_odds, result['_best_bet_context'])
     market_odds = market_odds or {}
     markets = result
     contracts = []
@@ -434,6 +437,19 @@ def apply_configured_selector(result: dict, market_odds: dict | None, *, db=None
     A robust no-bet intentionally clears a legacy pick.  This is not a fallback
     failure: abstention is the selector's economic decision.
     """
+    if result.get('_best_bet_context') is not None:
+        diagnostic = build_economic_shadow(result, market_odds, db=db)
+        result['best_bet_observability'] = dict(diagnostic['observability'])
+        result['best_bet_coverage'] = dict(diagnostic['coverage'])
+        result['best_bet_policy_version'] = diagnostic['policy_version']
+        # The final DeepSeek selector publishes its validated candidate. Keep
+        # individual analysis picks intact, even when Best Bet chooses another line.
+        result['best_bet'] = None
+        result['best_bet_suppressed'] = None if diagnostic['best'] else {
+            'candidate':None,'blocking_reason_codes':['NO_POSITIVE_NET_EV_CONTRACT'],
+            'policy_version':diagnostic['policy_version'],
+        }
+        return diagnostic
     arm = configured_selector_arm()
     if arm != "robust_ev_production":
         return None
@@ -561,15 +577,21 @@ def capture_economic_shadow(db, *, match, result: dict, market_odds: dict | None
     if best is None and "deepseek_best_bet" not in result:
         best = diagnostic.get("best") or {}
     best = best or {}
-    legacy_best_bet = legacy_best_bet or (
-        result.get("best_bet") if isinstance(result.get("best_bet"), dict) else None
-    )
+    if result.get('_best_bet_context') is None:
+        legacy_best_bet = legacy_best_bet or (
+            result.get("best_bet") if isinstance(result.get("best_bet"), dict) else None
+        )
     legacy_candidate = _legacy_candidate(diagnostic, result, legacy_best_bet)
     payload = {
         "candidates": diagnostic["candidates"],
         "unsupported_markets": diagnostic["unsupported_markets"],
-        "uncertainty_policy": "empirical_settled_q90_with_static_fallback_v1",
+        "uncertainty_policy": ('fixed_ranking_diagnostic_v1' if result.get('_best_bet_context') is not None
+                               else "empirical_settled_q90_with_static_fallback_v1"),
         "legacy_best_bet": legacy_best_bet,
+        "coverage": diagnostic.get('coverage'),
+        "input_context": diagnostic.get('input_context'),
+        "policy_version": diagnostic.get('policy_version'),
+        "final_selection": result.get('deepseek_best_bet'),
     }
     active_arm = configured_selector_arm()
     robust_arm = "deepseek" if deepseek_id else (
@@ -582,7 +604,7 @@ def capture_economic_shadow(db, *, match, result: dict, market_odds: dict | None
     )
     snapshot = _snapshot_from_candidate(
         match=match, candidate=best, selector_arm=robust_arm,
-        policy_version=POLICY_VERSION, selection_status=robust_status, legacy_payload=payload,
+        policy_version=diagnostic.get('policy_version', POLICY_VERSION), selection_status=robust_status, legacy_payload=payload,
     )
     db.add(snapshot)
     legacy_snapshot = _snapshot_from_candidate(

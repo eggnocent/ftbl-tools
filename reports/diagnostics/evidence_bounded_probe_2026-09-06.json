@@ -1,0 +1,47 @@
+{
+  "fixture_only": true,
+  "prediction_written": false,
+  "duration_s": 16.09,
+  "validation_status": "LLM_OUTPUT_TRUNCATED",
+  "provider_runtime": {
+    "provider": "deepseek",
+    "transport_protocol": "openai_compatible",
+    "requested_model": "deepseek-v4-flash",
+    "response_model": "deepseek-v4-flash",
+    "system_fingerprint": "a26a7955944dc5c60445bff77fac9c8e",
+    "http_status": 200,
+    "prompt_tokens": 2040,
+    "completion_tokens": 2048,
+    "reasoning_tokens": 2048,
+    "cache_hit_tokens": 0,
+    "cache_miss_tokens": 2040,
+    "finish_reason": "length",
+    "visible_content_chars": 0,
+    "visible_content_bytes": 0,
+    "status": "LLM_OUTPUT_TRUNCATED",
+    "physical_request": {
+      "provider": "deepseek",
+      "transport_protocol": "openai_compatible",
+      "transport_endpoint": "openai_compatible_chat_completions",
+      "model": "deepseek-v4-flash",
+      "thinking_type": "enabled",
+      "reasoning_effort": null,
+      "max_tokens": 2048,
+      "token_parameter": "max_tokens",
+      "temperature": 0.1,
+      "top_p": 0.9,
+      "response_format": "json_object",
+      "stream": false,
+      "tools_enabled": false,
+      "tool_choice_enabled": false
+    }
+  },
+  "raw": {
+    "subject_id": "diagnostic-fixture",
+    "evidence_snapshot_id": "0d8ff40ca55531bbf4685c30d12924a99c3f5da46fef162ea5b6e19c6391f784",
+    "assessment": "unavailable",
+    "claims": [],
+    "analysis": "",
+    "policy_eligible": false
+  }
+}

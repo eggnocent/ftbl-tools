@@ -234,7 +234,10 @@ def block_execution(result, reason):
     for key in ('python_expected_return', 'python_fair_odds', 'python_price_edge', 'robust_ev', 'market_candidate_id'):
         item[key] = None
     result['bb_excluded_markets'] = sorted(set(result.get('bb_excluded_markets') or []) | {'over_under'})
-    if (result.get('best_bet') or {}).get('market') == 'over_under':
+    best = result.get('best_bet') or {}
+    # Alternative Best Bet contracts have their own quote/probability check at
+    # publication. A gate on the separate analysis line must not erase them.
+    if best.get('market') == 'over_under' and not best.get('independent_contract'):
         result['best_bet_suppressed'] = {'candidate': result['best_bet'], 'blocking_reason_codes': [reason]}
         result['best_bet'] = None
 

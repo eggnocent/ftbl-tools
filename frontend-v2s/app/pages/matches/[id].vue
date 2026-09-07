@@ -41,7 +41,9 @@ interface BestBet {
   market: string
   selection: string
   line?: number | null
-  confidence: number
+  confidence: number | null
+  net_expected_value?: number | null
+  independent_contract?: boolean
   odds?: number | null
 }
 
@@ -1098,6 +1100,7 @@ const needsOddsRefresh = computed(() => {
 })
 
 function readinessReasonText(code: string): string {
+  if (code === 'OUTSIDE_DISPLAYED_MARKETS') return 'Pilihan tidak cocok dengan market aktif yang ditampilkan.'
   const labels: Record<string, string> = {
     ODDS_1XBET_MISSING: 'odds 1xBet belum tersedia',
     ODDS_1XBET_STALE: 'odds 1xBet stale',
@@ -1639,7 +1642,7 @@ function formatLine(line: number | null | undefined): string {
   return ` ${sign}${line}`
 }
 
-function formatConfidencePct(conf: number | undefined): string {
+function formatConfidencePct(conf: number | null | undefined): string {
   if (conf == null) return '—'
   const v = conf > 1 ? conf : conf * 100
   return `${Math.round(v)}%`
@@ -2236,7 +2239,7 @@ onUnmounted(() => {
                   </p>
                   <p class="text-2xl font-bold capitalize">
                     {{ match.best_bet.selection }}
-                    <span v-if="match.best_bet.line != null" class="text-muted-foreground">
+                    <span v-if="match.best_bet.line != null && !match.best_bet.independent_contract" class="text-muted-foreground">
                       {{ formatLine(match.best_bet.line) }}
                     </span>
                   </p>
@@ -2253,15 +2256,15 @@ onUnmounted(() => {
                     </p>
                   </div>
                   <div class="text-right">
-                    <p class="text-xs text-muted-foreground mb-0.5">Kepercayaan</p>
+                    <p class="text-xs text-muted-foreground mb-0.5">{{ match.best_bet.net_expected_value != null ? 'EV setelah biaya' : 'Kepercayaan' }}</p>
                     <p class="text-xl font-bold text-brand-blue">
-                      {{ formatConfidencePct(match.best_bet.confidence) }}
+                      {{ match.best_bet.net_expected_value != null ? `${match.best_bet.net_expected_value >= 0 ? '+' : ''}${(match.best_bet.net_expected_value * 100).toFixed(1)}%` : formatConfidencePct(match.best_bet.confidence) }}
                     </p>
                   </div>
                 </div>
               </div>
 
-              <ConfidenceBar :value="match.best_bet.confidence" :show-label="false" />
+              <ConfidenceBar v-if="match.best_bet.confidence != null" :value="match.best_bet.confidence" :show-label="false" />
             </div>
 
             <div
@@ -2274,7 +2277,10 @@ onUnmounted(() => {
               <p class="text-sm text-amber-900">
                 Kandidat {{ bestBetMarketLabel(match.best_bet_suppressed.candidate.market) }}
                 <span class="font-semibold">{{ match.best_bet_suppressed.candidate.selection }}</span>
-                tidak aktif sampai blokir data inti terselesaikan.
+                <template v-if="match.best_bet_suppressed.blocking_reason_codes?.includes('OUTSIDE_DISPLAYED_MARKETS')">
+                  tidak digunakan karena berbeda dari pilihan market aktif. Generate ulang untuk mengevaluasi pilihan yang sesuai.
+                </template>
+                <template v-else>tidak aktif sampai blokir data inti terselesaikan.</template>
               </p>
               <div class="flex flex-wrap gap-1.5">
                 <span

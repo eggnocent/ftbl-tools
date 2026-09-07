@@ -1,0 +1,176 @@
+{
+  "counts": {
+    "LLM_DEADLINE_EXCEEDED": 21,
+    "INSUFFICIENT_REMAINING_BUDGET": 7
+  },
+  "events": [
+    {
+      "match_id": 46904,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 1614
+    },
+    {
+      "match_id": 46426,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 3212
+    },
+    {
+      "match_id": 46220,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 12483
+    },
+    {
+      "match_id": 46824,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 12734
+    },
+    {
+      "match_id": 45712,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 13292
+    },
+    {
+      "match_id": 47171,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 15422
+    },
+    {
+      "match_id": 45936,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 21950
+    },
+    {
+      "match_id": 46956,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 38576
+    },
+    {
+      "match_id": 46955,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 38695
+    },
+    {
+      "match_id": 48454,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 40231
+    },
+    {
+      "match_id": 46911,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log.1",
+      "line": 40889
+    },
+    {
+      "match_id": 49202,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log.1",
+      "line": 54394
+    },
+    {
+      "match_id": 46968,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 61195
+    },
+    {
+      "match_id": 46966,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 61553
+    },
+    {
+      "match_id": 46967,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 61671
+    },
+    {
+      "match_id": 46101,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log.1",
+      "line": 62539
+    },
+    {
+      "match_id": 47087,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log.1",
+      "line": 68793
+    },
+    {
+      "match_id": 48377,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log.1",
+      "line": 69367
+    },
+    {
+      "match_id": 46069,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log.1",
+      "line": 69769
+    },
+    {
+      "match_id": 48595,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 4402
+    },
+    {
+      "match_id": 45740,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 4792
+    },
+    {
+      "match_id": 45742,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 5023
+    },
+    {
+      "match_id": 45822,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log",
+      "line": 5413
+    },
+    {
+      "match_id": 45830,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 6037
+    },
+    {
+      "match_id": 45831,
+      "reason": "INSUFFICIENT_REMAINING_BUDGET",
+      "log": "logs/backend.log",
+      "line": 6411
+    },
+    {
+      "match_id": 45902,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 7308
+    },
+    {
+      "match_id": 48520,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 10195
+    },
+    {
+      "match_id": 47261,
+      "reason": "LLM_DEADLINE_EXCEEDED",
+      "log": "logs/backend.log",
+      "line": 11270
+    }
+  ]
+}

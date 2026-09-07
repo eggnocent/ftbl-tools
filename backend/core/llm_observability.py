@@ -18,7 +18,7 @@ from typing import Any, Iterable, Mapping
 PURPOSES = frozenset({
     "canonical_turn1", "1x2_context", "ah_candidate_assessment", "ou_candidate_assessment",
     "context_brief", "consensus_probe", "schema_repair", "legacy_fallback", "single_shot_fallback",
-    "ai_analysis", "v32_shadow_mirror",
+    "ai_analysis", "v32_shadow_mirror", "deepseek_best_bet_selection",
 })
 ERROR_TAXONOMY = frozenset({
     "PROVIDER_TIMEOUT", "PROVIDER_RATE_LIMIT", "PROVIDER_5XX", "PROVIDER_AUTH", "PROVIDER_CONNECTION",

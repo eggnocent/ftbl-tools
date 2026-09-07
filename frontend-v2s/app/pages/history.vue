@@ -9,7 +9,9 @@ interface BestBet {
   market: string
   selection: string
   line?: number | null
-  confidence: number
+  confidence: number | null
+  net_expected_value?: number | null
+  independent_contract?: boolean
 }
 
 interface MatchItem {
@@ -149,22 +151,23 @@ function formatTime(dateStr: string): string {
 
 function marketLabel(bet: BestBet): string {
   const market = bet.market.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-  const line = bet.line != null ? ` ${bet.line > 0 ? '+' : ''}${bet.line}` : ''
+  const line = bet.line != null && !bet.independent_contract ? ` ${bet.line > 0 ? '+' : ''}${bet.line}` : ''
   return `${market}: ${bet.selection}${line}`
 }
 
-function confidencePct(conf: number): number {
+function confidencePct(conf: number | null): number {
+  if (conf == null) return 0
   return conf > 1 ? Math.round(conf) : Math.round(conf * 100)
 }
 
-function confBarClass(conf: number): string {
+function confBarClass(conf: number | null): string {
   const pct = confidencePct(conf)
   if (pct >= 70) return 'bg-green-400'
   if (pct >= 55) return 'bg-amber-400'
   return 'bg-red-400'
 }
 
-function confTextClass(conf: number): string {
+function confTextClass(conf: number | null): string {
   const pct = confidencePct(conf)
   if (pct >= 70) return 'text-green-500'
   if (pct >= 55) return 'text-amber-500'
@@ -335,7 +338,10 @@ const progressPct = computed(() =>
                   {{ marketLabel(match.best_bet) }}
                 </span>
                 <!-- Mini confidence bar -->
-                <div class="flex items-center gap-1.5">
+                <span v-if="match.best_bet.net_expected_value != null" class="text-xs font-semibold text-primary tabular-nums" title="EV setelah buffer biaya">
+                  EV {{ match.best_bet.net_expected_value >= 0 ? '+' : '' }}{{ (match.best_bet.net_expected_value * 100).toFixed(1) }}%
+                </span>
+                <div v-else-if="match.best_bet.confidence != null" class="flex items-center gap-1.5">
                   <div class="w-16 h-1.5 bg-muted rounded-full overflow-hidden">
                     <div
                       :class="['h-full rounded-full transition-all', confBarClass(match.best_bet.confidence)]"

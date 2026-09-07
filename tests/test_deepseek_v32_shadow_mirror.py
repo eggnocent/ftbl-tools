@@ -251,6 +251,28 @@ def test_unsafe_remaining_budget_skips_shadow_without_provider(db):
     assert row.production_effect == "NONE"
 
 
+def test_stage_expiry_is_budget_skip_not_invalid_json(db):
+    def runner(*_args, **_kwargs):
+        return {'validation_status': 'LLM_STAGE_DEADLINE_EXCEEDED',
+                'provider_runtime': {'status': 'LLM_STAGE_DEADLINE_EXCEEDED', 'physical_request': {}},
+                'raw': {'assessment': 'unavailable', 'claims': []}}
+    row = collect_v32_shadow_observation(db, request=_request(), assessment_runner=runner)
+    assert row.status == 'SKIPPED_BUDGET'
+    assert row.skip_reason == 'LLM_STAGE_DEADLINE_EXCEEDED'
+    assert row.schema_valid is None and row.semantic_valid is None
+
+
+def test_shadow_preflight_uses_stage_deadline(db):
+    now = datetime.now(timezone.utc)
+    budget = SimpleNamespace(status='ACTIVE', absolute_deadline=now+timedelta(seconds=30),
+        deadline_for=lambda **_: now-timedelta(seconds=1), calls_started=1, logical_calls_started=1,
+        config=SimpleNamespace(estimated_request_s=10, max_total_calls=6, canonical_reserved_slots=1, max_logical_calls=4))
+    row = collect_v32_shadow_observation(db, request=_request(), budget=budget,
+        assessment_runner=lambda *_a, **_kw: pytest.fail('expired stage must not call provider'))
+    assert row.status == 'SKIPPED_BUDGET'
+    assert row.skip_reason == 'PROBE_SKIPPED_DEADLINE_HEADROOM'
+
+
 def test_temporally_expired_budget_skips_shadow_without_provider_failure(db):
     budget = SimpleNamespace(
         status="KICKOFF_DEADLINE_EXPIRED", temporal_status="KICKOFF_DEADLINE_EXPIRED",

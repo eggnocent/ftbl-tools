@@ -1,0 +1,64 @@
+[
+  {
+    "match_id": 46499,
+    "source_snapshot": 6,
+    "original_lambda": [
+      1.68,
+      1.35
+    ],
+    "fixed_lambda": [
+      1.69,
+      1.39
+    ],
+    "injections": {
+      "home": {
+        "applied": true,
+        "source": "xg_home_pm",
+        "before": 1.1864,
+        "after": 1.2,
+        "carrier": "_player_module_fallback_lambda",
+        "reasons": []
+      },
+      "away": {
+        "applied": true,
+        "source": "xg_away_pm",
+        "before": 1.5206,
+        "after": 1.597,
+        "carrier": "_player_module_fallback_lambda",
+        "reasons": []
+      }
+    },
+    "prediction_written": false
+  },
+  {
+    "match_id": 46500,
+    "source_snapshot": 7,
+    "original_lambda": [
+      2.34,
+      0.98
+    ],
+    "fixed_lambda": [
+      2.39,
+      1.0
+    ],
+    "injections": {
+      "home": {
+        "applied": true,
+        "source": "xg_home_pm",
+        "before": 2.544,
+        "after": 2.644,
+        "carrier": "_player_module_fallback_lambda",
+        "reasons": []
+      },
+      "away": {
+        "applied": true,
+        "source": "xg_away_pm",
+        "before": 0.9578,
+        "after": 1.006,
+        "carrier": "_player_module_fallback_lambda",
+        "reasons": []
+      }
+    },
+    "prediction_written": false
+  }
+]

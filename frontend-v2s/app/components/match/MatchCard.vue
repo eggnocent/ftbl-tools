@@ -47,11 +47,12 @@ const bestBet = computed(() => {
     btts: 'BTTS',
     eu_handicap: 'EU handicap',
   }
-  const confidence = value.confidence > 1 ? value.confidence : value.confidence * 100
+  const confidence = value.confidence == null ? null : value.confidence > 1 ? value.confidence : value.confidence * 100
   return {
     market: labels[value.market] ?? value.market.replaceAll('_', ' '),
-    selection: `${value.selection}${value.line != null ? ` ${value.line > 0 ? '+' : ''}${value.line}` : ''}`,
-    confidence: Math.round(confidence),
+    selection: `${value.selection}${value.line != null && !value.independent_contract ? ` ${value.line > 0 ? '+' : ''}${value.line}` : ''}`,
+    confidence: confidence == null ? null : Math.round(confidence),
+    netEv: value.net_expected_value,
   }
 })
 
@@ -123,7 +124,10 @@ const predictions = computed(() => [...(props.match.predictions ?? [])]
           </div>
           <p class="mt-0.5 truncate text-xs font-extrabold text-foreground">{{ bestBet.selection }}</p>
         </div>
-        <span :class="['text-sm font-extrabold tabular-nums', bestBet.confidence >= 70 ? 'text-success' : 'text-primary']">
+        <span v-if="bestBet.netEv != null" class="text-sm font-extrabold tabular-nums text-primary" title="EV setelah buffer biaya">
+          EV {{ bestBet.netEv >= 0 ? '+' : '' }}{{ (bestBet.netEv * 100).toFixed(1) }}%
+        </span>
+        <span v-else-if="bestBet.confidence != null" :class="['text-sm font-extrabold tabular-nums', bestBet.confidence >= 70 ? 'text-success' : 'text-primary']">
           {{ bestBet.confidence }}%
         </span>
       </div>

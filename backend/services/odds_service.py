@@ -469,6 +469,22 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
 
     result["fetched_at"]       = fetched_at.isoformat() if fetched_at else None
     result["bookmaker_count"]  = len(set(o.bookmaker for o in odds))
+    # Best Bet uses single-bookmaker physical quotes, never the display average.
+    exact = {}
+    for row in odds:
+        if not _is_1xbet(row) or row.fetched_at is None:
+            continue
+        if row.market not in {'h2h', 'btts', 'double_chance', 'totals', 'spreads'}:
+            continue
+        line = row.over_under_line if row.market == 'totals' else row.handicap_line if row.market == 'spreads' else None
+        key = (row.market, line)
+        if key not in exact or (row.fetched_at, row.id or 0) > (exact[key].fetched_at, exact[key].id or 0):
+            exact[key] = row
+    result['exact_best_bet_quotes'] = [{
+        'market':row.market, 'line':line, 'home':row.home_odds, 'draw':row.draw_odds,
+        'away':row.away_odds, 'bookmaker':'1xBet', 'observed_at':row.fetched_at.isoformat(),
+        'market_state':'UNKNOWN', 'quote_row_id':row.id,
+    } for (_,line),row in exact.items()]
     return result
 
 

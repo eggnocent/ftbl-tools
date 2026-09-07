@@ -1,0 +1,66 @@
+{
+  "match_id": 46500,
+  "snapshot_id": 9,
+  "mode": "offline diagnostic using stored selector input and displayed cards; no production write or LLM call",
+  "policy_version": "displayed_markets_net_ev_v3",
+  "coverage": {
+    "target": 0.8,
+    "input_eligible": true,
+    "valid_contracts": 5,
+    "eligible_contracts": 0
+  },
+  "observability": {
+    "valid_contracts": 5,
+    "OUTSIDE_DISPLAYED_MARKETS": 79,
+    "MIN_ODDS": 1
+  },
+  "unsupported_markets": {
+    "eu_handicap": [
+      "DUPLICATE_OR_UNVERIFIED_QUOTE_CONTRACT"
+    ]
+  },
+  "candidates": [
+    {
+      "market": "1x2",
+      "selection": "Home",
+      "eligible": false,
+      "entry_odds": 1.496,
+      "net_expected_value": -0.01165599999999994,
+      "reasons": [
+        "NON_POSITIVE_NET_EV"
+      ]
+    },
+    {
+      "market": "asian_handicap",
+      "selection": "Home -0.75",
+      "eligible": false,
+      "entry_odds": 1.49,
+      "net_expected_value": -0.06824231635000003,
+      "reasons": [
+        "NON_POSITIVE_NET_EV"
+      ]
+    },
+    {
+      "market": "over_under",
+      "selection": "Over 2.5",
+      "eligible": false,
+      "entry_odds": 1.363,
+      "net_expected_value": -0.13351605057000004,
+      "reasons": [
+        "DISPLAYED_MARKET_GATED",
+        "NON_POSITIVE_NET_EV"
+      ]
+    },
+    {
+      "market": "btts",
+      "selection": "Yes",
+      "eligible": false,
+      "entry_odds": 1.53,
+      "net_expected_value": -0.16961999999999994,
+      "reasons": [
+        "DISPLAYED_MARKET_GATED",
+        "NON_POSITIVE_NET_EV"
+      ]
+    }
+  ]
+}

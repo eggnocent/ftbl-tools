@@ -1,0 +1,64 @@
+{
+  "fixture_only": true,
+  "prediction_written": false,
+  "duration_s": 2.88,
+  "validation_status": "VALID",
+  "provider_runtime": {
+    "status": "VALID",
+    "attempt": 1,
+    "latency_ms": 2878,
+    "policy_version": "deepseek_runtime_v1",
+    "provider": "deepseek",
+    "transport_protocol": "openai_compatible",
+    "requested_model": "deepseek-v4-flash",
+    "response_model": "deepseek-v4-flash",
+    "system_fingerprint": "a26a7955944dc5c60445bff77fac9c8e",
+    "http_status": 200,
+    "prompt_tokens": 2161,
+    "completion_tokens": 292,
+    "reasoning_tokens": null,
+    "cache_hit_tokens": 0,
+    "cache_miss_tokens": 2161,
+    "finish_reason": "tool_calls",
+    "visible_content_chars": 562,
+    "visible_content_bytes": 562,
+    "physical_request": {
+      "provider": "deepseek",
+      "transport_protocol": "openai_compatible",
+      "transport_endpoint": "deepseek_beta_tool",
+      "model": "deepseek-v4-flash",
+      "thinking_type": "disabled",
+      "reasoning_effort": null,
+      "max_tokens": 1024,
+      "token_parameter": "max_tokens",
+      "temperature": 0.1,
+      "top_p": 0.9,
+      "response_format": null,
+      "stream": false,
+      "tools_enabled": true,
+      "tool_choice_enabled": true
+    },
+    "generation_policy_version": "evidence_structured_bounded_v1"
+  },
+  "raw": {
+    "subject_id": "diagnostic-fixture",
+    "evidence_snapshot_id": "906cb0de6f982a1ee864bfbc0e293075f68f63f223c61956b65e207da6c014b4",
+    "assessment": "oppose",
+    "target_outcome": "Home",
+    "reason_codes": [
+      "TEAM_DEFENSIVE_WEAKNESS"
+    ],
+    "claims": [
+      {
+        "claim_code": "TEAM_DEFENSIVE_WEAKNESS",
+        "direction": "opposes",
+        "evidence_ids": [
+          "8e353245f6e6ad6d6960e12c10d70c59bf0c6e138176862cb383f136ca3cac39"
+        ],
+        "claim_conflict_status": "NONE"
+      }
+    ],
+    "analysis": "Home xGA is 1.87, indicating defensive weakness. All evidence is corroborative model input already reflected in baseline, providing no novel support for Home.",
+    "policy_eligible": true
+  }
+}

@@ -44,7 +44,7 @@ def identity():
     artifacts = {name: (ROOT / name).read_text() if (ROOT / name).exists() else None for name in (
         "platt_coefficients.json", "gap_coefficients.json", "unreliable_leagues.json", "player_glm_coeffs.json")}
     paths = sorted((ROOT / "backend/core").rglob("*.py")) + [ROOT / "backend/services" / name for name in (
-        "market_service.py", "llm_service.py", "prediction_service.py", "best_bet_economics_service.py", "ou_replay_service.py", "odds_service.py", "ou_forward_evaluation_service.py", "match_season_service.py", "source_arbitration_service.py", "prediction_readiness_service.py")]
+        "market_service.py", "llm_service.py", "prediction_service.py", "best_bet_economics_service.py", "best_bet_aggressive_service.py", "deepseek_best_bet_service.py", "ou_replay_service.py", "odds_service.py", "ou_forward_evaluation_service.py", "match_season_service.py", "source_arbitration_service.py", "prediction_readiness_service.py")]
     code = {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     env_names = set()
     for path in paths:

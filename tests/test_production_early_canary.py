@@ -24,6 +24,13 @@ def _v2_identity():
     )["treatment"]["identity"]
 
 
+def test_non_thinking_evidence_cannot_inherit_old_thinking_treatment_authority():
+    from backend.core.llm_bounded_influence import validate_runtime_identity
+    expected = _v2_identity()
+    observed = {**expected, 'thinking_mode': False}
+    assert validate_runtime_identity(expected, observed) == 'TREATMENT_RUNTIME_IDENTITY_MISMATCH'
+
+
 def _react_inputs():
     """Small public prediction contract for production-path ordering tests."""
     observed_at = "2026-08-12T10:00:00+00:00"
@@ -512,6 +519,7 @@ def test_grounded_context_v2_assessment_calls_provider_with_corroborative_eviden
 
     def fake_chat(**kwargs):
         captured["prompt"] = kwargs["messages"][-1]["content"]
+        captured['request'] = kwargs
         return json.dumps({
             "subject_id": "subject-1", "evidence_snapshot_id": snapshot["evidence_snapshot_id"],
             "assessment": "support", "target_outcome": "Home",
@@ -525,6 +533,7 @@ def test_grounded_context_v2_assessment_calls_provider_with_corroborative_eviden
 
     monkeypatch.setattr(llm_service, "chat_structured_logprobs", fake_chat)
     monkeypatch.setattr(llm_service, "execute_canonical", lambda call, **_kwargs: (call(), {"latency_ms": 2}))
+    monkeypatch.setattr(llm_service, 'get_last_request_metadata', lambda: {'thinking_type':'disabled','max_tokens':1024})
     monkeypatch.setattr(llm_service, "get_last_response_metadata", lambda: {
         "provider": "deepseek", "response_model": "deepseek-v4-flash", "system_fingerprint": "fp-test",
     })
@@ -539,6 +548,10 @@ def test_grounded_context_v2_assessment_calls_provider_with_corroborative_eviden
     assert "odds.ou" not in captured["prompt"]
     assert "CORROBORATIVE_MODEL_INPUT" in captured["prompt"]
     assert "already reflected in the Python baseline" in captured["prompt"]
+    assert captured['request']['allow_thinking'] is False
+    assert captured['request']['physical_max_tokens'] == 1024
+    assert captured['request']['options']['num_predict'] == 1024
+    assert result['runtime_identity']['thinking_mode'] is False
 
 
 def test_grounded_context_v2_insufficient_categories_never_calls_provider(monkeypatch):

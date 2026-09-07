@@ -1,0 +1,200 @@
+[
+  {
+    "id": 316,
+    "observation_id": "6229c2028ef2623a1cbbd42e73bb374b47b5601673d9833233327934d0ecc552",
+    "prediction_id": "18b8b44266f447d091f0ef93ee3f5989",
+    "match_id": 46499,
+    "treatment_id": "4211183af9572ad44224584b209c4e1629143a89d822d8247b85f30b98d63f2f",
+    "collection_version": "v32_shadow_mirror_512_v1",
+    "created_at": "2026-09-06 01:43:23.150151",
+    "completed_at": "2026-09-06 01:43:23.185309",
+    "evidence_snapshot_id": "efe511c914dc13648c8e969203a69ef2954c86214f31f0ee098c7c1af958566a",
+    "evidence_snapshot_hash": "089b43ec6f938cd399f2b9cab892aa9e0367fdbe35424e65c3f298c46b946e37",
+    "eligible": true,
+    "skip_reason": null,
+    "status": "JSON_INVALID",
+    "finish_reason": null,
+    "production_assignment": "CANARY",
+    "production_effect": "NONE",
+    "shadow_only": true,
+    "assessment": "unavailable",
+    "target_outcome": "Home",
+    "claim_count": 0,
+    "schema_valid": false,
+    "semantic_valid": false,
+    "evidence_valid": false,
+    "pit_valid": true,
+    "odds_leakage": false,
+    "response_hash": null,
+    "completion_tokens": null,
+    "latency_ms": null,
+    "provider": null,
+    "model": null,
+    "model_fingerprint": null,
+    "physical_max_tokens": 512,
+    "evidence_json": {
+      "evidence_snapshot_id": "efe511c914dc13648c8e969203a69ef2954c86214f31f0ee098c7c1af958566a",
+      "roles": {
+        "e592925ade55cce88d1a4a433f458ed950487415e275349f45889d78e3536505": "CORROBORATIVE_MODEL_INPUT",
+        "8a6d6426266f4badc417fd71bdd91c225e4e8d08bc6bfcea12e902a65bd49776": "CORROBORATIVE_MODEL_INPUT",
+        "c82796d932d3dd73fda094cc32fd35be7642ab063a22dd64a9bb3de8c77cdb75": "CORROBORATIVE_MODEL_INPUT",
+        "7412b9f0c81d6aea312ead2a10ed711fed38ff71370530259b46066a80e77e03": "CORROBORATIVE_MODEL_INPUT",
+        "dad036cf6aceea4acd42239e2f12f2c53dec41944cb877df535fa7eca93c071d": "UNAVAILABLE",
+        "7527d21cea7a24cb2af5fabcbb132f9f59e6d567d88f68607359d3bc497088ab": "UNAVAILABLE",
+        "ad201e989ce83ae36d7ca43b26591c8d0163fcbc313fdee61e77c0ba27118845": "CORROBORATIVE_MODEL_INPUT",
+        "9dbc83e597eb4e7968a3552795adcd2695429d04a7dec0ac5bfd578c506c7daa": "CORROBORATIVE_MODEL_INPUT",
+        "485b03c4af26fbaa9f2cdf4315bfefd3ec7fea1307a2d12e835cd06b016d4433": "NOVEL_CONTEXT",
+        "c28ac57327363522851477474efe75adf664daa9d203e63beb575512523d0683": "NOVEL_CONTEXT",
+        "1f13f393f9e34b4f7c10687b4639aa98d717376b058ef1b1f105999785423549": "CORROBORATIVE_MODEL_INPUT",
+        "0584854d591990458d2efb83e3f471615b3670d70fc60317d84114ce62211ff6": "CORROBORATIVE_MODEL_INPUT",
+        "06c88a8a8985e4fabca9242f2114d2f7283e41af8916b6239086bb4830aaded2": "ECONOMIC_HIDDEN",
+        "0c6db92b3c8bc1108dca9179709f0440e137cf6c9b4575cea267bf2a76da0aa0": "ECONOMIC_HIDDEN"
+      },
+      "categories": [
+        "fatigue_metric",
+        "injury_status",
+        "lineup_status",
+        "xg_metric",
+        "xga_metric"
+      ],
+      "composition": {
+        "provider_eligible": true,
+        "reason": null,
+        "grounded_evidence_count": 10,
+        "novel_evidence_count": 2,
+        "corroborative_evidence_count": 8,
+        "evidence_categories": [
+          "fatigue_metric",
+          "injury_status",
+          "lineup_status",
+          "xg_metric",
+          "xga_metric"
+        ],
+        "mutation_cap_basis": "NOVEL_CONTEXT_PRESENT",
+        "evidence_regime": "novel_context_present"
+      },
+      "prompt_evidence_ids": [
+        "e592925ade55cce88d1a4a433f458ed950487415e275349f45889d78e3536505",
+        "8a6d6426266f4badc417fd71bdd91c225e4e8d08bc6bfcea12e902a65bd49776",
+        "c82796d932d3dd73fda094cc32fd35be7642ab063a22dd64a9bb3de8c77cdb75",
+        "7412b9f0c81d6aea312ead2a10ed711fed38ff71370530259b46066a80e77e03",
+        "ad201e989ce83ae36d7ca43b26591c8d0163fcbc313fdee61e77c0ba27118845",
+        "9dbc83e597eb4e7968a3552795adcd2695429d04a7dec0ac5bfd578c506c7daa",
+        "485b03c4af26fbaa9f2cdf4315bfefd3ec7fea1307a2d12e835cd06b016d4433",
+        "c28ac57327363522851477474efe75adf664daa9d203e63beb575512523d0683",
+        "1f13f393f9e34b4f7c10687b4639aa98d717376b058ef1b1f105999785423549",
+        "0584854d591990458d2efb83e3f471615b3670d70fc60317d84114ce62211ff6"
+      ]
+    },
+    "claims_json": {
+      "claims": [],
+      "claimed_evidence_ids": []
+    },
+    "provider_runtime_json": {
+      "status": "LLM_STAGE_DEADLINE_EXCEEDED",
+      "detail": "LLM_STAGE_DEADLINE_EXCEEDED",
+      "physical_request": {}
+    },
+    "v2_pair_json": null,
+    "error_detail": "LLM_STAGE_DEADLINE_EXCEEDED"
+  },
+  {
+    "id": 317,
+    "observation_id": "59999e5a7784355e33b8866612fee9569ffbaba397077db038f60d2b4fb35252",
+    "prediction_id": "5c1b3581d8964bb69b37becb99bea714",
+    "match_id": 46500,
+    "treatment_id": "4211183af9572ad44224584b209c4e1629143a89d822d8247b85f30b98d63f2f",
+    "collection_version": "v32_shadow_mirror_512_v1",
+    "created_at": "2026-09-06 01:44:27.150745",
+    "completed_at": "2026-09-06 01:44:27.161254",
+    "evidence_snapshot_id": "2086f390c50ec35d5caf033096f31436cadc477c6532fc8e71d3fe95b61de70f",
+    "evidence_snapshot_hash": "e33b5ecec3567044440b67acb5d70526bf8b9299d8ac9a1df20d22b70ad42334",
+    "eligible": true,
+    "skip_reason": null,
+    "status": "JSON_INVALID",
+    "finish_reason": null,
+    "production_assignment": "CANARY",
+    "production_effect": "NONE",
+    "shadow_only": true,
+    "assessment": "unavailable",
+    "target_outcome": "Home",
+    "claim_count": 0,
+    "schema_valid": false,
+    "semantic_valid": false,
+    "evidence_valid": false,
+    "pit_valid": true,
+    "odds_leakage": false,
+    "response_hash": null,
+    "completion_tokens": null,
+    "latency_ms": null,
+    "provider": null,
+    "model": null,
+    "model_fingerprint": null,
+    "physical_max_tokens": 512,
+    "evidence_json": {
+      "evidence_snapshot_id": "2086f390c50ec35d5caf033096f31436cadc477c6532fc8e71d3fe95b61de70f",
+      "roles": {
+        "0e372639cd4739360886760c62493863252961e1c59e44bd54e52e2ae48a0d31": "CORROBORATIVE_MODEL_INPUT",
+        "85c730cd30d79f2465ebf81d039618f9f8ab53e7182d594b91b5a7d56eeb40de": "CORROBORATIVE_MODEL_INPUT",
+        "38618328c4236d59e27360e2808187b4c448c99ac6fa44cc847fbdce4d408b42": "CORROBORATIVE_MODEL_INPUT",
+        "900a96d8b61da668f76f7438a6f51a2355b1e5312a22ddaf8c93495ef919bfcd": "CORROBORATIVE_MODEL_INPUT",
+        "030eb26732e41041ca8d85d2b640bce5074a9a96f515f1ce5e526cb1421d73cd": "UNAVAILABLE",
+        "37a1294311bc348b7c84afd6e46dd5dbaf8552691c388abb2272fe78c5e62856": "UNAVAILABLE",
+        "00ec04133fa9d5be1bdde639dfd5bbe76502771277c1f6b04ff8349a8bfb7940": "CORROBORATIVE_MODEL_INPUT",
+        "2c30c3672985ad2464274953bbcb1bb0b05d8c97b90d0c7cc9eeb80c427f0747": "CORROBORATIVE_MODEL_INPUT",
+        "13aa352fe3b9fce33bdb2a64bbf739adb530e0b1e1cbe5ce3d3527b80d79d83f": "NOVEL_CONTEXT",
+        "b5ad1ddb9cfd8365496364546a9435fb5d637b68ed9888346e4d9032dfe19be1": "NOVEL_CONTEXT",
+        "0522fe84246a1da3cc0dba1fc535fdf632b6fbe6637fa40e1cc435949b4172c5": "CORROBORATIVE_MODEL_INPUT",
+        "efb8d3905508581c068192f8a2ebc28d84d7fa9f9d45bf227c2127258a81e742": "CORROBORATIVE_MODEL_INPUT",
+        "83648df3542f1e9e165e5db6391e386ccaaa91fad83c2174df7efc6f3d959102": "ECONOMIC_HIDDEN",
+        "19f292a71dfa1ff680f419be753fcfa3277a637742ac1288118d4fe26fd2dfb0": "ECONOMIC_HIDDEN"
+      },
+      "categories": [
+        "fatigue_metric",
+        "injury_status",
+        "lineup_status",
+        "xg_metric",
+        "xga_metric"
+      ],
+      "composition": {
+        "provider_eligible": true,
+        "reason": null,
+        "grounded_evidence_count": 10,
+        "novel_evidence_count": 2,
+        "corroborative_evidence_count": 8,
+        "evidence_categories": [
+          "fatigue_metric",
+          "injury_status",
+          "lineup_status",
+          "xg_metric",
+          "xga_metric"
+        ],
+        "mutation_cap_basis": "NOVEL_CONTEXT_PRESENT",
+        "evidence_regime": "novel_context_present"
+      },
+      "prompt_evidence_ids": [
+        "0e372639cd4739360886760c62493863252961e1c59e44bd54e52e2ae48a0d31",
+        "85c730cd30d79f2465ebf81d039618f9f8ab53e7182d594b91b5a7d56eeb40de",
+        "38618328c4236d59e27360e2808187b4c448c99ac6fa44cc847fbdce4d408b42",
+        "900a96d8b61da668f76f7438a6f51a2355b1e5312a22ddaf8c93495ef919bfcd",
+        "00ec04133fa9d5be1bdde639dfd5bbe76502771277c1f6b04ff8349a8bfb7940",
+        "2c30c3672985ad2464274953bbcb1bb0b05d8c97b90d0c7cc9eeb80c427f0747",
+        "13aa352fe3b9fce33bdb2a64bbf739adb530e0b1e1cbe5ce3d3527b80d79d83f",
+        "b5ad1ddb9cfd8365496364546a9435fb5d637b68ed9888346e4d9032dfe19be1",
+        "0522fe84246a1da3cc0dba1fc535fdf632b6fbe6637fa40e1cc435949b4172c5",
+        "efb8d3905508581c068192f8a2ebc28d84d7fa9f9d45bf227c2127258a81e742"
+      ]
+    },
+    "claims_json": {
+      "claims": [],
+      "claimed_evidence_ids": []
+    },
+    "provider_runtime_json": {
+      "status": "LLM_STAGE_DEADLINE_EXCEEDED",
+      "detail": "LLM_STAGE_DEADLINE_EXCEEDED",
+      "physical_request": {}
+    },
+    "v2_pair_json": null,
+    "error_detail": "LLM_STAGE_DEADLINE_EXCEEDED"
+  }
+]
