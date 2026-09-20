@@ -1,6 +1,6 @@
 """
 Scrape semua NT competition matches dari ESPN API ke DB.
-- 2-month chunks (ESPN API limit ~60 hari per request)
+- 1 request per tahun kalender (ESPN menolak rentang `?dates=YYYYMMDD-YYYYMMDD`)
 - Duplicate handling via sofascore_id check
 - Recompute team stats setelah semua match di-scrape
 """
@@ -8,7 +8,7 @@ import sys, time, logging
 from datetime import date, timedelta
 
 from backend.models.database import get_db, Match, TeamStats
-from backend.scraper.espn import NT_COMPETITIONS, _parse_event, BASE_URL, _get
+from backend.scraper.espn import NT_COMPETITIONS, _parse_event, _scoreboard_events
 from backend.services.nt_service import recompute_nt_stats
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -37,17 +37,14 @@ COMPS = {
     "FIFA Friendlies":               ("2024-01-01", "2026-08-01"),
 }
 
-def _chunk_dates(start_str: str, end_str: str, chunk_days: int = 58):
-    """Yield (start, end) date pairs in chunks."""
+def _window_bounds(start_str: str, end_str: str) -> tuple[date, date]:
+    """Batasi window ke [start_str, min(end_str, today+30)]."""
     start = date.fromisoformat(start_str)
     end = date.fromisoformat(end_str)
     today = date.today()
     if end > today + timedelta(days=30):
         end = today + timedelta(days=30)
-    while start < end:
-        chunk_end = min(start + timedelta(days=chunk_days), end)
-        yield start, chunk_end
-        start = chunk_end + timedelta(days=1)
+    return start, end
 
 def scrape_competition(comp_name: str, start_str: str, end_str: str, db):
     slug = NT_COMPETITIONS.get(comp_name)
@@ -55,24 +52,28 @@ def scrape_competition(comp_name: str, start_str: str, end_str: str, db):
         log.error(f"Unknown competition: {comp_name}")
         return 0, 0
 
+    start, end = _window_bounds(start_str, end_str)
+    if start > end:
+        return 0, 0
+
     total_new = 0
     total_updated = 0
 
-    for chunk_start, chunk_end in _chunk_dates(start_str, end_str):
-        date_range = f"{chunk_start.strftime('%Y%m%d')}-{chunk_end.strftime('%Y%m%d')}"
-        url = f"{BASE_URL}/{slug}/scoreboard"
+    # Chunk 58-hari dulu ada karena ESPN membatasi satu request ~60 hari. Batas itu
+    # hilang bersama dukungan rentang `?dates=` (kini 400), jadi loop diganti satu
+    # request per tahun kalender — transport & impersonation tetap lewat
+    # `_scoreboard_events`/`_get` milik espn.py, bukan requests.get sendiri (ESPN di
+    # belakang Akamai mem-fingerprint TLS stack dan membalas `requests` dengan 403).
+    for year in range(start.year, end.year + 1):
+        year_start = max(start, date(year, 1, 1))
+        year_end = min(end, date(year, 12, 31))
 
-        # Pakai `_get` bersama dari espn.py, BUKAN requests.get sendiri: ESPN di
-        # belakang Akamai yang mem-fingerprint TLS stack, dan `requests` dibalas 403
-        # di setiap request (2026-08-05). Transport tunggal juga berarti retry
-        # SYN-drop + impersonation tak perlu diduplikasi di sini.
-        data = _get(url, params={"dates": date_range, "limit": 200})
-        if data is None:
-            log.warning(f"  Gagal ambil {comp_name} {date_range} — skip chunk")
+        events = _scoreboard_events(slug, year_start, year_end)
+        if not events:
+            log.warning(f"  {comp_name} {year}: 0 events — skip")
             time.sleep(1)
             continue
 
-        events = data.get("events", [])
         for event in events:
             parsed = _parse_event(event, comp_name)
             if not parsed:

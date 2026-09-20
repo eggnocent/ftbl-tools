@@ -48,9 +48,12 @@ from backend.scraper.espn import (
 )
 
 
-# ESPN mem-bucket `?dates=` per US Eastern sementara `match_date` disimpan
-# WIB-naive → window mentah under-shoot sehari. Terbukti: mex.1 20260722-20260729
-# → 7 event, 20260721-… → 9. Pad 2 hari (ET skew + slop reschedule).
+# Dulu ESPN mem-bucket `?dates=` per US Eastern sementara `match_date` disimpan
+# WIB-naive → window mentah under-shoot sehari (terbukti: mex.1 20260722-20260729
+# → 7 event, 20260721-… → 9). Sejak `scrape_past_results` menyaring window-nya
+# sendiri di WIB (lihat `_scoreboard_events`), skew ET itu hilang — pad 2 hari
+# tinggal margin slop reschedule, dan nilainya sengaja tidak diturunkan tanpa
+# bukti baru.
 DEFAULT_PAD_DAYS = 2
 DEFAULT_MAX_DAYS = 240
 

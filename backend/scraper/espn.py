@@ -539,6 +539,61 @@ def _get(url: str, params: dict | None = None) -> dict | None:
     return None
 
 
+# `limit` DIHORMATI ESPN dan TIDAK ada paginasi (`page` diabaikan), jadi angka ini
+# adalah plafon keras jumlah events yang bisa dilihat dari satu tahun. Terukur
+# 2026-09-20: eng.2 (Championship) = 559 events/tahun — yang tersibuk dari 52 slug
+# yang diprobe. Limit di bawah itu MEMOTONG dari awal tahun (limit=50 → hanya s/d
+# 1 Feb), bukan menyaring, sehingga fixture paruh akhir musim hilang tanpa error.
+_SCOREBOARD_LIMIT = 1000
+
+
+def _scoreboard_events(slug: str, start: date, end: date) -> list[dict]:
+    """Events scoreboard ESPN untuk rentang tanggal [start, end] (kedua sisi inklusif).
+
+    ESPN men-drop dukungan rentang `dates=YYYYMMDD-YYYYMMDD` — bentuk yang dulu
+    satu-satunya dipakai adapter ini. Sejak ~2026-09-15 rentang membalas
+    `400 {"code":400,"message":"Failed to get events endpoint."}` di SEMUA slug,
+    termasuk liga yang jelas hidup (eng.1/eng.2/eng.3/esp.1/ita.1, terukur
+    2026-09-20), sementara `/standings` (tanpa param) tetap 200. Yang MASIH
+    dilayani: satuan hari `YYYYMMDD` dan **tahun** `YYYY` — bentuk terakhir
+    mengembalikan seluruh events tahun kalender itu sekaligus (terukur eng.1/2026
+    = 374 events, 1 Jan–30 Des, termasuk yang belum dimainkan).
+
+    Jadi rentang apa pun diterjemahkan ke satu request per tahun kalender yang
+    tersentuh, lalu disaring lokal ke [start, end] memakai `match_date` WIB — jam
+    yang sama dengan yang dipakai konsumen (`date.today()` server ini = WIB).
+    Penyaringan lokal menggantikan penyaringan sisi-ESPN, jadi batas window tetap
+    persis seperti yang diminta caller, bukan bucket ET milik ESPN.
+
+    Bucket tahun itu milik provider (UTC/ET), sedangkan WIB = UTC+7, sehingga
+    event WIB 1 Jan dini hari ber-`date` UTC 31 Des dan masuk bucket tahun
+    SEBELUMNYA. Karena itu set tahun dilebarkan sehari ke belakang — tanpa ini,
+    kickoff 1 Januari hilang senyap dari window tahun berjalan. Sisi akhir tak
+    perlu dilebarkan: WIB selalu ≥ UTC, jadi event ber-`match_date` ≤ end tak
+    mungkin jatuh ke bucket tahun depan.
+    """
+    events: list[dict] = []
+    for year in range((start - timedelta(days=1)).year, end.year + 1):
+        data = _get(
+            f"{BASE_URL}/{slug}/scoreboard",
+            params={"dates": str(year), "limit": _SCOREBOARD_LIMIT},
+        )
+        if not data:
+            continue
+        year_events = data.get("events", [])
+        if len(year_events) >= _SCOREBOARD_LIMIT:
+            logger.warning(
+                f"ESPN: {slug} {year} mengembalikan {len(year_events)} events (=limit "
+                f"{_SCOREBOARD_LIMIT}) — kemungkinan terpotong, naikkan limit"
+            )
+        events.extend(year_events)
+
+    return [
+        e for e in events
+        if (d := _parse_iso(e.get("date", ""))) is not None and start <= d.date() <= end
+    ]
+
+
 # ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 def scrape_fixtures(league_name: str, days_ahead: int = 45) -> list[dict]:
@@ -548,8 +603,10 @@ def scrape_fixtures(league_name: str, days_ahead: int = 45) -> list[dict]:
     `days_ahead` 14 → 45 (2026-08-01). Window lama memotong jadwal di tengah
     pekan kompetisi: Russian Premier League punya 17 fixture di DB sementara
     ESPN sanggup mengembalikan 63 (terukur, fungsi ini, hanya window yang beda).
-    Melebarkan window TIDAK menambah jumlah request — tetap satu GET per liga,
-    hanya rentang `?dates=` yang beda, dan `limit=500` masih jauh dari terisi.
+    Melebarkan window TIDAK menambah jumlah request selama masih di tahun kalender
+    yang sama: ESPN hanya melayani `?dates=YYYY` (bukan rentang), jadi satu GET
+    mengembalikan setahun penuh dan window disaring lokal — lihat
+    `_scoreboard_events`. Window yang menyentuh tahun kedua menambah satu GET.
 
     Batasnya 45 dan bukan 60+ karena fixture jauh ke depan sering dijadwal
     ulang, sementara belum ada jalur yang memperbarui `match_date` yang bergeser
@@ -568,14 +625,9 @@ def scrape_fixtures(league_name: str, days_ahead: int = 45) -> list[dict]:
 
     today = date.today()
     end = today + timedelta(days=days_ahead)
-    date_range = f"{today.strftime('%Y%m%d')}-{end.strftime('%Y%m%d')}"
-
-    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range, "limit": 500})
-    if not data:
-        return []
 
     results = []
-    for event in data.get("events", []):
+    for event in _scoreboard_events(slug, today, end):
         parsed = _parse_event(event, league_name)
         if parsed:
             results.append(parsed)
@@ -599,14 +651,9 @@ def scrape_past_results(league_name: str, days_back: int = 30) -> list[dict]:
 
     today = date.today()
     start = today - timedelta(days=days_back)
-    date_range = f"{start.strftime('%Y%m%d')}-{today.strftime('%Y%m%d')}"
-
-    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range, "limit": 500})
-    if not data:
-        return []
 
     results = []
-    for event in data.get("events", []):
+    for event in _scoreboard_events(slug, start, today):
         parsed = _parse_event(event, league_name)
         if parsed and parsed["status"] == "finished":
             results.append(parsed)
@@ -635,20 +682,21 @@ def scrape_nt_team_stats(competition_name: str, days_back: int = 365) -> dict[st
 
     today = date.today()
     start = today - timedelta(days=days_back)
-    date_range = f"{start.strftime('%Y%m%d')}-{today.strftime('%Y%m%d')}"
 
-    data = _get(f"{BASE_URL}/{slug}/scoreboard", params={"dates": date_range, "limit": 200})
-    if not data:
+    events = _scoreboard_events(slug, start, today)
+    if not events:
         return {}
 
     # Akumulasi hasil per tim
     team_data: dict[str, list[dict]] = {}
+    finished_events = 0
 
-    for event in data.get("events", []):
+    for event in events:
         comp = event.get("competitions", [{}])[0]
         status_name = comp.get("status", {}).get("type", {}).get("name", "")
         if "FINAL" not in status_name.upper() and "FULL_TIME" not in status_name.upper():
             continue
+        finished_events += 1
 
         teams = comp.get("competitors", [])
         if len(teams) < 2:
@@ -699,7 +747,7 @@ def scrape_nt_team_stats(competition_name: str, days_back: int = 365) -> dict[st
             "ga_away_pm": round(sum(m["ga"] for m in away_m) / len(away_m), 2) if away_m else avg_ga,
         }
 
-    logger.info(f"NT stats computed: {len(stats)} tim dari {competition_name} ({total} matches scanned)")
+    logger.info(f"NT stats computed: {len(stats)} tim dari {competition_name} ({finished_events} matches scanned)")
     return stats
 
 
