@@ -18,6 +18,7 @@ from backend.core.league_seasons import (
     current_season,
 )
 from domestic_competitions import DOMESTIC_CUP_NAMES
+from backend.scraper.sofascore_http import api_get, make_session
 
 logger = logging.getLogger(__name__)
 
@@ -224,75 +225,78 @@ def scrape_past_results(league_name: str, days_back: int = 60) -> list[dict]:
     return results
 
 
-async def _scrape_standings_async(league_names: list[str]) -> list[dict]:
-    """Ambil standings dari Sofascore untuk list liga. Satu browser session."""
-    from playwright.async_api import async_playwright
-    from backend.scraper.sofascore import _make_browser_context, _api_get, LEAGUES
+def _scrape_standings_session(session, league_names: list[str]) -> list[dict]:
+    """Ambil standings dari Sofascore untuk list liga lewat satu session HTTP.
+
+    Dulu memakai browser Playwright (`_make_browser_context`/`_api_get`); kedua
+    helper itu sudah diganti `sofascore_http` (chrome124 impersonation, tanpa
+    browser), sehingga fungsi ini sempat ImportError saat dipakai — alasan
+    standings 9 liga Tier B tak pernah ter-scrape walau "scraper sudah ada".
+    """
+    from backend.scraper.sofascore import LEAGUES
 
     results: list[dict] = []
+    for league_name in league_names:
+        tid = LEAGUES.get(league_name)
+        if not tid:
+            continue
+        # Ambil season aktif
+        season_data = api_get(session, f"/unique-tournament/{tid}/seasons")
+        if not season_data or not season_data.get("seasons"):
+            logger.warning(f"[SofascoreStandings] No seasons for {league_name}")
+            continue
+        season = season_data["seasons"][0]
+        sid = season["id"]
+        season_key = _provider_season(league_name, season)
 
-    async with async_playwright() as p:
-        browser, context = await _make_browser_context(p)
-        try:
-            for league_name in league_names:
-                tid = LEAGUES.get(league_name)
-                if not tid:
-                    continue
-                # Ambil season aktif
-                season_data = await _api_get(context, f"/unique-tournament/{tid}/seasons")
-                if not season_data or not season_data.get("seasons"):
-                    logger.warning(f"[SofascoreStandings] No seasons for {league_name}")
-                    continue
-                season = season_data["seasons"][0]
-                sid = season["id"]
-                season_key = _provider_season(league_name, season)
+        data = api_get(session, f"/unique-tournament/{tid}/season/{sid}/standings/total")
+        if not data:
+            logger.warning(f"[SofascoreStandings] No standings for {league_name}")
+            continue
 
-                data = await _api_get(context, f"/unique-tournament/{tid}/season/{sid}/standings/total")
-                if not data:
-                    logger.warning(f"[SofascoreStandings] No standings for {league_name}")
-                    await asyncio.sleep(0.3)
-                    continue
+        for group in data.get("standings", []):
+            for row in group.get("rows", []):
+                team = row.get("team", {})
+                results.append({
+                    "league":          league_name,
+                    "league_id":       str(tid),
+                    "season":          season_key,
+                    "team_name":       team.get("name", ""),
+                    "position":        row.get("position", 0),
+                    "matches_played":  row.get("matches", 0),
+                    "wins":            row.get("wins", 0),
+                    "draws":           row.get("draws", 0),
+                    "losses":          row.get("losses", 0),
+                    "goals_for":       row.get("scoresFor", 0),
+                    "goals_against":   row.get("scoresAgainst", 0),
+                    "goal_difference": row.get("scoreDiff", row.get("scoreDiffFormatted", 0)),
+                    "points":          row.get("points", 0),
+                })
 
-                for group in data.get("standings", []):
-                    for row in group.get("rows", []):
-                        team = row.get("team", {})
-                        results.append({
-                            "league":          league_name,
-                            "league_id":       str(tid),
-                            "season":          season_key,
-                            "team_name":       team.get("name", ""),
-                            "espn_team_id":    str(team.get("id", "")),
-                            "position":        row.get("position", 0),
-                            "matches_played":  row.get("matches", 0),
-                            "wins":            row.get("wins", 0),
-                            "draws":           row.get("draws", 0),
-                            "losses":          row.get("losses", 0),
-                            "goals_for":       row.get("scoresFor", 0),
-                            "goals_against":   row.get("scoresAgainst", 0),
-                            "goal_difference": row.get("scoreDiffFormatted", 0),
-                            "points":          row.get("points", 0),
-                        })
-
-                logger.info(f"[SofascoreStandings] {league_name}: {len([r for r in results if r['league'] == league_name])} teams")
-                await asyncio.sleep(0.3)
-        finally:
-            await browser.close()
-
+        logger.info(f"[SofascoreStandings] {league_name}: {len([r for r in results if r['league'] == league_name])} teams")
     return results
 
 
 def scrape_standings(league_name: str) -> list[dict]:
     """Ambil standings dari Sofascore untuk satu liga."""
-    results = asyncio.run(_scrape_standings_async([league_name]))
+    session = make_session()
+    try:
+        results = _scrape_standings_session(session, [league_name])
+    finally:
+        session.close()
     logger.info(f"[SofascoreStandings] {len(results)} rows dari {league_name}")
     return results
 
 
 def scrape_all_standings(league_names: list[str] | None = None) -> list[dict]:
-    """Ambil standings semua liga (atau subset) dalam satu browser session."""
+    """Ambil standings semua liga (atau subset) dalam satu session HTTP."""
     from backend.scraper.sofascore import LEAGUES
     targets = league_names or [l for l in LEAGUES if l not in CUP_LEAGUES]
-    results = asyncio.run(_scrape_standings_async(targets))
+    session = make_session()
+    try:
+        results = _scrape_standings_session(session, targets)
+    finally:
+        session.close()
     logger.info(f"[SofascoreStandings] Total {len(results)} rows dari {len(targets)} liga")
     return results
 

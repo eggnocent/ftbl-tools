@@ -72,6 +72,9 @@ from backend.scraper.espn import (
     NT_COMPETITIONS as ESPN_NT_COMPETITIONS,
     LEAGUES_BY_COUNTRY,
 )
+from backend.scraper.sofascore_fixtures import (
+    scrape_standings as sofascore_scrape_standings,
+)
 from backend.services.llm_service import check_ollama_connection
 from backend.services.prediction_service import PredictionService
 from backend.services.team_identity_service import (
@@ -1983,9 +1986,13 @@ def trigger_espn_standings_all(background_tasks: BackgroundTasks, db: Session = 
     """Scrape klasemen liga ber-tier (bukan cup) dari ESPN secara sequential di background."""
     leagues = [lg for lg in ESPN_REFRESH_LEAGUES if lg not in ESPN_CUP_LEAGUES]
     def _run():
+        from backend.scraper.espn import _ESPN_DEAD_SLUGS, LEAGUES as _ESPN_SLUGS
         for league in leagues:
             try:
-                _save_espn_standings(league, db)
+                if _ESPN_SLUGS.get(league) in _ESPN_DEAD_SLUGS:
+                    _save_sofascore_standings(league, db)
+                else:
+                    _save_espn_standings(league, db)
                 logger.info(f"[Standings/All] ✓ {league}")
             except Exception as e:
                 logger.warning(f"[Standings/All] ✗ {league}: {e}")
@@ -2057,9 +2064,12 @@ def trigger_espn_all(background_tasks: BackgroundTasks, db: Session = Depends(ge
                 if _ESPN_SLUGS.get(league) in _ESPN_DEAD_SLUGS:
                     # ESPN tak melayani liga ini (400 permanen). Fixture diambil dari
                     # Sofascore, yang MEMANG sudah jadi sumber stats liga-liga ini.
-                    # Standings di-skip: `_save_espn_standings` hanya bisa ESPN, dan
-                    # tanpa fixture standings-nya toh tak menambah apa pun.
                     _save_sofascore_fixtures_fallback(league, run_db)
+                    # Standings ikut dari Sofascore: sebelumnya di-skip total,
+                    # sehingga `standing_mid` (komponen DCI 25%) dan rank selalu
+                    # None untuk ~9 liga Tier B ber-slug mati.
+                    if league not in ESPN_CUP_LEAGUES:
+                        _save_sofascore_standings(league, run_db)
                 else:
                     _save_espn_fixtures(league, run_db)
                     if league not in ESPN_CUP_LEAGUES:
@@ -8278,45 +8288,88 @@ def _save_sofascore_nt_stats(competition: str, db: Session, cache: dict | None =
     logger.info(f"[NT Stats] {competition}: {saved} baru, {updated} diperbarui, {skipped} di-skip (detail kosong)")
 
 
-def _save_espn_standings(league: str, db: Session):
-    """Simpan klasemen liga dari ESPN ke DB."""
-    standings = espn_scrape_standings(league)
+def _coerce_standings_int(value, default=0):
+    """Normalisasi kolom Integer standings dari batas API (ESPN/Sofascore).
+
+    Sofascore mengirim `scoreDiffFormatted` bertanda (mis. "+12"/"-3") untuk
+    goal-difference; tanpa ini SQLite menyimpannya sebagai TEXT di kolom Integer
+    dan pembaca hilir menerima string. Position dibiarkan None bila absen (rank
+    tak diketahui ≠ 0), angka lain default 0.
+    """
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        value = value.strip().lstrip("+")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _upsert_standings(db: Session, standings: list[dict]) -> int:
+    """Upsert baris standings (shape ESPN/Sofascore) ke tabel `standings`.
+
+    Dedup by (team_name, league) — `standings` adalah current-state tanpa
+    timestamp observasi (lihat `PredictionService._get_standing`), jadi baris
+    season lama ditimpa, bukan ditumpuk. Dipakai BERSAMA oleh jalur ESPN dan
+    Sofascore supaya keduanya menulis kontrak yang sama.
+    """
     for s in standings:
         existing = db.query(Standing).filter(
             Standing.team_name == s["team_name"],
             Standing.league == s["league"],
         ).first()
+        fields = {
+            "league_id": s.get("league_id"),
+            "season": s.get("season"),
+            "group_name": s.get("group_name"),
+            "position": _coerce_standings_int(s.get("position"), None),
+            "matches_played": _coerce_standings_int(s.get("matches_played")),
+            "wins": _coerce_standings_int(s.get("wins")),
+            "draws": _coerce_standings_int(s.get("draws")),
+            "losses": _coerce_standings_int(s.get("losses")),
+            "goals_for": _coerce_standings_int(s.get("goals_for")),
+            "goals_against": _coerce_standings_int(s.get("goals_against")),
+            "goal_difference": _coerce_standings_int(s.get("goal_difference")),
+            "points": _coerce_standings_int(s.get("points")),
+        }
         if existing:
-            existing.league_id = s.get("league_id")
-            existing.season = s.get("season")
-            existing.group_name = s.get("group_name")
-            existing.position = s.get("position")
-            existing.matches_played = s.get("matches_played", 0)
-            existing.wins = s.get("wins", 0)
-            existing.draws = s.get("draws", 0)
-            existing.losses = s.get("losses", 0)
-            existing.goals_for = s.get("goals_for", 0)
-            existing.goals_against = s.get("goals_against", 0)
-            existing.goal_difference = s.get("goal_difference", 0)
-            existing.points = s.get("points", 0)
+            for key, value in fields.items():
+                setattr(existing, key, value)
         else:
             db.add(Standing(
                 league=s["league"],
-                league_id=s.get("league_id"),
-                season=s.get("season"),
                 team_name=s["team_name"],
-                group_name=s.get("group_name"),
-                position=s.get("position"),
-                matches_played=s.get("matches_played", 0),
-                wins=s.get("wins", 0),
-                draws=s.get("draws", 0),
-                losses=s.get("losses", 0),
-                goals_for=s.get("goals_for", 0),
-                goals_against=s.get("goals_against", 0),
-                goal_difference=s.get("goal_difference", 0),
-                points=s.get("points", 0),
+                **fields,
             ))
     db.commit()
+    return len(standings)
+
+
+def _save_espn_standings(league: str, db: Session):
+    """Simpan klasemen liga dari ESPN, fallback ke Sofascore bila ESPN kosong.
+
+    Ada dua kasus "ESPN kosong": slug mati (400, sudah di-skip di hulu dan
+    ditangani `_save_sofascore_standings` langsung) dan slug HIDUP tapi endpoint
+    standings-nya mengembalikan 200 tanpa entri — terukur `cze.1` (Fortuna Liga)
+    & `rou.1` (Romanian Superliga): fixture jalan, standings-nya 0 baris.
+    Fallback di sini menutup kasus kedua tanpa menduplikasi browser untuk slug mati."""
+    rows = espn_scrape_standings(league)
+    if not rows:
+        rows = sofascore_scrape_standings(league)
+    _upsert_standings(db, rows)
+
+
+def _save_sofascore_standings(league: str, db: Session) -> int:
+    """Simpan klasemen liga dari Sofascore — fallback untuk liga yang slug
+    ESPN-nya MATI (HNL, K League 1, Ekstraklasa, dst.).
+
+    ESPN tak melayani standings liga-liga ini (400 permanen), sementara
+    Sofascore SUDAH jadi sumber stats mereka — jadi nama timnya berasal dari
+    kamus yang sama dengan `TeamStats`, lebih selaras daripada ESPN."""
+    rows = sofascore_scrape_standings(league)
+    _upsert_standings(db, rows)
+    return len(rows)
 
 
 # Mapping nama tim Understat → ESPN (untuk mencocokkan dengan data matches)

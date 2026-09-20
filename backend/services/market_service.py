@@ -2425,6 +2425,12 @@ def _python_select_markets(
         "Eliteserien": 16, "Allsvenskan": 16, "J1 League": 20, "Liga 1": 18,
         "Brasileirão Série A": 20, "Brasileirão Série B": 20, "MLS": 30,
         "Ekstraklasa": 18, "Danish Superliga": 12, "Fortuna Liga": 16,
+        # Liga Tier B ber-slug ESPN mati / standings-kosong. Ukuran = jumlah tim
+        # musim ini dari tabel Sofascore, supaya `standing_mid` (DCI) tak selalu
+        # None: `_standing_mid` butuh `league_size` selain posisi kedua tim.
+        "HNL": 10, "Egyptian Premier League": 20, "K League 1": 12,
+        "Qatar Stars League": 12, "SuperLiga": 14, "Arabian Gulf League": 14,
+        "Romanian Superliga": 16,
     }
     _dci_result = _compute_dci(
         home_ppda=home_ppda,
