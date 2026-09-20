@@ -65,7 +65,17 @@ def production_canary_runtime_summary(
     # negative provider budget.  Preserve lateness separately for diagnosis.
     total_window_ms = max(0, round((deadline - created).total_seconds() * 1000)) if created and deadline else None
     preprocessing_ms = round((critical_started - created).total_seconds() * 1000) if created and critical_started else None
-    provider_time_available_ms = max(0, round((deadline - critical_started).total_seconds() * 1000)) if deadline and critical_started else (
+    # The critical call is never the final selector, so its enforced deadline is
+    # `absolute_deadline - final_selection_reserve_s` — not the absolute one.  The
+    # authoritative value is recorded on the attempt itself (`deadline_at`); this
+    # summary must not re-derive the rule.  Reporting against `absolute_deadline`
+    # is what made the 2026-09-20 run self-contradictory: it printed
+    # `provider_time_available_ms=76981` while the call was cut at 46981 ms and
+    # labelled `LLM_STAGE_DEADLINE_EXCEEDED`, so nothing in the line explained the
+    # classification.  Hand-built/legacy snapshots have no `deadline_at`, so fall
+    # back to the absolute deadline (the previous behaviour) instead of None.
+    provider_deadline = (_audit_dt(critical[0].get("deadline_at")) if critical else None) or deadline
+    provider_time_available_ms = max(0, round((provider_deadline - critical_started).total_seconds() * 1000)) if provider_deadline and critical_started else (
         max(0, int(budget_snapshot.get("remaining_ms") or 0)) if deadline else None
     )
     applied_delta = diagnostic.get("applied_delta")

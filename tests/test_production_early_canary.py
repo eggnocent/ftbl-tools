@@ -399,6 +399,66 @@ def test_runtime_summary_reports_window_preprocessing_and_critical_latency():
     assert summary["mutation_applied"] is True
 
 
+def test_runtime_summary_reports_the_enforced_stage_deadline_not_the_absolute_one():
+    """Angka "waktu tersedia" harus sejalan dengan klasifikasi deadlinenya sendiri.
+
+    Bentuk datanya disalin dari run 2026-09-20 (match 49008): jendela 90 s, reserve
+    final-selection 30 s, preprocessing 13,019 s. Dulu `provider_time_available_ms`
+    dihitung terhadap `absolute_deadline` sehingga mencetak 76.981 — padahal
+    panggilannya dipotong di 46.981 (60 s − 13,019 s) dan dilabeli
+    `LLM_STAGE_DEADLINE_EXCEEDED`. Tak ada satu pun angka di baris itu yang bisa
+    menjelaskan klasifikasinya; sekarang selisih "tersedia" vs "aktual" = 1 ms.
+    """
+    from backend.core.production_early_canary import production_canary_runtime_summary
+
+    summary = production_canary_runtime_summary(
+        assignment={"assigned_arm": "CANARY", "treatment_id": "t1"},
+        diagnostic={"status": "CANARY_UNAVAILABLE", "reason": "EVIDENCE_LLM_STAGE_DEADLINE_EXCEEDED"},
+        context_assessment={"validation_status": "LLM_STAGE_DEADLINE_EXCEEDED"},
+        budget_snapshot={
+            "created_at": "2026-09-20T11:22:00.000+00:00",
+            "absolute_deadline": "2026-09-20T11:23:30.000+00:00",   # +90 s
+            "final_selection_reserve_s": 30.0,
+            "attempts": [{
+                "purpose": "1x2_context", "priority": "P0",
+                "started_at": "2026-09-20T11:22:13.019+00:00",       # preprocessing 13,019 s
+                "deadline_at": "2026-09-20T11:23:00.000+00:00",      # absolute − reserve
+                "latency_ms": 46_982, "status": "LLM_STAGE_DEADLINE_EXCEEDED",
+            }],
+        },
+        legacy_probe="skipped", legacy_probe_reason="LEGACY_PROBE_DISABLED_PRODUCTION",
+    )
+
+    assert summary["total_prediction_window_ms"] == 90_000
+    assert summary["preprocessing_duration_ms"] == 13_019
+    assert summary["provider_time_available_ms"] == 46_981     # bukan 76_981
+    assert summary["actual_provider_latency_ms"] == 46_982      # lewat 1 ms → itu sebabnya
+    assert summary["provider_status"] == "LLM_STAGE_DEADLINE_EXCEEDED"
+
+
+def test_runtime_summary_falls_back_for_snapshots_without_a_recorded_deadline():
+    """Snapshot lama/tangan tak punya `deadline_at` — harus tetap terisi, bukan None."""
+    from backend.core.production_early_canary import production_canary_runtime_summary
+
+    summary = production_canary_runtime_summary(
+        assignment={"assigned_arm": "CANARY", "treatment_id": "t1"},
+        diagnostic={"status": "CANARY_APPLIED", "applied_delta": .01},
+        context_assessment={"validation_status": "VALID"},
+        budget_snapshot={
+            "created_at": "2026-09-20T11:22:00.000+00:00",
+            "absolute_deadline": "2026-09-20T11:23:30.000+00:00",
+            "attempts": [{
+                "purpose": "1x2_context", "priority": "P0",
+                "started_at": "2026-09-20T11:22:13.019+00:00",
+                "latency_ms": 1_200, "status": "SUCCESS",
+            }],
+        },
+        legacy_probe="skipped", legacy_probe_reason="LEGACY_PROBE_DISABLED_PRODUCTION",
+    )
+
+    assert summary["provider_time_available_ms"] == 76_981
+
+
 def test_runtime_summary_marks_provider_success_as_attempted_no_mutation():
     from backend.core.production_early_canary import production_canary_runtime_summary
 

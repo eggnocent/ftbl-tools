@@ -48,6 +48,25 @@ class PredictionLLMBudgetConfig:
     soft_cost_limit_usd: float | None = (float(os.getenv("LLM_COST_SOFT_LIMIT_USD")) if os.getenv("LLM_COST_SOFT_LIMIT_USD") else None)
 
 
+# Panggilan yang layak memakai SELURUH window — tidak dipotong reserve
+# final-selection. Dulu hanya `deepseek_best_bet_selection` (ranker best-bet).
+# Canary `1x2_context` ikut dimasukkan (2026-09-20) karena ia sinyal ARAH P0 yang
+# LEBIH bernilai dari ranking best-bet, tapi sempat terjepit reserve 30s: dengan
+# window 90s dan preprocessing 13s, tersisa 47s — persis sepanjang latency
+# DeepSeek — sehingga ia mati 1ms di batas dan tak pernah menghasilkan mutasi
+# (ATTEMPTED_NO_MUTATION). Trade-off-nya disengaja: kedua call kini boleh habis
+# sampai `absolute_deadline`, jadi bila canary lambat, selektor best-bet terdesak
+# ke sisa window dan gagalnya berujung NO_BET (fail-closed) — bukan hilangnya
+# sinyal arah. Kedua bentuk disertakan: `1x2_context_assessment` adalah purpose
+# MENTAH yang dikirim `_candidate_shadow_assessment`, `1x2_context` bentuk
+# normalnya (`normalize_purpose`).
+_FINAL_SELECTION_PURPOSES = frozenset({
+    "deepseek_best_bet_selection",
+    "1x2_context",
+    "1x2_context_assessment",
+})
+
+
 @dataclass
 class PredictionLLMBudget:
     prediction_id: str
@@ -133,7 +152,7 @@ class PredictionLLMBudget:
 
     def deadline_for(self, logical_id: str | None = None, *, purpose: str | None = None) -> datetime:
         logical = self._logical.get(logical_id) or {}
-        is_final = logical.get('is_final_selection') or purpose == 'deepseek_best_bet_selection'
+        is_final = logical.get('is_final_selection') or purpose in _FINAL_SELECTION_PURPOSES
         if self.final_selection_reserve_s and not is_final:
             return self.absolute_deadline - timedelta(seconds=self.final_selection_reserve_s)
         return self.absolute_deadline
@@ -178,7 +197,7 @@ class PredictionLLMBudget:
             # scheduled first (for example the optional context brief).  A lower
             # priority caller is denied locally; it must never flip the whole
             # prediction budget into a terminal state and starve canonical work.
-            protected_final = self.final_selection_reserve_s and purpose != 'deepseek_best_bet_selection'
+            protected_final = self.final_selection_reserve_s and purpose not in _FINAL_SELECTION_PURPOSES
             logical_remaining = self.config.max_logical_calls - self.logical_calls_started
             if self.logical_calls_started >= self.config.max_logical_calls or (
                 (priority != "P0" or protected_final) and logical_remaining <= 1
@@ -194,7 +213,7 @@ class PredictionLLMBudget:
                 self._deny(status, experimental=True)
                 raise LLMBudgetError(status)
             self._logical[logical_id] = {"purpose": normalize_purpose(purpose), "priority": priority, "attempts": 0, "completed": False,
-                                         "is_final_selection": purpose == 'deepseek_best_bet_selection',
+                                         "is_final_selection": purpose in _FINAL_SELECTION_PURPOSES,
                                          "started_at": now.isoformat(), "metadata": dict(metadata or {})}
             self.logical_calls_started += 1
             normalized_purpose = self._logical[logical_id]["purpose"]
@@ -260,6 +279,15 @@ class PredictionLLMBudget:
                 "cached_input_tokens": None, "cache_miss_tokens": None,
                 "reasoning_tokens": None, "estimated_cost": None, "currency": "USD",
                 **logical.get("metadata", {}),
+                # Batas yang BENAR-BENAR ditegakkan untuk panggilan ini — yaitu
+                # `deadline_for`, BUKAN `absolute_deadline`: reserve final-selection
+                # memotongnya untuk call non-final (lihat `deadline_for`). Direkam
+                # di sumbernya supaya konsumen telemetri tak menurunkan ulang
+                # aturannya; itulah yang membuat ringkasan canary 2026-09-20
+                # melaporkan `provider_time_available_ms=76981` padahal panggilan
+                # dipotong di 46981. Ditaruh SETELAH `metadata` agar field budget
+                # ini tak bisa ditimpa oleh metadata logical call.
+                "deadline_at": self.deadline_for(logical_id).isoformat(),
             })
 
     def check_backoff(self, *, logical_id: str, backoff_s: float) -> None:
