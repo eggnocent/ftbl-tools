@@ -20,13 +20,26 @@ def fixture():
 
 
 def test_prefiltered_markets_reach_economics_without_mutating_analysis():
+    """`bb_excluded_markets` (dinamis) bersifat ADVISORY di arm ini, bukan exclusion.
+
+    Itu kontrak arm agresif dan diuji lewat `btts`: market yang ada di
+    `bb_excluded_markets` tetap sampai ke economics, dan penahanannya muncul
+    sebagai `preference_advisories` yang menginformasikan ranking.
+
+    Assertion `1x2` yang dulu ada di sini salah tempat: fixture memakai `1x2`
+    karena ia juga ada di `bb_excluded_markets`, tapi `1x2` sekaligus
+    ter-`POLICY_EXCLUDED_MARKETS` — jadi assertion itu diam-diam mengunci
+    kebocoran kebijakan (Sept 2026: 71 best bet `1x2` terbit). Exclusion
+    kebijakan diuji di `test_bb_policy_excluded_markets.py`.
+    """
     from backend.services.best_bet_aggressive_service import build_candidates
     result,quotes,context=fixture(); result['btts']['gated']=False; before=deepcopy(result)
     diagnostic=build_candidates(result,quotes,context)
     yes=next(c for c in diagnostic['candidates'] if c['selection']=='Yes')
     assert yes['eligible'] and yes['net_expected_value']==pytest.approx(.075)
     assert yes['robust_expected_value']<.02
-    assert any(c['market']=='1x2' and c['eligible'] for c in diagnostic['candidates'])
+    assert 'LEGACY_PREFERENCE_EXCLUDED' in yes['preference_advisories']
+    assert not any(c['market'] in {'1x2','eu_handicap','double_chance'} for c in diagnostic['candidates'])
     assert diagnostic['coverage']['input_eligible'] is True
     assert result==before
 
@@ -108,6 +121,38 @@ def test_displayed_contract_publishes_and_revalidates_after_analysis_gate():
     assert result['best_bet'] is None
 
 
+def test_provider_attempt_audit_records_the_enforced_stage_deadline(monkeypatch):
+    """Attempt audit harus membawa batas yang DITEGAKKAN, bukan `absolute_deadline`.
+
+    Ringkasan canary membaca field ini untuk melaporkan `provider_time_available_ms`.
+    Kalau ia absen (atau berisi absolute deadline), log kembali menerbitkan "waktu
+    tersedia" yang bertentangan dengan klasifikasi deadline-nya sendiri — persis
+    yang terjadi pada run 2026-09-20.
+
+    Pembagiannya: call non-final (mis. research P2) dipotong reserve final-selection;
+    canary `1x2_context` DAN selektor best-bet keduanya final → pakai jatah penuh.
+    """
+    from backend.core.prediction_llm_budget import PredictionLLMBudget,PredictionLLMBudgetConfig
+    now=datetime(2026,9,20,11,22,tzinfo=timezone.utc)
+    budget=PredictionLLMBudget(prediction_id='stage-audit',match_id=49008,created_at=now,
+        absolute_deadline=now+timedelta(seconds=90),
+        config=PredictionLLMBudgetConfig(minimum_provider_budget_s=0))
+    monkeypatch.setattr(budget,'_now',lambda:now)
+    budget.reserve_final_selection(30)
+    budget.admit_logical(purpose='consensus_probe',priority='P2',logical_id='probe')
+    budget.reserve_provider_attempt(logical_id='probe')
+    budget.admit_logical(purpose='1x2_context_assessment',priority='P0',logical_id='critical')
+    budget.reserve_provider_attempt(logical_id='critical')
+    budget.admit_logical(purpose='deepseek_best_bet_selection',priority='P0',logical_id='final')
+    budget.reserve_provider_attempt(logical_id='final')
+    events={row['logical_id']:row for row in budget.snapshot()['attempts']}
+    # Non-final kehilangan jatah reserve; canary & selektor final TIDAK.
+    assert events['probe']['deadline_at']==(now+timedelta(seconds=60)).isoformat()
+    assert events['critical']['deadline_at']==budget.absolute_deadline.isoformat()
+    assert events['final']['deadline_at']==budget.absolute_deadline.isoformat()
+    assert all(events[k]['deadline_at']==budget.deadline_for(k).isoformat() for k in events)
+
+
 def test_real_worker_stage_timeout_does_not_cancel_final_selector(monkeypatch):
     import threading
     from backend.core import llm_runtime_policy as runtime
@@ -120,8 +165,11 @@ def test_real_worker_stage_timeout_does_not_cancel_final_selector(monkeypatch):
     monkeypatch.setattr(runtime,'_half_open_inflight',False)
     release=threading.Event()
     try:
+        # `canonical_turn1` = worker P0 NON-final: ia dipotong reserve dan mati di
+        # stage deadline. (`1x2_context` kini final, jadi bukan kendaraan yang tepat
+        # untuk menguji kematian worker non-final.)
         with pytest.raises(runtime.LLMDeferredError) as error:
-            runtime.execute_canonical(lambda:release.wait(3),budget=budget,purpose='1x2_context',priority='P0')
+            runtime.execute_canonical(lambda:release.wait(3),budget=budget,purpose='canonical_turn1',priority='P0')
         assert error.value.status=='LLM_STAGE_DEADLINE_EXCEEDED'
         assert budget.status=='ACTIVE'
         value,_=runtime.execute_canonical(lambda:'selected',budget=budget,purpose='deepseek_best_bet_selection',priority='P0')

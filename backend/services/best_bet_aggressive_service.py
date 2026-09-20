@@ -12,7 +12,11 @@ import json
 import math
 import os
 
-from backend.core.betting_economics import BettingContract, evaluate_contract
+from backend.core.betting_economics import (
+    POLICY_EXCLUDED_MARKETS,
+    BettingContract,
+    evaluate_contract,
+)
 from backend.core.ou_evidence import entry_status
 from backend.core.ou_probability import settlement, probability
 from backend.core.prediction.ah_margin_surface import settlement_probabilities
@@ -93,6 +97,15 @@ def build_candidates(result, market_odds, context):
         input_ok = captured < wib_naive_to_utc_naive(kickoff) - timedelta(minutes=3)
     counts = Counter()
     candidates = {}
+    # Kebijakan tingkat-market dicatat dari pool `result`, bukan dari kontrak yang
+    # kebetulan dibangun arm ini: `eu_handicap` memang tak pernah dibangun di sini,
+    # tapi pembaca diagnostik harus melihat alasan yang SAMA dengan jalur
+    # robust-EV (`POLICY_EXCLUDED_MARKET`), bukan alasan lokal yang berbeda.
+    unsupported = {
+        market: ['POLICY_EXCLUDED_MARKET']
+        for market in POLICY_EXCLUDED_MARKETS
+        if result.get(market)
+    }
     pd = result.get('poisson_probs') or {}
     totals = _distribution(pd.get('total_distribution'))
     margins = _distribution(pd.get('margin_distribution'))
@@ -112,6 +125,26 @@ def build_candidates(result, market_odds, context):
         btts_p is not None and 0 <= btts_p <= 1 and btts.get('prediction') in ('Yes','No')) else None
 
     def add(market, selection, side, line, price, probs, observed, source, model_p=None):
+        if market in POLICY_EXCLUDED_MARKETS:
+            # Kebijakan tingkat-market ditegakkan SEBELUM kontrak dievaluasi, bukan
+            # setelah ranking — market ini tak boleh jadi kandidat Best Bet berapa
+            # pun EV-nya (`POLICY_EXCLUDED_MARKETS` memuat bukti terukurnya: DC
+            # ROI −22,4% di harga nyata, dan "edge tinggi" pada 1x2 praktis label
+            # untuk pick kontrarian yang hit-nya 45,7%).
+            #
+            # Sebelum 2026-09-20 blok ini tidak ada: arm ini membangun keenam
+            # market dan hanya menyaring `gated`, sehingga `1x2`/`double_chance`
+            # bisa menang Best Bet — terukur 71 best bet `1x2` terbit di Sep 2026
+            # (mis. match 49008) padahal kedua lapisan lain di request yang SAMA
+            # melaporkannya `economics=POLICY_EXCLUDED best_bet_eligible=false`.
+            #
+            # Diletakkan di `add()` karena ia satu-satunya tempat SEMUA market
+            # masuk, jadi market baru tak bisa lolos hanya karena lupa disaring.
+            # Exclusion DINAMIS (`bb_excluded_markets`) tetap advisory di arm ini —
+            # itu memang kontraknya (lihat `preference_advisories`), bukan kebijakan.
+            counts['POLICY_EXCLUDED_MARKET'] += 1
+            unsupported.setdefault(market, ['POLICY_EXCLUDED_MARKET'])
+            return
         identity = {'market':market, 'selection':selection, 'line':line}
         if not matches_displayed_contract(result, identity):
             counts['OUTSIDE_DISPLAYED_MARKETS'] += 1
@@ -230,7 +263,7 @@ def build_candidates(result, market_odds, context):
     payload = sorted(candidates.values(),key=lambda c:(c['ranking_score'],c['net_expected_value']),reverse=True)
     best = next((c for c in payload if c['eligible']),None)
     return {'selector_arm':'deepseek','policy_version':POLICY_VERSION,'selection_status':'CANDIDATE_READY' if best else 'NO_BET',
-        'best':best,'candidates':payload,'unsupported_markets':{'eu_handicap':['DUPLICATE_OR_UNVERIFIED_QUOTE_CONTRACT']},
+        'best':best,'candidates':payload,'unsupported_markets':unsupported,
         'coverage':{'target':TARGET_COVERAGE,'input_eligible':bool(input_ok and counts['valid_contracts']),
                     'valid_contracts':counts['valid_contracts'],'eligible_contracts':sum(c['eligible'] for c in payload)},
         'observability':dict(counts),'input_context':dict(context)}

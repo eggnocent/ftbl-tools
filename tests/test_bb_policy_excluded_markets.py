@@ -31,6 +31,8 @@ Yang dikunci di sini:
      implementasi yang memblokir SEMUANYA juga lolos hijau
   4. market yang diblokir tetap TERLIHAT di diagnostik (analisis tak hilang)
   5. jalur legacy `_BB_HARD_EXCLUDED` membaca sumber yang SAMA (anti-drift)
+  6. arm agresif `displayed_markets_net_ev_v3` (DEFAULT produksi) juga
+     menegakkannya — ia punya jalur kandidat sendiri yang dulu melewatinya
 """
 
 import os
@@ -41,6 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest  # noqa: E402
 
 from backend.core.betting_economics import POLICY_EXCLUDED_MARKETS  # noqa: E402
+from backend.services.best_bet_aggressive_service import build_candidates  # noqa: E402
 from backend.services.best_bet_economics_service import build_economic_shadow  # noqa: E402
 
 
@@ -209,3 +212,92 @@ def test_dynamic_channel_does_not_block_untouched_markets():
     d = build_economic_shadow(payload, _OBSERVED)
     best = d.get("best")
     assert best is not None and best["market"] == "btts"
+
+
+# ── 7. Arm agresif (`displayed_markets_net_ev_v3`) juga menegakkan kebijakan ──
+# Arm ini adalah DEFAULT produksi (`BEST_BET_PRODUCTION_POLICY`), dan ia punya
+# jalur kandidat SENDIRI: `build_economic_shadow` mendelegasikan ke
+# `best_bet_aggressive_service.build_candidates` begitu `_best_bet_context` ada.
+# Delegasi itu melewati blok kebijakan di `build_economic_shadow`, dan
+# `build_candidates` semula hanya menyaring `gated` — jadi `1x2`/`double_chance`
+# bisa menang Best Bet. Terukur: 71 best bet `1x2` terbit Sep 2026, mis. match
+# 49008 (K League 1) yang di log-nya sendiri tertulis
+# `economics=POLICY_EXCLUDED best_bet_eligible=false` pada request yang SAMA.
+#
+# Inilah kenapa bug ini kelas "dua daftar untuk satu konsep": perbaikan
+# 2026-08-09 menutupnya untuk selektor robust-EV, lalu arm agresif membukanya lagi.
+
+
+def _aggressive(**markets):
+    """`result` + kuotasi 1xBet supaya arm agresif benar-benar membangun kandidat.
+
+    `exact_best_bet_quotes` wajib: tanpa kuotasi, `build_candidates` mengembalikan
+    daftar kosong dan assertion apa pun lolos tanpa guard ikut bekerja.
+    """
+    result = _result(**markets)
+    result["poisson_probs"]["p1x2"] = {"home": 55.0, "draw": 25.0, "away": 20.0}
+    result["_best_bet_context"] = {
+        "kickoff_wib": "2026-09-06T19:00:00",
+        "captured_at": "2026-09-06T10:00:00",
+        "input_eligible": True,
+        "analysis_only": False,
+        "blocking_reasons": [],
+    }
+    quotes = {"exact_best_bet_quotes": [
+        {"market": "h2h", "home": 5.00, "draw": 4.00, "away": 3.00,
+         "bookmaker": "1xBet", "observed_at": "2026-09-06T09:58:00"},
+        {"market": "double_chance", "home": 1.20, "away": 1.20,
+         "bookmaker": "1xBet", "observed_at": "2026-09-06T09:58:00"},
+        {"market": "btts", "home": 1.60, "away": 2.30,
+         "bookmaker": "1xBet", "observed_at": "2026-09-06T09:58:00"},
+    ]}
+    return result, quotes
+
+
+def test_aggressive_arm_never_builds_a_policy_market_candidate():
+    """Harga 5.00 pada 1x2 membuatnya argmax EV — kalau guard lepas, ia menang."""
+    result, quotes = _aggressive(**{
+        "1x2": {"prediction": "Home"},
+        "double_chance": {"prediction": "1X"},
+    })
+    d = build_candidates(result, quotes, result["_best_bet_context"])
+    assert not any(c["market"] in POLICY_EXCLUDED_MARKETS for c in d["candidates"])
+    assert (d.get("best") or {}).get("market") not in POLICY_EXCLUDED_MARKETS
+
+
+def test_aggressive_arm_reports_policy_exclusion_like_the_other_paths():
+    """Alasan yang terekam harus SAMA dengan jalur robust-EV, bukan alasan lokal."""
+    result, quotes = _aggressive(**{"1x2": {"prediction": "Home"}})
+    d = build_candidates(result, quotes, result["_best_bet_context"])
+    assert d["unsupported_markets"]["1x2"] == ["POLICY_EXCLUDED_MARKET"]
+    assert d["observability"]["POLICY_EXCLUDED_MARKET"] > 0
+
+
+def test_aggressive_arm_still_selects_a_healthy_market():
+    """KONTROL DISKRIMINATIF: tanpa ini, memblokir SEMUA market juga lolos hijau."""
+    result, quotes = _aggressive(**{
+        "1x2": {"prediction": "Home"},
+        "btts": {"prediction": "Yes", "model_probability": 0.70, "gated": False},
+    })
+    d = build_candidates(result, quotes, result["_best_bet_context"])
+    best = d.get("best")
+    assert best is not None, "tak ada kandidat sama sekali — fixture tak menguji apa pun"
+    assert best["market"] == "btts"
+
+
+def test_both_arms_agree_that_a_policy_market_is_never_best():
+    """Akar bugnya adalah DUA ARM berbeda pendapat untuk match yang sama.
+
+    Diuji di titik percabangannya (`build_economic_shadow` memilih arm berdasarkan
+    `_best_bet_context`), karena di situlah delegasi melewati blok kebijakan.
+    """
+    payload = _result(**{"1x2": dict(_1X2_RICH)})
+    robust = build_economic_shadow(
+        payload, {**_OBSERVED, "h2h": {"home": 5.00, "draw": 4.00, "away": 3.00}}
+    )
+    aggressive_result, quotes = _aggressive(**{"1x2": dict(_1X2_RICH)})
+    aggressive = build_economic_shadow(aggressive_result, quotes)
+
+    assert (robust.get("best") or {}).get("market") != "1x2"
+    assert (aggressive.get("best") or {}).get("market") != "1x2"
+    assert robust["policy_version"] != aggressive["policy_version"]  # dua arm, bukan satu

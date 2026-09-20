@@ -16,18 +16,28 @@ def test_vancouver_opposite_btts_cannot_be_best_bet():
     assert result == before
 
 
-@pytest.mark.parametrize('market,pick,line,quote_market,quote_line', [
-    ('over_under', 'Under', 3.5, 'totals', 2.5),
-    ('asian_handicap', 'Home -0.75', None, 'spreads', -.25),
-    ('1x2', 'Away', None, 'h2h', None),
-    ('double_chance', 'X2', None, 'double_chance', None),
+@pytest.mark.parametrize('market,card,quote_market,quote_line,expected', [
+    # Kartu dan kuotasi SENGAJA selaras (line kartu == line kuotasi). Dengan line
+    # yang berbeda, `matches_displayed_contract` menolak semuanya, daftar kandidat
+    # kosong, dan assertion apa pun lolos secara VACUOUS — terukur: versi lama
+    # memakai 3.5 vs 2.5 dan -0.75 vs -0.25 sehingga tak menguji apa pun.
+    #
+    # `expected` ditulis eksplisit karena format kandidat berbeda dari kartu:
+    # kartu memakai `prediction` + `line` terpisah ('Under'), kandidat menulis satu
+    # string ber-line ('Under 2.5').
+    ('over_under', {'prediction': 'Under', 'line': 2.5}, 'totals', 2.5, 'Under 2.5'),
+    ('asian_handicap', {'prediction': 'Home -0.25', 'line': None}, 'spreads', -.25, 'Home -0.25'),
+    # `1x2` dan `double_chance` dulu ikut di sini; keduanya kini
+    # `POLICY_EXCLUDED_MARKETS`, jadi kandidatnya memang harus NOL dan
+    # penegakannya diuji di `test_bb_policy_excluded_markets.py`.
 ])
-def test_candidate_matches_displayed_side_and_line(market,pick,line,quote_market,quote_line):
+def test_candidate_matches_displayed_side_and_line(market,card,quote_market,quote_line,expected):
     result, quotes, context = fixture()
-    result[market] = {'prediction':pick, 'line':line}
+    result[market] = card
     quotes['exact_best_bet_quotes'] = [dict(quotes['exact_best_bet_quotes'][1], market=quote_market, line=quote_line)]
     candidates = build_candidates(result, quotes, context)['candidates']
-    assert all(c['selection'] == pick for c in candidates)
+    assert candidates, 'kartu & kuotasi tak selaras — test akan lolos secara vacuous'
+    assert [c['selection'] for c in candidates] == [expected]
 
 
 def test_no_bet_card_is_not_eligible():
