@@ -2,9 +2,25 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from statistics import mean
 from typing import Iterable
+
+# Ambang bukti-minimum untuk gate promosi arm Best Bet.
+#
+# 1000 → 100 (2026-09-20): anggaran scrape/API tidak cukup untuk mengumpulkan
+# 1000 match forward sebelum arm bisa dinilai sama sekali, sehingga gate-nya
+# praktis tak pernah bisa dievaluasi — dan gate yang tak bisa dievaluasi tak
+# melindungi apa pun. 100 dipilih agar sejalan dengan `minimum_picks` (yang memang
+# sudah 100) dan masih cukup untuk ROI/CLV indikatif, TAPI itu berarti lantai
+# buktinya jauh lebih tipis: keputusan promosi di 100 sampel jauh lebih berisik.
+#
+# Ditimpa lewat env (`BEST_BET_PROMOTION_MIN_MATCHES`) kalau anggaran/sampel
+# berubah, tanpa perlu mengedit kode. Nilai dibaca saat import (pola sama dengan
+# `_OU_EDGE_FLOOR_CFG`), jadi perubahan env butuh proses baru.
+_DEFAULT_MIN_MATCHES = max(1, int(os.getenv("BEST_BET_PROMOTION_MIN_MATCHES", "100")))
+_DEFAULT_MIN_PICKS = max(1, int(os.getenv("BEST_BET_PROMOTION_MIN_PICKS", "100")))
 
 
 @dataclass(frozen=True)
@@ -47,8 +63,8 @@ def promotion_gate(
     robust: ForwardSummary,
     legacy: ForwardSummary,
     *,
-    minimum_matches: int = 1000,
-    minimum_picks: int = 100,
+    minimum_matches: int = _DEFAULT_MIN_MATCHES,
+    minimum_picks: int = _DEFAULT_MIN_PICKS,
     minimum_coverage: float = 0.05,
 ) -> PromotionDecision:
     reasons: list[str] = []
