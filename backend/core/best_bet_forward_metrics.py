@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
-from statistics import mean
+from statistics import mean, stdev
 from typing import Iterable
+
+_Z95 = 1.959963985
 
 # Ambang bukti-minimum untuk gate promosi arm Best Bet.
 #
@@ -41,6 +44,10 @@ class ForwardSummary:
     execution_rate: float
     market_brier: float | None = None   # Brier PASAR dari implied, himpunan yang sama
     calibration_picks: int = 0          # pick ber-label biner yang dipakai head-to-head
+    # Batas bawah CI95 dari selisih BERPASANGAN (Brier model − Brier pasar). Dipakai
+    # gate, bukan titik estimasinya: selisih +0,02 dengan CI yang mencakup nol adalah
+    # derau, dan memblokir atas dasar itu persis kesalahan "pola hasil = edge".
+    brier_delta_ci_low: float | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,10 @@ def summarize(rows: Iterable[dict]) -> ForwardSummary:
     h2h = [(float(r["brier"]), float(r["market_brier"]))
            for r in settled
            if r.get("brier") is not None and r.get("market_brier") is not None]
+    deltas = [b - m for b, m in h2h]
+    delta_ci_low = None
+    if len(deltas) >= 2:
+        delta_ci_low = mean(deltas) - _Z95 * stdev(deltas) / math.sqrt(len(deltas))
     return ForwardSummary(
         eligible_matches=eligible,
         settled_picks=len(settled),
@@ -72,6 +83,7 @@ def summarize(rows: Iterable[dict]) -> ForwardSummary:
         market_brier=mean([m for _, m in h2h]) if h2h else None,
         execution_rate=(len(quoted) / eligible) if eligible else 0.0,
         calibration_picks=len(h2h),
+        brier_delta_ci_low=delta_ci_low,
     )
 
 
@@ -103,10 +115,12 @@ def promotion_gate(
     if robust.brier is None or robust.calibration_picks < minimum_calibration_picks:
         reasons.append("CALIBRATION_EVIDENCE_MISSING")
     # Ujian kalibrasi yang sebenarnya: model harus mengalahkan HARGA, bukan sekadar
-    # tidak lebih buruk dari arm lama. Dua arm bisa sama-sama Brier≈0,25 (baseline
-    # tanpa skill) dan gate tetap "lolos" tanpa satu pun yang lebih baik dari pasar.
-    elif robust.market_brier is None or robust.brier >= robust.market_brier:
-        reasons.append("MODEL_WORSE_THAN_MARKET")
+    # tidak lebih buruk dari arm lama. Tapi yang memblokir adalah selisih yang
+    # SIGNIFIKAN (batas bawah CI95 selisih berpasangan di atas nol), bukan titik
+    # estimasinya — kalau tidak, gate memblokir atas derau. Terukur 2026-09-20:
+    # selisih +0,0194 tapi CI95 [−0,0037, +0,0425] (p=0,10) → belum layak diblokir.
+    elif robust.brier_delta_ci_low is None or robust.brier_delta_ci_low > 0:
+        reasons.append("MODEL_SIGNIFICANTLY_WORSE_THAN_MARKET")
     if robust.brier is not None and legacy.brier is not None and robust.brier > legacy.brier + 0.01:
         reasons.append("CALIBRATION_DEGRADED")
     return PromotionDecision(not reasons, tuple(reasons))

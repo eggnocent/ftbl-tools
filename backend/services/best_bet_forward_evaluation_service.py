@@ -234,6 +234,7 @@ def evaluate_promotion_evidence(db) -> dict:
             "mean_clv": summary.mean_clv,
             "brier": summary.brier,
             "market_brier": summary.market_brier,
+            "brier_delta_ci_low": summary.brier_delta_ci_low,
             "calibration_picks": summary.calibration_picks,
             "execution_rate": summary.execution_rate,
         }

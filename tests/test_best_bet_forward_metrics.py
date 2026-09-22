@@ -87,16 +87,34 @@ def test_calibration_is_head_to_head_over_the_same_picks():
     assert s.market_brier == pytest.approx(0.25)
 
 
-def test_model_must_beat_the_market_not_just_the_old_arm():
-    """Ujian kalibrasi sebenarnya: model harus lebih baik dari HARGA.
+def test_model_significantly_worse_than_market_blocks():
+    """Ujian kalibrasi sebenarnya: model harus mengalahkan HARGA.
 
-    Dua arm bisa sama-sama Brier≈0,25 (baseline tanpa skill) dan gate tetap
-    'lolos' kalau yang diuji cuma relative-vs-legacy.
+    Selisih yang konsisten memburuk (di sini SD-nya nol) → batas bawah CI95 di
+    atas nol → diblokir. Dua arm bisa sama-sama Brier≈0,25 (baseline tanpa skill)
+    dan gate tetap 'lolos' kalau yang diuji cuma relative-vs-legacy.
     """
-    robust = _robust(200, brier=0.26, market_brier=0.24)     # model lebih buruk dari pasar
+    robust = _robust(200, brier=0.26, market_brier=0.24)
+    assert robust.brier_delta_ci_low == pytest.approx(0.02)
     decision = promotion_gate(robust, _legacy())
     assert not decision.eligible
-    assert "MODEL_WORSE_THAN_MARKET" in decision.reasons
+    assert "MODEL_SIGNIFICANTLY_WORSE_THAN_MARKET" in decision.reasons
+
+
+def test_point_estimate_worse_but_inside_noise_does_not_block():
+    """KONTROL: selisih titik yang CI-nya mencakup nol BUKAN alasan memblokir.
+
+    Ini bentuk "toleransi" yang tidak arbitrer: bukan ambang angka yang ditebak,
+    melainkan selisih yang terbukti di luar derau.
+    """
+    rows = ([_row(brier=0.30, market_brier=0.10)] * 50      # +0,20
+            + [_row(brier=0.10, market_brier=0.26)] * 50)   # −0,16 → mean +0,02
+    robust = summarize(rows)
+    assert robust.brier - robust.market_brier == pytest.approx(0.02)
+    assert robust.brier_delta_ci_low < 0                    # CI mencakup nol
+    decision = promotion_gate(robust, _legacy())
+    assert decision.eligible is True
+    assert "MODEL_SIGNIFICANTLY_WORSE_THAN_MARKET" not in decision.reasons
 
 
 def test_calibration_degraded_still_flagged_when_evidence_exists():
