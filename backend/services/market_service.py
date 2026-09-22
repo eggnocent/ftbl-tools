@@ -2643,6 +2643,30 @@ def _python_select_markets(
 
     _ou_rule_trace.append({"rule": "pl_redirect", "enabled": "pl_redirect" not in _ou_rules, "direction": ou_dir, "line": best_ou_line})
 
+    # ── Invarian arah: pick O/U tak boleh melawan probabilitasnya sendiri ───────
+    # Arah diambil dari λ_sum (ambang 2.65/2.80) sedangkan probabilitasnya dari
+    # P(O2.5). Di jalur fallback (tak ada garis lolos ≥55%) keduanya bisa berselisih:
+    # λ=2.65 → P(O2.5)=49,4% (<50) → pick "Over" yang modelnya sendiri nilai lebih
+    # mungkin "Under". Terukur 2026-09-20: 58 dari 386 pick settled (15%) terbit
+    # "Over 2.5" dengan model_pct≈47%. Arah dibalik agar konsisten dengan
+    # probabilitas (komplemennya di garis yang sama), dan dicatat eksplisit supaya
+    # audit tak membaca pick yang bertentangan sendiri di DB/forward-eval.
+    # Jalur scan (mp≥55) dan PL-redirect (mp≈70) tak pernah memicunya.
+    if best_ou_model_pct < 50.0:
+        _prev_ou_dir = ou_dir
+        ou_dir = "Over" if ou_dir == "Under" else "Under"
+        best_ou_model_pct = 100.0 - best_ou_model_pct
+        _ou_rule_trace.append({
+            "rule": "direction_probability_consistency",
+            "flipped_from": _prev_ou_dir, "direction": ou_dir,
+            "model_pct": round(best_ou_model_pct, 1),
+        })
+        logger.info(
+            f"[OU-DIR-CONSISTENCY] {_prev_ou_dir} {best_ou_line} model_pct="
+            f"{100.0 - best_ou_model_pct:.1f}%<50 → flip ke {ou_dir} "
+            f"(model_pct={best_ou_model_pct:.1f}%)"
+        )
+
     # implied garis terpilih: prioritas ladder riil → main line → hardcoded.
     implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(float(best_ou_line), ou_dir)
 
