@@ -10594,6 +10594,7 @@ def get_platt_coefficients():
 @router.post("/eval/toggle")
 def eval_toggle(
     ou_edge_floor: float | None = None,
+    ou_market_anchor_lambda: float | None = None,
     ah_shallow_gate: int | None = None,
     dc_ratings_weight: float | None = None,
     dc_nt_weight: float | None = None,
@@ -10603,6 +10604,10 @@ def eval_toggle(
     Changes take effect immediately — no server restart needed.
 
     ou_edge_floor : minimum edge (%) for O/U to compete as BB (default 1.5)
+    ou_market_anchor_lambda: bobot probabilitas MODEL untuk O/U, sisanya ke implied
+        pasar → p' = λ·p + (1−λ)·implied. 1.0 = mati (default). λ<1 menaikkan ambang
+        floor efektif jadi floor/λ (λ=0.33 → 4.55%) dan menarik probabilitas yang
+        dilaporkan ke pasar. env OU_MARKET_ANCHOR_LAMBDA.
     ah_shallow_gate: 1=on (block Away +0.50 / Away -0.25), 0=off
     dc_ratings_weight: bobot blend λ DC-ratings liga (0=off … 1=full DC), env DC_RATINGS_WEIGHT
     dc_nt_weight: bobot blend λ DC-ratings NT (0=off … 1=full), env DC_NT_WEIGHT (default 0.75)
@@ -10614,6 +10619,14 @@ def eval_toggle(
     if ou_edge_floor is not None:
         _ms._OU_EDGE_FLOOR_CFG = ou_edge_floor
         changes["ou_edge_floor"] = ou_edge_floor
+    if ou_market_anchor_lambda is not None:
+        if not 0.0 < ou_market_anchor_lambda <= 1.0:
+            raise HTTPException(
+                status_code=400,
+                detail="ou_market_anchor_lambda harus di (0,1]; 1.0 = anchor mati",
+            )
+        _ms._OU_MARKET_ANCHOR_LAMBDA_CFG = ou_market_anchor_lambda
+        changes["ou_market_anchor_lambda"] = ou_market_anchor_lambda
     if ah_shallow_gate is not None:
         _ms._AH_SHALLOW_GATE_CFG = ah_shallow_gate
         changes["ah_shallow_gate"] = ah_shallow_gate
@@ -10625,6 +10638,7 @@ def eval_toggle(
         changes["dc_nt_weight"] = dc_nt_weight
     current = {
         "ou_edge_floor":   _ms._OU_EDGE_FLOOR_CFG,
+        "ou_market_anchor_lambda": _ms._OU_MARKET_ANCHOR_LAMBDA_CFG,
         "ah_shallow_gate": _ms._AH_SHALLOW_GATE_CFG,
         "dc_ratings_weight": _dcr.DC_RATINGS_WEIGHT,
         "dc_nt_weight": _dcnt.DC_NT_WEIGHT,

@@ -323,6 +323,61 @@ def _apply_unreliable_league_policy(
 #   Default 1.5 — hanya berlaku jika ada real odds. Set 0 untuk disable.
 _OU_EDGE_FLOOR_CFG = float(os.environ.get("OU_EDGE_FLOOR", "1.5"))
 
+# OU_MARKET_ANCHOR_LAMBDA: bobot yang diberi ke probabilitas MODEL saat memutuskan
+# O/U; sisanya ke implied pasar → p' = λ·p + (1−λ)·implied.
+#   λ=1.0 (default) = perilaku lama, anchor MATI.
+#   λ<1 menarik edge ke pasar: edge' = λ·edge, jadi ambang floor efektif = floor/λ.
+# Terukur 2026-09-22 (`--lambda-sweep`, totals n=200, hanya baris lolos-gate):
+# λ=0.33 memotong 53 pick ber-ROI −20,6% (sisa 147 pick −7,5% vs −11,0% status quo),
+# λ=0.50 sisa 182 pick −9,8%. TAPI pada split kronologis perbaikan itu hampir
+# seluruhnya in-sample (train −5,0%→−1,5%, test −20,0%→−17,8%) dan tak satu pun set
+# sisa menjadi positif — jadi ini pemotong kerugian yang BELUM terbukti OOS, bukan
+# strategi value. Hanya berlaku bila implied dari kuotasi riil (anchor ke konstanta
+# league-avg tak bermakna).
+try:
+    _OU_MARKET_ANCHOR_LAMBDA_CFG = float(
+        os.environ.get("OU_MARKET_ANCHOR_LAMBDA", "1.0"))
+except ValueError:
+    logger.warning("OU_MARKET_ANCHOR_LAMBDA bukan angka → diabaikan (anchor mati)")
+    _OU_MARKET_ANCHOR_LAMBDA_CFG = 1.0
+if not 0.0 < _OU_MARKET_ANCHOR_LAMBDA_CFG <= 1.0:
+    logger.warning(
+        f"OU_MARKET_ANCHOR_LAMBDA={_OU_MARKET_ANCHOR_LAMBDA_CFG} di luar (0,1] → diabaikan (anchor mati)"
+    )
+    _OU_MARKET_ANCHOR_LAMBDA_CFG = 1.0
+
+
+def _anchor_ou_probability(
+    model_pct: float, implied_pct: float, rule_trace: list
+) -> tuple[float, bool]:
+    """Tarik probabilitas O/U ke implied pasar sebanyak `_OU_MARKET_ANCHOR_LAMBDA_CFG`.
+
+    Mengembalikan (probabilitas ter-anchor, apakah ia jatuh di bawah 50%).
+
+    Guard arah-vs-probabilitas berjalan SEBELUM ini, jadi λ kecil dapat menarik arah
+    yang tadinya benar ke bawah 50%. Kasus itu TIDAK dibalik lagi di sini: membalik
+    arah berarti mengubah pick (sisi, garis, dan ROI-nya), bukan sekadar mengecilkan
+    edge — dan itu di luar apa yang diukur. Nilainya diserahkan ke gate floor, yang
+    memakai bendera `below_half` ini untuk mengunci conf/exclude.
+    """
+    lam = _OU_MARKET_ANCHOR_LAMBDA_CFG
+    anchored = round(lam * model_pct + (1.0 - lam) * implied_pct, 1)
+    below_half = anchored < 50.0
+    rule_trace.append({
+        "rule": "market_anchor",
+        "lambda": lam,
+        "model_pct": round(model_pct, 1),
+        "implied_pct": round(implied_pct, 1),
+        "anchored_pct": anchored,
+        "below_half": below_half,
+    })
+    logger.info(
+        f"[OU-MarketAnchor] λ={lam:.2f}: model {model_pct:.1f}% → {anchored:.1f}% "
+        f"(implied {implied_pct:.1f}%)"
+        + (" → <50%, akan di-gate" if below_half else "")
+    )
+    return anchored, below_half
+
 # Audit kelas-2 (2026-07-27): kebijakan edge di rezim no-odds. Default (0) = edge
 # yang implied-nya konstanta (bukan kuotasi pasar) di-NOL-kan — pola AH fix #4
 # digeneralisasi ke EU + O/U, plus guard BB BTTS. Set 1 untuk kembali ke perilaku
@@ -2691,6 +2746,12 @@ def _python_select_markets(
     _ou_line_exact_match = _ou_has_real_odds
     # _ou_has_any_odds: bookmaker punya O/U odds (main ATAU ladder) → edge floor aktif
     _ou_has_any_odds = bool((totals_odds and totals_line_float) or _totals_lines)
+    # Anchor pasar: diterapkan SEBELUM edge dihitung, sehingga edge_ou (=λ·edge mentah)
+    # dan semua turunannya (conf, gate floor, persistence) ikut konsisten.
+    _ou_anchor_below_half = False
+    if _OU_MARKET_ANCHOR_LAMBDA_CFG < 1.0 and _ou_has_real_odds:
+        best_ou_model_pct, _ou_anchor_below_half = _anchor_ou_probability(
+            best_ou_model_pct, implied_ou, _ou_rule_trace)
     edge_ou = round(best_ou_model_pct - implied_ou, 1)
     # Audit kelas-2: implied garis pilihan BUKAN kuotasi riil (hardcoded league-avg)
     # → edge di-NOL-kan (unknown), pola AH fix #4. Uji sinyal korpus: edge-vs-
@@ -2845,15 +2906,28 @@ def _python_select_markets(
     else:
         _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_real_odds else -999.0
     _ou_edge_floored = False
-    if edge_ou < _ou_edge_floor:
+    _ou_anchor_gate = _ou_anchor_below_half and edge_ou >= _ou_edge_floor
+    if edge_ou < _ou_edge_floor or _ou_anchor_below_half:
         conf_ou = 0.52
         _ou_edge_floored = True
-        _gate_reason_ou = f"OU-EdgeFloor: edge {edge_ou:+.1f}% < floor {_ou_edge_floor:+.1f}% (no genuine edge)"
-        logger.info(
-            f"[OU-EdgeFloor] {ou_dir} {best_ou_line}: edge={edge_ou:+.1f}% < floor={_ou_edge_floor:+.1f}% "
-            f"({'exact_line' if _ou_line_exact_match else 'bk_line=' + str(totals_line_float) if _ou_has_any_odds else 'no_odds'}) "
-            f"→ conf capped 0.52, excluded from best_bet"
-        )
+        if _ou_anchor_gate:
+            _gate_reason_ou = (
+                f"OU-MarketAnchor: anchored model_pct {best_ou_model_pct:.1f}% < 50% "
+                f"(λ={_OU_MARKET_ANCHOR_LAMBDA_CFG:.2f})"
+            )
+            logger.info(
+                f"[OU-MarketAnchor] {ou_dir} {best_ou_line}: anchored pct="
+                f"{best_ou_model_pct:.1f}% <50 walau edge={edge_ou:+.1f}% ≥ floor="
+                f"{_ou_edge_floor:+.1f}% → conf capped 0.52, excluded from best_bet "
+                f"(arah TIDAK dibalik: membalik = mengubah pick, bukan mengecilkan edge)"
+            )
+        else:
+            _gate_reason_ou = f"OU-EdgeFloor: edge {edge_ou:+.1f}% < floor {_ou_edge_floor:+.1f}% (no genuine edge)"
+            logger.info(
+                f"[OU-EdgeFloor] {ou_dir} {best_ou_line}: edge={edge_ou:+.1f}% < floor={_ou_edge_floor:+.1f}% "
+                f"({'exact_line' if _ou_line_exact_match else 'bk_line=' + str(totals_line_float) if _ou_has_any_odds else 'no_odds'}) "
+                f"→ conf capped 0.52, excluded from best_bet"
+            )
 
     # ── NT O/U minimum confidence floor (pre-Platt) ─────────────────────────────
     # Tanpa real odds, implied O/U = hardcoded league average (palsu) → edge = model − fake.
@@ -3008,6 +3082,13 @@ def _python_select_markets(
                 implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(
                     float(best_ou_line), "Over")
                 _ou_has_real_odds = _ou_implied_real
+                # Anchor yang sama dgn jalur utama: kalau tidak, jalur pasca-flip
+                # memakai edge MENTAH sementara jalur utama memakai edge ter-anchor →
+                # satu pick bisa lolos floor di sini tapi tidak di sana.
+                _ou_anchor_below_half = False
+                if _OU_MARKET_ANCHOR_LAMBDA_CFG < 1.0 and _ou_has_real_odds:
+                    best_ou_model_pct, _ou_anchor_below_half = _anchor_ou_probability(
+                        best_ou_model_pct, implied_ou, _ou_rule_trace)
                 edge_ou = round(best_ou_model_pct - implied_ou, 1)
                 # Audit kelas-2: aturan zeroing + floor yang sama dgn jalur utama —
                 # realness bisa berubah pasca-flip (key implied_over vs implied_under).
@@ -3033,11 +3114,13 @@ def _python_select_markets(
                     _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
                 else:
                     _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_real_odds else -999.0
-                if edge_ou < _ou_edge_floor and not _ou_edge_floored:
+                if (edge_ou < _ou_edge_floor or _ou_anchor_below_half) and not _ou_edge_floored:
                     _ou_edge_floored = True
                     logger.info(
                         f"[OU-EdgeFloor] post-flip: Over {best_ou_line} edge={edge_ou:+.1f}% "
-                        f"< floor={_ou_edge_floor:+.1f}% → excluded from best_bet"
+                        f"< floor={_ou_edge_floor:+.1f}%"
+                        + (" (anchor: pct<50%)" if _ou_anchor_below_half else "")
+                        + " → excluded from best_bet"
                     )
                 conf_ou = 0.55
                 result_ou.update({
@@ -5900,8 +5983,19 @@ def _python_select_markets(
     result_ou["probability_policy_version"] = PROBABILITY_POLICY_VERSION if ou_probability_policy == "canonical" else LEGACY_POLICY_VERSION
     if ou_probability_policy == "canonical" and not _ou_canonical_error:
         result_ou["settlement_probabilities"] = ou_settlement(poisson_data["total_distribution"], result_ou["prediction"], float(result_ou["line"]))
-        result_ou["model_probability"] = result_ou["settlement_probabilities"]["win"]
-        result_ou["model_pct"] = round(result_ou["model_probability"] * 100, 1)
+        # Anchor dipasang DI SINI JUGA. Nilai kanonik di atas diturunkan langsung dari
+        # `total_distribution`, jadi tanpa langkah ini `model_pct`/`model_probability`
+        # kembali mentah sementara `edge` (dihitung dari best_ou_model_pct ter-anchor)
+        # tetap ter-anchor → satu pick melaporkan dua angka yang tak sepakat, persis
+        # kelas "alat ukur yang berbohong" yang diperingatkan di blok no-odds tag.
+        _ou_win_prob = result_ou["settlement_probabilities"]["win"]
+        if _OU_MARKET_ANCHOR_LAMBDA_CFG < 1.0 and _ou_has_real_odds:
+            _ou_win_prob = (
+                _OU_MARKET_ANCHOR_LAMBDA_CFG * _ou_win_prob
+                + (1.0 - _OU_MARKET_ANCHOR_LAMBDA_CFG) * (implied_ou / 100.0)
+            )
+        result_ou["model_probability"] = _ou_win_prob
+        result_ou["model_pct"] = round(_ou_win_prob * 100, 1)
     elif ou_probability_policy == "legacy_diagnostic":
         result_ou["model_probability"] = best_ou_model_pct / 100.0
     else:
