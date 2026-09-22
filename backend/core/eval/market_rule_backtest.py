@@ -47,6 +47,24 @@ class Bet:
 
 
 @dataclass(frozen=True)
+class SettledPick:
+    """Satu taruhan yang sudah selesai — bentuk netral yang bisa datang dari mana pun.
+
+    Dipakai agar gerbang yang sama bisa menilai (a) aturan hipotetis yang dijalankan
+    atas `MarketView`, maupun (b) pick yang SUDAH diterbitkan pipeline (dari tabel
+    forward-evaluation: entry odds + devigged implied + profit_units tersimpan).
+    """
+    market: str
+    selection: str
+    odds: float
+    profit: float          # laba per 1 unit stake, sudah settled (push = 0)
+    implied: float | None  # devigged implied prob saat masuk
+    bookmaker: str
+    match_date: datetime | None
+    is_gated: bool = False
+
+
+@dataclass(frozen=True)
 class MarketView:
     """Snapshot pra-match satu pertandingan untuk satu bookmaker.
 
@@ -237,22 +255,22 @@ def _classify(profit: float, odds: float) -> str:
     return "unknown"
 
 
-def _summary(rows: list[tuple[MarketView, Bet, float, float | None]]) -> dict:
-    n = len(rows)
+def _summary(picks: Sequence[SettledPick]) -> dict:
+    n = len(picks)
     if not n:
         return {"n": 0}
-    profits = [p for _, _, p, _ in rows]
+    profits = [p.profit for p in picks]
     mean = sum(profits) / n
     var = sum((p - mean) ** 2 for p in profits) / (n - 1) if n > 1 else 0.0
     se = math.sqrt(var / n)
-    impl = [i for _, _, _, i in rows if i is not None]
+    impl = [p.implied for p in picks if p.implied is not None]
     implied = sum(impl) / len(impl) if impl else None
     hit_pct = sum(1 for p in profits if p > 0) / n * 100     # mentah, display saja
 
     # Kalibrasi push-aware: push dibuang dari penyebut, half-win bernilai 0,5.
     # Ini yang sebanding dengan implied devigged (yang juga conditional pada
     # non-push), sehingga tak lagi menghukum pasar karena settlement Asian.
-    outcomes = [_classify(p, b.odds) for _, b, p, _ in rows]
+    outcomes = [_classify(p.profit, p.odds) for p in picks]
     n_push = outcomes.count("push")
     eff_n = n - n_push
     cover_mass = outcomes.count("win") + 0.5 * outcomes.count("half_win")
@@ -279,11 +297,11 @@ def _summary(rows: list[tuple[MarketView, Bet, float, float | None]]) -> dict:
     }
 
 
-def _oos_halves(rows: list) -> tuple[list, list]:
-    dated = [r for r in rows if r[0].match_date is not None]
+def _oos_halves(picks: Sequence[SettledPick]) -> tuple[list, list]:
+    dated = [p for p in picks if p.match_date is not None]
     if len(dated) < 2 * MIN_N:
         return [], []
-    dated.sort(key=lambda r: r[0].match_date)
+    dated.sort(key=lambda p: p.match_date)
     mid = len(dated) // 2
     return dated[:mid], dated[mid:]
 
@@ -326,23 +344,22 @@ def _verdict(overall: dict, by_bookmaker: dict, oos: dict) -> dict:
     return {"gates": gates, "decision": decision, "min_n": MIN_N}
 
 
-def backtest(views: Iterable[MarketView], rule: Callable[[MarketView], Bet | None],
-             *, label: str | None = None) -> dict:
-    """Jalankan satu aturan lewat keempat gerbang dan kembalikan laporan mentah."""
-    rows = []
-    for v in views:
-        bet = rule(v)
-        if bet is None:
-            continue
-        rows.append((v, bet, settle(v, bet), bet_implied(v, bet)))
+def evaluate_picks(picks: Iterable[SettledPick], *, label: str | None = None) -> dict:
+    """Jalankan gerbang yang sama atas pick yang sudah settled — dari sumber mana pun.
 
+    Ini pintu masuk untuk menilai pick PIPELINE SENDIRI (tabel forward-evaluation):
+    jawabannya "apakah edge model signifikan, atau masih di dalam noise?" dengan
+    disiplin yang sama seperti aturan manual — bukan penilaian terpisah yang bisa
+    membenarkan diri sendiri.
+    """
+    picks = list(picks)
     by_bookmaker = {
-        bm: _summary([r for r in rows if r[0].bookmaker == bm])
-        for bm in sorted({r[0].bookmaker for r in rows})
+        bm: _summary([p for p in picks if p.bookmaker == bm])
+        for bm in sorted({p.bookmaker for p in picks})
     }
-    first, second = _oos_halves(rows)
+    first, second = _oos_halves(picks)
     oos = {"first": _summary(first), "second": _summary(second)}
-    overall = _summary(rows)
+    overall = _summary(picks)
     return {
         "label": label,
         "overall": overall,
@@ -350,6 +367,22 @@ def backtest(views: Iterable[MarketView], rule: Callable[[MarketView], Bet | Non
         "oos": oos,
         "verdict": _verdict(overall, by_bookmaker, oos),
     }
+
+
+def backtest(views: Iterable[MarketView], rule: Callable[[MarketView], Bet | None],
+             *, label: str | None = None) -> dict:
+    """Jalankan satu aturan hipotetis lewat keempat gerbang dan kembalikan laporan."""
+    picks = []
+    for v in views:
+        bet = rule(v)
+        if bet is None:
+            continue
+        picks.append(SettledPick(
+            market=bet.market, selection=bet.selection, odds=bet.odds,
+            profit=settle(v, bet), implied=bet_implied(v, bet),
+            bookmaker=v.bookmaker, match_date=v.match_date,
+        ))
+    return evaluate_picks(picks, label=label)
 
 
 def render(result: dict) -> str:

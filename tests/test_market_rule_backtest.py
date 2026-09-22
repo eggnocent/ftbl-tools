@@ -116,18 +116,24 @@ def test_classify_recognises_every_asian_outcome():
     assert _classify(-0.5, 1.9) == "half_loss"
 
 
+def _pick(profit, *, odds=2.0, implied=0.5):
+    from datetime import datetime
+    from backend.core.eval.market_rule_backtest import SettledPick
+    return SettledPick(market=SPREADS, selection="home", odds=odds, profit=profit,
+                       implied=implied, bookmaker="1xbet", match_date=datetime(2026, 1, 1))
+
+
 def test_push_aware_calibration_does_not_punish_asian_settlement():
     """KONTROL bug ini: push & half-win dulu bikin 'hit rate' < implied padahal
     pasar wajar — artefak yang sempat membuat cover favorit HDP terlihat
     over-priced (hit 43,7% vs implied 48,8%)."""
-    v = _view(ah_line=-1.0)
-    rows = [
-        (v, Bet(SPREADS, "home", 2.0), 1.0, 0.5),    # win
-        (v, Bet(SPREADS, "home", 2.0), 0.0, 0.5),    # push  → dibuang dari penyebut
-        (v, Bet(SPREADS, "home", 2.0), 0.5, 0.5),    # half win → bernilai 0,5
-        (v, Bet(SPREADS, "home", 2.0), -1.0, 0.5),   # loss
+    picks = [
+        _pick(1.0),    # win
+        _pick(0.0),    # push  → dibuang dari penyebut
+        _pick(0.5),    # half win → bernilai 0,5
+        _pick(-1.0),   # loss
     ]
-    s = _summary(rows)
+    s = _summary(picks)
     assert s["n_push"] == 1
     assert s["cover_pct"] == pytest.approx(50.0)     # (1 + 0,5) / (4 − 1)
     assert s["hit_pct"] == pytest.approx(50.0)       # mentah: 2 dari 4 profit>0
@@ -136,9 +142,7 @@ def test_push_aware_calibration_does_not_punish_asian_settlement():
 
 
 def test_all_pushes_yield_no_calibration_edge():
-    v = _view(ah_line=-1.0)
-    rows = [(v, Bet(SPREADS, "home", 2.0), 0.0, 0.5) for _ in range(5)]
-    s = _summary(rows)
+    s = _summary([_pick(0.0) for _ in range(5)])
     assert s["n_push"] == 5
     assert s["cover_pct"] is None and s["edge_pp"] is None
 
