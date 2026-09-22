@@ -217,6 +217,10 @@ def evaluate_promotion_evidence(db) -> dict:
             # dan jumlah pasangan yang sah diteruskan sebagai `calibration_picks`
             # supaya gate bisa menolak Brier dari sampel yang terlalu tipis.
             "brier": _binary_brier(row.profit_units, row.active_odds, row.model_probability),
+            # Pembanding yang sebenarnya: Brier PASAR dari `implied_probability`, di
+            # pick yang sama. Gate mensyaratkan model mengalahkan harga, bukan hanya
+            # mengalahkan arm lama.
+            "market_brier": _binary_brier(row.profit_units, row.active_odds, row.implied_probability),
         })
     robust = summarize(groups["robust_ev"])
     legacy = summarize(groups["legacy"])
@@ -229,6 +233,7 @@ def evaluate_promotion_evidence(db) -> dict:
             "roi": summary.roi,
             "mean_clv": summary.mean_clv,
             "brier": summary.brier,
+            "market_brier": summary.market_brier,
             "calibration_picks": summary.calibration_picks,
             "execution_rate": summary.execution_rate,
         }

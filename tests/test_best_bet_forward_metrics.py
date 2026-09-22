@@ -14,12 +14,21 @@ def test_summary_uses_flat_stake_profit_and_exposure():
     assert summary.execution_rate == 1.0
 
 
-def _robust(n):
-    return summarize([{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": 0.2}] * n)
+def _row(*, profit=0.2, clv=0.02, brier=0.20, market_brier=0.25, odds=2.0):
+    return {"profit_units": profit, "active_odds": odds, "clv": clv,
+            "brier": brier, "market_brier": market_brier}
 
 
-def _legacy(n=1000):
-    return summarize([{"profit_units": 0.1, "active_odds": 2.0, "clv": 0.01, "brier": 0.2}] * n)
+def _robust(n, **kw):
+    # Brier model 0,20 < Brier pasar 0,25 → model menang atas harga.
+    return summarize([_row(**kw)] * n)
+
+
+def _legacy(n=1000, **kw):
+    kw.setdefault("profit", 0.1)
+    kw.setdefault("clv", 0.01)
+    kw.setdefault("brier", 0.22)
+    return summarize([_row(**kw)] * n)
 
 
 def test_promotion_is_blocked_until_dual_evidence_exists():
@@ -55,18 +64,44 @@ def test_calibration_evidence_is_required_not_optional():
     Cukup match & pick, tapi label biner hanya sedikit → tetap diblokir, karena
     gate tak boleh mengklaim punya bukti kalibrasi yang sebenarnya tak ada.
     """
-    rows = [{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": 0.2}] * 10
-    rows += [{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": None}] * 90
+    rows = [_row()] * 10
+    rows += [_row(brier=None, market_brier=None)] * 90
     robust = summarize(rows)
-    assert robust.calibration_picks == 10
+    assert robust.calibration_picks == 10          # hanya yang ber-label biner
     decision = promotion_gate(robust, _legacy())
     assert not decision.eligible
     assert "CALIBRATION_EVIDENCE_MISSING" in decision.reasons
 
 
+def test_calibration_is_head_to_head_over_the_same_picks():
+    """Brier model & pasar harus dari himpunan pick yang SAMA.
+
+    Baris yang punya Brier model tapi tak punya Brier pasar tidak boleh ikut —
+    kalau tidak, "model kalah dari pasar" bisa muncul dari komposisi sampel.
+    """
+    rows = [_row(brier=0.20, market_brier=0.25)] * 40
+    rows += [_row(brier=0.99, market_brier=None)] * 60     # tak bisa dibandingkan
+    s = summarize(rows)
+    assert s.calibration_picks == 40
+    assert s.brier == pytest.approx(0.20)
+    assert s.market_brier == pytest.approx(0.25)
+
+
+def test_model_must_beat_the_market_not_just_the_old_arm():
+    """Ujian kalibrasi sebenarnya: model harus lebih baik dari HARGA.
+
+    Dua arm bisa sama-sama Brier≈0,25 (baseline tanpa skill) dan gate tetap
+    'lolos' kalau yang diuji cuma relative-vs-legacy.
+    """
+    robust = _robust(200, brier=0.26, market_brier=0.24)     # model lebih buruk dari pasar
+    decision = promotion_gate(robust, _legacy())
+    assert not decision.eligible
+    assert "MODEL_WORSE_THAN_MARKET" in decision.reasons
+
+
 def test_calibration_degraded_still_flagged_when_evidence_exists():
-    robust = summarize([{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": 0.30}] * 100)
-    legacy = summarize([{"profit_units": 0.1, "active_odds": 2.0, "clv": 0.01, "brier": 0.20}] * 1000)
+    robust = _robust(200, brier=0.30, market_brier=0.20)
+    legacy = _legacy(1000, brier=0.22)
     decision = promotion_gate(robust, legacy)
     assert "CALIBRATION_DEGRADED" in decision.reasons
 

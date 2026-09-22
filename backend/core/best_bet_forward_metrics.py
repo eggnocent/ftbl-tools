@@ -39,7 +39,8 @@ class ForwardSummary:
     mean_clv: float | None
     brier: float | None
     execution_rate: float
-    calibration_picks: int = 0   # jumlah pick ber-label biner yang masuk Brier
+    market_brier: float | None = None   # Brier PASAR dari implied, himpunan yang sama
+    calibration_picks: int = 0          # pick ber-label biner yang dipakai head-to-head
 
 
 @dataclass(frozen=True)
@@ -55,16 +56,22 @@ def summarize(rows: Iterable[dict]) -> ForwardSummary:
     quoted = [r for r in rows if r.get("active_odds") is not None]
     profits = [float(r["profit_units"]) for r in settled]
     clv = [float(r["clv"]) for r in settled if r.get("clv") is not None]
-    brier = [float(r["brier"]) for r in settled if r.get("brier") is not None]
+    # Kalibrasi diukur HEAD-TO-HEAD: hanya pick yang punya Brier MODEL dan Brier
+    # PASAR sekaligus. Kalau masing-masing dirata-rata atas himpunan berbeda,
+    # "model kalah dari pasar" bisa muncul semata karena komposisi sampelnya beda.
+    h2h = [(float(r["brier"]), float(r["market_brier"]))
+           for r in settled
+           if r.get("brier") is not None and r.get("market_brier") is not None]
     return ForwardSummary(
         eligible_matches=eligible,
         settled_picks=len(settled),
         coverage=(len(settled) / eligible) if eligible else 0.0,
         roi=(sum(profits) / len(settled)) if settled else 0.0,
         mean_clv=mean(clv) if clv else None,
-        brier=mean(brier) if brier else None,
+        brier=mean([b for b, _ in h2h]) if h2h else None,
+        market_brier=mean([m for _, m in h2h]) if h2h else None,
         execution_rate=(len(quoted) / eligible) if eligible else 0.0,
-        calibration_picks=len(brier),
+        calibration_picks=len(h2h),
     )
 
 
@@ -95,6 +102,11 @@ def promotion_gate(
     # yang mengklaim lebih dari yang ia ketahui.
     if robust.brier is None or robust.calibration_picks < minimum_calibration_picks:
         reasons.append("CALIBRATION_EVIDENCE_MISSING")
+    # Ujian kalibrasi yang sebenarnya: model harus mengalahkan HARGA, bukan sekadar
+    # tidak lebih buruk dari arm lama. Dua arm bisa sama-sama Brier≈0,25 (baseline
+    # tanpa skill) dan gate tetap "lolos" tanpa satu pun yang lebih baik dari pasar.
+    elif robust.market_brier is None or robust.brier >= robust.market_brier:
+        reasons.append("MODEL_WORSE_THAN_MARKET")
     if robust.brier is not None and legacy.brier is not None and robust.brier > legacy.brier + 0.01:
         reasons.append("CALIBRATION_DEGRADED")
     return PromotionDecision(not reasons, tuple(reasons))
