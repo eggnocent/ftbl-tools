@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.models.database import Match, OuForwardEvaluation, Prediction
+from backend.core.best_bet_surface import bb_surface_debug
 from backend.core.timeframes import utc_naive, wib_naive_to_utc_naive
 from backend.core.ou_evidence import entry_status, close_status, TIME_POLICY_VERSION
 from backend.core.ou_probability import probability, settlement, PROBABILITY_POLICY_VERSION
@@ -93,7 +94,8 @@ def capture_entry_snapshot(
     snapshot_at = (quote or {}).get("snapshot_at")
     status = entry_status(match.match_date, snapshot_at, now, (quote or {}).get("market_state")) if quote else "MISSING_EXACT_QUOTE"
     debug: dict[str, Any] = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat(),
-                             "market_state": (quote or {}).get("market_state", "UNKNOWN"), "time_policy_version": TIME_POLICY_VERSION}
+                             "market_state": (quote or {}).get("market_state", "UNKNOWN"), "time_policy_version": TIME_POLICY_VERSION,
+                             **bb_surface_debug(result, "over_under")}
     evidence_status = EVIDENCE_ELIGIBLE if status == "VALID" else EVIDENCE_INELIGIBLE
     # Every state is idempotent. A later transition (e.g. missing → valid) is
     # still recorded because it has a different entry_status, while repeated

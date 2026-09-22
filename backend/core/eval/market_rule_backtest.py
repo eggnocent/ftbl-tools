@@ -62,6 +62,15 @@ class SettledPick:
     bookmaker: str
     match_date: datetime | None
     is_gated: bool = False
+    # Permukaan Best Bet saat pick diambil, dari kanal gate `bb_excluded_markets`.
+    # `None` = TIDAK TEREKAM (baris lama, sebelum kanal itu disimpan ke forward-eval).
+    # Sengaja dibedakan dari `False`: baris lama yang tak terekam BUKAN bukti bahwa
+    # pick-nya direkomendasikan, jadi ia harus jadi bucket sendiri.
+    bb_excluded: bool | None = None
+    # True bila pick ini memenangkan kontes best-bet pada match-nya. Ini pertanyaan
+    # yang berbeda dari `bb_excluded` (kandidat vs pemenang). Untuk AH tersedia
+    # retroaktif lewat telemetri `best_bet_selected`; market lain belum merekamnya.
+    bb_selected: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -360,11 +369,28 @@ def evaluate_picks(picks: Iterable[SettledPick], *, label: str | None = None) ->
     first, second = _oos_halves(picks)
     oos = {"first": _summary(first), "second": _summary(second)}
     overall = _summary(picks)
+    # Permukaan yang BENAR-BENAR direkomendasikan, dipisah dari yang ditahan dan
+    # dari yang tak terekam. Tanpa pemisahan ini, "ROI pick pipeline" mencampur
+    # dua populasi berbeda dan satu gate BB-only bisa tampak tak berefek apa pun.
+    #
+    # Hanya dilaporkan bila ADA yang terekam: `backtest()` menilai aturan
+    # hipotetis, yang tak punya permukaan best-bet — menampilkan empat bucket
+    # kosong di sana hanya jadi noise.
+    if any(p.bb_excluded is not None or p.bb_selected is not None for p in picks):
+        by_surface = {
+            "recommendable": _summary([p for p in picks if p.bb_excluded is False]),
+            "bb_excluded": _summary([p for p in picks if p.bb_excluded is True]),
+            "unrecorded": _summary([p for p in picks if p.bb_excluded is None]),
+            "bb_selected": _summary([p for p in picks if p.bb_selected is True]),
+        }
+    else:
+        by_surface = {}
     return {
         "label": label,
         "overall": overall,
         "by_bookmaker": by_bookmaker,
         "oos": oos,
+        "by_surface": by_surface,
         "verdict": _verdict(overall, by_bookmaker, oos),
     }
 
@@ -419,6 +445,17 @@ def render(result: dict) -> str:
     lines.append("[out-of-sample (paruh waktu)]")
     for half in ("first", "second"):
         lines.append(f"  {half}"); lines += _fmt(result["oos"][half], indent="    ")
+    surface = result.get("by_surface") or {}
+    if surface:
+        lines.append("[permukaan best-bet]")
+        for label_txt, key in (
+            ("tidak di-exclude (recommendable)", "recommendable"),
+            ("di-exclude dari BB", "bb_excluded"),
+            ("tak terekam (baris lama)", "unrecorded"),
+            ("terpilih jadi best-bet", "bb_selected"),
+        ):
+            lines.append(f"  {label_txt}")
+            lines += _fmt(surface.get(key) or {}, indent="    ")
     v = result["verdict"]
     lines.append(f"[gerbang] min_n={v['min_n']}")
     for gate, ok in v["gates"].items():

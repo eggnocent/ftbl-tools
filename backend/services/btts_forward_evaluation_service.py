@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.models.database import BttsForwardEvaluation, Match, Prediction
+from backend.core.best_bet_surface import bb_surface_debug
 
 
 BOOKMAKER = "1xBet"
@@ -156,6 +157,7 @@ def capture_entry_snapshot(
             "quote_source": "exact_btts_market",
             "captured_at": now.isoformat(),
             "gate_reasons": list(selected.get("gate_reasons") or []),
+            **bb_surface_debug(result, "btts"),
             **(entry_metadata or {}),
         },
     )

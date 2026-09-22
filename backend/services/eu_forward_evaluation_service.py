@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from backend.core.eu_anchor import eu_level_from_line
+from backend.core.best_bet_surface import bb_surface_debug
 from backend.core.eu_quote import resolve_eu_quote
 from backend.models.database import EuForwardEvaluation, Match, Prediction
 
@@ -144,6 +145,7 @@ def capture_entry_snapshot(
             "quote_status": quote["status"],
             "analysis_implied_prob": quote.get("analysis_implied_prob"),
             "captured_at": now.isoformat(),
+            **bb_surface_debug(result, "eu_handicap"),
         },
     )
     db.add(row)

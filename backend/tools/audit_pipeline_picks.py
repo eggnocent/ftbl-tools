@@ -21,20 +21,53 @@ import argparse
 import json
 from pathlib import Path
 
+from backend.core.best_bet_surface import bb_surface_from_debug
 from backend.core.eval.market_rule_backtest import SettledPick, evaluate_picks, render
 
 MARKETS = ("ah", "ou")
+# Permukaan mana yang ikut dimuat. `all` = perilaku lama (semua pick settled);
+# `recommendable` = hanya yang TIDAK di-exclude dari best-bet.
+SURFACES = ("all", "recommendable", "excluded", "unrecorded")
 
 
-def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS) -> list[SettledPick]:
+def _best_bet_surface(row) -> tuple[bool | None, bool | None]:
+    """(bb_excluded, bb_selected) dari `entry_debug_json`.
+
+    Sumber utama adalah `bb_excluded` dari kanal gate `bb_excluded_markets`.
+    Untuk baris LAMA yang belum punya kanal itu, AH merekam telemetri
+    `best_bet_hard_eligible` — dibaca di sini untuk ANALISIS, bukan sebagai gate
+    (kontrak di market_service melarang pemakaian sebagai gate).
+    """
+    debug = row.entry_debug_json or {}
+    excluded = bb_surface_from_debug(debug)
+    if excluded is None:
+        eligible = debug.get("best_bet_hard_eligible")
+        if eligible is not None:
+            excluded = not bool(eligible)
+    selected = debug.get("best_bet_selected")
+    return excluded, (bool(selected) if selected is not None else None)
+
+
+def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS,
+                        surface: str = "all") -> list[SettledPick]:
     """Muat pick pipeline yang sudah settled dari forward-evaluation → `SettledPick`."""
     from backend.models.database import AhForwardEvaluation, OuForwardEvaluation
+
+    if surface not in SURFACES:
+        raise ValueError(f"UNKNOWN_SURFACE:{surface}")
 
     picks: list[SettledPick] = []
 
     def _add(rows, market: str, selection_attr: str):
         for r in rows:
             if r.is_gated and not include_gated:
+                continue
+            bb_excluded, bb_selected = _best_bet_surface(r)
+            if surface == "recommendable" and bb_excluded is not False:
+                continue
+            if surface == "excluded" and bb_excluded is not True:
+                continue
+            if surface == "unrecorded" and bb_excluded is not None:
                 continue
             selection = str(getattr(r, selection_attr) or "").lower()
             picks.append(SettledPick(
@@ -48,6 +81,8 @@ def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS) -> 
                 # memakai Match.match_date) → dipakai untuk split out-of-sample.
                 match_date=r.created_at,
                 is_gated=bool(r.is_gated),
+                bb_excluded=bb_excluded,
+                bb_selected=bb_selected,
             ))
 
     if "ah" in markets:
@@ -77,6 +112,12 @@ def main() -> None:
                         help="batasi market (boleh diulang); default: ah+ou")
     parser.add_argument("--include-gated", action="store_true",
                         help="ikutkan pick gated (default: dikeluarkan)")
+    parser.add_argument("--surface", choices=SURFACES, default="all",
+                        help="batasi ke satu permukaan best-bet. `recommendable` = "
+                             "hanya pick yang TIDAK di-exclude dari best-bet — inilah "
+                             "populasi yang benar-benar direkomendasikan pipeline. "
+                             "`unrecorded` = baris lama yang belum merekam permukaannya "
+                             "(jangan dianggap rekomendasi).")
     parser.add_argument("--output-json", default=None)
     args = parser.parse_args()
 
@@ -84,11 +125,13 @@ def main() -> None:
     db = SessionLocal()
     try:
         picks = load_pipeline_picks(db, include_gated=args.include_gated,
-                                    markets=tuple(args.markets or MARKETS))
+                                    markets=tuple(args.markets or MARKETS),
+                                    surface=args.surface)
     finally:
         db.close()
 
-    print(f"pick pipeline settled: {len(picks)}  (gated {'disertakan' if args.include_gated else 'dikeluarkan'})")
+    print(f"pick pipeline settled: {len(picks)}  (gated "
+          f"{'disertakan' if args.include_gated else 'dikeluarkan'}; surface={args.surface})")
     payload = {}
     # per-market + gabungan
     groups = {m: [p for p in picks if p.market == m] for m in ("spreads", "totals")}

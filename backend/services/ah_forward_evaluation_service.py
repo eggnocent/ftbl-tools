@@ -14,8 +14,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.core.ah_settlement import settle_ah
 from backend.core.ah_quote import resolve_ah_quote
+from backend.core.ah_settlement import settle_ah
+from backend.core.best_bet_surface import bb_surface_debug
 from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
     select_price_aware_ah,
@@ -196,6 +197,11 @@ def capture_entry_snapshot(
         ),
         "decision_role": selected.get("decision_role", "PRODUCTION"),
         "decision_status": selected.get("decision_status", "BET"),
+        # Permukaan BB dari kanal gate. Di sini `best_bet_hard_eligible` di atas
+        # sudah terekam (telemetri AH) — `bb_excluded` melengkapinya dengan sumber
+        # yang sama yang dipakai seluruh market lain, sehingga pembaca tak perlu
+        # tahu perbedaan konvensi antar-market.
+        **bb_surface_debug(result, "asian_handicap"),
     }
     if entry_debug:
         debug.update(entry_debug)
