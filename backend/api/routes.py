@@ -10596,6 +10596,7 @@ def eval_toggle(
     ou_edge_floor: float | None = None,
     ou_market_anchor_lambda: float | None = None,
     ah_shallow_gate: int | None = None,
+    ah_near_level_gate: int | None = None,
     dc_ratings_weight: float | None = None,
     dc_nt_weight: float | None = None,
 ):
@@ -10609,6 +10610,9 @@ def eval_toggle(
         floor efektif jadi floor/λ (λ=0.33 → 4.55%) dan menarik probabilitas yang
         dilaporkan ke pasar. env OU_MARKET_ANCHOR_LAMBDA.
     ah_shallow_gate: 1=on (block Away +0.50 / Away -0.25), 0=off
+    ah_near_level_gate: 1=on (gate AH saat |line| < 0.50 — forward n=212 ROI −19.6%),
+        0=off. env AH_NEAR_LEVEL_GATE. Gate ini men-set `gated`, jadi efeknya
+        TERUKUR di tabel forward-eval (beda dari exclusion BB-only).
     dc_ratings_weight: bobot blend λ DC-ratings liga (0=off … 1=full DC), env DC_RATINGS_WEIGHT
     dc_nt_weight: bobot blend λ DC-ratings NT (0=off … 1=full), env DC_NT_WEIGHT (default 0.75)
     """
@@ -10630,6 +10634,9 @@ def eval_toggle(
     if ah_shallow_gate is not None:
         _ms._AH_SHALLOW_GATE_CFG = ah_shallow_gate
         changes["ah_shallow_gate"] = ah_shallow_gate
+    if ah_near_level_gate is not None:
+        _ms._AH_NEAR_LEVEL_GATE_CFG = ah_near_level_gate
+        changes["ah_near_level_gate"] = ah_near_level_gate
     if dc_ratings_weight is not None:
         _dcr.DC_RATINGS_WEIGHT = dc_ratings_weight
         changes["dc_ratings_weight"] = dc_ratings_weight
@@ -10640,6 +10647,7 @@ def eval_toggle(
         "ou_edge_floor":   _ms._OU_EDGE_FLOOR_CFG,
         "ou_market_anchor_lambda": _ms._OU_MARKET_ANCHOR_LAMBDA_CFG,
         "ah_shallow_gate": _ms._AH_SHALLOW_GATE_CFG,
+        "ah_near_level_gate": _ms._AH_NEAR_LEVEL_GATE_CFG,
         "dc_ratings_weight": _dcr.DC_RATINGS_WEIGHT,
         "dc_nt_weight": _dcnt.DC_NT_WEIGHT,
     }

@@ -451,6 +451,10 @@ _XGA_GATE_LEGACY = os.environ.get("XGA_GATE_LEGACY", "0") == "1"
 # AH_SHALLOW_GATE: 1=aktif (block -0.25/+0.25/-0.50 dari BB saat O/U=Under), 0=off
 _AH_SHALLOW_GATE_CFG = int(os.environ.get("AH_SHALLOW_GATE", "1"))
 
+# AH_NEAR_LEVEL_GATE: 1=aktif (gate AH saat |line| < 0.50), 0=off.
+# Lihat blok bukti di titik gate-nya (`AH_NEAR_LEVEL_LINE_NO_EDGE`).
+_AH_NEAR_LEVEL_GATE_CFG = int(os.environ.get("AH_NEAR_LEVEL_GATE", "1"))
+
 # Vokabulari alasan gate BTTS — ditulis ke EKOR reasoning sebagai
 # `[btts-gate:<alasan> p=<p_yes> thr=<ambang_efektif>]`.
 #
@@ -4959,6 +4963,45 @@ def _python_select_markets(
     if _ah_line_abs >= 1.00:
         _exclude_ah_from_best_bet("LINE_DEPTH_AT_LEAST_ONE")
         logger.info(f"[BB-Score] AH hard-excluded: |line|={_ah_line_abs:.2f} ≥ 1.00 (29% win rate)")
+
+    # |line| < 0.50 — gate 2026-09-22. Diukur pada permukaan yang BENAR-BENAR boleh
+    # di-BB (yaitu |line|<1.00, bukan Away +0.50, ungated) supaya garis yang sudah
+    # di-exclude kebijakan tidak mencemari angka — n=265, ROI −14,1%. Pecahannya:
+    #   |line| 0.00–0.49 : n=212  ROI −19,6%  CI95 [−31,2%, −8,0%]  ← signifikan
+    #   |line| 0.50–0.99 : n= 53  ROI  +7,6%  CI95 [−44,6%, +59,8%]
+    # Negatif signifikan di KEDUA sisi (Away −22,6% [−39,7%,−5,5%]; Home −16,8%
+    # [−32,7%,−1,0%]). Kejujuran yang wajib ikut: ini BUKAN pembuat value — sisa
+    # permukaan cuma +7,6% pada n=53, tak terbukti. Yang dibeli adalah pembuangan
+    # komponen yang TERBUKTI rugi. Dan kohort ini satu bookmaker (1xBet), jadi
+    # gerbang cross_bookmaker tetap mustahil dipenuhi: "dibatasi", bukan "divalidasi".
+    #
+    # Beda dari exclusion garis lain (LINE_DEPTH_AT_LEAST_ONE, AWAY_PLUS_HALF) yang
+    # hanya menambah `_BB_HARD_EXCLUDED`: gate ini JUGA men-set `gated`+conf 0.52,
+    # pola `AH_NO_DIRECTIONAL_ADVANTAGE`. Alasannya bukan kosmetik — tanpa `gated`,
+    # baris ini tetap masuk kohort forward-eval dan efek perubahannya tak bisa
+    # diverifikasi dari tabel yang sama. Gate yang tak terukur adalah gate yang tak
+    # bisa disalahkan.
+    # Dipagari `ah_direction_policy == AH_DIRECTION_POLICY`, sama seperti gate
+    # `AH_NO_DIRECTIONAL_ADVANTAGE` di atas: arm `legacy_underdog_diagnostic` ada
+    # justru SUPAYA perilaku lama bisa direplay, jadi menambahkan gate BARU ke
+    # dalamnya akan mencemari counterfactual yang jadi alasan keberadaannya. Bukti
+    # n=212 di atas juga diukur dari pick PRODUKSI, bukan dari arm diagnostik.
+    if (ah_direction_policy == AH_DIRECTION_POLICY
+            and _AH_NEAR_LEVEL_GATE_CFG and _ah_line_abs < 0.50):
+        _exclude_ah_from_best_bet("AH_NEAR_LEVEL_LINE_NO_EDGE")
+        # Konvensi repo: alasan gate PERTAMA yang bertahan (`or`, sama seperti baris
+        # 4710 dan sinkronisasi `gated` di akhir) — alasan yang sudah ada bisa lebih
+        # spesifik, jadi jangan ditimpa. Jejak lengkapnya tetap ada di
+        # `_ah_bb_exclusion_reasons`, yang berupa daftar.
+        _gate_reason_ah = _gate_reason_ah or "AH_NEAR_LEVEL_LINE_NO_EDGE"
+        conf_ah = 0.52
+        result_ah["confidence"] = conf_ah
+        result_ah["gated"] = True
+        market_confs["asian_handicap"] = conf_ah
+        logger.info(
+            f"[AH-NearLevel] |line|={_ah_line_abs:.2f} < 0.50 → gate "
+            f"(forward n=212 ROI −19.6%, CI95 [−31.2%, −8.0%])"
+        )
     # Away +0.50 — exclusion BERTAHAN. 54,2% (n=227) dan ini garis .5: TAK ADA
     # half/push yang mungkin (`half=0` di audit), jadi angkanya identik di konvensi
     # kasar maupun stake-weighted. Exclusion-nya berdiri di atas ukuran yang benar.
