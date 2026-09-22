@@ -47,3 +47,37 @@ def test_eligible_matches_bar_is_overridable_for_budget_changes():
     raised = promotion_gate(_robust(100), _legacy(), minimum_matches=150)
     assert raised.eligible is False
     assert "INSUFFICIENT_FORWARD_MATCHES" in raised.reasons
+
+
+def test_calibration_evidence_is_required_not_optional():
+    """Dulu `brier` selalu None → cek CALIBRATION_DEGRADED praktis mati.
+
+    Cukup match & pick, tapi label biner hanya sedikit → tetap diblokir, karena
+    gate tak boleh mengklaim punya bukti kalibrasi yang sebenarnya tak ada.
+    """
+    rows = [{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": 0.2}] * 10
+    rows += [{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": None}] * 90
+    robust = summarize(rows)
+    assert robust.calibration_picks == 10
+    decision = promotion_gate(robust, _legacy())
+    assert not decision.eligible
+    assert "CALIBRATION_EVIDENCE_MISSING" in decision.reasons
+
+
+def test_calibration_degraded_still_flagged_when_evidence_exists():
+    robust = summarize([{"profit_units": 0.2, "active_odds": 2.0, "clv": 0.02, "brier": 0.30}] * 100)
+    legacy = summarize([{"profit_units": 0.1, "active_odds": 2.0, "clv": 0.01, "brier": 0.20}] * 1000)
+    decision = promotion_gate(robust, legacy)
+    assert "CALIBRATION_DEGRADED" in decision.reasons
+
+
+def test_binary_brier_only_labels_outright_win_and_loss():
+    """Push & half tak punya label biner — dikeluarkan, bukan diisi 0."""
+    from backend.services.best_bet_forward_evaluation_service import _binary_brier
+
+    assert _binary_brier(0.9, 1.9, 0.6) == pytest.approx(0.16)    # win  → (0,6−1)²
+    assert _binary_brier(-1.0, 2.0, 0.6) == pytest.approx(0.36)   # loss → 0,6²
+    assert _binary_brier(0.0, 2.0, 0.6) is None                   # push
+    assert _binary_brier(0.45, 1.9, 0.6) is None                  # half win
+    assert _binary_brier(-0.5, 1.9, 0.6) is None                  # half loss
+    assert _binary_brier(-1.0, 2.0, None) is None                 # tanpa probabilitas model

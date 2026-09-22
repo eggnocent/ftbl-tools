@@ -22,6 +22,13 @@ from typing import Iterable
 _DEFAULT_MIN_MATCHES = max(1, int(os.getenv("BEST_BET_PROMOTION_MIN_MATCHES", "100")))
 _DEFAULT_MIN_PICKS = max(1, int(os.getenv("BEST_BET_PROMOTION_MIN_PICKS", "100")))
 
+# Ambang bukti KALIBRASI. Cek `CALIBRATION_DEGRADED` lama hanya berjalan bila
+# `brier` kedua arm tidak None — dan karena brier dulu selalu None, cek itu praktis
+# mati: gate bisa lolos tanpa satu pun bukti kalibrasi. Sekarang bukti kalibrasi
+# WAJIB ada (dihitung dari `model_probability` + hasil biner tiap snapshot), dengan
+# jumlah pasangan minimum supaya Brier dari 3 pick tidak dianggap bukti.
+_DEFAULT_MIN_CALIBRATION_PICKS = max(1, int(os.getenv("BEST_BET_PROMOTION_MIN_CALIBRATION_PICKS", "30")))
+
 
 @dataclass(frozen=True)
 class ForwardSummary:
@@ -32,6 +39,7 @@ class ForwardSummary:
     mean_clv: float | None
     brier: float | None
     execution_rate: float
+    calibration_picks: int = 0   # jumlah pick ber-label biner yang masuk Brier
 
 
 @dataclass(frozen=True)
@@ -56,6 +64,7 @@ def summarize(rows: Iterable[dict]) -> ForwardSummary:
         mean_clv=mean(clv) if clv else None,
         brier=mean(brier) if brier else None,
         execution_rate=(len(quoted) / eligible) if eligible else 0.0,
+        calibration_picks=len(brier),
     )
 
 
@@ -66,6 +75,7 @@ def promotion_gate(
     minimum_matches: int = _DEFAULT_MIN_MATCHES,
     minimum_picks: int = _DEFAULT_MIN_PICKS,
     minimum_coverage: float = 0.05,
+    minimum_calibration_picks: int = _DEFAULT_MIN_CALIBRATION_PICKS,
 ) -> PromotionDecision:
     reasons: list[str] = []
     if robust.eligible_matches < minimum_matches:
@@ -80,6 +90,11 @@ def promotion_gate(
         reasons.append("ROI_WORSE_THAN_LEGACY")
     if robust.mean_clv is None or robust.mean_clv <= 0.0:
         reasons.append("CLV_NOT_POSITIVE")
+    # Bukti kalibrasi WAJIB ada: tanpa label biner yang cukup, `brier` tak bisa
+    # dibaca sama sekali — dan gate yang lolos tanpa bukti kalibrasi adalah gate
+    # yang mengklaim lebih dari yang ia ketahui.
+    if robust.brier is None or robust.calibration_picks < minimum_calibration_picks:
+        reasons.append("CALIBRATION_EVIDENCE_MISSING")
     if robust.brier is not None and legacy.brier is not None and robust.brier > legacy.brier + 0.01:
         reasons.append("CALIBRATION_DEGRADED")
     return PromotionDecision(not reasons, tuple(reasons))

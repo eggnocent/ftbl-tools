@@ -169,6 +169,28 @@ def capture_closing_snapshots(db: Session, *, match: Match, closing_odds: dict |
     return stats
 
 
+def _binary_brier(profit, odds, model_probability) -> float | None:
+    """(p − y)² untuk hasil biner: win → y=1, loss → y=0.
+
+    `None` bila hasilnya push atau half-win/half-loss (label binernya tak sah),
+    atau bila harga/probabilitasnya tak tersedia. Sengaja memakai probabilitas
+    MODEL mentah (`model_probability`), bukan turunan ter-kalibrasi, supaya angka
+    ini mengukur kalibrasi model apa adanya.
+    """
+    if profit is None or odds is None or model_probability is None:
+        return None
+    o, p, pr = float(odds), float(model_probability), float(profit)
+    if not o > 1.0 or not 0.0 <= p <= 1.0:
+        return None
+    if abs(pr) < 1e-9:
+        return None
+    if abs(pr - (o - 1.0)) < 1e-9:
+        return (p - 1.0) ** 2
+    if abs(pr + 1.0) < 1e-9:
+        return p ** 2
+    return None
+
+
 def evaluate_promotion_evidence(db) -> dict:
     """Return the frozen paired evidence and current promotion-gate outcome."""
     from backend.core.best_bet_forward_metrics import promotion_gate, summarize
@@ -190,9 +212,11 @@ def evaluate_promotion_evidence(db) -> dict:
             "profit_units": row.profit_units,
             "active_odds": row.active_odds,
             "clv": row.clv,
-            # Proper probability calibration is intentionally unavailable until
-            # a frozen calibrator is fitted from adequate forward observations.
-            "brier": None,
+            # Bukti kalibrasi dihitung dari probabilitas MODEL mentah + hasil biner;
+            # push/half tak punya label biner sehingga dikeluarkan (bukan diisi 0),
+            # dan jumlah pasangan yang sah diteruskan sebagai `calibration_picks`
+            # supaya gate bisa menolak Brier dari sampel yang terlalu tipis.
+            "brier": _binary_brier(row.profit_units, row.active_odds, row.model_probability),
         })
     robust = summarize(groups["robust_ev"])
     legacy = summarize(groups["legacy"])
@@ -205,6 +229,7 @@ def evaluate_promotion_evidence(db) -> dict:
             "roi": summary.roi,
             "mean_clv": summary.mean_clv,
             "brier": summary.brier,
+            "calibration_picks": summary.calibration_picks,
             "execution_rate": summary.execution_rate,
         }
     return {
