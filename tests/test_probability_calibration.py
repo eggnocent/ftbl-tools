@@ -8,7 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.core.eval.probability_calibration import (
     PRODUCTION_ARMS, SPREADS, TOTALS, CalibrationRow, anchored_brier, analyze,
-    brier, brier_diff_diffs, load_calibration_rows, paired_bootstrap_ci, subsets,
+    brier, brier_diff_diffs, edge_pct, exposure_sweep, load_calibration_rows,
+    paired_bootstrap_ci, render_exposure, subsets,
 )
 
 
@@ -112,6 +113,56 @@ def test_subsets_partition_every_row():
     assert len(parts["semua"]) == 7
     assert len(parts["diterbitkan"]) + len(parts["gated"]) == 7
     assert {id(r) for r in parts["diterbitkan"]}.isdisjoint({id(r) for r in parts["gated"]})
+
+
+# ── sweep exposure per λ ─────────────────────────────────────────────────────
+
+def test_edge_pct_is_model_minus_market():
+    assert edge_pct(row(0.60, 0.55, 1.0)) == pytest.approx(5.0)
+
+
+def test_exposure_sweep_threshold_scales_as_floor_over_lambda():
+    rows = [row(0.65, 0.60, 1.0, mid=1, profit=1.0),   # edge 5.0pp → lolos di semua λ
+            row(0.63, 0.60, 0.0, mid=2, profit=-1.0),   # edge 3.0pp
+            row(0.62, 0.60, 0.0, mid=3, profit=-1.0)]   # edge 2.0pp
+    sweep = {e.lam: e for e in exposure_sweep(rows, floor_pct=1.5,
+                                              lambdas=(0.25, 0.5, 1.0))}
+    assert sweep[1.0].threshold_pct == pytest.approx(1.5)
+    assert sweep[0.5].threshold_pct == pytest.approx(3.0)
+    assert sweep[0.25].threshold_pct == pytest.approx(6.0)
+
+    assert sweep[1.0].n_kept == 3 and sweep[1.0].n_dropped == 0
+    assert sweep[0.5].n_kept == 2 and sweep[0.5].n_dropped == 1
+    assert sweep[0.25].n_kept == 0 and sweep[0.25].n_dropped == 3
+
+
+def test_exposure_sweep_reports_roi_of_kept_and_dropped():
+    rows = [row(0.65, 0.60, 1.0, mid=1, profit=2.0),   # edge 5.0 → kept di λ=0.5
+            row(0.62, 0.60, 0.0, mid=2, profit=-1.0)]   # edge 2.0 → dropped di λ=0.5
+    e = exposure_sweep(rows, floor_pct=1.5, lambdas=(0.5,))[0]
+    assert e.n_kept == 1 and e.roi_kept == pytest.approx(2.0)
+    assert e.n_dropped == 1 and e.roi_dropped == pytest.approx(-1.0)
+
+
+def test_exposure_sweep_zero_floor_leaves_set_unchanged():
+    rows = [row(0.60, 0.50, 1.0, mid=1), row(0.40, 0.50, 0.0, mid=2)]
+    for e in exposure_sweep(rows, floor_pct=0.0):
+        assert e.n_kept == 1  # tanda edge tak berubah → hanya edge>=0 yang lolos
+        assert e.n_dropped == 1
+
+
+def test_exposure_sweep_rejects_lambda_out_of_range():
+    for bad in (0.0, -0.5, 1.5):
+        with pytest.raises(ValueError):
+            exposure_sweep([row(0.6, 0.5, 1.0)], floor_pct=1.5, lambdas=(bad,))
+
+
+def test_render_exposure_mentions_lambda_and_floor():
+    text = render_exposure(TOTALS, 1.5, exposure_sweep([row(0.6, 0.55, 1.0)],
+                                                       floor_pct=1.5, lambdas=(0.5,)))
+    assert "floor=1.50%" in text
+    assert "0.50" in text
+    assert "3.00%" in text
 
 
 # ── pemuatan korpus (db palsu) ───────────────────────────────────────────────

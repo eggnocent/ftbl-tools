@@ -219,6 +219,65 @@ def load_calibration_rows(
 # ── analisis ─────────────────────────────────────────────────────────────────
 
 ANCHOR_GRID = (0.0, 0.25, 0.5, 0.75, 1.0)
+LAMBDA_SWEEP = (0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0)
+
+
+@dataclass(frozen=True)
+class ExposureRow:
+    """Efek satu λ terhadap berapa pick lolos dan apa hasilnya.
+
+    Anchor konveks menjaga tanda `edge`, jadi himpunan yang lolos hanya berubah
+    kalau floor-nya bukan nol: ambangnya naik jadi `floor/λ`. Untuk market ber-floor 0
+    (AH: `if edge_ah < 0`) λ TIDAK mengubah exposure — hanya probabilitas yang
+    dilaporkan.
+    """
+    lam: float
+    threshold_pct: float
+    n_kept: int
+    roi_kept: float | None
+    n_dropped: int
+    roi_dropped: float | None
+
+
+def edge_pct(row: CalibrationRow) -> float:
+    return (row.model_prob - row.market_prob) * 100.0
+
+
+def exposure_sweep(
+    rows: Sequence[CalibrationRow],
+    *,
+    floor_pct: float,
+    lambdas: Sequence[float] = LAMBDA_SWEEP,
+) -> list[ExposureRow]:
+    """Untuk tiap λ, pisahkan pick yang masih lolos floor dari yang terpotong."""
+    out: list[ExposureRow] = []
+    for lam in lambdas:
+        if not 0.0 < lam <= 1.0:
+            raise ValueError("lam harus di (0,1]")
+        threshold = floor_pct / lam
+        kept = [r for r in rows if edge_pct(r) >= threshold]
+        dropped = [r for r in rows if edge_pct(r) < threshold]
+        out.append(ExposureRow(
+            lam=lam,
+            threshold_pct=threshold,
+            n_kept=len(kept),
+            roi_kept=mean_of([r.profit for r in kept]) if kept else None,
+            n_dropped=len(dropped),
+            roi_dropped=mean_of([r.profit for r in dropped]) if dropped else None,
+        ))
+    return out
+
+
+def render_exposure(market: str, floor_pct: float, sweep: Sequence[ExposureRow]) -> str:
+    lines = [f"{market}: floor={floor_pct:.2f}%",
+             f"  {'λ':>5s} {'ambang':>7s} {'n_kept':>6s} {'ROI kept':>10s} "
+             f"{'n_drop':>6s} {'ROI drop':>10s}"]
+    for e in sweep:
+        rk = f"{e.roi_kept:+.4f}" if e.roi_kept is not None else "     —"
+        rd = f"{e.roi_dropped:+.4f}" if e.roi_dropped is not None else "     —"
+        lines.append(f"  {e.lam:5.2f} {e.threshold_pct:6.2f}% {e.n_kept:6d} {rk:>10s} "
+                     f"{e.n_dropped:6d} {rd:>10s}")
+    return "\n".join(lines)
 
 
 def analyze(

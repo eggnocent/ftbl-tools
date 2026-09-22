@@ -14,6 +14,11 @@ Jalankan dari root repo:
 
 `--all-arms` menyertakan arm non-produksi (shadow/prototipe) — diagnostik saja;
 angka dari arm shadow BUKAN taruhan nyata.
+
+Batas penting: `is_gated=0` berarti "TIDAK di-gate", bukan "diterbitkan sebagai best
+bet". Pada arm AH produksi, hanya 12 dari 138 baris `is_gated=0` yang benar-benar
+`best_bet_selected`; jadi ROI di sini mengukur populasi pick yang lolos gate, dan
+itu BUKAN klaim tentang best bet yang dipublikasikan.
 """
 from __future__ import annotations
 
@@ -22,11 +27,23 @@ import json
 from pathlib import Path
 
 from backend.core.eval.probability_calibration import (
-    DEFAULT_ITERATIONS, SPREADS, TOTALS, analyze, brier, load_calibration_rows,
-    render, subsets,
+    DEFAULT_ITERATIONS, SPREADS, TOTALS, analyze, brier, exposure_sweep,
+    load_calibration_rows, render, render_exposure, subsets,
 )
 
 MARKETS = (SPREADS, TOTALS)
+# Floor edge yang dipakai pipeline (market_service.py): OU 1.5%, AH 0%.
+DEFAULT_EDGE_FLOORS = {TOTALS: 1.5, SPREADS: 0.0}
+
+
+def _parse_floors(items):
+    floors = dict(DEFAULT_EDGE_FLOORS)
+    for item in items or ():
+        market, _, value = item.partition("=")
+        if market not in MARKETS or not value:
+            raise SystemExit(f"--edge-floor harus MARKET=NILAI dengan market di {MARKETS}")
+        floors[market] = float(value)
+    return floors
 
 
 def main() -> None:
@@ -37,8 +54,15 @@ def main() -> None:
                         help="ikutkan arm non-produksi (shadow/prototipe) — diagnostik saja")
     parser.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS,
                         help=f"iterasi bootstrap (default {DEFAULT_ITERATIONS})")
+    parser.add_argument("--lambda-sweep", action="store_true",
+                        help="tampilkan efek tiap λ terhadap exposure dan ROI")
+    parser.add_argument("--edge-floor", action="append", dest="edge_floors",
+                        metavar="MARKET=NILAI",
+                        help="floor edge pipeline dalam persen (mis. totals=1.5); "
+                             f"default {DEFAULT_EDGE_FLOORS}")
     parser.add_argument("--output-json", default=None)
     args = parser.parse_args()
+    floors = _parse_floors(args.edge_floors)
 
     from backend.models.database import SessionLocal
     db = SessionLocal()
@@ -82,6 +106,20 @@ def main() -> None:
                 "roi_ci95": list(report.roi_ci) if report.roi_ci else None,
                 "roi_significant": report.roi_significant,
                 "anchored_brier": {str(k): v for k, v in report.anchored.items()},
+            }
+
+        if args.lambda_sweep:
+            live = [r for r in market_rows if not r.gated]
+            sweep = exposure_sweep(live, floor_pct=floors[market])
+            print(f"\n{'-' * 70}\n" + render_exposure(market, floors[market], sweep))
+            payload[market]["lambda_sweep"] = {
+                "floor_pct": floors[market],
+                "rows": [
+                    {"lam": e.lam, "threshold_pct": e.threshold_pct,
+                     "n_kept": e.n_kept, "roi_kept": e.roi_kept,
+                     "n_dropped": e.n_dropped, "roi_dropped": e.roi_dropped}
+                    for e in sweep
+                ],
             }
 
     if args.output_json:
