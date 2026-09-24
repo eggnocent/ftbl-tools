@@ -334,6 +334,23 @@ _OU_EDGE_FLOOR_CFG = float(os.environ.get("OU_EDGE_FLOOR", "1.5"))
 # sisa menjadi positif — jadi ini pemotong kerugian yang BELUM terbukti OOS, bukan
 # strategi value. Hanya berlaku bila implied dari kuotasi riil (anchor ke konstanta
 # league-avg tak bermakna).
+#
+# Diukur ULANG 2026-09-24 (n=386, data lebih panjang) — hasilnya lebih keras dari
+# "belum terbukti", jadi jangan dipasang:
+#   1. TIDAK ADA λ yang menghasilkan set non-negatif. Ambang 1,5%..12% semuanya
+#      ROI negatif (terbaik −5,5%), tiap CI95 memuat nol.
+#   2. Keuntungan pooled λ=0.33 (−7,7% vs −10,0%) adalah PARADOKS SIMPSON: ia
+#      berbalik di KEDUA paruh kronologis — awal −3,9%→−5,6%, akhir +1,2%→−10,0%.
+#      Di tiap paruh, pick yang DIPOTONG justru lebih baik dari yang dipertahankan.
+#   3. Sebab strukturalnya: keburukan di `edge` TIDAK monoton. Pada set terbit,
+#      bucket edge 1,5-3 (ROI −21,3%, cover−implied −10,2pp) dan 12+ (−5,5%)
+#      sama-sama buruk, sementara 3-5 (−5,6%) lebih baik. λ hanya menggeser ambang
+#      monoton, jadi tak ada λ yang bisa memisahkan pola bergerigi ini — ini bukan
+#      masalah tuning, knop-nya salah bentuk.
+# Mekanismenya mendukung: probabilitas O/U model SIGNIFIKAN lebih buruk dari pasar
+# (Brier +0,0190, CI95 [+0,0085,+0,0276]) dan terkompresi ke arah 0,5 (resacling
+# Platt OOS ingin bobot a=0,10). Mentransformasi monoton sebuah urutan yang tak
+# informatif tetap tak informatif.
 try:
     _OU_MARKET_ANCHOR_LAMBDA_CFG = float(
         os.environ.get("OU_MARKET_ANCHOR_LAMBDA", "1.0"))
