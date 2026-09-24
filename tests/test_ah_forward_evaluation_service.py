@@ -518,3 +518,46 @@ def test_post_kickoff_entry_is_excluded(mem_db):
     assert row.entry_status == "EXCLUDED_NOT_PRE_KICKOFF"
     assert row.entry_odds is None
     session.close()
+
+
+def test_unpriced_entry_is_not_settled_as_a_phantom_loss(mem_db):
+    """Baris tanpa harga eksekutabel tak boleh menyumbang MENANG maupun KALAH.
+
+    Guard harga di `_profit_units` dulu berada DI BAWAH cabang `half_loss`/`loss`,
+    jadi baris tanpa kuotasi dicatat rugi penuh (−0,5/−1,0) sementara cabang `win`
+    mengembalikan None. Akibatnya tabel memproduksi kerugian phantom sambil
+    membuang kemenangan pasangannya — bias yang selalu ke bawah. Terukur
+    2026-09-24 pada arm produksi AH: 49 baris tanpa `entry_odds` membawa ≈−43 unit
+    kerugian palsu, menarik ROI arm dari −16,3% (baris berkuotasi) ke −26,4%
+    (seluruh baris). Tanpa harga, tak ada taruhan.
+    """
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import (
+        capture_entry_snapshot,
+        settle_finished_evaluations,
+    )
+
+    session = TestSession()
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=_result(side="Home", line="-0.25"),
+        market_odds=_summary(fetched_at=kickoff + timedelta(minutes=1)),
+        captured_at=kickoff + timedelta(minutes=2),
+    )
+    assert row.entry_odds is None, "prasyarat: baris ini memang tanpa harga"
+
+    match = session.get(dbmod.Match, 10)
+    match.status, match.home_score, match.away_score = "finished", 0, 2
+    session.commit()
+    settle_finished_evaluations(session)
+
+    session.refresh(row)
+    # Hasilnya TETAP dicatat sebagai bukti (transparansi), ...
+    assert row.settlement_result == "loss"
+    # ...tapi tanpa unit kerugian: yang tak pernah punya harga bukan taruhan.
+    assert row.profit_units is None
+    session.close()

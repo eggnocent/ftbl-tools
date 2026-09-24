@@ -498,12 +498,21 @@ def capture_closing_snapshot(
 def _profit_units(entry_odds: float | None, outcome: str) -> float | None:
     if outcome == "push":
         return 0.0
+    # Guard harga HARUS mendahului cabang kalah. Sebelumnya `half_loss`/`loss`
+    # mengembalikan −0,5/−1,0 walau tak ada harga eksekutabel, sementara `win`
+    # (di bawah) mengembalikan None — jadi baris tanpa kuotasi menyumbang
+    # KERUGIAN PHANTOM sambil kemenangannya dibuang, dan tiap ROI dari tabel ini
+    # bias ke bawah. Terukur 2026-09-24: 49 baris arm produksi AH tanpa
+    # `entry_odds` (MISSING_EXACT_QUOTE 15, MISSING_ALLOWED_EXACT_QUOTE 21,
+    # EXCLUDED_NOT_PRE_KICKOFF 13) membawa ≈−43 unit kerugian palsu, menarik ROI
+    # arm dari −16,3% (dengan kuotasi) ke −26,4% (seluruh baris). Tanpa harga,
+    # tak ada taruhan: jangan catat menang MAUPUN kalah.
+    if entry_odds is None or entry_odds <= 1.0:
+        return None
     if outcome == "half_loss":
         return -0.5
     if outcome == "loss":
         return -1.0
-    if entry_odds is None or entry_odds <= 1.0:
-        return None
     if outcome == "win":
         return entry_odds - 1.0
     if outcome == "half_win":
