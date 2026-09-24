@@ -95,6 +95,13 @@ def capture_entry_snapshot(
     status = entry_status(match.match_date, snapshot_at, now, (quote or {}).get("market_state")) if quote else "MISSING_EXACT_QUOTE"
     debug: dict[str, Any] = {"quote_source": "exact_totals_ladder", "captured_at": now.isoformat(),
                              "market_state": (quote or {}).get("market_state", "UNKNOWN"), "time_policy_version": TIME_POLICY_VERSION,
+                             # `model_edge` (kolom) memuat edge TEREDAM. `edge_raw` adalah
+                             # angka sebelum peredam keyakinan (Cross-6 ×0,7,
+                             # DCI-OverPenalty ×0,6), jadi pasangan ini memisahkan "model
+                             # melihat value" dari "aturan keyakinan menekan angkanya" —
+                             # pemisahan yang mustahil tanpa merekamnya.
+                             "edge_raw": selected.get("edge_raw"),
+                             "edge_dampeners": list(selected.get("edge_dampeners") or []),
                              **bb_surface_debug(result, "over_under")}
     evidence_status = EVIDENCE_ELIGIBLE if status == "VALID" else EVIDENCE_INELIGIBLE
     # Every state is idempotent. A later transition (e.g. missing → valid) is

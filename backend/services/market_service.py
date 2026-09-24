@@ -2805,6 +2805,19 @@ def _python_select_markets(
     _ou_noodds_tag = _ou_build_noodds_tag(_ou_implied_src, _ou_has_real_odds)
     if _ou_noodds_tag:
         edge_ou = 0.0
+    # `edge_raw` = edge model-vs-pasar SEBELUM hedge keyakinan (Cross-6 ×0,7,
+    # DCI-OverPenalty ×0,6). Tanpa ini `result_ou["edge"]` memikul DUA peran
+    # sekaligus — sasaran peredam keyakinan DAN uji nilai untuk gate — sehingga
+    # hedge keyakinan diam-diam berubah menjadi keputusan publikasi. Terukur
+    # 2026-09-24: 42 baris (10,9% kohort, SEMUANYA Over) berpindah karena pengali
+    # manual ini, bukan karena model tak punya keyakinan.
+    #
+    # Ini PEREKAMAN, bukan perubahan perilaku: gate, `edge_floored`, dan BB tetap
+    # memakai `edge_ou` yang teredam. Tujuannya memberi audit kemampuan memisahkan
+    # "model melihat value" dari "aturan keyakinan menekan angka", karena hanya
+    # pasangan itulah yang bisa menjawab apakah peredamnya membantu atau merugikan.
+    edge_ou_raw = edge_ou
+    _ou_edge_dampeners: list[str] = []
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")
 
     # ── LLM O/U lean modulation (Framework B-style, conservative) ──────────────
@@ -2875,6 +2888,7 @@ def _python_select_markets(
         _old_conf_ou = conf_ou
         conf_ou = min(conf_ou, 0.55)
         edge_ou = round(edge_ou * 0.7, 1)  # shrink edge juga
+        _ou_edge_dampeners.append("Cross-6")
         logger.info(
             f"[Cross-6] Cross-market: BTTS=No + Over{best_ou_line} → contradiction, "
             f"conf_ou {_old_conf_ou:.2f}→{conf_ou:.2f} edge shrunk"
@@ -2902,6 +2916,7 @@ def _python_select_markets(
             _old_conf = conf_ou
             conf_ou = round(conf_ou * _dci_over_mult, 4)
             edge_ou = round(edge_ou * 0.6, 1)  # shrink edge — Over is suspect here
+            _ou_edge_dampeners.append("DCI-OverPenalty")
             logger.info(
                 f"[DCI-OverPenalty] DCI={_dci_score:.2f} mult={_dci_over_mult} → conf {_old_conf:.3f}→{conf_ou:.3f} "
                 f"edge shrunk (Over acc: NT=70%, league=40.9% at DCI≥0.55)"
@@ -3016,6 +3031,8 @@ def _python_select_markets(
         "confidence": conf_ou,
         "model_pct":  round(best_ou_model_pct, 1),
         "edge":       edge_ou,
+        "edge_raw":   edge_ou_raw,
+        "edge_dampeners": list(_ou_edge_dampeners),
         "edge_floored": _ou_edge_floored,
         # Observabilitas terstruktur (bukan cuma regex atas reasoning). Tak ikut ke
         # tabel Prediction — `_build_prediction_rows` menyalin field per-nama.
@@ -3116,6 +3133,10 @@ def _python_select_markets(
                 _tag_after_flip = _ou_build_noodds_tag(_ou_implied_src, _ou_has_real_odds)
                 if _tag_after_flip:
                     edge_ou = 0.0
+                # Edge dibangun ULANG untuk arah Over → peredam era Under tak lagi
+                # berlaku atas angka ini, jadi raw = edge dan daftar dikosongkan.
+                edge_ou_raw = edge_ou
+                _ou_edge_dampeners = []
                 # Tag di `result_ou["reasoning"]` dibangun SEBELUM flip → bisa BASI
                 # (sumber/realness milik arah Under). Sinkronkan SEKARANG, sebelum
                 # sufiks [cross→Over] ditempel di bawah — kalau tidak, baris hasil
@@ -3149,6 +3170,8 @@ def _python_select_markets(
                     "confidence": conf_ou,
                     "model_pct": best_ou_model_pct,
                     "edge": edge_ou,
+                    "edge_raw": edge_ou_raw,
+                    "edge_dampeners": list(_ou_edge_dampeners),
                     "edge_floored": _ou_edge_floored,
                     **_ou_execution,
                     "reasoning": result_ou["reasoning"] + (
