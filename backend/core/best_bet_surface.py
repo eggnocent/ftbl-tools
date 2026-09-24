@@ -31,15 +31,27 @@ def bb_surface_debug(result: dict[str, Any] | None, market: str) -> dict[str, An
     `result`. Itu disengaja: ketiadaan kanal bukan bukti bahwa market ini
     di-rekomendasikan, dan menuliskannya sebagai `False` akan membuat baris yang
     tak terekam tampak seperti baris yang lolos seleksi.
+
+    `bb_selected` (pemenang kontes best-bet) hanya ditulis bila `result` memang
+    membawa `best_bet`. Sebelumnya hanya AH yang merekam ini, lewat telemetri
+    `best_bet_selected` — sehingga untuk market lain pertanyaan "apakah pick ini
+    yang benar-benar disarankan?" tak bisa dijawab dari tabel eval.
     """
     raw = (result or {}).get("bb_excluded_markets")
     if raw is None:
         return {}
     excluded = sorted({str(m) for m in raw})
-    return {
+    debug = {
         "bb_excluded": market in excluded,
         "bb_excluded_markets": excluded,
     }
+    if "best_bet" in (result or {}):
+        # `best_bet=None` (disuppress) berarti tak ada yang terpilih → False, dan
+        # itu klaim yang benar. Yang dihindari adalah mengklaim tanpa `best_bet`
+        # sama sekali.
+        chosen = ((result or {}).get("best_bet") or {}).get("market")
+        debug["bb_selected"] = str(chosen or "") == market
+    return debug
 
 
 def bb_surface_from_debug(debug: dict[str, Any] | None, *,

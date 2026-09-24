@@ -30,22 +30,69 @@ MARKETS = ("ah", "ou")
 SURFACES = ("all", "recommendable", "excluded", "unrecorded")
 
 
-def _best_bet_surface(row) -> tuple[bool | None, bool | None]:
-    """(bb_excluded, bb_selected) dari `entry_debug_json`.
+def _surface_from_published(published: dict | None, market: str | None) -> tuple[bool | None, bool | None]:
+    """Pulihkan permukaan BB dari `payload["published"]` snapshot replay.
 
-    Sumber utama adalah `bb_excluded` dari kanal gate `bb_excluded_markets`.
-    Untuk baris LAMA yang belum punya kanal itu, AH merekam telemetri
-    `best_bet_hard_eligible` — dibaca di sini untuk ANALISIS, bukan sebagai gate
-    (kontrak di market_service melarang pemakaian sebagai gate).
+    Ini jalur RETROAKTIF untuk O/U. `ou_replay_service.outcome()` menyalin
+    `bb_excluded_markets` (dan `best_bet`) ke snapshot yang di-persist, dan baris
+    eval O/U menyimpan `replay_snapshot_id` — jadi permukaan BB laga itu bisa
+    dipulihkan walau tabel eval-nya belum pernah merekamnya. Tanpa jalur ini
+    seluruh arsip O/U tetap `unrecorded` dan gate O/U mustahil dinilai.
+
+    `published` (bukan `control`) yang dipakai: `block_execution()` memutasi
+    `bb_excluded_markets` dan bisa meng-null-kan `best_bet` SETELAH selektor
+    selesai, dan justru itulah yang benar-benar terbit.
+    """
+    if not published or market is None:
+        return None, None
+    raw = published.get("bb_excluded_markets")
+    excluded = None if raw is None else market in {str(m) for m in raw}
+    best = published.get("best_bet") or {}
+    selected = bool(str(best.get("market") or "") == market) if best else None
+    return excluded, selected
+
+
+def _best_bet_surface(row, *, published: dict | None = None,
+                      market: str | None = None) -> tuple[bool | None, bool | None]:
+    """(bb_excluded, bb_selected) dari `entry_debug_json`, dengan pemulihan.
+
+    Urutan sumber: (1) `bb_excluded` yang direkam eval — otoritatif, prospektif;
+    (2) snapshot replay — retroaktif untuk O/U; (3) telemetri AH
+    `best_bet_hard_eligible` untuk baris AH yang lebih tua dari kanal ini (dibaca
+    untuk ANALISIS saja; kontrak di market_service melarang pemakaian sebagai gate).
     """
     debug = row.entry_debug_json or {}
     excluded = bb_surface_from_debug(debug)
+    selected = debug.get("bb_selected")
+    if selected is None:
+        # Nama lama, khusus telemetri AH.
+        selected = debug.get("best_bet_selected")
+    selected = bool(selected) if selected is not None else None
+    recovered_excluded, recovered_selected = _surface_from_published(published, market)
+    if excluded is None:
+        excluded = recovered_excluded
     if excluded is None:
         eligible = debug.get("best_bet_hard_eligible")
         if eligible is not None:
             excluded = not bool(eligible)
-    selected = debug.get("best_bet_selected")
-    return excluded, (bool(selected) if selected is not None else None)
+    if selected is None:
+        selected = recovered_selected
+    return excluded, selected
+
+
+def _published_by_snapshot(db, rows) -> dict[int, dict]:
+    """`payload["published"]` per `replay_snapshot_id`, satu query (bukan N+1)."""
+    from backend.models.database import OuReplaySnapshot
+
+    ids = {r.replay_snapshot_id for r in rows if r.replay_snapshot_id is not None}
+    if not ids:
+        return {}
+    return {
+        rid: (payload or {}).get("published") or {}
+        for rid, payload in db.query(OuReplaySnapshot.id, OuReplaySnapshot.payload).filter(
+            OuReplaySnapshot.id.in_(ids)
+        )
+    }
 
 
 def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS,
@@ -58,11 +105,14 @@ def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS,
 
     picks: list[SettledPick] = []
 
-    def _add(rows, market: str, selection_attr: str):
+    def _add(rows, market: str, selection_attr: str, bb_market: str):
+        published = _published_by_snapshot(db, rows)
         for r in rows:
             if r.is_gated and not include_gated:
                 continue
-            bb_excluded, bb_selected = _best_bet_surface(r)
+            bb_excluded, bb_selected = _best_bet_surface(
+                r, published=published.get(r.replay_snapshot_id), market=bb_market,
+            )
             if surface == "recommendable" and bb_excluded is not False:
                 continue
             if surface == "excluded" and bb_excluded is not True:
@@ -92,7 +142,7 @@ def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS,
                 AhForwardEvaluation.profit_units.isnot(None),
                 AhForwardEvaluation.entry_odds.isnot(None),
             ).all(),
-            "spreads", "side",
+            "spreads", "side", "asian_handicap",
         )
     if "ou" in markets:
         _add(
@@ -101,7 +151,7 @@ def load_pipeline_picks(db, *, include_gated: bool = False, markets=MARKETS,
                 OuForwardEvaluation.profit_units.isnot(None),
                 OuForwardEvaluation.entry_odds.isnot(None),
             ).all(),
-            "totals", "direction",
+            "totals", "direction", "over_under",
         )
     return picks
 

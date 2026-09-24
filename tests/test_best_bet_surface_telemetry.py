@@ -104,6 +104,57 @@ def test_loader_rejects_unknown_surface():
         load_pipeline_picks(None, surface="whatever")
 
 
+# ── 2b. pemulihan retroaktif dari snapshot replay (jalur O/U) ────────────────
+
+def test_snapshot_recovers_surface_when_eval_did_not_record_it():
+    """O/U lama tak punya kanal di tabel eval, tapi snapshot replay menyimpannya.
+
+    Tanpa jalur ini seluruh arsip O/U tetap `unrecorded` dan gate O/U mustahil
+    dinilai dari tabel eval — persis celah yang mau ditutup.
+    """
+    from backend.tools.audit_pipeline_picks import _best_bet_surface
+
+    published = {"bb_excluded_markets": ["1x2", "over_under"],
+                 "best_bet": {"market": "asian_handicap"}}
+    assert _best_bet_surface(_row({}), published=published, market="over_under") == (True, False)
+    published_ok = {"bb_excluded_markets": ["1x2"], "best_bet": {"market": "over_under"}}
+    assert _best_bet_surface(_row({}), published=published_ok, market="over_under") == (False, True)
+
+
+def test_snapshot_without_the_key_is_unrecorded_not_recommendable():
+    from backend.tools.audit_pipeline_picks import _best_bet_surface
+
+    assert _best_bet_surface(_row({}), published={"best_bet": {}}, market="over_under")[0] is None
+    assert _best_bet_surface(_row({}), published=None, market="over_under") == (None, None)
+    # `market` tak diberikan → tak ada nama kanal yang bisa dicocokkan.
+    assert _best_bet_surface(_row({}), published={"bb_excluded_markets": ["over_under"]}) == (None, None)
+
+
+def test_recorded_channel_beats_snapshot():
+    """Kanal yang direkam eval adalah otoritas; snapshot hanya pemulihan."""
+    from backend.tools.audit_pipeline_picks import _best_bet_surface
+
+    published = {"bb_excluded_markets": ["over_under"]}
+    assert _best_bet_surface(_row({"bb_excluded": False}), published=published,
+                             market="over_under") == (False, None)
+    assert _best_bet_surface(_row({"bb_selected": True, "bb_excluded": False}),
+                             published=published, market="over_under") == (False, True)
+    # Nama lama (telemetri AH) tetap terbaca untuk baris yang lebih tua.
+    assert _best_bet_surface(_row({"best_bet_selected": True}))[1] is True
+
+
+def test_helper_records_bb_selected_only_when_best_bet_is_known():
+    """`bb_selected` ditulis bila `best_bet` ada; kalau tidak, jangan mengklaim."""
+    result = {"bb_excluded_markets": ["1x2"], "best_bet": {"market": "over_under"}}
+    assert bb_surface_debug(result, "over_under")["bb_selected"] is True
+    assert bb_surface_debug(result, "asian_handicap")["bb_selected"] is False
+    # Disuppress → tak ada pemenang → False adalah klaim yang benar.
+    suppressed = {"bb_excluded_markets": [], "best_bet": None}
+    assert bb_surface_debug(suppressed, "over_under")["bb_selected"] is False
+    # Tanpa `best_bet` sama sekali → jangan mengklaim apa pun.
+    assert "bb_selected" not in bb_surface_debug({"bb_excluded_markets": []}, "over_under")
+
+
 # ── 3. evaluate_picks: pemisahan bucket ──────────────────────────────────────
 
 def _pick(profit, *, bb_excluded=None, bb_selected=None):
