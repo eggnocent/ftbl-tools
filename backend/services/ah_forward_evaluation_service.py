@@ -83,9 +83,23 @@ def _exact_ah_quote(summary: dict[str, Any] | None, side: str, line: float) -> d
     )
     if not quote["executable"]:
         return None
+    odds = float(quote["raw_odds"])
+    implied = float(quote["implied_prob"])
+    # `_valid_exact_quote` mengembalikan field `implied_home`/`implied_away` dari feed
+    # odds — angka itu DISUPLAI data, bukan hasil devig atas pasangan odds di baris
+    # ini. Kalau ia melebihi 1/odds, ia mustahil sebagai devig (devig selalu ≤ implied
+    # mentah, karena margin book dihilangkan), artinya ia berasal dari snapshot atau
+    # normalisasi yang berbeda. Menerbitkannya sebagai "devig" mengotori tolok ukur
+    # kalibrasi, jadi kita MENOLAK menerbitkan angka yang tak bisa benar.
+    #
+    # Sengaja TIDAK menggantinya dengan devig hitungan sendiri: `model_edge` di baris
+    # yang sama dihitung produksi terhadap angka ini, sehingga menggantinya membuat
+    # (edge, implied) tak lagi koheren — dan itu kerusakan yang lebih buruk daripada
+    # satu nilai kosong. Terukur 2026-09-24: 393 dari 1.008 baris AH (39%) begini,
+    # 88%-nya di arm shadow `price_aware_shadow_v1`, 35 di arm produksi.
     return {
-        "odds": float(quote["raw_odds"]),
-        "devig_implied": float(quote["implied_prob"]),
+        "odds": odds,
+        "devig_implied": implied if implied <= 1.0 / odds else None,
         "line": float(quote["line"]),
         "source": str(quote["source"]),
     }
@@ -490,7 +504,11 @@ def capture_closing_snapshot(
             row.closing_odds = quote["odds"]
             row.closing_devig_implied_prob = quote["devig_implied"]
             row.closing_status = "VALID"
-            row.clv = round(row.closing_devig_implied_prob - (row.entry_devig_implied_prob or 0.0), 4)
+            # `or 0.0` dulu membuat entry yang tidak terbit (None) menghasilkan CLV =
+            # closing − 0, yaitu angka besar yang tampak berarti. CLV hanya bermakna
+            # bila KEDUA sisi ada.
+            if row.entry_devig_implied_prob is not None:
+                row.clv = round(row.closing_devig_implied_prob - row.entry_devig_implied_prob, 4)
             stats["valid"] += 1
         stats["updated"] += 1
     if rows:

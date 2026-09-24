@@ -475,15 +475,18 @@ def test_close_and_settlement_record_clv_and_half_result(mem_db):
         closing_odds=_summary(
             home=1.80,
             away=2.15,
-            implied_home=0.556,
-            implied_away=0.444,
+            # 1/1.80 = 0.5556 dan 1/2.15 = 0.4651: implied harus ≤ keduanya, kalau
+            # tidak devig-nya mustahil dan sengaja tidak diterbitkan (lihat
+            # test_impossible_devig_is_not_published).
+            implied_home=0.520,
+            implied_away=0.440,
             fetched_at=kickoff - timedelta(minutes=5),
         ),
         captured_at=kickoff - timedelta(minutes=4),
     )
     assert close_stats == {"updated": 1, "valid": 1, "missing_exact_quote": 0, "outside_window": 0}
     assert entry.closing_odds == 1.80
-    assert entry.clv == 0.0432
+    assert entry.clv == 0.0072
 
     match.status = "finished"
     match.home_score = 1
@@ -594,6 +597,66 @@ def test_defensive_line_parses_and_rejects_junk():
     assert _defensive_line(None) is None
     assert _defensive_line("") is None
     assert _defensive_line("unknown") is None
+
+
+def test_impossible_devig_is_not_published(mem_db):
+    """devig > 1/odds itu mustahil (devig selalu ≤ implied mentah) → jangan terbitkan.
+
+    Akarnya penamaan: `resolve_ah_quote` mengembalikan field `implied_home`/
+    `implied_away` dari feed odds, dan eval menyimpannya sebagai "devig". Bila field
+    itu dari snapshot/normalisasi lain, nilainya bisa melebihi 1/odds. Menerbitkannya
+    mengotori tolok ukur kalibrasi, jadi yang benar adalah menolak — bukan menghitung
+    devig sendiri, karena `model_edge` di baris yang sama dihitung produksi terhadap
+    angka ini dan menggantinya membuat (edge, implied) tak koheren.
+    """
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+
+    session = TestSession()
+    # odds Home 3.00 → 1/odds = 0.3333, tapi implied yang disuplai 0.40 → mustahil.
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=_result(side="Home", line="-0.25"),
+        market_odds=_summary(line=-0.25, home=3.0, away=1.40,
+                             implied_home=0.40, implied_away=0.55,
+                             fetched_at=kickoff - timedelta(hours=1)),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert row.entry_status == "VALID", "kuotasinya tetap sah — yang ditolak hanya devig-nya"
+    assert row.entry_odds == 3.0, "harga tetap direkam"
+    assert row.entry_devig_implied_prob is None, "angka mustahil tidak boleh terbit"
+    session.close()
+
+
+def test_consistent_devig_is_still_published(mem_db):
+    """Penjaga terhadap over-fire: devig yang sah harus tetap terekam.
+
+    Tanpa ini, implementasi yang selalu menulis None juga akan lolos tes sebelumnya.
+    """
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+
+    session = TestSession()
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=_result(side="Home", line="-0.25"),
+        market_odds=_summary(line=-0.25, home=1.95, away=1.95,
+                             implied_home=0.49, implied_away=0.49,
+                             fetched_at=kickoff - timedelta(hours=1)),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert row.entry_devig_implied_prob == 0.49
+    session.close()
 
 
 def test_unpriced_entry_is_not_settled_as_a_phantom_loss(mem_db):
