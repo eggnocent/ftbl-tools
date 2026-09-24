@@ -2806,16 +2806,26 @@ def _python_select_markets(
     if _ou_noodds_tag:
         edge_ou = 0.0
     # `edge_raw` = edge model-vs-pasar SEBELUM hedge keyakinan (Cross-6 ×0,7,
-    # DCI-OverPenalty ×0,6). Tanpa ini `result_ou["edge"]` memikul DUA peran
-    # sekaligus — sasaran peredam keyakinan DAN uji nilai untuk gate — sehingga
-    # hedge keyakinan diam-diam berubah menjadi keputusan publikasi. Terukur
-    # 2026-09-24: 42 baris (10,9% kohort, SEMUANYA Over) berpindah karena pengali
-    # manual ini, bukan karena model tak punya keyakinan.
+    # DCI-OverPenalty ×0,6). Perekaman ini memisahkan "model melihat value" dari
+    # "aturan keyakinan menekan angkanya" — tanpa itu keduanya tak bisa dibedakan,
+    # karena `result_ou["edge"]` memikul keduanya sekaligus.
+    #
+    # TERUKUR 2026-09-24, dan hasilnya MEMBATASI kekhawatiran itu: 42 baris
+    # (10,9% kohort, SEMUANYA Over) memang teredam, TAPI hanya 1 di antaranya
+    # berpindah bucket gate. Sisanya sudah berada di sisi yang sama tanpa peredam,
+    # sebab peredam hanya bisa memindahkan baris yang edge mentahnya jatuh di pita
+    # [floor, floor/0,6) — di atas pita itu edge teredam tetap lolos floor, di
+    # bawahnya sudah tertahan. Kriteria atas edge MENTAH karena itu memberi set
+    # hampir identik (terbit 213 vs 212 baris; ROI −9,6% vs −10,0%; ditahan +8,8%
+    # vs +9,2%) dan inversi gate tak berubah sama sekali.
+    #
+    # Jadi peredam BUKAN tuas publikasi. Saluran sesungguhnya adalah `conf` (yang
+    # memang mereka set eksplisit: min 0,55 / ×0,85) dan angka edge yang
+    # dipersist. Inversi gate berasal dari sinyal edge model sendiri. Klaim awal
+    # "42 baris berpindah karena pengali manual" itu keliru dan dikoreksi di sini.
     #
     # Ini PEREKAMAN, bukan perubahan perilaku: gate, `edge_floored`, dan BB tetap
-    # memakai `edge_ou` yang teredam. Tujuannya memberi audit kemampuan memisahkan
-    # "model melihat value" dari "aturan keyakinan menekan angka", karena hanya
-    # pasangan itulah yang bisa menjawab apakah peredamnya membantu atau merugikan.
+    # memakai `edge_ou` yang teredam.
     edge_ou_raw = edge_ou
     _ou_edge_dampeners: list[str] = []
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")

@@ -2,15 +2,20 @@
 
 MASALAH: `result_ou["edge"]` memikul DUA peran sekaligus — sasaran peredam
 keyakinan (`[Cross-6]` ×0,7, `[DCI-OverPenalty]` ×0,6) DAN uji nilai untuk gate
-`OU-EdgeFloor` (`edge < 1,5% → gated`). Akibatnya hedge keyakinan diam-diam
-berubah menjadi keputusan publikasi: terukur 2026-09-24, 42 baris (10,9% kohort,
-SEMUANYA Over) berpindah bucket karena pengali manual, bukan karena model tak
-punya keyakinan. Tiga di antaranya kena dua-duanya (0,7 × 0,6 = 0,42).
+`OU-EdgeFloor` (`edge < 1,5% → gated`). Tanpa merekam angka sebelum peredam,
+"model melihat value" dan "aturan keyakinan menekan angkanya" tak bisa dipisahkan
+dari tabel mana pun.
+
+TEMUAN YANG MEMBATASI KEKHAWATIRAN ITU (2026-09-24): 42 baris (10,9% kohort,
+SEMUANYA Over) memang teredam, TAPI hanya 1 di antaranya berpindah bucket gate —
+peredam hanya bisa memindahkan edge mentah yang jatuh di pita [floor, floor/0,6).
+Kriteria atas edge mentah memberi set hampir identik (terbit 213 vs 212; ROI
+−9,6% vs −10,0%). Jadi peredam BUKAN tuas publikasi; saluran sesungguhnya `conf`.
 
 Yang dikunci di sini:
   1. `edge_raw` = angka SEBELUM peredam; `edge` tetap yang teredam.
   2. Peredam yang menyala tercatat namanya, jadi audit tahu SIAPA yang memindahkan.
-  3. Rekaman tidak mengubah perilaku: gate & BB tetap memakai edge teredam.
+  3. Peredam tidak meng-gate pick yang edge mentahnya jelas di atas floor.
   4. Tabel eval menyimpannya, karena tanpa itu pemisahan ini tak bisa dipakai.
 """
 from __future__ import annotations
@@ -96,6 +101,21 @@ def test_dampener_names_are_the_known_ones():
     """Nama peredam yang mungkin muncul hanya dua, dan kombinasinya berarti 0,42."""
     ou = _select(_BTTS_YES)["over_under"]
     assert set(ou["edge_dampeners"]) <= {"Cross-6", "DCI-OverPenalty"}
+
+
+def test_dampener_does_not_gate_a_pick_with_clear_raw_edge():
+    """Peredam BUKAN tuas publikasi.
+
+    Edge mentah 12% yang teredam jadi 8,4% tetap jauh di atas floor 1,5%, jadi
+    baris ini tidak boleh ter-gate. Inilah alasan temuan "42 baris" tadi hanya
+    menyisakan 1 baris yang benar-benar berpindah bucket: peredam cuma bisa
+    memindahkan edge mentah yang jatuh di pita [floor, floor/0,6). Kalau suatu saat
+    peredam jadi tuas publikasi untuk pick ber-edge jelas, tes ini gagal.
+    """
+    ou = _select(_BTTS_NO)["over_under"]
+    assert ou["edge_dampeners"] == ["Cross-6"], "prasyarat: peredam menyala"
+    assert ou["edge_raw"] > 1.5 and ou["edge"] > 1.5
+    assert not ou.get("gated"), "edge 8,4% jauh di atas floor → tak boleh gated"
 
 
 # ── kontrak perekaman di tabel eval ─────────────────────────────────────────
