@@ -520,6 +520,82 @@ def test_post_kickoff_entry_is_excluded(mem_db):
     session.close()
 
 
+def test_entry_records_pick_side_formation(mem_db):
+    """Formasi sisi-pick direkam sebagai FITUR (hipotesis non-4-bek).
+
+    Hipotesisnya terukur tapi post-hoc dan berlawanan dengan hasil uji cermin, jadi
+    ia harus diuji forward — dan untuk itu fiturnya harus tersimpan sejak sekarang.
+    """
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+
+    session = TestSession()
+    for side, team, formation in (("home", "Home", "3-4-2-1"), ("away", "Away", "4-2-3-1")):
+        session.add(dbmod.FotMobMatchLineup(
+            match_id="10", fotmob_match_id="999", canonical_team_id=500 + (side == "away"),
+            fotmob_team_id=f"t-{side}", team_name=team, side=side, formation=formation,
+        ))
+    session.commit()
+
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=_result(side="Home", line="-0.25"),
+        market_odds=_summary(fetched_at=kickoff - timedelta(hours=1)),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    debug = row.entry_debug_json
+    assert debug["pick_side_formation"] == "3-4-2-1"
+    assert debug["pick_side_defensive_line"] == 3
+    assert debug["opponent_defensive_line"] == 4
+    session.close()
+
+
+def test_entry_leaves_formation_unknown_without_lineup(mem_db):
+    """Tanpa baris lineup → None, BUKAN "4".
+
+    Ini inti kebenarannya: ketiadaan data bukan bukti bahwa sisinya ber-4-bek.
+    Menuliskannya sebagai 4 akan mengisi bucket kontrol dengan baris yang tak
+    diketahui, dan itu persis cara sebuah hipotesis tampak terkonfirmasi.
+    """
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+
+    session = TestSession()
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=_result(side="Home", line="-0.25"),
+        market_odds=_summary(fetched_at=kickoff - timedelta(hours=1)),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    debug = row.entry_debug_json
+    assert debug["pick_side_formation"] is None
+    assert debug["pick_side_defensive_line"] is None
+    assert debug["opponent_defensive_line"] is None
+    session.close()
+
+
+def test_defensive_line_parses_and_rejects_junk():
+    """"4-3-3" → 4; input tak terbaca → None (jangan menebak)."""
+    from backend.services.ah_forward_evaluation_service import _defensive_line
+
+    assert _defensive_line("4-3-3") == 4
+    assert _defensive_line("3-4-2-1") == 3
+    assert _defensive_line("5-3-2") == 5
+    assert _defensive_line(None) is None
+    assert _defensive_line("") is None
+    assert _defensive_line("unknown") is None
+
+
 def test_unpriced_entry_is_not_settled_as_a_phantom_loss(mem_db):
     """Baris tanpa harga eksekutabel tak boleh menyumbang MENANG maupun KALAH.
 

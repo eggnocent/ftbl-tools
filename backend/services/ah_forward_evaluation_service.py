@@ -21,7 +21,7 @@ from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
     select_price_aware_ah,
 )
-from backend.models.database import AhForwardEvaluation, Match, Prediction
+from backend.models.database import AhForwardEvaluation, FotMobMatchLineup, Match, Prediction
 
 
 BOOKMAKER = "1xBet"
@@ -202,6 +202,9 @@ def capture_entry_snapshot(
         # yang sama yang dipakai seluruh market lain, sehingga pembaca tak perlu
         # tahu perbedaan konvensi antar-market.
         **bb_surface_debug(result, "asian_handicap"),
+        # Formasi sisi yang dipilih — fitur untuk hipotesis non-4-bek, direkam
+        # bukan dipasang (lihat `_pick_side_formation`).
+        **_pick_side_formation(db, match.id, selected.get("side")),
     }
     if entry_debug:
         debug.update(entry_debug)
@@ -493,6 +496,54 @@ def capture_closing_snapshot(
     if rows:
         db.commit()
     return stats
+
+
+def _defensive_line(formation: str | None) -> int | None:
+    """Jumlah bek dari string formasi ("4-2-3-1" → 4). None bila tak terbaca."""
+    if not formation:
+        return None
+    try:
+        return int(str(formation).split("-")[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def _pick_side_formation(db: Session, match_id: int, side: str | None) -> dict[str, Any]:
+    """Formasi sisi yang dipilih + garis bek lawannya, dari `fotmob_match_lineups`.
+
+    Direkam sebagai FITUR, bukan gate. Hipotesisnya: sisi yang field bukan 4 bek
+    tampil di bawah harganya. Terukur 2026-09-24 pada korpus luas (residual −3,5pp;
+    −7,0pp di pita implied < 0,35) DAN pada arm AH sendiri (ROI 4-bek −12,1% vs
+    non-4 −35,7%, n=75, keduanya signifikan). Perlakukan sebagai kandidat yang
+    BELUM teruji: itu potongan post-hoc dari 75 observasi, dan di uji cermin luas
+    efek ini tidak berubah menjadi ROI positif. Karena itu ia direkam supaya bisa
+    diuji forward, bukan dipasang sekarang.
+
+    Batas yang wajib dibaca bersama angkanya: pada 97% match formasinya sudah
+    di-scrape SEBELUM capture kita (median 12,3 vs 12,8 jam sebelum kickoff), jadi
+    ini BUKAN bukti "informasi telat" — pasar punya akses yang sama, dan mekanisme
+    di balik efeknya masih belum dijelaskan.
+
+    Ketiadaan data dikembalikan sebagai None, bukan False/"4": baris tanpa lineup
+    bukan bukti pemain ber-4-bek.
+    """
+    out: dict[str, Any] = {
+        "pick_side_formation": None,
+        "pick_side_defensive_line": None,
+        "opponent_defensive_line": None,
+    }
+    rows = db.query(FotMobMatchLineup).filter(
+        FotMobMatchLineup.match_id == str(match_id)
+    ).all()
+    ours = str(side or "").strip().lower()
+    for r in rows:
+        line = _defensive_line(r.formation)
+        if str(r.side or "").strip().lower() == ours:
+            out["pick_side_formation"] = r.formation
+            out["pick_side_defensive_line"] = line
+        else:
+            out["opponent_defensive_line"] = line
+    return out
 
 
 def _profit_units(entry_odds: float | None, outcome: str) -> float | None:
