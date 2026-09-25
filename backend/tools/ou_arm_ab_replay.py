@@ -70,9 +70,12 @@ def _agg(label: str, rows: list[dict]) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--edge-floor", type=float, default=None, help="arm kedua: OU_EDGE_FLOOR")
-    ap.add_argument("--arm-lines", default="3.5", help="garis yang disupresi di arm (koma) / kosong")
+    ap.add_argument("--arm-lines", default="3.5", help="garis yang disupresi/ABSTAIN di arm (koma)/kosong")
+    ap.add_argument("--abstain-lines", default=None, help="alias --arm-lines (arm abstain: gate garis tsb)")
     ap.add_argument("--prob-source", default=None, help="arm: OU_PROB_SOURCE (blend/ensemble)")
     args = ap.parse_args()
+    if args.abstain_lines is not None:
+        args.arm_lines = args.abstain_lines
 
     db = SessionLocal()
     snaps = [(r[0], json.loads(r[1])) for r in db.execute(
@@ -144,8 +147,17 @@ def main() -> int:
     print("=== ARM ===")
     _agg(f"arm(lines={sorted(arm_lines) or '∅'} floor={args.edge_floor})", arm_rows)
     print("\n=== PORTOFOLIO (hanya pick non-gated / diterbitkan) ===")
-    _agg("baseline portfolio", [r for r in base_rows if not r["gated"]])
-    _agg("arm portfolio", [r for r in arm_rows if not r["gated"]])
+    bp = [r for r in base_rows if not r["gated"]]
+    ap = [r for r in arm_rows if not r["gated"]]
+    _agg("baseline portfolio", bp)
+    _agg("arm portfolio", ap)
+    for label, rows in (("baseline", bp), ("arm", ap)):
+        print(f"\n  -- {label} per garis x arah --")
+        for ln in ("2.5", "3.5"):
+            for d in ("Over", "Under"):
+                sub = [r for r in rows if r["line"] == ln and r["dir"] == d]
+                if sub:
+                    _agg(f"    line {ln} {d}", sub)
     if changed_pairs:
         b_roi = [b["roi"] for b, _ in changed_pairs]
         a_roi = [a["roi"] for _, a in changed_pairs]
