@@ -184,22 +184,25 @@ def validate_dc_fit(
     return True, "OK"
 
 
-def _expected_season_matches(db, league: str, n_teams: int, cutoff: datetime) -> float | None:
-    """Perkiraan total laga musim dari standings PIT (updated_at <= cutoff).
+def _expected_season_matches(
+    db, league: str, n_teams: int, cutoff: datetime, lo: datetime | None = None,
+) -> float | None:
+    """Perkiraan total laga musim dari standings PIT (lo <= updated_at <= cutoff).
 
-    Median `matches_played` (robust thd satu tim yang lebih jauh) × n_teams / 2.
-    None bila tak ada snapshot PIT → gate kelengkapan dilewati.
+    `lo` = awal window musim. WAJIB dibatasi ke window agar snapshot musim LALU
+    (mis. La Liga 2025-2026 matches_played=38) tak tercampur dan memicu
+    INCOMPLETE palsu saat musim baru baru berjalan. Median (robust) × n_teams / 2.
+    None bila tak ada snapshot dalam window → gate kelengkapan dilewati.
     """
     from backend.models.database import Standing
-    rows = (
-        db.query(Standing.matches_played)
-        .filter(
-            Standing.league == league,
-            Standing.updated_at <= cutoff,
-            Standing.matches_played.isnot(None),
-        )
-        .all()
+    q = db.query(Standing.matches_played).filter(
+        Standing.league == league,
+        Standing.updated_at <= cutoff,
+        Standing.matches_played.isnot(None),
     )
+    if lo is not None:
+        q = q.filter(Standing.updated_at >= lo)
+    rows = q.all()
     mps = sorted(int(r[0]) for r in rows if r[0])
     if not mps:
         return None
@@ -416,7 +419,7 @@ def get_dc_lambdas(db, league: str, home: str, away: str,
             rows.append((kh, ka, hs, as_, m.match_date))
         fit = fit_dc_ratings(rows, ref_date=cutoff) if len(rows) >= _MIN_MATCHES else None
         if fit is not None:
-            _expected = _expected_season_matches(db, league, len(fit["teams"]), cutoff)
+            _expected = _expected_season_matches(db, league, len(fit["teams"]), cutoff, lo)
             _ok, _reason = validate_dc_fit(fit, rows, expected_matches=_expected)
             if not _ok:
                 logger.warning(
