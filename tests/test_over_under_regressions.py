@@ -422,3 +422,67 @@ def test_dc_guard_clamps_extreme_rating_delta_before_blend():
 
     assert (guarded_home, guarded_away) == (2.25, 1.178)
     assert meta["ratio_clamped"] is True
+
+
+def _over_2_5_equals_over_3_5() -> dict:
+    """Total distribution with P(Over 2.5) == P(Over 3.5) == 44%.
+
+    The line scan then keeps Under 2.5 (model 56%) via the Pass-2 tie-break,
+    which is the only way to reach the BTTS-Yes + Under 2.5 conflict branch.
+    """
+    return {
+        "0": 0.20, "1": 0.18, "2": 0.18, "3": 0.00, "4": 0.14,
+        "5": 0.10, "6": 0.07, "7": 0.05, "8": 0.04, "9": 0.02, "10": 0.02,
+    }
+
+
+def test_cross_market_flip_under_to_over_resets_blowout_gate(caplog):
+    """Under-only blowout gate is cleared on the Under->Over cross-market flip.
+
+    Behaviourally inert today (blowout needs Under NOT floored, and Over edge
+    post-flip = -Under edge, so Over is floored anyway) — the reset is hygiene.
+    The branch log is therefore the only observable; it appears once, from the
+    canonical run only (the legacy counterfactual picks Under 3.5, no flip).
+    """
+    import logging
+
+    probabilities = _compute_ensemble_markets(2.0, 0.5)  # lambda ratio 4.0 -> blowout fires
+    probabilities["total_distribution"] = _over_2_5_equals_over_3_5()
+    probabilities["p_btts"] = {"yes": 60.0, "no": 40.0}
+    probabilities["p_1_1_pct"] = 5.0
+
+    with caplog.at_level(logging.INFO, logger="backend.services.market_service"):
+        result = _python_select_markets(probabilities, None, [], "", "Home", "Away")
+
+    over_under = result["over_under"]
+    assert over_under["prediction"] == "Over"
+    assert over_under["line"] == "2.5"
+    assert any(entry.get("rule") == "cross_market" for entry in over_under["rule_trace"])
+    assert caplog.text.count("blowout gate (Under-only) di-reset") == 1
+
+
+def test_cross_market_flip_reevaluates_edge_floor_and_records_trace():
+    """Post-flip Over edge passes the floor -> the stale Under floor must be cleared."""
+    probabilities = _compute_ensemble_markets(1.5, 1.0)
+    probabilities["total_distribution"] = _over_2_5_equals_over_3_5()
+    probabilities["p_btts"] = {"yes": 60.0, "no": 40.0}
+    probabilities["p_1_1_pct"] = 5.0
+    # Under 2.5 model 56% vs implied 65% -> edge -9% < floor -> pre-flip floored.
+    # Over 2.5 model 44% vs implied 35% -> edge +9% >= floor -> post-flip must NOT be floored.
+    market_odds = {
+        "totals": {
+            "line": 2.5, "over": 2.86, "under": 1.54,
+            "implied_over": 0.35, "implied_under": 0.65,
+        },
+    }
+
+    result = _python_select_markets(probabilities, market_odds, [], "", "Home", "Away")
+    over_under = result["over_under"]
+
+    assert over_under["prediction"] == "Over"
+    assert over_under["line"] == "2.5"
+    assert over_under["edge_floored"] is False
+    assert over_under["edge"] > 1.5
+    assert over_under["raw_confidence"] == 0.55
+    assert any(entry.get("rule") == "cross_market" for entry in over_under["rule_trace"])
+
