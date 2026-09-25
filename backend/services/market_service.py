@@ -324,6 +324,15 @@ def _apply_unreliable_league_policy(
 #   Default 1.5 — hanya berlaku jika ada real odds. Set 0 untuk disable.
 _OU_EDGE_FLOOR_CFG = float(os.environ.get("OU_EDGE_FLOOR", "1.5"))
 
+# OU_SUPPRESS_LINES: daftar garis O/U yang DILARANG dipilih (dipisah koma), mis. "3.5".
+# Arm SELEKSI (audit 2026-09-25): garis 3.5 menyumbang seluruh kerugian forward
+# (n=130, ROI −11.4%) dan memuat inversi edge (win 71.9%@edge<0 → 47.8%@edge≥12);
+# garis 2.5 justru +3.8%. Default "" (nonaktif, perilaku lama). Set "3.5" untuk arm.
+_OU_SUPPRESS_LINES_CFG = {
+    float(x) for x in os.environ.get("OU_SUPPRESS_LINES", "").replace(";", ",").split(",")
+    if x.strip()
+}
+
 # OU_MARKET_ANCHOR_LAMBDA: bobot yang diberi ke probabilitas MODEL saat memutuskan
 # O/U; sisanya ke implied pasar → p' = λ·p + (1−λ)·implied.
 #   λ=1.0 (default) = perilaku lama, anchor MATI.
@@ -2628,6 +2637,10 @@ def _python_select_markets(
     # gate. Over/Under 0.5 gugur lebih dulu secara aritmetika (P(Under 0.5) rata2
     # 7,9% → 0/3.723 lolos ambang; Over 0.5 rata2 1,05 → 99% di bawah MinOdds).
     all_ou_lines = [(lv, pct, ls) for lv, pct, ls in all_ou_lines if lv >= 2.5]
+    # Arm seleksi: garis yang disupresi (mis. 3.5) tak boleh masuk kandidat.
+    if _OU_SUPPRESS_LINES_CFG:
+        all_ou_lines = [(lv, pct, ls) for lv, pct, ls in all_ou_lines
+                        if lv not in _OU_SUPPRESS_LINES_CFG]
 
     totals_odds = (market_odds or {}).get("totals", {})
     totals_line_float = None
@@ -2703,7 +2716,8 @@ def _python_select_markets(
     # di sini akan membatalkan lantai itu sendiri.
     if best_ou_gap == -999.0:
         all_fallback = [(float(l), float(p), l) for l, p in ou_table.items()
-                        if l in _OU_VALID_LINES and float(l) >= 2.5]
+                        if l in _OU_VALID_LINES and float(l) >= 2.5
+                        and float(l) not in _OU_SUPPRESS_LINES_CFG]
         for lv, pct, ls in all_fallback:
             if _gap_line_cap and ou_dir == "Over" and lv >= 3.5:
                 continue

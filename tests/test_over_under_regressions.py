@@ -500,6 +500,19 @@ def test_dc_identity_merge_preserves_clean_leagues():
     assert len({keys[n] for n in names}) == len(names)
 
 
+def test_ou_suppress_lines_removes_line_from_selection(monkeypatch):
+    from backend.services import market_service as ms
+
+    probs = _compute_ensemble_markets(1.275, 1.275)  # λ_sum=2.55 → baseline pilih Under 3.5
+    monkeypatch.setattr(ms, "_OU_SUPPRESS_LINES_CFG", set())
+    base = ms._python_select_markets(probs, None, [], "", "Home", "Away")["over_under"]
+    assert base["line"] == "3.5"
+
+    monkeypatch.setattr(ms, "_OU_SUPPRESS_LINES_CFG", {3.5})
+    sup = ms._python_select_markets(probs, None, [], "", "Home", "Away")["over_under"]
+    assert sup["line"] != "3.5"
+
+
 def _over_2_5_equals_over_3_5() -> dict:
     """Total distribution with P(Over 2.5) == P(Over 3.5) == 44%.
 
