@@ -64,6 +64,9 @@ DC_MAX_SCHEDULE_IMBALANCE: int = int(os.getenv("DC_MAX_SCHEDULE_IMBALANCE", "3")
 DC_HOME_ADV_MIN: float = float(os.getenv("DC_HOME_ADV_MIN", "-0.10"))
 DC_HOME_ADV_MAX: float = float(os.getenv("DC_HOME_ADV_MAX", "0.80"))
 DC_MIN_COMPLETENESS: float = float(os.getenv("DC_MIN_COMPLETENESS", "0.70"))
+# Gate HA hanya bermakna bila sampel cukup: pada window kecil (mis. Eredivisie awal
+# musim 53 laga/18 tim ≈ 3/tim) estimasi home_adv noisy → jangan tolak fit karenanya.
+DC_HOME_ADV_MIN_PER_TEAM: float = float(os.getenv("DC_HOME_ADV_MIN_PER_TEAM", "8"))
 
 _cache: dict = {}        # {(league, cutoff_date_iso): fit_result | None}
 _CACHE_MAX = 256
@@ -169,7 +172,9 @@ def validate_dc_fit(
     if dev > DC_MAX_SCHEDULE_IMBALANCE:
         return False, f"SCHEDULE_IMBALANCE(max|H-A|={dev}>{DC_MAX_SCHEDULE_IMBALANCE})"
     ha = float(fit["home_adv"])
-    if not (DC_HOME_ADV_MIN <= ha <= DC_HOME_ADV_MAX):
+    n_teams = max(1, len(fit.get("teams") or {}))
+    per_team = fit["n_matches"] / n_teams
+    if per_team >= DC_HOME_ADV_MIN_PER_TEAM and not (DC_HOME_ADV_MIN <= ha <= DC_HOME_ADV_MAX):
         return False, (
             f"HOME_ADV_OUT_OF_RANGE({ha:+.3f} not in "
             f"[{DC_HOME_ADV_MIN},{DC_HOME_ADV_MAX}])"
