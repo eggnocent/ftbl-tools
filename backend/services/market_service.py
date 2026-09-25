@@ -267,6 +267,7 @@ _MARKET_KEY_MAP = {
     "over_under":     "over_under",
     "eu_handicap":    "eu_handicap",
     "btts":           "btts",
+    "double_chance":  "double_chance",
 }
 
 
@@ -2460,7 +2461,7 @@ def _python_select_markets(
             ou_dir = "Under"
             logger.info(
                 f"[B-H2H-Under] H2H avg={h2h_avg:.2f} gol/match, O2.5%={h2h_o25_rate:.0f}% "
-                f"(≥3 match, avg<2.0, O2.5%≤33%) → force Under (was {prev_ou_dir})"
+                f"(≥5 match, avg<2.0, O2.5%≤33%) → force Under (was {prev_ou_dir})"
             )
     _ou_rule_trace.append({"rule": "h2h", "enabled": "h2h" not in _ou_rules, "direction": ou_dir, "average_total": h2h_avg})
 
@@ -2482,10 +2483,21 @@ def _python_select_markets(
     _ou_rule_trace.append({"rule": "xga", "enabled": "xga" not in _ou_rules, "direction": ou_dir, "implied_total": _xga_total_implied})
 
     # ── DCI (Defensive Convergence Index) — tactical equilibrium override ──
-    # Empirical validation on 1364 Over + 3143 Under historical predictions:
-    #   DCI < 0.55:  Over 61.1% / Under 68.6%  (model well-calibrated, no action)
-    #   DCI ≥ 0.55:  Over 40.9% / Under 72.7%  (Over -EV at any odds ≤ 2.45; z=4.49 p<10⁻⁵)
-    #   DCI ≥ 0.75:  Over 28.6% / Under 78.3%  (hard ban Over)
+    # Empirical validation — DIUKUR ULANG 2026-09-25 dengan filter as-of
+    # (`validate_dci.py`: team_stats/standings season-matched + snapshot-dedup
+    # `updated_at <= match_date`, H2H hanya < tanggal laga, lambda_sum asli dari
+    # reasoning, flip Over→Under direkonstruksi). n Over=946 (incl. 23 flip) /
+    # Under=1801, hanya baris n_components>=2:
+    #   Over : <0.55 = 61.8% | 0.55-0.65 = 43.1% | 0.65-0.75 = 35.3% | ≥0.75 = 46.8%
+    #   Under: <0.55 = 66.7% | 0.55-0.65 = 71.9% | 0.65-0.75 = 75.0% | ≥0.75 = 69.0%
+    # Uji marginal vs lambda_sum (logit P(benar) ~ lambda_sum + DCI):
+    #   Over  b2 = -1.81 (LRT p=6.4e-06) → DCI menambah info DI ATAS lambda_sum
+    #   Under b2 = +1.02 (LRT p=0.001)
+    # Jadi ambang flip 0.65 didukung. TAPI klaim lama "Over 28.6% / Under 78.3%
+    # di DCI≥0.75" (dari skrip pra-as-of yang bocor look-ahead) TIDAK
+    # ter-reproduksi (≥0.75: Over 46.8% n=47, Under 69.0% n=113). Ambang 0.75
+    # tak pernah dipakai produksi (flip di 0.65) — jangan jadikan dasar
+    # "hard ban" tanpa data baru.
     # Mechanism: mid-table×mid-table single-points-system fixtures induce a Nash-stable
     # defensive equilibrium (Kahneman-Tversky 1979 prospect theory: marginal disutility
     # of conceding at 1-1 ≫ marginal utility of scoring 2-1). The resulting score
@@ -2538,7 +2550,8 @@ def _python_select_markets(
             logger.info(
                 f"[DCI-Flip] DCI={_dci_score:.2f} components={_dci_result.components} "
                 f"weights={_dci_result.weights_used} → flip {_prev_dir}→Under "
-                f"(validated: Over acc 40.9% at DCI≥0.55, 28.6% at ≥0.75)"
+                f"(as-of: Over acc 42.4% DCI≥0.55 vs 61.8% <0.55; "
+                f"≥0.75=46.8% n=47, klaim 28.6% lama tak reproduksi)"
             )
         else:
             logger.info(
@@ -2830,11 +2843,12 @@ def _python_select_markets(
     _ou_edge_dampeners: list[str] = []
     conf_ou = _calibrate_confidence(best_ou_model_pct, edge=edge_ou, market="over_under")
 
-    # ── LLM O/U lean modulation (Framework B-style, conservative) ──────────────
-    # LLM diminta menghasilkan explicit "O/U lean: Over/Under (conviction: X)" di Turn 1.
-    # Tidak dijadikan primary (belum divalidasi seperti 1x2 Framework B) — hanya modulator
-    # confidence. AGREE: LLM konfirmasi arah model → boost kecil. DISAGREE: penalty kecil,
-    # model direction dipertahankan (berbeda dari 1x2 di mana LLM override Poisson).
+    # ── LLM O/U lean modulation — AUDIT-ONLY (tak menyentuh conf/pick) ─────────
+    # LLM menghasilkan "O/U lean: Over/Under (conviction: X)" di Turn 1, tapi
+    # lean generik ini TIDAK mengubah confidence maupun pick (lihat "Case 2" di
+    # bawah). Yang tersisa hanya tag reasoning agar bisa di-audit dari DB.
+    # Catatan: boost/penalty lama di sini DIHAPUS 2026-09-25 — nilainya dihitung
+    # tapi tak pernah diaplikasikan (logika mati), sehingga log-nya menyesatkan.
     _llm_ou_valid    = turn1_ou in ("Over", "Under")
     _llm_ou_agree    = _llm_ou_valid and turn1_ou == ou_dir
     _llm_ou_disagree = _llm_ou_valid and turn1_ou != ou_dir
@@ -2843,14 +2857,12 @@ def _python_select_markets(
     # candidate. They remain audit-only until a candidate-bound assessment is
     # empirically validated and explicitly promoted.
     if _llm_ou_agree:
-        _ou_boost = {"strong": 0.03, "moderate": 0.02, "lean": 0.01}.get(turn1_ou_conv, 0.02)
         _llm_ou_tag = f" [LLM-OU:GENERIC_SHADOW agree {turn1_ou_conv or 'mod'}]"
         logger.info(
             f"[LLM-OU] AGREE: LLM={turn1_ou}({turn1_ou_conv or 'default'}) model={ou_dir} "
             "→ shadow only; exact candidate required"
         )
     elif _llm_ou_disagree:
-        _ou_penalty = {"strong": 0.02, "moderate": 0.015, "lean": 0.005}.get(turn1_ou_conv, 0.01)
         _llm_ou_tag = f" [LLM-OU:GENERIC_SHADOW disagree {turn1_ou_conv or 'mod'}]"
         logger.info(
             f"[LLM-OU] DISAGREE: LLM={turn1_ou}({turn1_ou_conv or 'default'}) model={ou_dir} "
@@ -2914,7 +2926,7 @@ def _python_select_markets(
             if conf_ou != _old_conf:
                 logger.info(
                     f"[DCI-UnderBoost] DCI={_dci_score:.2f} → conf {_old_conf:.3f}→{conf_ou:.3f} "
-                    f"(empirical: Under acc 72.7% at DCI≥0.55, 78.3% at ≥0.75)"
+                    f"(as-of: Under acc 71.9% DCI≥0.55 vs 66.7% <0.55; ≥0.75=69.0%)"
                 )
         elif ou_dir == "Over":
             # Reaches here only if cup/UEFA bypassed the flip, or DCI in [0.55, 0.65)
@@ -2929,7 +2941,7 @@ def _python_select_markets(
             _ou_edge_dampeners.append("DCI-OverPenalty")
             logger.info(
                 f"[DCI-OverPenalty] DCI={_dci_score:.2f} mult={_dci_over_mult} → conf {_old_conf:.3f}→{conf_ou:.3f} "
-                f"edge shrunk (Over acc: NT=70%, league=40.9% at DCI≥0.55)"
+                f"edge shrunk (Over acc: NT=70%, league 42.4% at DCI≥0.55)"
             )
 
     # ── Edge floor (final guard): cegah O/U jadi best_bet tanpa genuine edge ─────
