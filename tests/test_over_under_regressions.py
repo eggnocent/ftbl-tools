@@ -420,8 +420,84 @@ def test_dc_guard_clamps_extreme_rating_delta_before_blend():
         0.5,
     )
 
-    assert (guarded_home, guarded_away) == (2.25, 1.178)
+    # Ratio cap 1.5 (audit 2026-09-25): dc_home 13.054/1.5 clamp ke 1.5×base=2.25,
+    # lalu blend 0.5 → 1.875. dc_away dalam rentang → 1.178.
+    assert (guarded_home, guarded_away) == (1.875, 1.178)
     assert meta["ratio_clamped"] is True
+
+
+def _balanced_rows(n_teams: int, rounds: int = 4) -> list[tuple]:
+    """Double round-robin ringkas (setiap tim main home & away seimbang)."""
+    from datetime import datetime
+    teams = [f"T{i}" for i in range(n_teams)]
+    rows = []
+    d = datetime(2026, 1, 1)
+    for _ in range(rounds):
+        for i in range(n_teams):
+            for j in range(i + 1, n_teams):
+                rows.append((teams[i], teams[j], 1, 1, d))
+                rows.append((teams[j], teams[i], 1, 1, d))
+    return rows
+
+
+def test_dc_fit_gate_rejects_imbalanced_schedule():
+    from backend.core.math.dc_ratings import validate_dc_fit
+    # T0 main 8× home, 0× away → |H-A|=8 > 3.
+    from datetime import datetime
+    rows = [("T0", "T1", 1, 0, datetime(2026, 1, 1)) for _ in range(8)]
+    rows += [("T2", "T3", 1, 1, datetime(2026, 1, 1))] * 4
+    fit = {"teams": {"T0": (0.1, 0.0)}, "mu": 0.0, "home_adv": 0.1, "n_matches": len(rows)}
+    ok, reason = validate_dc_fit(fit, rows)
+    assert ok is False and reason.startswith("SCHEDULE_IMBALANCE")
+
+
+def test_dc_fit_gate_rejects_out_of_range_home_adv():
+    from backend.core.math.dc_ratings import validate_dc_fit
+    rows = _balanced_rows(6)
+    fit = {"teams": {}, "mu": 0.0, "home_adv": -0.13, "n_matches": len(rows)}
+    ok, reason = validate_dc_fit(fit, rows)
+    assert ok is False and reason.startswith("HOME_ADV_OUT_OF_RANGE")
+
+
+def test_dc_fit_gate_rejects_incomplete_season():
+    from backend.core.math.dc_ratings import validate_dc_fit
+    rows = _balanced_rows(6)
+    fit = {"teams": {}, "mu": 0.0, "home_adv": 0.2, "n_matches": len(rows)}
+    ok, reason = validate_dc_fit(fit, rows, expected_matches=len(rows) / 0.5)
+    assert ok is False and reason.startswith("INCOMPLETE")
+
+
+def test_dc_fit_gate_accepts_balanced_complete_fit():
+    from backend.core.math.dc_ratings import validate_dc_fit
+    rows = _balanced_rows(6)
+    fit = {"teams": {}, "mu": 0.0, "home_adv": 0.2, "n_matches": len(rows)}
+    assert validate_dc_fit(fit, rows, expected_matches=len(rows))[0] is True
+    assert validate_dc_fit(fit, rows)[0] is True
+
+
+def test_dc_identity_merge_unifies_string_variants_only():
+    from backend.core.math.dc_ratings import build_identity_merge
+    keys = build_identity_merge([
+        "AFC Bournemouth", "Bournemouth",
+        "1. FC Heidenheim", "1. FC Heidenheim 1846",
+        "FK Crvena zvezda", "FK Crvena Zvezda",
+        "Manchester United", "Manchester City",
+        "Bayern Munich", "FC Bayern München",
+    ])
+    # disatukan: aksen/kapital, token-subset, prefix klub
+    assert keys["AFC Bournemouth"] == keys["Bournemouth"]
+    assert keys["1. FC Heidenheim"] == keys["1. FC Heidenheim 1846"]
+    assert keys["FK Crvena zvezda"] == keys["FK Crvena Zvezda"]
+    # TIDAK disatukan: tim berbeda, dan varian yang butuh data alias
+    assert keys["Manchester United"] != keys["Manchester City"]
+    assert keys["Bayern Munich"] != keys["FC Bayern München"]
+
+
+def test_dc_identity_merge_preserves_clean_leagues():
+    from backend.core.math.dc_ratings import build_identity_merge
+    names = ["Kawasaki Frontale", "Shimizu S-Pulse", "Urawa Red Diamonds", "FC Tokyo"]
+    keys = build_identity_merge(names)
+    assert len({keys[n] for n in names}) == len(names)
 
 
 def _over_2_5_equals_over_3_5() -> dict:

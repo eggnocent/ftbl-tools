@@ -47,9 +47,23 @@ _RIDGE = 5e-3
 # menguasai λ O/U. Retrieval legacy tetap memakai gate 4 agar shadow dapat
 # mengukur kandidat guarded vs legacy secara PIT.
 _DC_GUARD_MIN_APPS = 8
-_DC_GUARD_RATIO_MIN = 0.5
-_DC_GUARD_RATIO_MAX = 2.0
+# Plafon rasio dc/base. Diketatkan 2.0 → 1.5 (audit 2026-09-25): pada w=0.5,
+# cap 2.0 menyisakan lompatan blended ≤1.5×base yang di match 49006 jatuh di
+# sisi salah (λ away 1.201→1.802 → 1X2 bergeser ke Away, Ulsan kalah 1-2).
+# Cap 1.5 memangkas ceiling blended ke 1.25×base.
+_DC_GUARD_RATIO_MIN = float(os.getenv("DC_GUARD_RATIO_MIN", "0.5"))
+_DC_GUARD_RATIO_MAX = float(os.getenv("DC_GUARD_RATIO_MAX", "1.5"))
 _DC_GUARD_TOTAL_MAX = 5.0
+
+# ── Gate kewajaran fit (audit 2026-09-25) ─────────────────────────────────────
+# Fit DC pada sampel tidak-lengkap/bias menghasilkan rating & home_adv palsu.
+# Kasus nyata K League 1 2026: 97 laga vs ~180 (standings), |home−away| per tim
+# sampai 7 (musim lengkap ≤2), home_adv −0.13 (musim normal positif) → λ away
+# 2.732 → 1X2 bergeser ke Away yang kalah. Fit yang gagal gate → λ legacy.
+DC_MAX_SCHEDULE_IMBALANCE: int = int(os.getenv("DC_MAX_SCHEDULE_IMBALANCE", "3"))
+DC_HOME_ADV_MIN: float = float(os.getenv("DC_HOME_ADV_MIN", "-0.10"))
+DC_HOME_ADV_MAX: float = float(os.getenv("DC_HOME_ADV_MAX", "0.80"))
+DC_MIN_COMPLETENESS: float = float(os.getenv("DC_MIN_COMPLETENESS", "0.70"))
 
 _cache: dict = {}        # {(league, cutoff_date_iso): fit_result | None}
 _CACHE_MAX = 256
@@ -67,9 +81,10 @@ def guard_dc_lambdas(
     """Return guarded DC blend plus auditable guard metadata.
 
     The legacy DC fit remains available for shadow comparison. A guarded
-    candidate requires eight appearances, limits each DC/base ratio to 0.5–2,
-    ramps the configured weight from four to twelve appearances, and caps the
-    resulting total λ at five goals.
+    candidate requires eight appearances, limits each DC/base ratio to
+    `DC_GUARD_RATIO_MIN`–`DC_GUARD_RATIO_MAX` (default 0.5–1.5), ramps the
+    configured weight from four to twelve appearances, and caps the resulting
+    total λ at five goals.
     """
     base_home = max(0.05, float(base_home))
     base_away = max(0.05, float(base_away))
@@ -117,6 +132,124 @@ def guard_dc_lambdas(
 
     metadata["applied"] = True
     return round(guarded_home, 3), round(guarded_away, 3), metadata
+
+
+def schedule_imbalance(rows: list[tuple]) -> int:
+    """Max |home_apps − away_apps| across teams (0 = perfectly balanced).
+
+    Double round-robin lengkap → ≤2. Nilai besar = fixtures hilang / misassign,
+    yang membingungkan parameter home_adv liga-wide (fit melihat "home" dari
+    jadwal yang timpang, bukan dari keunggulan tuan rumah).
+    """
+    from collections import Counter
+    home, away = Counter(), Counter()
+    for r in rows:
+        home[r[0]] += 1
+        away[r[1]] += 1
+    devs = [abs(home[t] - away[t]) for t in set(home) | set(away)]
+    return max(devs) if devs else 0
+
+
+def validate_dc_fit(
+    fit: dict | None,
+    rows: list[tuple],
+    *,
+    expected_matches: float | None = None,
+) -> tuple[bool, str]:
+    """Guard kewajaran fit DC. Return (ok, reason); ok=False → pakai λ legacy.
+
+    Tiga gerbang independen (audit 2026-09-25), mana pun gagal → tolak:
+      1. keseimbangan jadwal  → SCHEDULE_IMBALANCE
+      2. home_adv di rentang   → HOME_ADV_OUT_OF_RANGE
+      3. kelengkapan musim     → INCOMPLETE (bila `expected_matches` tersedia)
+    """
+    if fit is None:
+        return False, "NO_FIT"
+    dev = schedule_imbalance(rows)
+    if dev > DC_MAX_SCHEDULE_IMBALANCE:
+        return False, f"SCHEDULE_IMBALANCE(max|H-A|={dev}>{DC_MAX_SCHEDULE_IMBALANCE})"
+    ha = float(fit["home_adv"])
+    if not (DC_HOME_ADV_MIN <= ha <= DC_HOME_ADV_MAX):
+        return False, (
+            f"HOME_ADV_OUT_OF_RANGE({ha:+.3f} not in "
+            f"[{DC_HOME_ADV_MIN},{DC_HOME_ADV_MAX}])"
+        )
+    if expected_matches and expected_matches > 0:
+        ratio = fit["n_matches"] / float(expected_matches)
+        if ratio < DC_MIN_COMPLETENESS:
+            return False, (
+                f"INCOMPLETE({fit['n_matches']}/{expected_matches:.0f}="
+                f"{ratio:.2f}<{DC_MIN_COMPLETENESS})"
+            )
+    return True, "OK"
+
+
+def _expected_season_matches(db, league: str, n_teams: int, cutoff: datetime) -> float | None:
+    """Perkiraan total laga musim dari standings PIT (updated_at <= cutoff).
+
+    Median `matches_played` (robust thd satu tim yang lebih jauh) × n_teams / 2.
+    None bila tak ada snapshot PIT → gate kelengkapan dilewati.
+    """
+    from backend.models.database import Standing
+    rows = (
+        db.query(Standing.matches_played)
+        .filter(
+            Standing.league == league,
+            Standing.updated_at <= cutoff,
+            Standing.matches_played.isnot(None),
+        )
+        .all()
+    )
+    mps = sorted(int(r[0]) for r in rows if r[0])
+    if not mps:
+        return None
+    median = mps[len(mps) // 2]
+    return median * n_teams / 2.0 if median > 0 else None
+
+
+def _team_tokens(name: str) -> frozenset:
+    from backend.services.team_identity_service import normalize_team_name
+    return frozenset(normalize_team_name(name).split())
+
+
+def build_identity_merge(names) -> dict[str, str]:
+    """Map raw team name → canonical identity key, menyatukan varian dalam satu liga.
+
+    Dua sinyal deterministik (tanpa skor fuzzy):
+      1. normalized-equality — aksen/tanda baca/kapital (mis. 'FK Crvena zvezda'
+         vs 'FK Crvena Zvezda', 'Bournemouth' vs 'AFC Bournemouth').
+      2. token-subset containment — himpunan token yang lebih pendek ⊆ yang
+         lebih panjang (mis. {1,fc,heidenheim} ⊆ {1,fc,heidenheim,1846},
+         {werder,bremen} ⊆ {sv,werder,bremen}); menyatukan "1. FC Heidenheim"
+         vs "1. FC Heidenheim 1846", "SV Werder Bremen" vs "Werder Bremen".
+
+    Varian yang TAK bisa disatukan string-wise (mis. 'Bayern Munich' vs
+    'FC Bayern München', '1. FC Köln' vs 'FC Cologne') butuh DATA alias — itu
+    merge identitas, bukan normalisasi string; gate fit (`validate_dc_fit`)
+    tetap menolak liga seperti itu supaya fit tak dibangun di atas identitas
+    terbelah. Key = nama ter-normalisasi dari representatif terpendek.
+    """
+    from backend.services.team_identity_service import normalize_team_name
+    uniq = sorted({n for n in names if n}, key=lambda n: (len(_team_tokens(n)) or 999, n))
+    parent = {n: n for n in uniq}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i, a in enumerate(uniq):
+        ta = _team_tokens(a)
+        if not ta:
+            continue
+        for b in uniq[i + 1:]:
+            tb = _team_tokens(b)
+            if tb and (ta <= tb or tb <= ta):
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    parent[rb] = ra
+    return {n: normalize_team_name(find(n)) for n in uniq}
 
 
 def fit_dc_ratings(rows: list[tuple], xi: float = DC_XI,
@@ -210,17 +343,40 @@ def _season_window(league: str, cutoff: datetime):
     return datetime(y - 1, 7, 1), datetime(y, 6, 30, 23, 59, 59)
 
 
+def _resolve_key(db, lookup: dict, nm_map: dict, name: str) -> str:
+    """Nama tim → key fit. Prioritas: key dari window, lalu canonical-id (identity
+    service), lalu nama ter-normalisasi."""
+    k = lookup.get(name)
+    if k is not None:
+        return k
+    try:
+        from backend.services.team_identity_service import TeamIdentityService
+        cid = TeamIdentityService(db).best_canonical_id_for_name(name)
+        if cid:
+            return f"cid:{cid}"
+    except Exception:
+        pass
+    from backend.services.team_identity_service import normalize_team_name
+    return f"nm:{nm_map.get(name, normalize_team_name(name))}"
+
+
 def get_dc_lambdas(db, league: str, home: str, away: str,
                    cutoff: datetime) -> tuple[float, float, dict] | None:
     """λ opponent-adjusted untuk satu match. Fit di-cache per (league, cutoff-date).
 
-    Return (λ_home, λ_away, meta) atau None bila data kurang / tim tak cukup tampil.
+    Tim di-key lewat `canonical_team_id` match (identitas kanonik), fallback ke
+    normalisasi nama (`build_identity_merge`) untuk baris tanpa id. Ini menyatukan
+    varian identitas (mis. 'FC Bayern München' vs 'Bayern Munich') setelah migrasi
+    merge canonical. Return (λ_home, λ_away, meta) atau None bila data kurang /
+    tim tak cukup tampil / fit gagal gate kewajaran.
     """
     from backend.models.database import Match
+    from backend.services.team_identity_service import normalize_team_name
 
     key = (league, cutoff.strftime("%Y-%m-%d"))
-    if key in _cache:
-        fit = _cache[key]
+    cached = _cache.get(key)
+    if cached is not None:
+        fit, lookup, nm_map, apps_by_key = cached
     else:
         lo, _ = _season_window(league, cutoff)
         ms = db.query(Match).filter(
@@ -228,38 +384,64 @@ def get_dc_lambdas(db, league: str, home: str, away: str,
             Match.home_score.isnot(None), Match.away_score.isnot(None),
             Match.match_date < cutoff, Match.match_date >= lo,
         ).all()
-        rows = []
+        nm_map = build_identity_merge(
+            [m.home_team for m in ms] + [m.away_team for m in ms]
+        )
+
+        def _row_key(name: str, cid) -> str:
+            if cid:
+                return f"cid:{cid}"
+            return f"nm:{nm_map.get(name, normalize_team_name(name))}"
+
+        rows: list[tuple] = []
+        seen: set = set()
+        apps_by_key: dict[str, int] = {}
+        lookup: dict[str, str] = {}
         for m in ms:
             try:
-                rows.append((m.home_team, m.away_team, int(m.home_score), int(m.away_score), m.match_date))
+                hs, as_ = int(m.home_score), int(m.away_score)
             except (TypeError, ValueError):
                 continue
+            kh = _row_key(m.home_team, m.home_canonical_team_id)
+            ka = _row_key(m.away_team, m.away_canonical_team_id)
+            lookup[m.home_team] = kh
+            lookup[m.away_team] = ka
+            apps_by_key[kh] = apps_by_key.get(kh, 0) + 1
+            apps_by_key[ka] = apps_by_key.get(ka, 0) + 1
+            # dedupe fixture yang sama setelah normalisasi/penyatuan identitas.
+            fp = (kh, ka, m.match_date.date() if m.match_date else None)
+            if fp in seen:
+                continue
+            seen.add(fp)
+            rows.append((kh, ka, hs, as_, m.match_date))
         fit = fit_dc_ratings(rows, ref_date=cutoff) if len(rows) >= _MIN_MATCHES else None
+        if fit is not None:
+            _expected = _expected_season_matches(db, league, len(fit["teams"]), cutoff)
+            _ok, _reason = validate_dc_fit(fit, rows, expected_matches=_expected)
+            if not _ok:
+                logger.warning(
+                    "[DCR] fit %s @%s DITOLAK: %s → λ legacy (DC off utk match ini)",
+                    league, cutoff.date(), _reason,
+                )
+                fit = None
         if len(_cache) >= _CACHE_MAX:
             _cache.pop(next(iter(_cache)))
-        _cache[key] = fit
+        _cache[key] = (fit, lookup, nm_map, apps_by_key)
 
     if not fit:
         return None
-    apps = {}
-    for t in (home, away):
-        if t not in fit["teams"]:
-            return None
-    # appearance gate: hitung dari fit (att/def ter-shrink ridge kalau minim data,
-    # tapi tetap gate eksplisit biar tim baru/promosi tidak dipaksakan)
-    from backend.models.database import Match as _M
-    lo, _ = _season_window(league, cutoff)
-    for t in (home, away):
-        c = db.query(_M).filter(
-            _M.league == league, _M.status == "finished", _M.home_score.isnot(None),
-            _M.match_date < cutoff, _M.match_date >= lo,
-            (_M.home_team == t) | (_M.away_team == t),
-        ).count()
-        apps[t] = c
-        if c < _MIN_TEAM_APPS:
-            return None
 
-    lam = lambdas_from_ratings(fit, home, away)
+    kh = _resolve_key(db, lookup, nm_map, home)
+    ka = _resolve_key(db, lookup, nm_map, away)
+    if kh not in fit["teams"] or ka not in fit["teams"]:
+        return None
+    # appearance gate: hitung dari baris window (bukan dari fit) — tim baru/promosi
+    # dengan sedikit penampilan tak dipaksakan.
+    apps = {home: apps_by_key.get(kh, 0), away: apps_by_key.get(ka, 0)}
+    if apps[home] < _MIN_TEAM_APPS or apps[away] < _MIN_TEAM_APPS:
+        return None
+
+    lam = lambdas_from_ratings(fit, kh, ka)
     if not lam:
         return None
     meta = {"n_matches": fit["n_matches"], "home_adv": round(fit["home_adv"], 3),

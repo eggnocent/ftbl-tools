@@ -169,7 +169,9 @@ def test_historical_replay_builds_paired_guard_row_from_pit_dc_trace():
         "eligible": True,
         "mode": "historical_replay",
         "legacy_lambda": {"home": 2.25, "away": 0.6},
-        "guarded_lambda": {"home": 2.25, "away": 0.75},
+        # ratio cap 1.5 (audit 2026-09-25): dc_home 3.0/1.5 clamp ke 1.5 → 2.25,
+        # blend 0.5 → 1.875 (dulu 2.25 saat cap 2.0).
+        "guarded_lambda": {"home": 1.875, "away": 0.75},
         "actual_total": 2,
         "diagnostics": {
             "applied": True,
