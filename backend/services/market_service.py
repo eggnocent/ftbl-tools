@@ -3126,6 +3126,16 @@ def _python_select_markets(
                 # dikomplemen ke arah baru, implied via ladder (_ou_implied_pct),
                 # edge floor di-recheck, result dict disinkronkan.
                 ou_dir = "Over"
+                # Blowout gate dievaluasi saat arah masih Under (blok gate di
+                # atas). Arah final adalah Over → gate Under-only tak berlaku
+                # lagi. Flag basi akan hard-exclude pick Over dari best_bet
+                # padahal rasionya dihitung untuk sisi Under.
+                if _ou_blowout_gated:
+                    _ou_blowout_gated = False
+                    logger.info(
+                        "[Cross-market] blowout gate (Under-only) di-reset "
+                        "setelah flip Under→Over"
+                    )
                 best_ou_model_pct = (ou_probability(poisson_data.get("total_distribution"), "Over", float(best_ou_line)) * 100.0 if ou_probability_policy == "canonical" and not _ou_canonical_error else 100.0 - best_ou_model_pct)
                 implied_ou, _ou_implied_real, _ou_implied_src = _ou_implied_pct(
                     float(best_ou_line), "Over")
@@ -3166,17 +3176,53 @@ def _python_select_markets(
                     _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_any_odds else 0.0
                 else:
                     _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_real_odds else -999.0
-                if (edge_ou < _ou_edge_floor or _ou_anchor_below_half) and not _ou_edge_floored:
+                # Re-evaluasi floor terhadap edge Over yang BARU dibangun. Flag
+                # pra-flip milik arah Under — membawanya basi berarti pick Over
+                # ber-edge positif tetap ter-BB-exclude. Konvensi conf sama dgn
+                # jalur utama: ter-floor → 0.52 (floor menang atas cap Cross-6
+                # 0.55), lolos floor → 0.55 (cap kontradiksi cross-market).
+                # `_gate_reason_ou` ikut di-reset supaya alasan gate pra-flip
+                # (arah Under) tak menandai pick final Over.
+                _ou_edge_floored = False
+                _gate_reason_ou = None
+                if edge_ou < _ou_edge_floor or _ou_anchor_below_half:
                     _ou_edge_floored = True
+                    _ou_anchor_gate = (
+                        _ou_anchor_below_half and edge_ou >= _ou_edge_floor
+                    )
+                    if _ou_anchor_gate:
+                        _gate_reason_ou = (
+                            f"OU-MarketAnchor: anchored model_pct {best_ou_model_pct:.1f}% < 50% "
+                            f"(λ={_OU_MARKET_ANCHOR_LAMBDA_CFG:.2f})"
+                        )
+                    else:
+                        _gate_reason_ou = (
+                            f"OU-EdgeFloor: edge {edge_ou:+.1f}% < floor {_ou_edge_floor:+.1f}% "
+                            f"(no genuine edge)"
+                        )
+                    conf_ou = 0.52
                     logger.info(
                         f"[OU-EdgeFloor] post-flip: Over {best_ou_line} edge={edge_ou:+.1f}% "
                         f"< floor={_ou_edge_floor:+.1f}%"
                         + (" (anchor: pct<50%)" if _ou_anchor_below_half else "")
-                        + " → excluded from best_bet"
+                        + " → conf 0.52, excluded from best_bet"
                     )
-                conf_ou = 0.55
+                else:
+                    conf_ou = 0.55
+                # Rekam flip di rule_trace — sebelum ini jalur cross-market tak
+                # pernah tercatat, sehingga replay/audit tak bisa membedakan pick
+                # Over hasil flip dari pick Over asli. `result_ou["rule_trace"]`
+                # menunjuk list yang sama, jadi append ini ikut terpersist.
+                _ou_rule_trace.append({
+                    "rule": "cross_market",
+                    "flip": "Under→Over",
+                    "direction": ou_dir,
+                    "line": best_ou_line,
+                    "p_1_1_pct": _p_1_1,
+                })
                 result_ou.update({
                     "prediction": "Over",
+                    "rule_trace": _ou_rule_trace,
                     "confidence": conf_ou,
                     "model_pct": best_ou_model_pct,
                     "edge": edge_ou,

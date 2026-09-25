@@ -98,7 +98,13 @@ def test_a_genuine_no_direction_is_not_marked_no_bet_without_a_structural_gate()
 def test_cross_market_conflict_abstains_without_flipping_yes_to_no():
     poisson_data = _poisson(p_yes=52.0)
     poisson_data["p_1_1_pct"] = 5.0
-    poisson_data["ou_table"] = {"2.5": 45.0}
+    # Selektor memakai kebijakan canonical (total_distribution), bukan `ou_table`
+    # mentah. Distribusi ini memberi P(Over 2.5)=P(Over 3.5)=44% → line scan
+    # memilih Under 2.5 (model 56%), persis skenario konflik BTTS Yes + Under 2.5.
+    poisson_data["total_distribution"] = {
+        "0": 0.20, "1": 0.18, "2": 0.18, "3": 0.00, "4": 0.14,
+        "5": 0.10, "6": 0.07, "7": 0.05, "8": 0.04, "9": 0.02, "10": 0.02,
+    }
 
     result = _select(
         poisson_data,
