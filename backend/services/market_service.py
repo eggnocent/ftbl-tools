@@ -333,6 +333,13 @@ _OU_SUPPRESS_LINES_CFG = {
     if x.strip()
 }
 
+# OU_PROB_SOURCE: sumber probabilitas yang DILAPORKAN utk garis 2.5.
+#   "ensemble" (default) = ou_table (perilaku lama).
+#   "blend" = GAP-blended P(Over 2.5) — temuan Fase 0 (window panjang, target o25):
+#             blend Brier 0.2365 < poisson 0.2385 < model 0.2398 < pasar 0.2415, dan
+#             arah O/U MEMANG sudah memakai blend → arm ini menyatukan prob & arah.
+_OU_PROB_SOURCE_CFG = os.environ.get("OU_PROB_SOURCE", "ensemble").strip().lower()
+
 # OU_MARKET_ANCHOR_LAMBDA: bobot yang diberi ke probabilitas MODEL saat memutuskan
 # O/U; sisanya ke implied pasar → p' = λ·p + (1−λ)·implied.
 #   λ=1.0 (default) = perilaku lama, anchor MATI.
@@ -2670,7 +2677,9 @@ def _python_select_markets(
 
     def _score_line(lv: float, pct: float) -> tuple[float, float]:
         """Return (model_pct, gap_vs_implied) untuk satu line."""
-        if lv == 2.5 and _uefa_policy:
+        if lv == 2.5 and _OU_PROB_SOURCE_CFG == "blend" and _p_blend_o25 is not None:
+            pct = float(_p_blend_o25)   # arm: prob O2.5 = blend (sama sumber dgn arah)
+        elif lv == 2.5 and _uefa_policy:
             pct = _policy_o25_probability
         mp = pct if ou_dir == "Over" else (100.0 - pct)
         baseline, _, _ = _ou_implied_pct(lv, ou_dir)
@@ -2681,7 +2690,11 @@ def _python_select_markets(
     # (semua mp < 55, mis. arah dipaksa Under oleh H2H/DCI di λ_sum tinggi),
     # pick "Under 2.5" dilaporkan dengan model_pct = P(Over) → edge/conf sampah
     # (P(O)=65 → edge phantom +7 padahal P(U)=35 → edge riil −23).
-    _p_o25_default = _policy_o25_probability
+    _p_o25_default = (
+        float(_p_blend_o25)
+        if (_OU_PROB_SOURCE_CFG == "blend" and _p_blend_o25 is not None)
+        else _policy_o25_probability
+    )
     best_ou_line = "2.5"
     best_ou_model_pct = _p_o25_default if ou_dir == "Over" else (100.0 - _p_o25_default)
     best_ou_gap = -999.0

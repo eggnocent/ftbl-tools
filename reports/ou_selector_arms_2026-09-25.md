@@ -49,6 +49,24 @@ edge negatif (conf 0.52); `-999` tak mem-floor apa pun.
 **Aktivasi:** `.env` `OU_EDGE_FLOOR=-999` + **restart backend**.
 **Rollback:** comment baris → restart (default 1.5). Tidak ada perubahan kode.
 
+## Arm 3 (kandidat) — `OU_PROB_SOURCE=blend`
+
+Sumber probabilitas O2.5 yang DILAPORKAN = GAP blend (temuan Fase 0: blend Brier lebih
+baik dari model & pasar pada target o25). Default `ensemble` (perilaku lama).
+Diterapkan di `_score_line`/`_p_o25_default` untuk garis 2.5.
+
+A/B paired (baseline = Arm 2 aktif):
+
+| | portofolio terbit | win | ROI | Brier |
+|---|---|---|---|---|
+| Arm 2 (baseline) | n=67 | 62.7% | −3.3% | 0.2449 |
+| Arm 2 + blend | n=67 | 65.7% | **+2.3%** | 0.2570 |
+
+→ **Bukti campuran**: ROI membaik (−3.3% → +2.3%) tapi **Brier memburuk** (0.2449 → 0.2570).
+Jangan di-stack di atas Arm 2 sekarang (menghindari confounding); uji sebagai arm
+**terpisah** setelah Arm 2 terkumpul. Flag `OU_PROB_SOURCE` (default `ensemble`) commit;
+test `test_ou_prob_source_blend_changes_reported_probability`.
+
 ## Verifikasi arm AKTIF (jangan pakai /proc!)
 
 `/proc/<pid>/environ` tak menampilkan variabel runtime (`load_dotenv` menulis di luar

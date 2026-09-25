@@ -516,6 +516,18 @@ def test_ou_suppress_lines_abstains_without_rerouting(monkeypatch):
     assert sup["gated"] is True
 
 
+def test_ou_prob_source_blend_changes_reported_probability(monkeypatch):
+    from backend.services import market_service as ms
+
+    probs = _compute_ensemble_markets(1.3, 1.3)  # λ_sum=2.6; gap tinggi membalik pick
+    probs["gap_ou_pct"] = 65.0                   # blend memakai GAP
+    monkeypatch.setattr(ms, "_OU_PROB_SOURCE_CFG", "ensemble")
+    a = ms._python_select_markets(dict(probs), None, [], "", "Home", "Away")["over_under"]
+    monkeypatch.setattr(ms, "_OU_PROB_SOURCE_CFG", "blend")
+    b = ms._python_select_markets(dict(probs), None, [], "", "Home", "Away")["over_under"]
+    assert (a["model_pct"], a["line"]) != (b["model_pct"], b["line"])
+
+
 def _over_2_5_equals_over_3_5() -> dict:
     """Total distribution with P(Over 2.5) == P(Over 3.5) == 44%.
 

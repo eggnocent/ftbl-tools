@@ -14,10 +14,16 @@ import argparse
 import copy
 import json
 
-from sqlalchemy import text
+from dotenv import load_dotenv
 
-from backend.models.database import SessionLocal
-from backend.services import market_service as ms
+# Muat .env SEBELUM impor market_service agar konstanta *_CFG mencerminkan
+# konfigurasi produksi (baseline = perilaku produksi saat ini).
+load_dotenv()
+
+from sqlalchemy import text  # noqa: E402
+
+from backend.models.database import SessionLocal  # noqa: E402
+from backend.services import market_service as ms  # noqa: E402
 
 
 def _settle(direction: str, line: float, total: int) -> str | None:
@@ -36,9 +42,10 @@ def _roi(res: str, odds: float) -> float:
     return 0.0
 
 
-def _apply(cfg_base: set, edge_floor: float):
+def _apply(cfg_base: set, edge_floor: float, prob_source: str):
     ms._OU_SUPPRESS_LINES_CFG = set(cfg_base)
     ms._OU_EDGE_FLOOR_CFG = edge_floor
+    ms._OU_PROB_SOURCE_CFG = prob_source
 
 
 def _run(inputs: dict) -> dict:
@@ -64,6 +71,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--edge-floor", type=float, default=None, help="arm kedua: OU_EDGE_FLOOR")
     ap.add_argument("--arm-lines", default="3.5", help="garis yang disupresi di arm (koma) / kosong")
+    ap.add_argument("--prob-source", default=None, help="arm: OU_PROB_SOURCE (blend/ensemble)")
     args = ap.parse_args()
 
     db = SessionLocal()
@@ -76,6 +84,8 @@ def main() -> int:
     arm_lines = {float(x) for x in args.arm_lines.split(",") if x.strip()}
     _ORIG_FLOOR = ms._OU_EDGE_FLOOR_CFG
     _ARM_FLOOR = args.edge_floor if args.edge_floor is not None else _ORIG_FLOOR
+    _ORIG_PS = ms._OU_PROB_SOURCE_CFG
+    _ARM_PS = args.prob_source or _ORIG_PS
 
     base_rows, arm_rows, changed = [], [], 0
     baseline_ok, baseline_tot = 0, 0
@@ -90,9 +100,9 @@ def main() -> int:
         total = int(hs) + int(as_)
 
         try:
-            _apply(set(), _ORIG_FLOOR)
+            _apply(set(), _ORIG_FLOOR, _ORIG_PS)
             b = _run(inputs)
-            _apply(arm_lines, _ARM_FLOOR)
+            _apply(arm_lines, _ARM_FLOOR, _ARM_PS)
             a = _run(inputs)
         except Exception:
             continue
