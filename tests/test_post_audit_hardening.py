@@ -59,18 +59,22 @@ def test_legacy_selector_requires_internal_diagnostic_marker():
 
 
 def test_runtime_provider_inventory_has_no_unknown_application_bypass():
-    from backend.services import ai_analysis_service, context_brief_service, llm_service
+    from backend.services import (
+        ai_analysis_service, context_brief_service, deepseek_best_bet_service,
+        llm_service,
+    )
     # The only runtime service modules that retain transport symbols each wrap
     # them in execute_canonical. Provider transport itself and the explicit
     # diagnostic tool are outside application runtime scope.
     allowed = {
-        "ai_analysis_service.py", "context_brief_service.py", "llm_service.py",
+        "ai_analysis_service.py", "context_brief_service.py",
+        "deepseek_best_bet_service.py", "llm_service.py",
     }
     for path in Path("backend/services").glob("*.py"):
         source = path.read_text()
         if "chat_stream(" in source or "chat_structured_logprobs(" in source:
             assert path.name in allowed, f"UNKNOWN runtime provider path: {path}"
-    for module in (ai_analysis_service, context_brief_service, llm_service):
+    for module in (ai_analysis_service, context_brief_service, deepseek_best_bet_service, llm_service):
         source = inspect.getsource(module)
         assert "execute_canonical" in source
     assert "purpose=\"ai_analysis\"" in inspect.getsource(ai_analysis_service)
