@@ -5688,6 +5688,14 @@ def _python_select_markets(
     # me-refit dan menghidupkannya lagi diam-diam, sementara pengecualian di sini
     # bertahan lintas refit. Aktifkan lagi hanya bila koefisien BARU terbukti
     # kalibratif di korpus pasca-cutover.
+    # `over_under` SENGAJA TETAP di-remap — diverifikasi OOS 2026-09-25 (split
+    # kronologis 50/50, 70/30, 80/20 di korpus raw-confidence, n≈4.291): remap
+    # tersimpan (a=2.10, b=-0.63) menurunkan ECE 0,056-0,102 (raw) → 0,008-0,016,
+    # tak mengubah satu pun keputusan (acc@0.5 identik). Raw confidence O/U
+    # miscalibrated (overconfident di rentang atas); mengecualikan O/U dari
+    # remap akan MEMPERBURUK kalibrasi. Jangan bingung dengan catatan
+    # "Platt OOS ingin a=0,10" di blok lambda-sweep: itu merujuk rescale
+    # PROBABILITAS model (domain lain), bukan remap confidence ini.
     _PLATT_EXCLUDE = {"1x2", "eu_handicap"}
     if _platt:
         def _platt_cal(_c, _mk):
