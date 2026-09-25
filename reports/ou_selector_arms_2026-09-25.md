@@ -1,117 +1,82 @@
 # Arm seleksi O/U — dokumentasi & rollback
 
-**Tanggal:** 2026-09-25 · **Sumber:** audit forward end-to-end O/U (window 2026-08-02..09-20)
+**Tanggal:** 2026-09-25 · **Sumber:** audit forward + A/B paired replay O/U
 
-## Konteks temuan
+## Ringkasan keputusan
 
-- **ROI forward O/U negatif (−1.4% semua; −11.0% published/ungated).**
-- **Terbelah tajam per garis** (forward ber-odds, n=386):
+- **Arm 1 `OU_SUPPRESS_LINES=3.5` → ROLLBACK (jangan aktifkan).** A/B paired menunjukkan
+  merugikan/tak menolong.
+- **Arm 2 `OU_EDGE_FLOOR=-999` → AKTIF.** A/B paired: portofolio terbit **−16.5% → −3.3%**.
 
-  | garis | arah | n | ROI |
-  |---|---|---|---|
-  | 2.5 | Over | 206 | +3.3% |
-  | 2.5 | Under | 50 | +5.8% |
-  | 3.5 | Over | 16 | −14.5% |
-  | 3.5 | Under | 114 | −11.0% |
+## Konteks temuan awal (forward)
 
-  → **Seluruh kerugian forward berasal dari garis 3.5**; garis 2.5 profit.
-- **Inversi edge spesifik di 3.5** (korpus panjang n=2074): win turun 71.9% (edge<0)
-  → 47.8% (edge≥12); line-2.5 datar ~60%. Artinya `edge` model **anti-prediktif di 3.5**.
-- **Edge-floor gate anti-selektif**: pick yang di-floor/digate justru menang
-  (gated 74.7%/+9.7% vs ungated 53.1%/−11.7%).
-- **Brier model O/U lebih buruk dari pasar di musim baru** (2026-2027: 0.2546 vs
-  0.2411, line-2.5) → anchor ke pasar monoton lebih baik; λ-shrink membantu tapi
-  kalah dari anchor.
+- ROI forward O/U negatif; terbelah per garis: 3.5 Over −14.5% / 3.5 Under −11.0%;
+  2.5 Over +3.3% / Under +5.8%.
+- Gate (edge-floor) anti-selektif: pick di-gate menang (74.7%/+9.7%) vs ungated
+  (53.1%/−11.7%). Zona DCI-penalty (0.55–0.65) justru paling untung (+26.3%).
 
-## Arm 1 — `OU_SUPPRESS_LINES=3.5` (AKTIF)
+## A/B PARIED REPLAY (bukti utama)
 
-Menghapus garis 3.5 dari kandidat line-scan O/U (Pass 1 & Pass 2).
+Tool: `backend/tools/ou_arm_ab_replay.py` — menjalankan selektor MENTAH
+(`_python_select_markets.__wrapped__`) pada input beku `ou_replay_snapshots` untuk
+**baseline vs arm pada match yang sama**, lalu settle vs hasil aktual → A/B sejati
+(paired, bukan arm berurutan).
 
-**Bukti simulasi forward:** ROI −1.4% → **+3.8%** (published: −11.0% → −5.2%).
+Hasil (n=83 settled; fidelity baseline cocok-published **76/83 = 92%**):
 
-**Aktivasi:** baris `OU_SUPPRESS_LINES=3.5` di `.env` (sudah dipasang). Perlu
-**restart backend** (uvicorn `--reload` tidak selalu memuat ulang `.env`).
+| arm | portofolio terbit (non-gated) | ROI | Brier |
+|---|---|---|---|
+| baseline (edge-floor 1.5) | n=49 | **−16.5%** | 0.2644 |
+| **edge-floor −999 (Arm 2)** | n=67 | **−3.3%** | 0.2449 |
+| suppress-3.5 re-route | n=— | −11.6% (pick berubah 21) | 0.2462 |
+| suppress-3.5 abstain | n=39 | −18.2% | 0.2659 |
 
-**Rollback:** hapus/comment baris `OU_SUPPRESS_LINES` di `.env` → restart. Tidak ada
-perubahan kode (flag default `""` = perilaku lama).
+- **Arm 2 unggul** — menaikkan portofolio terbit −16.5% → −3.3% (paired, match sama).
+- **Arm 1 gagal**: re-route 3.5→2.5 lebih buruk (−39.2% vs −15.2% pada 21 pick berubah);
+  abstain pun tak menolong (−18.2% vs −16.5%).
 
-## Arm 2 — `OU_EDGE_FLOOR` (BELUM aktif — uji terpisah)
+## Arm 1 — `OU_SUPPRESS_LINES` (ROLLBACK)
 
-- `OU_EDGE_FLOOR=0` → hanya menahan edge **negatif** (floor 1.5 lama dihapus untuk
-  edge positif kecil).
-- `OU_EDGE_FLOOR=-999` → **matikan floor sepenuhnya** (uji penuh hipotesis inversi:
-  pick ber-edge rendah/negatif justru menang di window ini).
+Diimplementasikan sebagai **abstain** (gate pasca-scan: garis disupresi → conf 0.52,
+`edge_floored`, exclude BB; **bukan** re-route). Terbukti **tidak menolong** → jangan
+diaktifkan. Kode/flag tetap ada (default off); test: `test_ou_suppress_lines_abstains_without_rerouting`.
 
-**Aktivasi:** un-comment `# OU_EDGE_FLOOR=-999` di `.env` → restart.
-**Rollback:** comment/hapus baris → restart (default 1.5).
-**Catatan:** jalankan **terpisah** dari Arm 1 agar efeknya bisa diatribusikan.
+## Arm 2 — `OU_EDGE_FLOOR=-999` (AKTIF)
 
-## Cara restart backend
+Mematikan edge-floor sepenuhnya (`-999`). Semantik terverifikasi: `0` masih mem-floor
+edge negatif (conf 0.52); `-999` tak mem-floor apa pun.
 
-```
-# di terminal tempat uvicorn jalan (port 8001):
-Ctrl-C
-venv/bin/uvicorn backend.main:app --reload --port 8001
-```
-
-## Caveat (jujur)
-
-- Window forward pendek (7 minggu); n Arm 1 = 256, Arm 2 bucket = 10–60 → **arah jelas,
-  magnitude noise.**
-- **Tidak ada infrastruktur A/B shadow** — tabel forward hanya mencatat pick aktual
-  dengan label `selector_arm` (versi), bukan dua arm paralel. Jadi akumulasi = arm
-  tunggal berurutan, bukan A/B terkontrol. Untuk A/B sejati butuh shadow arm terpisah.
-- Observational: set "gated" didefinisikan oleh edge rendah → pemenangnya bisa efek
-  seleksi, bukan kausal murni.
-
-## Rencana pengukuran
-
-1. Jalankan Arm 1; akumulasi row forward baru sampai **n ≥ 300 per arm**.
-2. Bandingkan ROI/Brier forward Arm 1 vs baseline pra-arm (window setara).
-3. Baru evaluasi Arm 2 (`OU_EDGE_FLOOR`) sebagai uji terpisah.
-4. Promosi permanen hanya bila menang di sampel **beku** (bukan yang dipakai tuning).
+**Aktivasi:** `.env` `OU_EDGE_FLOOR=-999` + **restart backend**.
+**Rollback:** comment baris → restart (default 1.5). Tidak ada perubahan kode.
 
 ## Verifikasi arm AKTIF (jangan pakai /proc!)
 
-`/proc/<pid>/environ` **tidak** menampilkan variabel yang ditambahkan runtime oleh
-`load_dotenv` (ditambahkan ke heap di luar blok env awal) → cek via /proc keliru.
-Uji yang benar:
-
+`/proc/<pid>/environ` tak menampilkan variabel runtime (`load_dotenv` menulis di luar
+blok env awal). Uji benar:
 ```
-venv/bin/python -c "import backend.api.routes; from backend.services import market_service as ms; print(ms._OU_SUPPRESS_LINES_CFG)"
-# -> {3.5} bila Arm 1 termuat
+venv/bin/python -c "import backend.api.routes; from backend.services import market_service as ms; print(ms._OU_EDGE_FLOOR_CFG)"
+# -> -999.0 bila Arm 2 termuat
 ```
-
-`load_dotenv()` dipanggil di `backend/api/routes.py:22` (setelah import), jadi konstanta
-env di `market_service` terisi saat app import. Kalau sistem setuju bahwa .env memuat
-`OU_SUPPRESS_LINES=3.5`, worker yang menjalankan app akan memuatnya.
-
-## Semantik Arm 2 (terverifikasi)
-
-Uji selektor (pick Over 2.5, edge −16.9):
-
-| OU_EDGE_FLOOR | hasil |
-|---|---|
-| 1.5 (default) | `edge_floored=True`, conf 0.52 |
-| **0** | `edge_floored=True` (edge negatif tetap di-floor), conf 0.52 |
-| **−999** | `edge_floored=False`, conf 0.638 (floor mati) |
-
-→ Untuk menguji hipotesis inversi edge, pakai **`OU_EDGE_FLOOR=-999`** (bukan 0).
 
 ## Monitor & runbook
 
-Monitor akumulasi (forward, per garis, sejak marker):
 ```
-venv/bin/python -m backend.tools.ou_arm_monitor --since 2026-09-25
+venv/bin/python -m backend.tools.ou_arm_monitor --since <ISO>   # ROI/Brier forward + progres
+venv/bin/python -m backend.tools.ou_arm_ab_replay               # A/B paired snapshots
+venv/bin/python -m backend.tools.ou_arm_ab_replay --arm-lines "" --edge-floor -999
 ```
-Target: **n≥300 settled ber-odds** per arm sebelum dibandingkan.
 
-Runbook ganti arm:
-1. **Arm 1** aktif (`.env`: `OU_SUPPRESS_LINES=3.5`) → akumulasi sampai n≥300.
-   Catat ROI/Brier forward sejak marker (`--since`).
-2. Setelah cukup: **rollback Arm 1** (comment `OU_SUPPRESS_LINES`) → restart → akumulasi
-   baseline setara sebagai pembanding.
-3. **Arm 2**: un-comment `OU_EDGE_FLOOR=-999` (dengan baseline Arm 1 di-rollback agar
-   efek teratribusi) → restart → akumulasi n≥300 → bandingkan.
-4. Promosi hanya bila menang di sampel **beku**.
+Runbook:
+1. **Arm 2** aktif → akumulasi forward (n≥300) + pantau monitor; bandingkan vs baseline pra-arm.
+2. Konfirmasi dengan `ou_arm_ab_replay` saat snapshot baru menumpuk.
+3. Promosi permanen hanya bila menang di sampel **beku**.
 
+## Caveat jujur
+
+- n A/B = 83 (snapshot bulan Sep); window pendek → arah jelas, magnitude noise.
+- Tak ada A/B shadow live; `ou_arm_ab_replay` menguji pada **input beku** dan
+  **mem-bypass guard versi** `ou_replay_service.replay()` (code/config berubah) —
+  layak sebagai A/B eksploratif, bukan bukti final.
+- Un-flooring mempublikasikan pick ber-edge rendah/negatif; portofolio tetap **negatif
+  (−3.3%)** → ini pemulihan sebagian, bukan strategi profit. Sinyal edge jelas tak
+  layak dipercaya (konsisten dengan Brier model > pasar di musim baru).

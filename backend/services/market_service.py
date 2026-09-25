@@ -2637,10 +2637,6 @@ def _python_select_markets(
     # gate. Over/Under 0.5 gugur lebih dulu secara aritmetika (P(Under 0.5) rata2
     # 7,9% → 0/3.723 lolos ambang; Over 0.5 rata2 1,05 → 99% di bawah MinOdds).
     all_ou_lines = [(lv, pct, ls) for lv, pct, ls in all_ou_lines if lv >= 2.5]
-    # Arm seleksi: garis yang disupresi (mis. 3.5) tak boleh masuk kandidat.
-    if _OU_SUPPRESS_LINES_CFG:
-        all_ou_lines = [(lv, pct, ls) for lv, pct, ls in all_ou_lines
-                        if lv not in _OU_SUPPRESS_LINES_CFG]
 
     totals_odds = (market_odds or {}).get("totals", {})
     totals_line_float = None
@@ -2716,8 +2712,7 @@ def _python_select_markets(
     # di sini akan membatalkan lantai itu sendiri.
     if best_ou_gap == -999.0:
         all_fallback = [(float(l), float(p), l) for l, p in ou_table.items()
-                        if l in _OU_VALID_LINES and float(l) >= 2.5
-                        and float(l) not in _OU_SUPPRESS_LINES_CFG]
+                        if l in _OU_VALID_LINES and float(l) >= 2.5]
         for lv, pct, ls in all_fallback:
             if _gap_line_cap and ou_dir == "Over" and lv >= 3.5:
                 continue
@@ -2978,11 +2973,28 @@ def _python_select_markets(
     else:
         _ou_edge_floor = _OU_EDGE_FLOOR_CFG if _ou_has_real_odds else -999.0
     _ou_edge_floored = False
+    # Arm seleksi OU_SUPPRESS_LINES: garis yang disupresi → ABSTAIN (gate), BUKAN
+    # re-route. A/B paired (2026-09-25) membuktikan re-route 3.5→2.5 merugikan
+    # (−39.2% vs −15.2% pada pick berubah), sedangkan abstain menyisakan 2.5 (−0.9%).
+    _ou_suppressed = (
+        bool(_OU_SUPPRESS_LINES_CFG)
+        and best_ou_line is not None
+        and float(best_ou_line) in _OU_SUPPRESS_LINES_CFG
+    )
     _ou_anchor_gate = _ou_anchor_below_half and edge_ou >= _ou_edge_floor
-    if edge_ou < _ou_edge_floor or _ou_anchor_below_half:
+    if edge_ou < _ou_edge_floor or _ou_anchor_below_half or _ou_suppressed:
         conf_ou = 0.52
         _ou_edge_floored = True
-        if _ou_anchor_gate:
+        if _ou_suppressed:
+            _gate_reason_ou = (
+                f"OU-SuppressLine: garis {best_ou_line} disupresi oleh arm "
+                f"(abstain; BUKAN re-route)"
+            )
+            logger.info(
+                f"[OU-SuppressLine] {ou_dir} {best_ou_line} disupresi → conf 0.52, "
+                "abstain dari best_bet (pick tidak di-re-route)"
+            )
+        elif _ou_anchor_gate:
             _gate_reason_ou = (
                 f"OU-MarketAnchor: anchored model_pct {best_ou_model_pct:.1f}% < 50% "
                 f"(λ={_OU_MARKET_ANCHOR_LAMBDA_CFG:.2f})"
