@@ -4,9 +4,29 @@
 
 ## Ringkasan keputusan
 
-- **Arm 1 `OU_SUPPRESS_LINES=3.5` → ROLLBACK (jangan aktifkan).** A/B paired menunjukkan
-  merugikan/tak menolong.
-- **Arm 2 `OU_EDGE_FLOOR=-999` → AKTIF.** A/B paired: portofolio terbit **−16.5% → −3.3%**.
+- **Arm 2 `OU_EDGE_FLOOR=-999` → AKTIF.** Snapshot paired (−16.5%→−3.3%) **dan** korpus
+  maksimal (−8.4%→−1.9%) SEPAKAT: edge-floor merugikan.
+- **Arm 1 `OU_SUPPRESS_LINES=3.5` → AKTIF (revisi).** Snapshot paired (n=55) netral,
+  tapi **korpus maksimal (n=4312/odds 473)** menunjukkan 3.5 rugi (Under −26% baseline,
+  −10.9% unfloor) → abstain-3.5 menolong. Kombinasi keduanya ≈ **+3.2%** (2.5-only unfloor).
+
+## Korpus maksimal (n=4312; odds 473) — imputasi reasoning via `ou_ab_corpus.py`
+
+| portofolio | n | win | ROI | Brier |
+|---|---|---|---|---|
+| baseline terbit (non-gated) | 3768 | 65.0% | −8.4% (n247) | 0.2260 |
+| arm unfloor (semua) | 4312 | 65.8% | **−1.9%** (n473) | 0.2243 |
+| arm abstain-3.5 | 2013 | 60.6% | −3.5% (n185) | 0.2398 |
+| **unfloor + abstain-3.5 (2.5-only unfloored)** | ~1350 | — | **+3.2%** (n307) | — |
+
+Per garis × arah (ROI): 2.5 Over −8.7%→**+1.5%** (unfloor); 2.5 Under +9.5%→+9.6%;
+**3.5 Over −14.5%**; **3.5 Under −26.0%→−10.9%**. → 2.5 = sumber profit, 3.5 = sumber rugi.
+
+**Limitasi korpus**: imputasi (bukan recompute), ROI hanya 473/4312 ber-odds, window
+Mar–Sep (regim campur). Snapshot paired (metode lebih bersih) hanya n=83 → kontroversi
+3.5 belum terselesaikan oleh metode terbersih.
+
+## Ringkasan lama (revisi)
 
 ## Konteks temuan awal (forward)
 
