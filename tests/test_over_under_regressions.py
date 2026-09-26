@@ -238,7 +238,15 @@ def test_generic_clv_uses_exact_selected_line_from_new_totals_snapshot():
     db.close()
 
 
-def test_min_odds_does_not_gate_an_interpolated_totals_line():
+def test_min_odds_does_not_gate_an_interpolated_totals_line(monkeypatch):
+    from backend.services import market_service as ms
+
+    # Isolasi dari arm operator di .env (OU_SUPPRESS_LINES/OU_LEAGUE_BLOCK/OU_EDGE_FLOOR):
+    # test ini menguji perilaku DEFAULT, bukan konfigurasi arm yang sedang aktif.
+    monkeypatch.setattr(ms, "_OU_SUPPRESS_LINES_CFG", set())
+    monkeypatch.setattr(ms, "_OU_LEAGUE_BLOCK_CFG", set())
+    monkeypatch.setattr(ms, "_OU_EDGE_FLOOR_CFG", 1.5)
+
     probabilities = _compute_ensemble_markets(0.8, 0.8)
     probabilities["ou_table"].update({"2.5": 30.0, "3.5": 10.0})
     market_odds = {
@@ -514,6 +522,34 @@ def test_ou_suppress_lines_abstains_without_rerouting(monkeypatch):
     assert sup["line"] == "3.5"
     assert sup["edge_floored"] is True
     assert sup["gated"] is True
+
+
+def test_ou_league_block_abstains_for_listed_league(monkeypatch):
+    from backend.services import market_service as ms
+
+    probs = _compute_ensemble_markets(1.275, 1.275)  # λ_sum=2.55 → baseline pilih Under 3.5
+    monkeypatch.setattr(ms, "_OU_SUPPRESS_LINES_CFG", set())
+    monkeypatch.setattr(ms, "_OU_LEAGUE_BLOCK_CFG", set())
+    base = ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                     match_league="MLS")["over_under"]
+    assert "OU-LeagueBlock" not in (base.get("gate_reason") or "")
+
+    monkeypatch.setattr(ms, "_OU_LEAGUE_BLOCK_CFG", {"mls"})
+    blk = ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                    match_league="MLS")["over_under"]
+    # ABSTAIN: pick/garis TIDAK berubah, hanya di-gate (keluar dari best_bet).
+    assert blk["line"] == base["line"]
+    assert blk["edge_floored"] is True
+    assert blk["gated"] is True
+    assert "OU-LeagueBlock" in (blk.get("gate_reason") or "")
+    assert "OU-LeagueBlock" in (blk.get("reasoning") or "")
+
+    # Pencocokan case-insensitive; liga di luar daftar tak terpengaruh.
+    assert ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                     match_league="mls")["over_under"]["gated"] is True
+    other = ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                      match_league="Serie A")["over_under"]
+    assert "OU-LeagueBlock" not in (other.get("gate_reason") or "")
 
 
 def test_ou_prob_source_blend_changes_reported_probability(monkeypatch):

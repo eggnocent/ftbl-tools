@@ -9,6 +9,26 @@
 - **Arm 1 `OU_SUPPRESS_LINES=3.5` → AKTIF (revisi).** Snapshot paired (n=55) netral,
   tapi **korpus maksimal (n=4312/odds 473)** menunjukkan 3.5 rugi (Under −26% baseline,
   −10.9% unfloor) → abstain-3.5 menolong. Kombinasi keduanya ≈ **+3.2%** (2.5-only unfloor).
+- **Arm 4 `OU_LEAGUE_BLOCK` → SIAP (belum diaktifkan).** Blokir O/U best-bet liga
+  anti-predictive. Korpus: pick terblokir win **47.9%** (n=140) vs portofolio 65.0%;
+  arm menaikkan win 65.0→65.6%, ROI −8.4→−7.3%, Brier 0.2260→0.2235. Rekomendasi isi:
+  `MLS,Liga 1 Peru,Russian Premier League` (Scottish 54.3% **jangan** diblokir).
+
+## Arm 4 — `OU_LEAGUE_BLOCK` (liga anti-predictive)
+
+Diimplementasikan 2026-09-25 di `market_service.py` (konstanta `_OU_LEAGUE_BLOCK_CFG` +
+gate `_ou_league_blocked`, log `[OU-LeagueBlock]`, marker `[GATED: OU-LeagueBlock...]`).
+Semantik **ABSTAIN** (conf 0.52, keluar best_bet), TIDAK mengubah pick/garis.
+
+Diagnosa liga lemah (korpus): λ miscalibrated (bias 2–4× liga kuat) → mismatch arah.
+- MLS 49.2% (bias λ −0.45; non-gated 45.5%); Liga 1 Peru 43.3% (Over-win 14.3%);
+  Russian 50.0% (+0.35); Scottish 52.1% (marginal → jangan blokir).
+
+A/B: `--league-block` di `ou_arm_ab_replay.py` (snapshot) + `ou_ab_leagueblock` (korpus).
+Snapshot n=83 hanya memblokir 4 pick (kebetulan profit) → **tak bisa memutuskan**; korpus
+(n=140 terblokir) yang menentukan.
+
+ROLLBACK: kosongkan `OU_LEAGUE_BLOCK` di `.env` lalu restart backend.
 
 ## Korpus maksimal (n=4312; odds 473) — imputasi reasoning via `ou_ab_corpus.py`
 

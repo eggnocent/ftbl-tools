@@ -42,10 +42,11 @@ def _roi(res: str, odds: float) -> float:
     return 0.0
 
 
-def _apply(cfg_base: set, edge_floor: float, prob_source: str):
+def _apply(cfg_base: set, edge_floor: float, prob_source: str, league_block: set | None = None):
     ms._OU_SUPPRESS_LINES_CFG = set(cfg_base)
     ms._OU_EDGE_FLOOR_CFG = edge_floor
     ms._OU_PROB_SOURCE_CFG = prob_source
+    ms._OU_LEAGUE_BLOCK_CFG = set(league_block or ())
 
 
 def _run(inputs: dict) -> dict:
@@ -73,6 +74,8 @@ def main() -> int:
     ap.add_argument("--arm-lines", default="3.5", help="garis yang disupresi/ABSTAIN di arm (koma)/kosong")
     ap.add_argument("--abstain-lines", default=None, help="alias --arm-lines (arm abstain: gate garis tsb)")
     ap.add_argument("--prob-source", default=None, help="arm: OU_PROB_SOURCE (blend/ensemble)")
+    ap.add_argument("--league-block", default=None,
+                    help="arm: OU_LEAGUE_BLOCK (nama liga, koma). Cth: 'MLS,Liga 1 Peru,Russian Premier League'")
     args = ap.parse_args()
     if args.abstain_lines is not None:
         args.arm_lines = args.abstain_lines
@@ -85,6 +88,8 @@ def main() -> int:
     db.close()
 
     arm_lines = {float(x) for x in args.arm_lines.split(",") if x.strip()}
+    arm_block = {x.strip().lower() for x in (args.league_block or "").replace(";", ",").split(",")
+                 if x.strip()}
     _ORIG_FLOOR = ms._OU_EDGE_FLOOR_CFG
     _ARM_FLOOR = args.edge_floor if args.edge_floor is not None else _ORIG_FLOOR
     _ORIG_PS = ms._OU_PROB_SOURCE_CFG
@@ -103,9 +108,9 @@ def main() -> int:
         total = int(hs) + int(as_)
 
         try:
-            _apply(set(), _ORIG_FLOOR, _ORIG_PS)
+            _apply(set(), _ORIG_FLOOR, _ORIG_PS, set())
             b = _run(inputs)
-            _apply(arm_lines, _ARM_FLOOR, _ARM_PS)
+            _apply(arm_lines, _ARM_FLOOR, _ARM_PS, arm_block)
             a = _run(inputs)
         except Exception:
             continue
@@ -145,7 +150,8 @@ def main() -> int:
     for ln in sorted({r["line"] for r in base_rows}, key=lambda x: float(x)):
         _agg(f"  baseline line {ln}", [r for r in base_rows if r["line"] == ln])
     print("=== ARM ===")
-    _agg(f"arm(lines={sorted(arm_lines) or '∅'} floor={args.edge_floor})", arm_rows)
+    _agg(f"arm(lines={sorted(arm_lines) or '∅'} floor={args.edge_floor} "
+         f"block={sorted(arm_block) or '∅'})", arm_rows)
     print("\n=== PORTOFOLIO (hanya pick non-gated / diterbitkan) ===")
     bp = [r for r in base_rows if not r["gated"]]
     ap = [r for r in arm_rows if not r["gated"]]

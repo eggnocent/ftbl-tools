@@ -340,6 +340,18 @@ _OU_SUPPRESS_LINES_CFG = {
 #             arah O/U MEMANG sudah memakai blend → arm ini menyatukan prob & arah.
 _OU_PROB_SOURCE_CFG = os.environ.get("OU_PROB_SOURCE", "ensemble").strip().lower()
 
+# OU_LEAGUE_BLOCK: daftar liga (nama PERSIS spt di DB, dipisah koma) yang O/U-nya
+# DIBLOKIR dari best_bet. Arm SELEKSI (audit 2026-09-25): liga dgn win non-gated
+# <50% & λ miscalibrated (bias 2-4× liga kuat):
+#   Liga 1 Peru 43.3% (Over-win 14.3%), MLS 49.2% (bias λ −0.45), Russian 50.0% (+0.35).
+# Scottish 52.1% TIDAK dimasukkan (marginal, bukan lemah).
+# Default "" (nonaktif). Set mis. "Liga 1 Peru,MLS,Russian Premier League".
+# Gate = ABSTAIN (conf 0.52, keluar dari best_bet), TIDAK mengubah pick/lines.
+_OU_LEAGUE_BLOCK_CFG = {
+    x.strip().lower() for x in os.environ.get("OU_LEAGUE_BLOCK", "").replace(";", ",").split(",")
+    if x.strip()
+}
+
 # OU_MARKET_ANCHOR_LAMBDA: bobot yang diberi ke probabilitas MODEL saat memutuskan
 # O/U; sisanya ke implied pasar → p' = λ·p + (1−λ)·implied.
 #   λ=1.0 (default) = perilaku lama, anchor MATI.
@@ -2994,11 +3006,26 @@ def _python_select_markets(
         and best_ou_line is not None
         and float(best_ou_line) in _OU_SUPPRESS_LINES_CFG
     )
+    # Arm OU_LEAGUE_BLOCK: liga yang O/U-nya anti-predictive (win non-gated <50%).
+    # ABSTAIN (gate), tidak menyentuh pick/garis — konsisten dgn suppress-line.
+    _ou_league_blocked = (
+        bool(_OU_LEAGUE_BLOCK_CFG)
+        and (match_league or "").strip().lower() in _OU_LEAGUE_BLOCK_CFG
+    )
     _ou_anchor_gate = _ou_anchor_below_half and edge_ou >= _ou_edge_floor
-    if edge_ou < _ou_edge_floor or _ou_anchor_below_half or _ou_suppressed:
+    if edge_ou < _ou_edge_floor or _ou_anchor_below_half or _ou_suppressed or _ou_league_blocked:
         conf_ou = 0.52
         _ou_edge_floored = True
-        if _ou_suppressed:
+        if _ou_league_blocked:
+            _gate_reason_ou = (
+                f"OU-LeagueBlock: liga '{match_league}' diblokir arm "
+                f"(abstain; audit 2026-09-25 non-gated win <50%)"
+            )
+            logger.info(
+                f"[OU-LeagueBlock] {ou_dir} {best_ou_line}: liga '{match_league}' "
+                "diblokir → conf 0.52, abstain dari best_bet"
+            )
+        elif _ou_suppressed:
             _gate_reason_ou = (
                 f"OU-SuppressLine: garis {best_ou_line} disupresi oleh arm "
                 f"(abstain; BUKAN re-route)"
