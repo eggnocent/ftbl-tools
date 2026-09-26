@@ -352,6 +352,33 @@ _OU_LEAGUE_BLOCK_CFG = {
     if x.strip()
 }
 
+
+def parse_league_edge_ceiling(raw: str) -> dict[str, float]:
+    """Parse "Liga:max_edge,Liga2:max_edge2" → {liga_lower: max_edge}.
+
+    Arm EKSPERIMEN (belum diaktifkan). Di liga yang edge-nya TERBALIK (edge naik →
+    win turun: MLS/Liga 1 Peru/Russian), membatasi edge MAKSIMUM justru menyisakan
+    pick yang lebih baik — kebalikan dari edge-floor. Contoh: "MLS:0" = hanya pick
+    ber-edge ≤0 (MLS <0 edge: win 57-67%, n=16; edge ≥0: 46.3%).
+    """
+    out: dict[str, float] = {}
+    for item in (raw or "").replace(";", ",").split(","):
+        item = item.strip()
+        if not item or ":" not in item:
+            continue
+        lg, val = item.rsplit(":", 1)
+        try:
+            out[lg.strip().lower()] = float(val)
+        except ValueError:
+            continue
+    return out
+
+
+# OU_LEAGUE_EDGE_CEILING: batas edge MAKSIMUM per liga ("liga:max_edge", koma).
+# Default "" (nonaktif) — hanya untuk uji A/B; JANGAN diaktifkan tanpa bukti forward.
+_OU_LEAGUE_EDGE_CEILING_CFG = parse_league_edge_ceiling(
+    os.environ.get("OU_LEAGUE_EDGE_CEILING", ""))
+
 # OU_MARKET_ANCHOR_LAMBDA: bobot yang diberi ke probabilitas MODEL saat memutuskan
 # O/U; sisanya ke implied pasar → p' = λ·p + (1−λ)·implied.
 #   λ=1.0 (default) = perilaku lama, anchor MATI.
@@ -3012,11 +3039,25 @@ def _python_select_markets(
         bool(_OU_LEAGUE_BLOCK_CFG)
         and (match_league or "").strip().lower() in _OU_LEAGUE_BLOCK_CFG
     )
+    # Arm EKSPERIMEN OU_LEAGUE_EDGE_CEILING: di liga edge-terbalik, tolak pick ber-edge
+    # TERLALU TINGGI (kebalikan edge-floor). ABSTAIN, tidak mengubah pick/garis.
+    _ou_league_ceiling = _OU_LEAGUE_EDGE_CEILING_CFG.get((match_league or "").strip().lower())
+    _ou_league_ceiling_gated = _ou_league_ceiling is not None and edge_ou > _ou_league_ceiling
     _ou_anchor_gate = _ou_anchor_below_half and edge_ou >= _ou_edge_floor
-    if edge_ou < _ou_edge_floor or _ou_anchor_below_half or _ou_suppressed or _ou_league_blocked:
+    if (edge_ou < _ou_edge_floor or _ou_anchor_below_half or _ou_suppressed
+            or _ou_league_blocked or _ou_league_ceiling_gated):
         conf_ou = 0.52
         _ou_edge_floored = True
-        if _ou_league_blocked:
+        if _ou_league_ceiling_gated:
+            _gate_reason_ou = (
+                f"OU-LeagueEdgeCeiling: liga '{match_league}' edge {edge_ou:+.1f}% > "
+                f"batas {_ou_league_ceiling:+.1f}% (edge terbalik → abstain)"
+            )
+            logger.info(
+                f"[OU-LeagueEdgeCeiling] {ou_dir} {best_ou_line}: liga '{match_league}' "
+                f"edge={edge_ou:+.1f}% > ceiling={_ou_league_ceiling:+.1f}% → conf 0.52, abstain"
+            )
+        elif _ou_league_blocked:
             _gate_reason_ou = (
                 f"OU-LeagueBlock: liga '{match_league}' diblokir arm "
                 f"(abstain; audit 2026-09-25 non-gated win <50%)"

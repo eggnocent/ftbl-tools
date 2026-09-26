@@ -552,6 +552,41 @@ def test_ou_league_block_abstains_for_listed_league(monkeypatch):
     assert "OU-LeagueBlock" not in (other.get("gate_reason") or "")
 
 
+def test_ou_league_edge_ceiling_gates_high_edge_in_listed_league(monkeypatch):
+    from backend.services import market_service as ms
+
+    probs = _compute_ensemble_markets(1.275, 1.275)
+    monkeypatch.setattr(ms, "_OU_SUPPRESS_LINES_CFG", set())
+    monkeypatch.setattr(ms, "_OU_LEAGUE_BLOCK_CFG", set())
+
+    # Ceiling sangat tinggi → tak ada yang di-gate (perilaku normal).
+    monkeypatch.setattr(ms, "_OU_LEAGUE_EDGE_CEILING_CFG", {"mls": 999.0})
+    hi = ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                   match_league="MLS")["over_under"]
+    assert "OU-LeagueEdgeCeiling" not in (hi.get("gate_reason") or "")
+
+    # Ceiling sangat rendah → pick (edge > ceiling) di-ABSTAIN; garis TIDAK berubah.
+    monkeypatch.setattr(ms, "_OU_LEAGUE_EDGE_CEILING_CFG", {"mls": -999.0})
+    lo = ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                   match_league="MLS")["over_under"]
+    assert lo["line"] == hi["line"]
+    assert lo["gated"] is True
+    assert "OU-LeagueEdgeCeiling" in (lo.get("gate_reason") or "")
+    assert "OU-LeagueEdgeCeiling" in (lo.get("reasoning") or "")
+
+    # Liga di luar daftar tak terpengaruh.
+    other = ms._python_select_markets(probs, None, [], "", "Home", "Away",
+                                      match_league="Serie A")["over_under"]
+    assert "OU-LeagueEdgeCeiling" not in (other.get("gate_reason") or "")
+
+
+def test_parse_league_edge_ceiling():
+    from backend.services.market_service import parse_league_edge_ceiling
+    assert parse_league_edge_ceiling("MLS:0,Liga 1 Peru:5") == {"mls": 0.0, "liga 1 peru": 5.0}
+    assert parse_league_edge_ceiling("") == {}
+    assert parse_league_edge_ceiling("garbage,Serie A:abc") == {}
+
+
 def test_ou_prob_source_blend_changes_reported_probability(monkeypatch):
     from backend.services import market_service as ms
 
