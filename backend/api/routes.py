@@ -10599,6 +10599,8 @@ def eval_toggle(
     ah_near_level_gate: int | None = None,
     dc_ratings_weight: float | None = None,
     dc_nt_weight: float | None = None,
+    ou_league_block: str | None = None,
+    ou_suppress_lines: str | None = None,
 ):
     """
     Update runtime toggle vars untuk backtest sweep.
@@ -10615,6 +10617,8 @@ def eval_toggle(
         TERUKUR di tabel forward-eval (beda dari exclusion BB-only).
     dc_ratings_weight: bobot blend λ DC-ratings liga (0=off … 1=full DC), env DC_RATINGS_WEIGHT
     dc_nt_weight: bobot blend λ DC-ratings NT (0=off … 1=full), env DC_NT_WEIGHT (default 0.75)
+    ou_league_block: daftar liga (dipisah koma) yang O/U-nya di-ABSTAIN dari best_bet
+        (arm seleksi), env OU_LEAGUE_BLOCK. ou_suppress_lines: garis O/U yang di-ABSTAIN, env OU_SUPPRESS_LINES.
     """
     import backend.services.market_service as _ms
     from backend.core.math import dc_ratings as _dcr
@@ -10643,6 +10647,16 @@ def eval_toggle(
     if dc_nt_weight is not None:
         _dcnt.DC_NT_WEIGHT = dc_nt_weight
         changes["dc_nt_weight"] = dc_nt_weight
+    if ou_league_block is not None:
+        _ms._OU_LEAGUE_BLOCK_CFG = {
+            x.strip().lower() for x in ou_league_block.replace(";", ",").split(",") if x.strip()
+        }
+        changes["ou_league_block"] = sorted(_ms._OU_LEAGUE_BLOCK_CFG)
+    if ou_suppress_lines is not None:
+        _ms._OU_SUPPRESS_LINES_CFG = {
+            float(x) for x in ou_suppress_lines.replace(";", ",").split(",") if x.strip()
+        }
+        changes["ou_suppress_lines"] = sorted(_ms._OU_SUPPRESS_LINES_CFG)
     current = {
         "ou_edge_floor":   _ms._OU_EDGE_FLOOR_CFG,
         "ou_market_anchor_lambda": _ms._OU_MARKET_ANCHOR_LAMBDA_CFG,
@@ -10650,6 +10664,8 @@ def eval_toggle(
         "ah_near_level_gate": _ms._AH_NEAR_LEVEL_GATE_CFG,
         "dc_ratings_weight": _dcr.DC_RATINGS_WEIGHT,
         "dc_nt_weight": _dcnt.DC_NT_WEIGHT,
+        "ou_league_block": sorted(_ms._OU_LEAGUE_BLOCK_CFG),
+        "ou_suppress_lines": sorted(_ms._OU_SUPPRESS_LINES_CFG),
     }
     return {"changed": changes, "current": current}
 

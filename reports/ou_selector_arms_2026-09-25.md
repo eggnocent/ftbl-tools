@@ -9,10 +9,11 @@
 - **Arm 1 `OU_SUPPRESS_LINES=3.5` → AKTIF (revisi).** Snapshot paired (n=55) netral,
   tapi **korpus maksimal (n=4312/odds 473)** menunjukkan 3.5 rugi (Under −26% baseline,
   −10.9% unfloor) → abstain-3.5 menolong. Kombinasi keduanya ≈ **+3.2%** (2.5-only unfloor).
-- **Arm 4 `OU_LEAGUE_BLOCK` → SIAP (belum diaktifkan).** Blokir O/U best-bet liga
+- **Arm 4 `OU_LEAGUE_BLOCK` → AKTIF (2026-09-26).** Blokir O/U best-bet liga
   anti-predictive. Korpus: pick terblokir win **47.9%** (n=140) vs portofolio 65.0%;
-  arm menaikkan win 65.0→65.6%, ROI −8.4→−7.3%, Brier 0.2260→0.2235. Rekomendasi isi:
-  `MLS,Liga 1 Peru,Russian Premier League` (Scottish 54.3% **jangan** diblokir).
+  arm menaikkan win 65.0→65.6%, ROI −8.4→−7.3%, Brier 0.2260→0.2235. Isi aktif:
+  `MLS,Liga 1 Peru,Russian Premier League` (Scottish 54.3% **tidak** diblokir).
+  Stack penuh arm2+arm1+arm4 di korpus → ROI **+4.2%** (dari S2 +3.2%).
 
 ## Arm 4 — `OU_LEAGUE_BLOCK` (liga anti-predictive)
 
@@ -29,6 +30,19 @@ Snapshot n=83 hanya memblokir 4 pick (kebetulan profit) → **tak bisa memutuska
 (n=140 terblokir) yang menentukan.
 
 ROLLBACK: kosongkan `OU_LEAGUE_BLOCK` di `.env` lalu restart backend.
+
+**Aktivasi (2026-09-26):** baris `.env` + reload worker (`--reload` memuat ulang saat file
+`.py` berubah → `load_dotenv` membaca ulang `.env`). Verifikasi live via `POST /api/eval/toggle`
+→ `current.ou_league_block = ["liga 1 peru","mls","russian premier league"]`. E2E **MLS 46499**
+(Portland 5-4 Minnesota): `reasoning` memuat
+`[GATED: OU-LeagueBlock: liga 'MLS' diblokir arm (abstain; audit 2026-09-25 non-gated win <50%)]`,
+`best_bet=None`. `/eval/toggle` kini juga menerima `ou_league_block` + `ou_suppress_lines` (live,
+tanpa restart).
+
+**Gotcha operasional:** shell env sesi ini sudah mengekspor `OU_SUPPRESS_LINES=3.5` +
+`OU_EDGE_FLOOR=-999`, dan `find_dotenv()` dari luar repo mengembalikan `''` → skrip scratch
+di `/tmp` HARUS memakai `load_dotenv("/abs/path/.env")`, bukan `load_dotenv()`, atau arm
+`.env` (mis. `OU_LEAGUE_BLOCK`) tak ikut termuat.
 
 ## Korpus maksimal (n=4312; odds 473) — imputasi reasoning via `ou_ab_corpus.py`
 
