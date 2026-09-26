@@ -93,6 +93,16 @@ import ollama
 logger = logging.getLogger(__name__)
 
 
+def _selector_input_snapshot(selection_kwargs: dict) -> dict:
+    """Return an isolated selector input graph for a production or shadow arm.
+
+    The selector writes derived telemetry into its input payload. Every arm
+    must begin from the same pre-selector graph, so a diagnostic arm cannot
+    become an implicit input to a later counterfactual.
+    """
+    return copy.deepcopy(selection_kwargs)
+
+
 def _case5_policy_effect(treatment_identity: dict) -> dict:
     """Case 5 runtime boundary for the bounded arm.
 
@@ -1872,10 +1882,7 @@ def _react_predict(
     # Freeze all 1X2 arms from precisely the same input snapshot.  Legacy stays
     # available for rollback, while the bounded arm is the only candidate that
     # may later be assigned to a canary/full production cohort.
-    _bounded_base_kwargs = dict(_selection_kwargs)
-    _bounded_base_kwargs["poisson_data"] = copy.deepcopy(poisson_data)
-    _bounded_base_kwargs["market_odds"] = copy.deepcopy(market_odds)
-    _bounded_base_kwargs["h2h"] = copy.deepcopy(h2h)
+    _bounded_base_kwargs = _selector_input_snapshot(_selection_kwargs)
     _bounded_base_kwargs.update({
         "turn1_1x2": "",
         "turn1_1x2_conv": "",
@@ -1967,7 +1974,7 @@ def _react_predict(
                 else "GENERIC_UEFA_ONLY"
             ),
         })
-        _alternate_kwargs = dict(_bounded_base_kwargs)
+        _alternate_kwargs = _selector_input_snapshot(_bounded_base_kwargs)
         _alternate_kwargs.update({
             "poisson_data": _alternate_poisson,
             "market_odds": copy.deepcopy(market_odds),
@@ -1997,15 +2004,12 @@ def _react_predict(
         _legacy = copy.deepcopy(_python_base)
         _bounded = copy.deepcopy(_python_base)
     else:
-        _legacy_kwargs = dict(_selection_kwargs)
+        _legacy_kwargs = _selector_input_snapshot(_selection_kwargs)
         _legacy_kwargs["one_x_two_policy_mode"] = "legacy"
         _legacy_kwargs["legacy_diagnostic_authorized"] = True
         _legacy = _python_select_markets(**_legacy_kwargs)
 
-        _bounded_kwargs = dict(_selection_kwargs)
-        _bounded_kwargs["poisson_data"] = copy.deepcopy(poisson_data)
-        _bounded_kwargs["market_odds"] = copy.deepcopy(market_odds)
-        _bounded_kwargs["h2h"] = copy.deepcopy(h2h)
+        _bounded_kwargs = _selector_input_snapshot(_selection_kwargs)
         _bounded_kwargs["one_x_two_policy_mode"] = "bounded"
         _bounded_kwargs["one_x_two_experimental_policy_weight"] = _bounded_settings.experimental_policy_weight
         _bounded = _python_select_markets(**_bounded_kwargs)

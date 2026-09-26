@@ -3449,11 +3449,13 @@ def _python_select_markets(
         # yang ENABLED. Lihat memory project_nt_xconf_divergence_gate.)
         logger.info(
             f"[AH-FwB] DISAGREE: LLM_ah={turn1_ah_side} vs margin={_margin_ah_side} "
-            f"(conv={_llm_conviction}) → routing per edge-bucket (downstream)"
+            f"(ah_conv={turn1_ah_conv or 'unknown'}, verdict_conv={_llm_conviction}) "
+            "→ routing per edge-bucket (downstream)"
         )
     elif _llm_ah_agree:
         logger.info(
-            f"[AH-FwB] LLM+Margin AGREE: {ah_side} (conv={_llm_conviction})"
+            f"[AH-FwB] LLM+Margin AGREE: {ah_side} "
+            f"(ah_conv={turn1_ah_conv or 'unknown'}, verdict_conv={_llm_conviction})"
         )
     else:
         logger.info(f"[AH-FwB] LLM AH side not available → margin only")
