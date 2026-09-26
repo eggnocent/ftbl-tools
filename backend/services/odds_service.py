@@ -209,7 +209,12 @@ def fetch_and_save_odds(match_id: int, db: Session) -> int:
     return saved
 
 
-def get_odds_summary(match_id: int, db: Session) -> dict | None:
+def get_odds_summary(
+    match_id: int,
+    db: Session,
+    *,
+    as_of: datetime | None = None,
+) -> dict | None:
     """
     Return ringkasan odds yang diformat untuk Ollama prompt.
     {
@@ -223,7 +228,17 @@ def get_odds_summary(match_id: int, db: Session) -> dict | None:
         "bookmaker_count": N,
     }
     """
-    odds = db.query(MatchOdds).filter(MatchOdds.match_id == match_id).all()
+    query = db.query(MatchOdds).filter(MatchOdds.match_id == match_id)
+    if as_of is not None:
+        # Historical callers pass an UTC-naive cutoff because MatchOdds is
+        # stored UTC-naive.  Unknown timestamps are deliberately excluded: a
+        # quote whose observation time cannot be proven pre-kickoff is not
+        # admissible execution/market evidence.
+        query = query.filter(
+            MatchOdds.fetched_at.isnot(None),
+            MatchOdds.fetched_at <= as_of,
+        )
+    odds = query.all()
     if not odds:
         return None
 

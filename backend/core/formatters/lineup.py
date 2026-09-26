@@ -320,6 +320,31 @@ def _format_lineup_section(
         return ""
 
     lines = ["── LINEUP & KONDISI ──"]
+
+    def _fmt_missing(p):
+        kind = "inj" if "inj" in p.get("type", "").lower() else (
+            "sus" if "sus" in p.get("type", "").lower() else "doubt"
+        )
+        parts = []
+        if p.get("goals") is not None:
+            parts.append(f"{p['goals']}G")
+        if p.get("assists") is not None:
+            parts.append(f"{p['assists']}A")
+        if p.get("rating") is not None:
+            parts.append(f"★{p['rating']}")
+        stats_str = f" [{'/'.join(parts)}]" if parts else ""
+        return f"{p['name']}({kind}{stats_str})"
+
+    has_context_only = any(
+        (lineup or {}).get("availability_confidence") == "context_only"
+        and (lineup or {}).get("context_missing")
+        for lineup in (home_lineup, away_lineup)
+    )
+    if has_context_only:
+        lines.append(
+            "UNCONFIRMED AVAILABILITY: no confirmed XI or formation for the side below; "
+            "these reports must not be treated as confirmed absences or a primary directional signal."
+        )
     for team, lineup, side in [
         (home_team, home_lineup, "HOME"),
         (away_team, away_lineup, "AWAY"),
@@ -329,25 +354,20 @@ def _format_lineup_section(
         formation = lineup.get("formation") or "?"
         missing   = lineup.get("missing", [])
         starting  = lineup.get("starting", [])
+        context_missing = lineup.get("context_missing", [])
+
+        if lineup.get("availability_confidence") == "context_only":
+            lines.append(f"{side} {team}: XI/formation unconfirmed")
+            if context_missing:
+                miss_str = ", ".join(_fmt_missing(p) for p in context_missing[:8])
+                lines.append(f"  Availability context only: {miss_str}")
+            continue
 
         # Nama pemain starting XI (singkat)
         xi_names = ", ".join(p["name"] for p in starting[:11]) if starting else "N/A"
         lines.append(f"{side} {team} [{formation}]: {xi_names}")
 
         if missing:
-            def _fmt_missing(p):
-                kind = "inj" if "inj" in p.get("type", "").lower() else (
-                    "sus" if "sus" in p.get("type", "").lower() else "doubt"
-                )
-                parts = []
-                if p.get("goals") is not None:
-                    parts.append(f"{p['goals']}G")
-                if p.get("assists") is not None:
-                    parts.append(f"{p['assists']}A")
-                if p.get("rating") is not None:
-                    parts.append(f"★{p['rating']}")
-                stats_str = f" [{'/'.join(parts)}]" if parts else ""
-                return f"{p['name']}({kind}{stats_str})"
             miss_str = ", ".join(_fmt_missing(p) for p in missing[:8])
             lines.append(f"  ⚠ Absen: {miss_str}")
 

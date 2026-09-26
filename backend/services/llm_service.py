@@ -931,8 +931,23 @@ def _build_turn1_prompt(
 
     home_form_str = (home_lineup.get("formation") or "?") if home_lineup else "?"
     away_form_str = (away_lineup.get("formation") or "?") if away_lineup else "?"
-    lineup_note   = f"Formations: {home_team} {home_form_str} vs {away_team} {away_form_str}. Analyze tactical matchup and key absences impact." \
-                    if (home_lineup or away_lineup) else "No lineup data available yet."
+    _context_only_availability = any(
+        (lineup or {}).get("availability_confidence") == "context_only"
+        for lineup in (home_lineup, away_lineup)
+    )
+    if _context_only_availability:
+        lineup_note = (
+            "No confirmed starting XI or formation exists for at least one side. "
+            "Treat any availability context as weak context only, not as a confirmed absence "
+            "or a primary directional signal."
+        )
+    elif home_lineup or away_lineup:
+        lineup_note = (
+            f"Formations: {home_team} {home_form_str} vs {away_team} {away_form_str}. "
+            "Analyze tactical matchup and key absences impact."
+        )
+    else:
+        lineup_note = "No lineup data available yet."
 
     # Footer output: structured (json_schema) vs legacy (4 baris + conviction).
     # Root-cause fix konflik instruksi: footer legacy dulu cuma 3 baris TANPA conviction
@@ -964,6 +979,8 @@ ANALYSIS GUIDE (use numbers from data above):
 2. MOMENTUM: Off/Def momentum % — who is trending up or down in last 5?
 3. H2H + FORM: Who dominates recent meetings? Any clean sheet or scoring streaks?
 4. KEY FACTOR: {lineup_note} Any absences or tactical mismatch that shifts the balance?
+
+H2H GROUNDING (mandatory): Each listed H2H row explicitly names home team, score, and away team. State only venue/result facts explicitly present in those rows. Do not move a score to another venue, invent an additional home/away meeting, or describe venue-specific dominance not supported by the listed matches. If the listed rows do not establish a venue claim, say it is unavailable.
 
 {_footer}"""
 

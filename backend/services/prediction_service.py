@@ -61,6 +61,54 @@ from backend.core.prediction.prior_xg_resolver import native_xg_rates, resolve_p
 logger = logging.getLogger(__name__)
 
 
+def _legacy_lineup_context(row) -> tuple[dict | None, dict | None]:
+    """Decode legacy Sofascore lineup without promoting absence-only rows.
+
+    The legacy table stores arrays as JSON text.  In particular, ``"[]"`` is
+    truthy in Python, which previously made an event-id/absence-only row look
+    like a confirmed lineup.  Keep such availability information visible to
+    the LLM as context, but exclude it from the confirmed-XI/player-lambda
+    path unless that *team* has a formation or at least one named starter.
+    """
+    import json
+
+    def _list(value) -> list[dict]:
+        if isinstance(value, list):
+            return value
+        try:
+            decoded = json.loads(value or "[]")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return []
+        return decoded if isinstance(decoded, list) else []
+
+    def _side(formation, starters, bench, missing) -> dict | None:
+        starter_list = _list(starters)
+        missing_list = _list(missing)
+        confirmed = bool(formation or starter_list)
+        if not confirmed and not missing_list:
+            return None
+        payload = {
+            "formation": formation,
+            "starting": starter_list,
+            "bench": _list(bench),
+            "availability_confidence": "confirmed_lineup" if confirmed else "context_only",
+        }
+        if confirmed:
+            payload["missing"] = missing_list
+        else:
+            # Preserve it for transparent LLM context only.  `missing` stays
+            # empty, so absence ownership/player module cannot amplify an
+            # unconfirmed legacy row into a lambda adjustment.
+            payload["missing"] = []
+            payload["context_missing"] = missing_list
+        return payload
+
+    return (
+        _side(row.home_formation, row.home_starting, row.home_bench, row.home_missing),
+        _side(row.away_formation, row.away_starting, row.away_bench, row.away_missing),
+    )
+
+
 def _player_module_lambda_skip_reasons(*, apply_enabled: bool, status: str | None,
                                        has_adj_lambda: bool) -> list[str]:
     """Return the real per-team reason a player multiplier was not injected."""
@@ -1376,13 +1424,20 @@ class PredictionService:
         # 6. Pakai odds yang sudah ada di DB; fetch hanya jika belum ada (skip saat backtest)
         existing_odds = self.db.query(MatchOdds).filter(MatchOdds.match_id == match_id).first()
         if existing_odds and backtest:
-            # `get_odds_summary` intentionally selects the newest quote per
-            # line for live use.  It has no as-of selector, so using it here
-            # could pull a closing/post-event quote into a historical replay.
-            # Until a PIT quote reader is supplied, historical replay is
-            # conservative and treats the market as unavailable.
-            logger.info("  [5/8] Backtest mode — existing live odds excluded (no PIT quote reader)")
-            market_odds = None
+            # MatchOdds timestamps are UTC-naive whereas Match.match_date is
+            # WIB-naive. `_kickoff_availability` is the already-normalised UTC
+            # cutoff built above.  This admits only a quote we can prove was
+            # observed pre-kickoff; later closing/post-event quotes stay out of
+            # a historical prediction.
+            market_odds = odds_service.get_odds_summary(
+                match_id,
+                self.db,
+                as_of=_kickoff_availability,
+            )
+            logger.info(
+                "  [5/8] Backtest mode — PIT odds %s",
+                "found" if market_odds else "unavailable",
+            )
         elif existing_odds:
             logger.info(f"  [5/8] Odds sudah ada di DB, skip fetch")
             market_odds = odds_service.get_odds_summary(match_id, self.db)
@@ -1424,26 +1479,9 @@ class PredictionService:
                     MatchLineup.scraped_at.isnot(None),
                     MatchLineup.scraped_at <= _availability_cutoff,
                 ).first()
-                # Abaikan stub row (cuma sofascore_event_id dari odds-resolve, belum ada
-                # data lineup aktual) — kalau tidak, LLM dikasih lineup kosong "? vs ?".
-                _has_lineup_data = lineup_row and (
-                    lineup_row.home_formation or lineup_row.home_starting
-                    or lineup_row.away_formation or lineup_row.away_starting
-                )
-                if _has_lineup_data:
-                    import json as _json
-                    home_lineup = {
-                        "formation": lineup_row.home_formation,
-                        "starting":  _json.loads(lineup_row.home_starting or "[]"),
-                        "bench":     _json.loads(lineup_row.home_bench    or "[]"),
-                        "missing":   _json.loads(lineup_row.home_missing  or "[]"),
-                    }
-                    away_lineup = {
-                        "formation": lineup_row.away_formation,
-                        "starting":  _json.loads(lineup_row.away_starting or "[]"),
-                        "bench":     _json.loads(lineup_row.away_bench    or "[]"),
-                        "missing":   _json.loads(lineup_row.away_missing  or "[]"),
-                    }
+                if lineup_row:
+                    home_lineup, away_lineup = _legacy_lineup_context(lineup_row)
+                if home_lineup or away_lineup:
                     _lineup_src = "sofascore_legacy"
 
             if home_lineup or away_lineup:
@@ -5191,8 +5229,13 @@ class PredictionService:
         )
         if available_as_of is not None:
             query = query.filter(
-                Match.updated_at.isnot(None),
-                Match.updated_at <= available_as_of,
+                # `updated_at` is mutable: fixture reconciliation can touch it
+                # months after a match while its pre-existing MatchStatistics
+                # remain valid PIT evidence.  `created_at` is the legacy
+                # first-observed boundary; the statistics row keeps its own
+                # (separate) availability filter in `statistics_join` above.
+                Match.created_at.isnot(None),
+                Match.created_at <= available_as_of,
             )
         rows = query.order_by(Match.match_date.desc()).all()
         if not rows:
@@ -5355,7 +5398,12 @@ class PredictionService:
         log_result: bool = False,
         available_as_of: datetime | None = None,
     ) -> dict:
-        season = self._resolve_season(match.league)
+        # A replay can run after the competition rolls over.  Its aggregate
+        # must follow the fixture's recorded season, not today's read season.
+        # `match.season` is canonical for normal league fixtures; fall back to
+        # the runtime resolver only for older rows that genuinely lack it.
+        match_season = str(match.season or "").strip() or None
+        season = match_season or self._resolve_season(match.league)
         if season is None or season in _SENTINEL_SEASONS:
             return stats
         # Statistik bisa datang dari kompetisi LAIN: untuk laga cup,
@@ -5370,7 +5418,11 @@ class PredictionService:
         stats_league = str(stats.get("stats_source") or "") or match.league
         if stats_league.startswith(("arbitrated:", "diagnostic:")):
             stats_league = stats.get("stats_competition") or stats.get("league") or match.league
-        season_for_stats = self._resolve_season(stats_league) or season
+        season_for_stats = (
+            match_season
+            if stats_league == match.league and match_season
+            else (self._resolve_season(stats_league) or season)
+        )
         if stats_league != match.league:
             logger.info(
                 "       [SeasonScope] %s: agregat PIT & baseline mengikuti '%s' "
@@ -5627,8 +5679,11 @@ class PredictionService:
             query = query.filter(Match.match_date < cutoff_at)
         if available_as_of is not None:
             query = query.filter(
-                Match.updated_at.isnot(None),
-                Match.updated_at <= available_as_of,
+                # A later fixture sync must not erase an xG observation that
+                # was available pre-cutoff.  Fixture first observation and
+                # xG observation are independent provenance boundaries.
+                Match.created_at.isnot(None),
+                Match.created_at <= available_as_of,
                 MatchStatistics.updated_at.isnot(None),
                 MatchStatistics.updated_at <= available_as_of,
             )

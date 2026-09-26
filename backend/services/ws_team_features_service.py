@@ -701,9 +701,38 @@ def get_h2h_records(home_team: str, away_team: str, db=None, n_last: int = 10,
             from difflib import SequenceMatcher
 
             def _matches(stored: str | None, requested: str) -> bool:
-                return SequenceMatcher(
-                    None, (stored or "").lower(), requested.lower()
-                ).ratio() >= 0.70
+                """Allow spelling variants, never a match on a shared generic suffix.
+
+                ``Bolton Wanderers`` and ``Wolverhampton Wanderers`` score 0.77
+                with a whole-string similarity check.  The only shared token is
+                the generic suffix ``Wanderers``, so treating that as an identity
+                match injects another club's H2H into both prompt and features.
+                A fallback is optional evidence: returning no H2H is safer than
+                fabricating a team-pair history.
+                """
+                import re
+
+                def _tokens(value: str | None) -> set[str]:
+                    generic = {
+                        "a", "ac", "afc", "as", "cf", "club", "de", "fc",
+                        "sc", "the", "town", "united", "city", "wanderers",
+                        "rovers", "athletic", "albion", "hotspur",
+                    }
+                    return {
+                        token for token in re.findall(r"[a-z0-9]+", (value or "").lower())
+                        if token not in generic
+                    }
+
+                stored_text = (stored or "").lower()
+                requested_text = requested.lower()
+                if stored_text == requested_text:
+                    return True
+                # Similarity alone may be driven entirely by a suffix such as
+                # "United" or "Wanderers".  Demand at least one team-specific
+                # token before accepting a fuzzy spelling variant.
+                if not (_tokens(stored) & _tokens(requested)):
+                    return False
+                return SequenceMatcher(None, stored_text, requested_text).ratio() >= 0.70
 
             candidate_query = _db.query(HeadToHead)
             if cutoff_at is not None:
