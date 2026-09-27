@@ -4098,7 +4098,9 @@ def _python_select_markets(
             )
         else:
             conf_ah = 0.52
-            _gate_reason_ah = f"AH-Gate: tier MED/LOW collapsed (edge {edge_ah:+.1f}%/pct {best_ah_pct:.1f}% di bawah carve-out)"
+            _gate_reason_ah = _gate_reason_ah or (
+                f"AH-Gate: tier MED/LOW collapsed (edge {edge_ah:+.1f}%/pct {best_ah_pct:.1f}% di bawah carve-out)"
+            )
             logger.info(
                 f"[AH-Gate] MED/LOW tier collapsed: {_old_conf_ah:.3f}→0.52 "
                 f"(edge={edge_ah:+.1f}% pct={best_ah_pct:.1f}% below carve-out threshold)"
