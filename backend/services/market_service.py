@@ -352,6 +352,15 @@ _OU_LEAGUE_BLOCK_CFG = {
     if x.strip()
 }
 
+# AH_COINFLIP_ABSTAIN_MARGIN: ambang |expected_margin| (gol) di bawah mana AH ABSTAIN
+# (conf 0.52, keluar best_bet) alih-alih memilih favorit marginal di garis dangkal.
+# Arm SELEKSI (default off = 0). Dasar (audit 2026-09-27, n=121 Tier A, LLM off):
+# margin ≈ 0 → "favorite -0.25" menang ~43% + draw ~30% → hit-rate boolean ~45%,
+# tapi stake-weighted (ah_settlement) ~52% — jadi abstain menyisakan pick ber-
+# conviction lebih tinggi, bukan menyelamatkan pick buruk. Diukur stake-weighted,
+# bukan boolean. Set mis. "0.15" untuk mengaktifkan arm.
+_AH_COINFLIP_ABSTAIN_MARGIN = float(os.environ.get("AH_COINFLIP_ABSTAIN_MARGIN", "0"))
+
 
 def parse_league_edge_ceiling(raw: str) -> dict[str, float]:
     """Parse "Liga:max_edge,Liga2:max_edge2" → {liga_lower: max_edge}.
@@ -3832,7 +3841,18 @@ def _python_select_markets(
             "" if _AH_SNAP_LEGACY else " (sesudah snap → sisi ini tak dikuotasi sama sekali)",
         )
     conf_ah = _calibrate_confidence(best_ah_pct, edge=edge_ah, market="asian_handicap")
-    if edge_ah < 0:
+    _ah_coinflip_abstained = False
+    if _AH_COINFLIP_ABSTAIN_MARGIN > 0 and _abs_margin < _AH_COINFLIP_ABSTAIN_MARGIN:
+        _ah_coinflip_abstained = True
+        conf_ah = 0.52
+        _gate_reason_ah = (
+            f"AH-Coinflip-Abstain: |margin|={_abs_margin:.3f} < {_AH_COINFLIP_ABSTAIN_MARGIN}"
+        )
+        logger.info(
+            f"[AH-Coinflip-Abstain] |margin|={_abs_margin:.3f} < {_AH_COINFLIP_ABSTAIN_MARGIN} "
+            f"→ conf 0.52, abstain dari AH (arm)"
+        )
+    elif edge_ah < 0:
         conf_ah = min(conf_ah, 0.52)
         _gate_reason_ah = f"AH edge negatif vs pasar ({edge_ah:+.1f}%)"
 
@@ -4150,6 +4170,7 @@ def _python_select_markets(
     result_ah = {
         "direction_policy_version": ah_direction_policy,
         "direction_available": _ah_direction_available,
+        "coinflip_abstained": _ah_coinflip_abstained,
         "side": ah_side, "line": best_ah_line, "confidence": conf_ah,
         "target_line": _ah_target_line,
         "was_snapped": bool(_ah_snapped_from),
