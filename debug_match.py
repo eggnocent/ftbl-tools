@@ -32,6 +32,10 @@ load_dotenv()  # HARUS sebelum import backend.* — llm_provider.py baca env var
                 # DeepSeek. routes.py sudah load_dotenv() sejak awal; debug_match.py (dibuat
                 # belakangan sebagai tracer standalone) luput.
 
+# Izinkan backtest dan --llm untuk match selesai melewati deadline prematch.
+# persist=False di bawah menjaga hasil tracer tetap di luar korpus prediksi.
+os.environ["PREMATCH_TEMPORAL_GATE_OFF"] = "1"
+
 # marker baris log yang termasuk "rantai λ" (urut emisi = urut transformasi)
 _LAM_MARKERS = (
     "λ", "[Cup-", "[HA-Cal]", "[LeagueEff]", "[NT-Shrink]", "[OffEff]",
