@@ -3182,6 +3182,10 @@ def _python_select_markets(
     # BTTS Yes + Under 2.5 hanya valid untuk skor persis 1-1.
     # Jika P(1-1) rendah → kombinasi ini "phantom edge" yang menghasilkan 25% accuracy.
     # Fix: jika P(1-1) < 8%, flip pick dengan edge lebih lemah.
+    # `_cross_market_narrow_capped` dicatat agar cap 0.57 narrow ikut di-re-enforce
+    # pasca-Platt (pola `_post_platt_market_caps`), bukan diregangkan Platt — sama
+    # konvensinya dengan cap epistemik data-poor/early-season/NT.
+    _cross_market_narrow_capped = False
     if "cross_market" not in _ou_rules and pick_btts == "Yes" and ou_dir == "Under" and best_ou_line == "2.5":
         _top_scores = poisson_data.get("top_scores") or []
         _p_1_1_raw = poisson_data.get("p_1_1_pct")
@@ -3364,6 +3368,7 @@ def _python_select_markets(
             logger.info(
                 f"[Cross-market] BTTS Yes + Under 2.5 detected, P(1-1)={_p_1_1:.1f}%"
             )
+            _cross_market_narrow_capped = True
             conf_btts = min(conf_btts, 0.57)
             conf_ou = min(conf_ou, 0.57)
             result_btts["confidence"] = conf_btts
@@ -4765,6 +4770,11 @@ def _python_select_markets(
     # capnya tidak pernah ada dalam dua salinan yang bisa drift — pelajaran
     # `_XGA_LEAGUES` dan `_lam_source`.
     _post_platt_market_caps: dict[str, float] = {}
+    if _cross_market_narrow_capped:
+        # Cross-market narrow cap (0.57) adalah cap epistemik per-market seperti
+        # EdgeCap/Cup-E — wajib bertahan melewati Platt.  Dulu tidak terdaftar di
+        # sini, jadi Platt meregangkannya kembali (mis. OU 0.57 → ~0.64).
+        _post_platt_market_caps.update({"over_under": 0.57, "btts": 0.57})
 
     def _record_market_cap(_m: str, _c: float) -> None:
         _prev = _post_platt_market_caps.get(_m)

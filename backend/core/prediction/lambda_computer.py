@@ -138,7 +138,11 @@ def compute_legacy_lambda(
         and _xg_h is not None
         and home_stats.get("adj_lambda") is None
     ):
-        _off_eff_h = evaluate_offensive_efficiency(_gf_h, _xg_h)
+        _off_eff_h = evaluate_offensive_efficiency(
+            _gf_h, _xg_h,
+            score_matches=home_stats.get("matches_played"),
+            xg_matches=home_stats.get("_current_xg_matches"),
+        )
         if _off_eff_h.applied:
             _ph = lam_home
             lam_home = round(lam_home * _off_eff_h.factor, 3)
@@ -154,7 +158,11 @@ def compute_legacy_lambda(
         and _xg_a is not None
         and away_stats.get("adj_lambda") is None
     ):
-        _off_eff_a = evaluate_offensive_efficiency(_gf_a, _xg_a)
+        _off_eff_a = evaluate_offensive_efficiency(
+            _gf_a, _xg_a,
+            score_matches=away_stats.get("matches_played"),
+            xg_matches=away_stats.get("_current_xg_matches"),
+        )
         if _off_eff_a.applied:
             _pa = lam_away
             lam_away = round(lam_away * _off_eff_a.factor, 3)
@@ -228,16 +236,49 @@ def compute_legacy_lambda(
         meta["steps"].append({"name": "l5_defensive_momentum_disabled",
                               "reason": "INSUFFICIENT_CURRENT_SEASON_XG"})
 
-    # Step 7: DC ratings blend
+    # Step 7: DC ratings blend (production parity: adaptive NT weight + league guard).
+    # llm_service.predict_match applies both the DC-NT adaptive weight and, for
+    # league DC, `guard_dc_lambdas` (ratio clamp + reliability ramp + total cap)
+    # according to DC_LEAGUE_GUARD_MODE.  Replicating only the unguarded legacy
+    # blend here made shadow/audit λ drift from production (measured mean 0.46
+    # goals, max 2.0, across league matches with apps<8).  Keep the two paths on
+    # the same code so a guard-mode change cannot silently fork them again.
     _dc_w = home_stats.get("dc_blend_w")
     _dc_lh = home_stats.get("dc_lambda")
     _dc_la = away_stats.get("dc_lambda")
+    _dc_source = home_stats.get("dc_source")
     if _dc_w and _dc_lh is not None and _dc_la is not None:
+        if _dc_source == "nt":
+            _dc_lh_f, _dc_la_f = float(_dc_lh), float(_dc_la)
+            if _dc_lh_f > 0 and _dc_la_f > 0:
+                _dc_ratio_nt = max(_dc_lh_f, _dc_la_f) / max(0.01, min(_dc_lh_f, _dc_la_f))
+                if _dc_ratio_nt >= 5.0:
+                    _dc_w = min(0.90, _dc_w + 0.15)
+                elif _dc_ratio_nt >= 3.0:
+                    _dc_w = min(0.85, _dc_w + 0.10)
         _pre_h, _pre_a = lam_home, lam_away
-        lam_home = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
-        lam_away = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)
+        _legacy_h = round((1 - _dc_w) * lam_home + _dc_w * float(_dc_lh), 3)
+        _legacy_a = round((1 - _dc_w) * lam_away + _dc_w * float(_dc_la), 3)
+        if _dc_source == "league":
+            from backend.core.math import dc_ratings as _dcr
+            if _dcr.DC_LEAGUE_GUARD_MODE != "legacy":
+                _guarded_h, _guarded_a, _guard_meta = _dcr.guard_dc_lambdas(
+                    lam_home, lam_away, float(_dc_lh), float(_dc_la),
+                    int(home_stats.get("dc_apps") or 0),
+                    int(away_stats.get("dc_apps") or 0),
+                    float(_dc_w),
+                )
+                if _dcr.DC_LEAGUE_GUARD_MODE == "on":
+                    lam_home, lam_away = _guarded_h, _guarded_a
+                else:
+                    lam_home, lam_away = _legacy_h, _legacy_a
+            else:
+                lam_home, lam_away = _legacy_h, _legacy_a
+        else:
+            lam_home, lam_away = _legacy_h, _legacy_a
         meta["steps"].append({"name": "dc_ratings_blend", "dc_w": _dc_w,
                                "dc_lambda_home": _dc_lh, "dc_lambda_away": _dc_la,
+                               "dc_source": _dc_source,
                                "home_before": _pre_h, "home_after": lam_home,
                                "away_before": _pre_a, "away_after": lam_away})
 

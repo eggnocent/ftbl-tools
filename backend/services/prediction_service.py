@@ -57,6 +57,7 @@ from backend.core.prediction.seasonal_stats_blend import (
     prior_season_key,
 )
 from backend.core.prediction.prior_xg_resolver import native_xg_rates, resolve_prior_xg
+from backend.core.prediction.xg_quality import assess_xg_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -476,8 +477,9 @@ class PredictionService:
                  Default = not backtest. CATATAN: mode no-persist memanggil
                  db.rollback() di akhir → perubahan session yang BELUM di-commit
                  (termasuk milik caller, mis. baris sentinel harness) akan hilang;
-                 commit dulu sebelum memanggil. Odds (`fetch_and_save_odds`) TIDAK
-                 ikut di-gate persist — hanya di-skip saat backtest=True.
+                 commit dulu sebelum memanggil. Odds adalah prasyarat yang sudah
+                 dikumpulkan oleh tahap scrape 1xBet sebelum prediksi; pipeline
+                 ini hanya membaca snapshot tersebut dan tidak pernah fetch odds.
                  (isolasi: backtest/eksperimen TIDAK menimpa state produksi — dulu setiap
                  run backtest menghapus prediksi+AccuracyLog lama match tsb → meracuni
                  korpus kalibrasi/Platt/prior). Regenerasi korpus yang DISENGAJA
@@ -1421,7 +1423,10 @@ class PredictionService:
             else:
                 logger.info(f"  [Cup-D] No first leg found — likely leg 1 or domestic single-match cup")
 
-        # 6. Pakai odds yang sudah ada di DB; fetch hanya jika belum ada (skip saat backtest)
+        # 6. Odds 1xBet adalah prasyarat pre-prediction yang dimiliki scrape job
+        # / endpoint refresh. Prediction wajib read-only terhadap `match_odds`:
+        # jangan fetch diam-diam di sini karena ia dapat mengganti snapshot yang
+        # sudah dikunci untuk keputusan dan membuat urutan scrape→predict kabur.
         existing_odds = self.db.query(MatchOdds).filter(MatchOdds.match_id == match_id).first()
         if existing_odds and backtest:
             # MatchOdds timestamps are UTC-naive whereas Match.match_date is
@@ -1439,20 +1444,17 @@ class PredictionService:
                 "found" if market_odds else "unavailable",
             )
         elif existing_odds:
-            logger.info(f"  [5/8] Odds sudah ada di DB, skip fetch")
+            logger.info("  [5/8] Membaca snapshot odds pra-prediksi dari DB (tanpa fetch)")
             market_odds = odds_service.get_odds_summary(match_id, self.db)
         elif backtest:
-            logger.info(f"  [5/8] Backtest mode — skip odds fetch")
+            logger.info("  [5/8] Backtest mode — snapshot odds pra-prediksi tidak tersedia")
             market_odds = None
         else:
-            logger.info(f"  [5/8] Fetching odds...")
-            try:
-                odds_service.fetch_and_save_odds(match_id, self.db)
-                market_odds = odds_service.get_odds_summary(match_id, self.db)
-                logger.info(f"       Odds → {'found' if market_odds else 'none'}")
-            except Exception as e:
-                logger.warning(f"       Odds fetch failed (non-critical): {e}")
-                market_odds = None
+            logger.info(
+                "  [5/8] Snapshot odds pra-prediksi belum tersedia — "
+                "prediction lanjut tanpa odds; refresh 1xBet harus dilakukan sebelum predict"
+            )
+            market_odds = None
 
         # 7. Load lineup dari Sofascore (jika sudah discrape)
         logger.info(f"  [6/8] Loading lineup...")
@@ -2401,6 +2403,12 @@ class PredictionService:
         mode = result.get("prediction_mode", "single_shot")
         logger.info(f"       LLM → done (mode={mode})")
 
+        # Quality must reach readiness BEFORE publishing/ranking Best Bet.
+        _dq_obj = self._assess_data_quality(
+            home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
+        )
+        result["data_quality"] = _dq_obj
+
         # Simpan keputusan selector sebelum readiness memutuskan apakah ia boleh
         # dipublikasikan sebagai Best Bet aktif. Ini membedakan "tidak ada kandidat"
         # dari "kandidat ada tetapi ditahan karena odds/identitas/probabilitas inti".
@@ -2923,11 +2931,9 @@ class PredictionService:
         # → setiap run backtest/eksperimen menimpa Match.best_bet produksi (kolom yang
         # dibaca UI), termasuk MENGHAPUSNYA (best_bet=None) saat run itu tak menghasilkan
         # BB. Guard `if not persist` di langkah 9 hanya melindungi Prediction/AccuracyLog.
-        # Cakupan jujur: ini menutup kebocoran di kolom Match, BUKAN menjadikan no-persist
-        # bebas-tulis sepenuhnya — `fetch_and_save_odds` (langkah 5) masih delete-then-
-        # insert `match_odds` + commit sendiri pada kombinasi `persist=False,
-        # backtest=False` (jalur `POST /predict?persist=false`, `debug_match.py` untuk
-        # match upcoming).
+        # Cakupan jujur: ini menutup kebocoran di kolom Match dan MatchOdds.
+        # Snapshot odds hanya dibaca; pengambilan/penulisan hidup di workflow
+        # scrape pra-prediksi.
         import json as _json
         best_bet = result.get("best_bet")
         suppressed_best_bet = result.get("best_bet_suppressed")
@@ -3042,9 +3048,6 @@ class PredictionService:
             )
 
         # Inject data_quality ke feature_snapshot dan persist snapshots
-        _dq_obj = self._assess_data_quality(
-            home_stats, away_stats, market_odds, home_lineup, away_lineup, match.league
-        )
         if _feature_snapshot:
             _feature_snapshot["data_quality"] = {
                 "tier": _dq_obj.get("tier"),
@@ -3054,6 +3057,8 @@ class PredictionService:
                 "has_xg": _dq_obj.get("has_xg"),
                 "has_odds": _dq_obj.get("has_odds"),
                 "nb_active": _dq_obj.get("nb_active"),
+                "xg_evidence": _dq_obj.get("xg_evidence", {}),
+                "xg_gate": _dq_obj.get("xg_gate", {}),
                 "graph_audit_result": _audit_snapshot.get("graph_audit_result"),
                 "prediction_audit_result": _audit_snapshot.get("prediction_audit_result"),
                 "prediction_audit_policy": _audit_snapshot.get("prediction_audit_policy"),
@@ -3334,6 +3339,11 @@ class PredictionService:
             f"       DataQuality → {_dq['tier'].upper()} | λ:{_dq['lambda_source']['home']}/"
             f"{_dq['lambda_source']['away']} mp_min={_dq['min_matches']} "
             f"odds={'✓' if _dq['has_odds'] else '✗'} xg={'✓' if _dq['has_xg'] else '✗'}"
+            + " | " + " ".join(
+                f"{side}_xg_n={evidence['sample_matches']}/{evidence['score_matches']} "
+                f"age_days={evidence['age_days']}"
+                for side, evidence in _dq["xg_evidence"].items()
+            )
             + (f" | issues: {'; '.join(_dq['issues'])}" if _dq["issues"] else "")
         )
 
@@ -4967,6 +4977,7 @@ class PredictionService:
         d = {
             "league": stats.league,
             "stats_source": stats_source,
+            "season": stats.season,
             "matches_played": stats.matches_played,
             "sc_matches_played": stats.matches_played,
             "goals_for": stats.goals_for,
@@ -5046,6 +5057,7 @@ class PredictionService:
             "sc_penalties_taken":         getattr(stats, "sc_penalties_taken",         None),
             "sc_free_kick_goals":         getattr(stats, "sc_free_kick_goals",         None),
             "sc_free_kick_shots":         getattr(stats, "sc_free_kick_shots",         None),
+            "sc_free_kicks_pm":           getattr(stats, "sc_free_kicks_pm",           None),
             "sc_goals_inside_box":        getattr(stats, "sc_goals_inside_box",        None),
             "sc_shots_inside_box":        getattr(stats, "sc_shots_inside_box",        None),
             "sc_goals_outside_box":       getattr(stats, "sc_goals_outside_box",       None),
@@ -5067,8 +5079,11 @@ class PredictionService:
             "sc_errors_leading_to_goal":  getattr(stats, "sc_errors_leading_to_goal",  None),
             "sc_penalties_committed":     getattr(stats, "sc_penalties_committed",     None),
             "sc_penalty_goals_conceded":  getattr(stats, "sc_penalty_goals_conceded",  None),
+            "sc_clearances_off_line":     getattr(stats, "sc_clearances_off_line",     None),
+            "sc_last_man_tackles":        getattr(stats, "sc_last_man_tackles",        None),
             "sc_duels_won_pm":            getattr(stats, "sc_duels_won_pm",            None),
             "sc_duels_won_pct":           getattr(stats, "sc_duels_won_pct",           None),
+            "sc_ground_duels_won_pct":    getattr(stats, "sc_ground_duels_won_pct",    None),
             "sc_aerial_duels_won_pm":     getattr(stats, "sc_aerial_duels_won_pm",     None),
             "sc_aerial_duels_won_pct":    getattr(stats, "sc_aerial_duels_won_pct",    None),
             "sc_possession_lost_pm":      getattr(stats, "sc_possession_lost_pm",      None),
@@ -5099,8 +5114,48 @@ class PredictionService:
                 d[_key] = None
             logger.info("       [XG-Provenance] generic goals proxy removed for %s", team_name)
 
-        # Tier-B Sofascore aggregates are real xG, not a goals proxy.  Promote
-        # them only when the generic provider did not supply that metric.
+        # Tier-A current-season xG is authoritative from WhoScored. Source
+        # arbitration is still in legacy mode on this prediction path, so apply
+        # the Tier-A provider priority here before the legacy per-metric
+        # Sofascore promotion below. Require a complete, competition-matched
+        # pair from the requested season; never relabel a prior-season row as
+        # current-season WhoScored evidence.
+        _requested_stats_season = season or self._resolve_season(league)
+        _ws_xg = _xg_or_none(d.get("ws_xg_per_match"))
+        _ws_xga = _xg_or_none(d.get("ws_xga_per_match"))
+        _ws_apps = int(d.get("ws_xg_apps") or 0)
+        _ws_competition = str(d.get("ws_xg_competition") or "").strip()
+        _use_current_tier_a_whoscored = (
+            stats.league in TIER_A_LEAGUES
+            and stats.league == league
+            and _requested_stats_season is not None
+            and str(d.get("season") or "") == str(_requested_stats_season)
+            and _ws_competition == stats.league
+            and _ws_apps >= 2
+            and _ws_xg is not None
+            and _ws_xga is not None
+        )
+        if _use_current_tier_a_whoscored:
+            # Select the provider as a pair so xG and xGA cannot come from
+            # different sources merely because one generic field was empty.
+            d["xg_per_match"] = _ws_xg
+            d["xga_per_match"] = _ws_xga
+            # Team-level WhoScored rates do not carry venue splits. Use the
+            # selected overall pair as a neutral current-season venue baseline
+            # so the per-metric prior fallback cannot reintroduce last season's
+            # (possibly SofaScore) home/away rates into the λ chain.
+            d["xg_home_pm"] = d["xg_away_pm"] = _ws_xg
+            d["xga_home_pm"] = d["xga_away_pm"] = _ws_xga
+            d["xg_home_matches"] = d["xg_away_matches"] = None
+            d["native_xg_provider"] = "whoscored"
+            logger.info(
+                "       [XGSource] %s [%s %s] WhoScored pair selected "
+                "(xG=%.3f xGA=%.3f n=%s)",
+                team_name, stats.league, d.get("season"), _ws_xg, _ws_xga, _ws_apps,
+            )
+
+        # Sofascore aggregates remain a fallback for other tiers and when a
+        # valid current-season Tier-A WhoScored pair is unavailable.
         if d.get("xg_per_match") is None and _xg_or_none(d.get("sc_xg_per_match")) is not None:
             d["xg_per_match"] = d["sc_xg_per_match"]
         if d.get("xga_per_match") is None and _xg_or_none(d.get("sc_xga_per_match")) is not None:
@@ -5251,6 +5306,10 @@ class PredictionService:
         recent: list[tuple[float, float]] = []
         recent_home: list[tuple[float, float]] = []
         recent_away: list[tuple[float, float]] = []
+        # Same fixture set as the xG rates; a late scrape must not refresh the
+        # underlying match date. Rows are newest first and already PIT-filtered.
+        latest_xg: dict[str, datetime] = {}
+        scores_before_xg = {"": 0, "_home": 0, "_away": 0}
         for historical, statistics in rows:
             is_home = historical.home_team == team_name
             goals_for = float(historical.home_score if is_home else historical.away_score)
@@ -5271,6 +5330,11 @@ class PredictionService:
                 values[f"xga_{venue_prefix}_pm"].append(xga)
                 recent.append((xg_for, xga))
                 (recent_home if is_home else recent_away).append((xg_for, xga))
+                latest_xg.setdefault("", historical.match_date)
+                latest_xg.setdefault(f"_{venue_prefix}", historical.match_date)
+            for scope in ("", f"_{venue_prefix}"):
+                if scope not in latest_xg:
+                    scores_before_xg[scope] += 1
 
         def _mean(items: list[float]) -> float | None:
             return round(sum(items) / len(items), 4) if items else None
@@ -5291,6 +5355,16 @@ class PredictionService:
         rates["_current_xg_matches"] = float(len(recent))
         rates["_current_home_xg_matches"] = float(len(recent_home))
         rates["_current_away_xg_matches"] = float(len(recent_away))
+        for scope, count in (
+            ("", len(rows)), ("_home", len(values["gf_home_pm"])),
+            ("_away", len(values["gf_away_pm"])),
+        ):
+            rates[f"_current{scope}_score_matches"] = float(count)
+            rates[f"_current{scope}_matches_since_xg"] = float(scores_before_xg[scope])
+            if scope in latest_xg:
+                rates[f"_current{scope}_xg_age_days"] = round(
+                    (cutoff_at - latest_xg[scope]).total_seconds() / 86400, 2,
+                )
         result = (len(rows), rates)
         self._seasonal_observed_cache[cache_key] = result
         return result
@@ -5512,6 +5586,11 @@ class PredictionService:
                     if key not in observed_rates:
                         current[key] = None
             current.update(observed_rates)
+            # Distinguish local PIT rates from live/provider values retained
+            # for upcoming fixtures with no local xG observations.
+            current["_current_xg_rate_keys"] = [
+                key for key in _rate_count_keys if key in observed_rates
+            ]
         # A previous-season last-five is a historical baseline, never current
         # momentum.  Recent xG is only valid when it has enough current-season
         # match-level observations; apply this to arbitration candidates too.
@@ -5564,15 +5643,17 @@ class PredictionService:
         )
         if isinstance(blended.get("_source_arbitration"), dict):
             blended["_source_arbitration"]["seasonal_blend"] = blended["seasonal_blend"]
-        if log_result and blended["seasonal_blend"]["current_weight"] < 1.0:
+        _prior_only_rates = [
+            key for key, source in blended["seasonal_blend"]["metrics"].items()
+            if source == "prior_only"
+        ]
+        if log_result:
             meta = blended["seasonal_blend"]
             logger.info(
-                "       [SeasonBlend] %s: current=%sm (%.0f%%) prior=%s (%.0f%%, %s) | xG=%s | L5=%s(%s/%s)",
+                "       [SeasonBaseline] %s: current=%sm (100%%) | prior_fallback=%s (%s) | xG=%s | L5=%s(%s/%s)",
                 team_name,
                 meta["current_completed_matches"],
-                meta["current_weight"] * 100,
-                meta["prior_matches"],
-                meta["prior_weight"] * 100,
+                ",".join(_prior_only_rates) or "none",
                 meta["prior_source"] or "unavailable",
                 meta["metrics"].get("xg_per_match", "unavailable"),
                 "ready" if meta["recent_xg"]["available"] else "disabled",
@@ -6055,8 +6136,35 @@ class PredictionService:
         if not (home_lineup or away_lineup):
             issues.append("lineup belum tersedia (info saja, tak menurunkan tier)")
 
+        xg_evidence = {
+            side: assess_xg_evidence(st, side, minimum_matches=_MIN_CURRENT_XG_MATCHES_FOR_RATE)
+            for side, st in (("home", home_stats), ("away", away_stats))
+        }
+        xg_blocking, xg_advisory = [], []
+        for side, evidence in xg_evidence.items():
+            blocking = evidence["blocking_reason_codes"]
+            advisory = evidence["advisory_reason_codes"]
+            xg_blocking.extend(blocking)
+            xg_advisory.extend(advisory)
+            if blocking:
+                tier = "low"
+            elif tier == "high" and any(not code.endswith("_EVIDENCE_UNKNOWN") for code in advisory):
+                tier = "medium"
+            if blocking or advisory:
+                issues.append(
+                    f"xG {side}: sample={evidence['sample_matches']}/{evidence['score_matches']} "
+                    f"age_days={evidence['age_days']} missing_recent={evidence['matches_since_xg']} "
+                    f"({', '.join([*blocking, *advisory])})"
+                )
+
         return {
             "tier": tier,
+            "xg_evidence": xg_evidence,
+            "xg_gate": {
+                "policy": "xg_sample_freshness_v1",
+                "blocking_reason_codes": xg_blocking,
+                "advisory_reason_codes": xg_advisory,
+            },
             "lambda_source": {"home": src_h, "away": src_a},
             # Dipisah dari `lambda_source` dengan sengaja: `lambda_source` menjawab
             # "λ mentah diambil dari kunci mana", sedangkan dua field ini menjawab
