@@ -1,0 +1,2294 @@
+{
+  "method": "First prematch frozen snapshot; exact line/quote, finished 2.5/3.5; fixed Sep 20 chronological holdout; market shrink fit by train logloss only.",
+  "validation": {
+    "settled_entries": 244,
+    "bb_finished_quoted": 72
+  },
+  "max_replay_rounding_difference": {
+    "ev": 3.376537094368359e-08,
+    "probability": 1.4596174491288139e-08
+  },
+  "mismatch_examples": [],
+  "all_selected": {
+    "n": 244,
+    "roi": -0.1296516393442623,
+    "roi_ci95": [
+      -0.2283893442622951,
+      -0.026754098360655756
+    ],
+    "roi_day_ci95": [
+      -0.2097117117117117,
+      -0.020294685990338172
+    ],
+    "expected_ev": -0.005562704048319676,
+    "realized_minus_expected": -0.12408893529594263,
+    "gap_ci95": [
+      -0.22878442397991805,
+      -0.01788907638434426
+    ],
+    "model_brier": 0.26191655044552553,
+    "market_brier": 0.2433331811885246,
+    "model_minus_market_brier_ci95": [
+      0.004989051935977958,
+      0.032568066412809196
+    ],
+    "model_minus_market_brier_day_ci95": [
+      0.010524712146622118,
+      0.026015719703668064
+    ],
+    "model_logloss": 0.7230801353262463,
+    "market_logloss": 0.6813529461380906,
+    "mean_model_minus_market_pp": 2.4828698688524593
+  },
+  "best_bet": {
+    "n": 72,
+    "roi": -0.2681388888888889,
+    "roi_ci95": [
+      -0.4725138888888889,
+      -0.06405555555555556
+    ],
+    "roi_day_ci95": [
+      -0.32790909090909093,
+      -0.099625
+    ],
+    "expected_ev": 0.18014863501083334,
+    "realized_minus_expected": -0.44828752389972215,
+    "gap_ci95": [
+      -0.6665660149179167,
+      -0.23439447785694442
+    ],
+    "model_brier": 0.31753817557056085,
+    "market_brier": 0.25140718680555557,
+    "model_minus_market_brier_ci95": [
+      0.03179569833504747,
+      0.10328065075146663
+    ],
+    "model_minus_market_brier_day_ci95": [
+      0.028994122153331314,
+      0.08027732216754259
+    ],
+    "model_logloss": 0.844912370474922,
+    "market_logloss": 0.6960333474977377,
+    "mean_model_minus_market_pp": 12.440568555555556
+  },
+  "selected_train": {
+    "n": 196,
+    "roi": -0.09883673469387756,
+    "roi_ci95": [
+      -0.2072857142857143,
+      0.012249999999999985
+    ],
+    "roi_day_ci95": [
+      -0.1546819923371648,
+      0.016593220338983045
+    ],
+    "expected_ev": -0.011942872074081639,
+    "realized_minus_expected": -0.08689386261979593,
+    "gap_ci95": [
+      -0.20178750533280612,
+      0.025966535270102037
+    ],
+    "model_brier": 0.2526208154383881,
+    "market_brier": 0.23451654785714285,
+    "model_minus_market_brier_ci95": [
+      0.0027749713966382637,
+      0.034011132726250795
+    ],
+    "model_minus_market_brier_day_ci95": [
+      -0.000973467410823147,
+      0.028067870495356362
+    ],
+    "model_logloss": 0.7033725446370827,
+    "market_logloss": 0.662368457746796,
+    "mean_model_minus_market_pp": 2.1260644744897963
+  },
+  "selected_holdout": {
+    "n": 48,
+    "roi": -0.25547916666666665,
+    "roi_ci95": [
+      -0.48462500000000003,
+      -0.01783333333333333
+    ],
+    "roi_day_ci95": [
+      -0.26175,
+      -0.251
+    ],
+    "expected_ev": 0.020489648723541663,
+    "realized_minus_expected": -0.27596881539020834,
+    "gap_ci95": [
+      -0.5115254034464584,
+      -0.033229329866666664
+    ],
+    "model_brier": 0.2998741350580035,
+    "market_brier": 0.27933443395833335,
+    "model_minus_market_brier_ci95": [
+      -0.006870089086331024,
+      0.04919826598767546
+    ],
+    "model_minus_market_brier_day_ci95": [
+      0.017001116811198414,
+      0.025493719103530498
+    ],
+    "model_logloss": 0.8035527973069977,
+    "market_logloss": 0.7588729404025437,
+    "mean_model_minus_market_pp": 3.9398252291666664
+  },
+  "best_bet_train": {
+    "n": 52,
+    "roi": -0.26080769230769235,
+    "roi_ci95": [
+      -0.4984230769230769,
+      -0.011096153846153832
+    ],
+    "roi_day_ci95": [
+      -0.33955555555555555,
+      0.20800000000000002
+    ],
+    "expected_ev": 0.18638833581653844,
+    "realized_minus_expected": -0.44719602812423076,
+    "gap_ci95": [
+      -0.7024664771184616,
+      -0.18186135216173077
+    ],
+    "model_brier": 0.32480577233250646,
+    "market_brier": 0.25175376903846153,
+    "model_minus_market_brier_ci95": [
+      0.029562285115858702,
+      0.1188300034332424
+    ],
+    "model_minus_market_brier_day_ci95": [
+      -0.01645241625453254,
+      0.08384071929305102
+    ],
+    "model_logloss": 0.8633687763066823,
+    "market_logloss": 0.6966211820253848,
+    "mean_model_minus_market_pp": 12.785927442307694
+  },
+  "best_bet_holdout": {
+    "n": 20,
+    "roi": -0.2872,
+    "roi_ci95": [
+      -0.6585,
+      0.10390000000000002
+    ],
+    "roi_day_ci95": [
+      -0.36722222222222217,
+      -0.22172727272727275
+    ],
+    "expected_ev": 0.163925412916,
+    "realized_minus_expected": -0.451125412916,
+    "gap_ci95": [
+      -0.833196040369,
+      -0.050952814422
+    ],
+    "model_brier": 0.2986424239895025,
+    "market_brier": 0.25050607300000005,
+    "model_minus_market_brier_ci95": [
+      -0.005815227280043036,
+      0.10212853454667534
+    ],
+    "model_minus_market_brier_day_ci95": [
+      0.040604348868555844,
+      0.05429889817936791
+    ],
+    "model_logloss": 0.7969257153123451,
+    "market_logloss": 0.6945049777258555,
+    "mean_model_minus_market_pp": 11.542635449999999
+  },
+  "recent": {
+    "n": 20,
+    "roi": -0.26175,
+    "roi_ci95": [
+      -0.622,
+      0.11225
+    ],
+    "roi_day_ci95": null,
+    "expected_ev": 0.02891990922599999,
+    "realized_minus_expected": -0.290669909226,
+    "gap_ci95": [
+      -0.6558322588919999,
+      0.086734463798
+    ],
+    "model_brier": 0.30639669260353053,
+    "market_brier": 0.28090297350000004,
+    "model_minus_market_brier_ci95": [
+      -0.015629467582150412,
+      0.06546719610258855
+    ],
+    "model_minus_market_brier_day_ci95": null,
+    "model_logloss": 0.8167547282207833,
+    "market_logloss": 0.760195542026594,
+    "mean_model_minus_market_pp": 4.8617649
+  },
+  "recent_best_bet": {
+    "n": 9,
+    "roi": -0.36722222222222217,
+    "roi_ci95": [
+      -1.0,
+      0.26555555555555554
+    ],
+    "roi_day_ci95": null,
+    "expected_ev": 0.1266543730244444,
+    "realized_minus_expected": -0.4938765952466666,
+    "gap_ci95": [
+      -1.0599621062266666,
+      0.12897597206444444
+    ],
+    "model_brier": 0.30373184997966696,
+    "market_brier": 0.2631275011111111,
+    "model_minus_market_brier_ci95": [
+      -0.030063069525349588,
+      0.11006401017881985
+    ],
+    "model_minus_market_brier_day_ci95": null,
+    "model_logloss": 0.8030887191952124,
+    "market_logloss": 0.7196157794352581,
+    "mean_model_minus_market_pp": 9.908748777777777
+  },
+  "groups": {
+    "direction": {
+      "Over": {
+        "n": 41,
+        "roi": -0.29156097560975613,
+        "roi_ci95": [
+          -0.5550243902439025,
+          -0.014731707317073163
+        ],
+        "roi_day_ci95": [
+          -0.4655,
+          -0.029620689655172398
+        ],
+        "expected_ev": 0.1446703897302439,
+        "realized_minus_expected": -0.43623136534,
+        "gap_ci95": [
+          -0.7038836828970731,
+          -0.15362650311073167
+        ],
+        "model_brier": 0.3209008974102984,
+        "market_brier": 0.2688151617073171,
+        "model_minus_market_brier_ci95": [
+          0.01470978328563539,
+          0.08814908043261743
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.011624874896417446,
+          0.07115675561226052
+        ],
+        "model_logloss": 0.8448646087073893,
+        "market_logloss": 0.7309926353337584,
+        "mean_model_minus_market_pp": 10.698472902439024
+      },
+      "Under": {
+        "n": 31,
+        "roi": -0.23716129032258065,
+        "roi_ci95": [
+          -0.5329032258064516,
+          0.0691290322580645
+        ],
+        "roi_day_ci95": [
+          -0.38258333333333333,
+          -0.016249999999999987
+        ],
+        "expected_ev": 0.2270714755432258,
+        "realized_minus_expected": -0.4642327658658065,
+        "gap_ci95": [
+          -0.7962106542922581,
+          -0.11893758899419354
+        ],
+        "model_brier": 0.31309070475026285,
+        "market_brier": 0.22838373612903226,
+        "model_minus_market_brier_ci95": [
+          0.019235173082088036,
+          0.15034724112824338
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.013522906856336621,
+          0.11691887603905808
+        ],
+        "model_logloss": 0.8449755392642394,
+        "market_logloss": 0.6497968700371943,
+        "mean_model_minus_market_pp": 14.744630548387097
+      }
+    },
+    "line": {
+      "2.5": {
+        "n": 58,
+        "roi": -0.36741379310344824,
+        "roi_ci95": [
+          -0.5866724137931034,
+          -0.13427586206896552
+        ],
+        "roi_day_ci95": [
+          -0.44465909090909095,
+          -0.15475
+        ],
+        "expected_ev": 0.1891891727989655,
+        "realized_minus_expected": -0.5566029659024138,
+        "gap_ci95": [
+          -0.7880631924424137,
+          -0.3144951164793103
+        ],
+        "model_brier": 0.3441709882797689,
+        "market_brier": 0.2617568044827586,
+        "model_minus_market_brier_ci95": [
+          0.043182941876225116,
+          0.12183563968794352
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.03534007078380391,
+          0.10515031317740355
+        ],
+        "model_logloss": 0.9021181082223206,
+        "market_logloss": 0.7169963391755549,
+        "mean_model_minus_market_pp": 12.852755655172412
+      },
+      "3.5": {
+        "n": 14,
+        "roi": 0.1431428571428571,
+        "roi_ci95": [
+          -0.27,
+          0.5301428571428571
+        ],
+        "roi_day_ci95": [
+          0.10599999999999996,
+          0.47
+        ],
+        "expected_ev": 0.14269497846000004,
+        "realized_minus_expected": 0.00044787868285708514,
+        "gap_ci95": [
+          -0.4461138947242858,
+          0.4146782570499999
+        ],
+        "model_brier": 0.20720223720384195,
+        "market_brier": 0.20853019928571428,
+        "model_minus_market_brier_ci95": [
+          -0.06512302470783377,
+          0.0657372662769166
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.04608904605579748,
+          0.003231747037723271
+        ],
+        "model_logloss": 0.6079171712356988,
+        "market_logloss": 0.609186667689638,
+        "mean_model_minus_market_pp": 10.732936285714288
+      }
+    },
+    "odds": {
+      "1.7-2.0": {
+        "n": 32,
+        "roi": -0.25115624999999997,
+        "roi_ci95": [
+          -0.54525,
+          0.06546874999999999
+        ],
+        "roi_day_ci95": [
+          -0.5286315789473685,
+          0.04028571428571429
+        ],
+        "expected_ev": 0.143418326790625,
+        "realized_minus_expected": -0.394574576790625,
+        "gap_ci95": [
+          -0.70532239408875,
+          -0.07254629293999999
+        ],
+        "model_brier": 0.30995139441981145,
+        "market_brier": 0.2554547875,
+        "model_minus_market_brier_ci95": [
+          0.010184663704269549,
+          0.10159528656049659
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.0018282780744723812,
+          0.08155990271389908
+        ],
+        "model_logloss": 0.8279599692264801,
+        "market_logloss": 0.7040809995239627,
+        "mean_model_minus_market_pp": 10.46288459375
+      },
+      ">=2": {
+        "n": 13,
+        "roi": -0.30692307692307697,
+        "roi_ci95": [
+          -0.8253846153846154,
+          0.2561538461538461
+        ],
+        "roi_day_ci95": [
+          -1.0,
+          -0.032142857142857154
+        ],
+        "expected_ev": 0.4621244483476923,
+        "realized_minus_expected": -0.7690475252707691,
+        "gap_ci95": [
+          -1.3394679725092309,
+          -0.15819316117230764
+        ],
+        "model_brier": 0.37534176376208495,
+        "market_brier": 0.2336638184615385,
+        "model_minus_market_brier_ci95": [
+          0.00825902702640997,
+          0.26904706900113357
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.05501200001916706,
+          0.22806024457662133
+        ],
+        "model_logloss": 0.9747252157598949,
+        "market_logloss": 0.6600408312013311,
+        "mean_model_minus_market_pp": 24.02955546153846
+      },
+      "<1.7": {
+        "n": 27,
+        "roi": -0.2695925925925926,
+        "roi_ci95": [
+          -0.5516296296296296,
+          0.012592592592592579
+        ],
+        "roi_day_ci95": [
+          -0.3908032786885246,
+          0.3572857142857143
+        ],
+        "expected_ev": 0.08791471981333332,
+        "realized_minus_expected": -0.3575073124059259,
+        "gap_ci95": [
+          -0.6517533716770371,
+          -0.0682590543562963
+        ],
+        "model_brier": 0.2986985589162709,
+        "market_brier": 0.2551531337037037,
+        "model_minus_market_brier_ci95": [
+          0.006750858184554122,
+          0.0814169093114114
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.042043767192417134,
+          0.05772366025949411
+        ],
+        "model_logloss": 0.802501624224755,
+        "market_logloss": 0.7038251196093706,
+        "mean_model_minus_market_pp": 9.204607703703704
+      }
+    },
+    "model_minus_market": {
+      ">=10pp": {
+        "n": 36,
+        "roi": -0.45547222222222217,
+        "roi_ci95": [
+          -0.735638888888889,
+          -0.1393888888888889
+        ],
+        "roi_day_ci95": [
+          -0.5241034482758621,
+          -0.17114285714285712
+        ],
+        "expected_ev": 0.30343518304,
+        "realized_minus_expected": -0.7589074052622222,
+        "gap_ci95": [
+          -1.0479609735638888,
+          -0.4338697518194444
+        ],
+        "model_brier": 0.38479790033253014,
+        "market_brier": 0.2616968952777778,
+        "model_minus_market_brier_ci95": [
+          0.05753277208839344,
+          0.18305517376232422
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.05838514928505324,
+          0.14724145928500965
+        ],
+        "model_logloss": 0.9953966182220069,
+        "market_logloss": 0.7169170084181391,
+        "mean_model_minus_market_pp": 18.24675561111111
+      },
+      "5-10pp": {
+        "n": 28,
+        "roi": -0.07682142857142858,
+        "roi_ci95": [
+          -0.38892857142857146,
+          0.2259642857142857
+        ],
+        "roi_day_ci95": [
+          -0.47473333333333334,
+          0.30060000000000003
+        ],
+        "expected_ev": 0.06639260494214284,
+        "realized_minus_expected": -0.14321403351357143,
+        "gap_ci95": [
+          -0.45531110299749994,
+          0.1597707857825
+        ],
+        "model_brier": 0.2435609643922784,
+        "market_brier": 0.23501764464285713,
+        "model_minus_market_brier_ci95": [
+          -0.018821068799001545,
+          0.036996705490017524
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.026441615618386417,
+          0.03830075224113196
+        ],
+        "model_logloss": 0.6810017717287511,
+        "market_logloss": 0.6628954949334104,
+        "mean_model_minus_market_pp": 7.443045678571429
+      },
+      "<5pp": {
+        "n": 8,
+        "roi": -0.09475,
+        "roi_ci95": [
+          -0.75475,
+          0.56425
+        ],
+        "roi_day_ci95": [
+          -0.12,
+          -0.08633333333333333
+        ],
+        "expected_ev": 0.023505274120000003,
+        "realized_minus_expected": -0.11825527412,
+        "gap_ci95": [
+          -0.7886206121675,
+          0.547427470385
+        ],
+        "model_brier": 0.27378965326568794,
+        "market_brier": 0.26246689625,
+        "model_minus_market_brier_ci95": [
+          -0.017277630708090626,
+          0.03983137589700094
+        ],
+        "model_minus_market_brier_day_ci95": [
+          0.007965841706038423,
+          0.012441728785571067
+        ],
+        "model_logloss": 0.741420351224638,
+        "market_logloss": 0.7180393573310774,
+        "mean_model_minus_market_pp": 3.8040568750000006
+      }
+    },
+    "date": {
+      "2026-09-06": {
+        "n": 8,
+        "roi": -0.10399999999999998,
+        "roi_ci95": [
+          -0.76925,
+          0.55225
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.15610874140999995,
+        "realized_minus_expected": -0.26010874140999996,
+        "gap_ci95": [
+          -0.93313230110125,
+          0.42413175797500013
+        ],
+        "model_brier": 0.2843905557056609,
+        "market_brier": 0.24600512875,
+        "model_minus_market_brier_ci95": [
+          -0.04101965635513969,
+          0.12799722736208052
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.766723526274852,
+        "market_logloss": 0.6851726792076946,
+        "mean_model_minus_market_pp": 10.594703625
+      },
+      "2026-09-13": {
+        "n": 1,
+        "roi": -1.0,
+        "roi_ci95": null,
+        "roi_day_ci95": null,
+        "expected_ev": 0.15226180523,
+        "realized_minus_expected": -1.15226180523,
+        "gap_ci95": null,
+        "model_brier": 0.39951123340238015,
+        "market_brier": 0.29246463999999994,
+        "model_minus_market_brier_ci95": null,
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.9998598855725382,
+        "market_logloss": 0.7782694339767803,
+        "mean_model_minus_market_pp": 9.126901000000009
+      },
+      "2026-09-14": {
+        "n": 1,
+        "roi": 0.47,
+        "roi_ci95": null,
+        "roi_day_ci95": null,
+        "expected_ev": 0.026295861499999962,
+        "realized_minus_expected": 0.4437041385,
+        "gap_ci95": null,
+        "model_brier": 0.09110711394420247,
+        "market_brier": 0.13719615999999996,
+        "model_minus_market_brier_ci95": null,
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.3593063315758966,
+        "market_logloss": 0.4626705818789435,
+        "mean_model_minus_market_pp": 6.856045
+      },
+      "2026-09-18": {
+        "n": 1,
+        "roi": 0.55,
+        "roi_ci95": null,
+        "roi_day_ci95": null,
+        "expected_ev": 0.047506569500000095,
+        "realized_minus_expected": 0.5024934305,
+        "gap_ci95": null,
+        "model_brier": 0.10509870871827606,
+        "market_brier": 0.15366400000000002,
+        "model_minus_market_brier_ci95": null,
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.3918422865376205,
+        "market_logloss": 0.49758039701597007,
+        "mean_model_minus_market_pp": 6.781069000000006
+      },
+      "2026-09-19": {
+        "n": 41,
+        "roi": -0.31097560975609756,
+        "roi_ci95": [
+          -0.5743658536585365,
+          -0.031926829268292684
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.20042095841341465,
+        "realized_minus_expected": -0.5113965681695122,
+        "gap_ci95": [
+          -0.7971888746614634,
+          -0.2161828634470732
+        ],
+        "model_brier": 0.3419282599897607,
+        "market_brier": 0.2570690282926829,
+        "model_minus_market_brier_ci95": [
+          0.03190252428337331,
+          0.13827167596986012
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.9026921866844537,
+        "market_logloss": 0.7074243809460184,
+        "mean_model_minus_market_pp": 13.593819097560974
+      },
+      "2026-09-20": {
+        "n": 11,
+        "roi": -0.22172727272727275,
+        "roi_ci95": [
+          -0.7045454545454546,
+          0.28145454545454546
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.19441990010000001,
+        "realized_minus_expected": -0.41614717282727276,
+        "gap_ci95": [
+          -0.9322604884454545,
+          0.09969592165636362
+        ],
+        "model_brier": 0.2944783481793679,
+        "market_brier": 0.24017945000000002,
+        "model_minus_market_brier_ci95": [
+          -0.023813507975288275,
+          0.1296615082449404
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.7918832575899991,
+        "market_logloss": 0.6739597763272535,
+        "mean_model_minus_market_pp": 12.879451818181817
+      },
+      "2026-09-26": {
+        "n": 9,
+        "roi": -0.36722222222222217,
+        "roi_ci95": [
+          -1.0,
+          0.26555555555555554
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.1266543730244444,
+        "realized_minus_expected": -0.4938765952466666,
+        "gap_ci95": [
+          -1.0599621062266666,
+          0.12897597206444444
+        ],
+        "model_brier": 0.30373184997966696,
+        "market_brier": 0.2631275011111111,
+        "model_minus_market_brier_ci95": [
+          -0.030063069525349588,
+          0.11006401017881985
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.8030887191952124,
+        "market_logloss": 0.7196157794352581,
+        "mean_model_minus_market_pp": 9.908748777777777
+      }
+    },
+    "code_hash": {
+      "a428187a": {
+        "n": 8,
+        "roi": -0.10399999999999998,
+        "roi_ci95": [
+          -0.76925,
+          0.55225
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.15610874140999995,
+        "realized_minus_expected": -0.26010874140999996,
+        "gap_ci95": [
+          -0.93313230110125,
+          0.42413175797500013
+        ],
+        "model_brier": 0.2843905557056609,
+        "market_brier": 0.24600512875,
+        "model_minus_market_brier_ci95": [
+          -0.04101965635513969,
+          0.12799722736208052
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.766723526274852,
+        "market_logloss": 0.6851726792076946,
+        "mean_model_minus_market_pp": 10.594703625
+      },
+      "f68e56f7": {
+        "n": 45,
+        "roi": -0.3051111111111111,
+        "roi_ci95": [
+          -0.5477777777777777,
+          -0.045955555555555576
+        ],
+        "roi_day_ci95": [
+          -0.7060000000000001,
+          0.22400000000000003
+        ],
+        "expected_ev": 0.19816061420577777,
+        "realized_minus_expected": -0.5032717253168889,
+        "gap_ci95": [
+          -0.7672681326048888,
+          -0.22621816767088893
+        ],
+        "model_brier": 0.3337962865474087,
+        "market_brier": 0.2510417155555556,
+        "model_minus_market_brier_ci95": [
+          0.035167006582488086,
+          0.13322483669055937
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.01645241625453254,
+          0.12653480374513082
+        ],
+        "model_logloss": 0.8838969739318446,
+        "market_logloss": 0.6951587806654698,
+        "mean_model_minus_market_pp": 13.381182533333336
+      },
+      "deb707c8": {
+        "n": 10,
+        "roi": -0.1439,
+        "roi_ci95": [
+          -0.6651,
+          0.3892
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.16647147930199996,
+        "realized_minus_expected": -0.310371479302,
+        "gap_ci95": [
+          -0.852754402642,
+          0.230954810156
+        ],
+        "model_brier": 0.28332046509847014,
+        "market_brier": 0.246825171,
+        "model_minus_market_brier_ci95": [
+          -0.04184689356585982,
+          0.11183884958990938
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.7696740164305644,
+        "market_logloss": 0.6874332441312099,
+        "mean_model_minus_market_pp": 11.963135399999999
+      },
+      "4fcab16b": {
+        "n": 9,
+        "roi": -0.36722222222222217,
+        "roi_ci95": [
+          -1.0,
+          0.26555555555555554
+        ],
+        "roi_day_ci95": null,
+        "expected_ev": 0.1266543730244444,
+        "realized_minus_expected": -0.4938765952466666,
+        "gap_ci95": [
+          -1.0599621062266666,
+          0.12897597206444444
+        ],
+        "model_brier": 0.30373184997966696,
+        "market_brier": 0.2631275011111111,
+        "model_minus_market_brier_ci95": [
+          -0.030063069525349588,
+          0.11006401017881985
+        ],
+        "model_minus_market_brier_day_ci95": null,
+        "model_logloss": 0.8030887191952124,
+        "market_logloss": 0.7196157794352581,
+        "mean_model_minus_market_pp": 9.908748777777777
+      }
+    },
+    "league": {
+      "J1 League": {
+        "n": 11,
+        "roi": -0.3018181818181818,
+        "roi_ci95": [
+          -0.8263636363636363,
+          0.22854545454545452
+        ],
+        "roi_day_ci95": [
+          -0.5385,
+          -0.019000000000000017
+        ],
+        "expected_ev": 0.19319882719181816,
+        "realized_minus_expected": -0.4950170090099999,
+        "gap_ci95": [
+          -1.0476649927045456,
+          0.08365092356181823
+        ],
+        "model_brier": 0.3362101438321484,
+        "market_brier": 0.2639833290909091,
+        "model_minus_market_brier_ci95": [
+          -0.0019282347797504394,
+          0.1444359450772064
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.013534078892207382,
+          0.11612189914593368
+        ],
+        "model_logloss": 0.8750451913924787,
+        "market_logloss": 0.7201909578631741,
+        "mean_model_minus_market_pp": 12.117196727272725
+      },
+      "League One": {
+        "n": 8,
+        "roi": -0.22874999999999998,
+        "roi_ci95": [
+          -0.79875,
+          0.54
+        ],
+        "roi_day_ci95": [
+          -0.4428571428571428,
+          1.27
+        ],
+        "expected_ev": 0.18245484858875,
+        "realized_minus_expected": -0.41120484858874995,
+        "gap_ci95": [
+          -1.01039818607875,
+          0.27298812751250007
+        ],
+        "model_brier": 0.34247569341906137,
+        "market_brier": 0.31257216250000003,
+        "model_minus_market_brier_ci95": [
+          -0.07848283460179704,
+          0.1365161169789588
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.1405053111052312,
+          0.054247651208246005
+        ],
+        "model_logloss": 0.900476945068186,
+        "market_logloss": 0.8237630090668826,
+        "mean_model_minus_market_pp": 13.106354374999999
+      },
+      "League Two": {
+        "n": 9,
+        "roi": -0.3766666666666667,
+        "roi_ci95": [
+          -1.0,
+          0.24666666666666665
+        ],
+        "roi_day_ci95": [
+          -0.7066666666666667,
+          0.28333333333333327
+        ],
+        "expected_ev": 0.12185225937999994,
+        "realized_minus_expected": -0.4985189260466666,
+        "gap_ci95": [
+          -1.0903146678,
+          0.12506990794444448
+        ],
+        "model_brier": 0.31285733747865446,
+        "market_brier": 0.2647421144444444,
+        "model_minus_market_brier_ci95": [
+          -0.028092889584398224,
+          0.12007120332178352
+        ],
+        "model_minus_market_brier_day_ci95": [
+          -0.03880121920156412,
+          0.0915734441520971
+        ],
+        "model_logloss": 0.8241503126463486,
+        "market_logloss": 0.7227586821106804,
+        "mean_model_minus_market_pp": 10.129229333333335
+      }
+    }
+  },
+  "grid": {
+    "0.0": {
+      "train": {
+        "n": 196,
+        "brier": 0.23451654785714285,
+        "logloss": 0.662368457746796,
+        "expected_ev": -0.05893256581632654
+      },
+      "holdout": {
+        "n": 48,
+        "brier": 0.27933443395833335,
+        "logloss": 0.7588729404025437,
+        "expected_ev": -0.05783190416666667
+      }
+    },
+    "0.25": {
+      "train": {
+        "n": 196,
+        "brier": 0.23698191512133163,
+        "logloss": 0.6672012338973985,
+        "expected_ev": -0.04718514238076532
+      },
+      "holdout": {
+        "n": 48,
+        "brier": 0.28285486030691426,
+        "logloss": 0.765781524891764,
+        "expected_ev": -0.038251515944114585
+      }
+    },
+    "0.5": {
+      "train": {
+        "n": 196,
+        "brier": 0.24082108213960216,
+        "logloss": 0.6751640750862056,
+        "expected_ev": -0.03543771894520409
+      },
+      "holdout": {
+        "n": 48,
+        "brier": 0.28745161927305296,
+        "logloss": 0.7753737037427978,
+        "expected_ev": -0.018671127721562496
+      }
+    },
+    "0.75": {
+      "train": {
+        "n": 196,
+        "brier": 0.2460340489119543,
+        "logloss": 0.68680179243893,
+        "expected_ev": -0.023690295509642863
+      },
+      "holdout": {
+        "n": 48,
+        "brier": 0.29312471085674935,
+        "logloss": 0.7878524907221637,
+        "expected_ev": 0.0009092605009895643
+      }
+    },
+    "1.0": {
+      "train": {
+        "n": 196,
+        "brier": 0.2526208154383881,
+        "logloss": 0.7033725446370827,
+        "expected_ev": -0.011942872074081639
+      },
+      "holdout": {
+        "n": 48,
+        "brier": 0.2998741350580035,
+        "logloss": 0.8035527973069977,
+        "expected_ev": 0.020489648723541663
+      }
+    }
+  },
+  "fit_best_weight": 0.0,
+  "shadow_weight_frozen": 0.0,
+  "pending_shadow": [
+    {
+      "id": 214,
+      "match_id": 49008,
+      "date": "2026-09-20",
+      "kickoff_wib": "2026-09-20 14:30:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "1x2",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.21,
+      "model_p": 0.72113412,
+      "market_p": 0.7736,
+      "shadow_ev": -0.06394400000000011,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 217,
+      "match_id": 49009,
+      "date": "2026-09-20",
+      "kickoff_wib": "2026-09-20 17:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "btts",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.222,
+      "model_p": 0.68307115,
+      "market_p": 0.7655,
+      "shadow_ev": -0.06455900000000003,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 218,
+      "match_id": 49010,
+      "date": "2026-09-20",
+      "kickoff_wib": "2026-09-20 17:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "over_under",
+      "direction": "Over",
+      "line": 2.5,
+      "odds": 1.909,
+      "model_p": 0.56869622,
+      "market_p": 0.4887,
+      "shadow_ev": -0.06707169999999996,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 220,
+      "match_id": 49021,
+      "date": "2026-09-20",
+      "kickoff_wib": "2026-09-20 17:15:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Over",
+      "line": 2.5,
+      "odds": 1.66,
+      "model_p": 0.57546431,
+      "market_p": 0.5654,
+      "shadow_ev": -0.061436000000000046,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 235,
+      "match_id": 49025,
+      "date": "2026-09-20",
+      "kickoff_wib": "2026-09-20 19:45:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "over_under",
+      "direction": "Over",
+      "line": 2.5,
+      "odds": 1.85,
+      "model_p": 0.59143288,
+      "market_p": 0.5043,
+      "shadow_ev": -0.06704500000000002,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 268,
+      "match_id": 49152,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-27 23:30:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "over_under",
+      "direction": "Under",
+      "line": 2.5,
+      "odds": 1.705,
+      "model_p": 0.83156113,
+      "market_p": 0.5657,
+      "shadow_ev": -0.035481499999999944,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 269,
+      "match_id": 49154,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-27 23:30:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.36,
+      "model_p": 0.77032156,
+      "market_p": 0.6825,
+      "shadow_ev": -0.07179999999999997,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 270,
+      "match_id": 23853,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 06:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.29,
+      "model_p": 0.64128094,
+      "market_p": 0.7231,
+      "shadow_ev": -0.06720100000000007,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 271,
+      "match_id": 49130,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 06:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Over",
+      "line": 2.5,
+      "odds": 1.37,
+      "model_p": 0.61232079,
+      "market_p": 0.695,
+      "shadow_ev": -0.04784999999999995,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 272,
+      "match_id": 50341,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 06:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.27,
+      "model_p": 0.78143565,
+      "market_p": 0.7345,
+      "shadow_ev": -0.06718499999999994,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 273,
+      "match_id": 49150,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 06:05:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Under",
+      "line": 2.5,
+      "odds": 1.66,
+      "model_p": 0.62485967,
+      "market_p": 0.5654,
+      "shadow_ev": -0.061436000000000046,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 274,
+      "match_id": 23690,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 08:10:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "over_under",
+      "direction": "Under",
+      "line": 2.5,
+      "odds": 1.69,
+      "model_p": 0.64126762,
+      "market_p": 0.5555,
+      "shadow_ev": -0.061205000000000065,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 275,
+      "match_id": 23854,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 08:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Over",
+      "line": 2.5,
+      "odds": 1.72,
+      "model_p": 0.62838164,
+      "market_p": 0.5444,
+      "shadow_ev": -0.06363200000000002,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 276,
+      "match_id": 23851,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 07:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.26,
+      "model_p": 0.73098883,
+      "market_p": 0.7406,
+      "shadow_ev": -0.0668439999999999,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 277,
+      "match_id": 23850,
+      "date": "2026-09-27",
+      "kickoff_wib": "2026-09-28 07:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "NO_BET",
+      "direction": "Under",
+      "line": 3.5,
+      "odds": 1.38,
+      "model_p": 0.6652607,
+      "market_p": 0.6718,
+      "shadow_ev": -0.07291600000000009,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 278,
+      "match_id": 49085,
+      "date": "2026-09-28",
+      "kickoff_wib": "2026-09-28 18:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "over_under",
+      "direction": "Under",
+      "line": 2.5,
+      "odds": 1.721,
+      "model_p": 0.6042757,
+      "market_p": 0.5709,
+      "shadow_ev": -0.017481100000000027,
+      "shadow_ou_eligible": false
+    },
+    {
+      "id": 279,
+      "match_id": 50514,
+      "date": "2026-09-28",
+      "kickoff_wib": "2026-09-28 19:00:00.000000",
+      "match_status": "scheduled",
+      "published_best_bet": "btts",
+      "direction": "Under",
+      "line": 2.5,
+      "odds": 1.642,
+      "model_p": 0.65298294,
+      "market_p": 0.5827,
+      "shadow_ev": -0.043206600000000095,
+      "shadow_ou_eligible": false
+    }
+  ],
+  "shadow": {
+    "0.0": {
+      "train": {
+        "n": 0,
+        "roi": null,
+        "roi_ci95": null,
+        "mean_shadow_ev": null
+      },
+      "holdout": {
+        "n": 0,
+        "roi": null,
+        "roi_ci95": null,
+        "mean_shadow_ev": null
+      },
+      "recent_2026_09_26": {
+        "n": 0,
+        "roi": null,
+        "roi_ci95": null,
+        "mean_shadow_ev": null
+      }
+    },
+    "1.0": {
+      "train": {
+        "n": 79,
+        "roi": -0.10249367088607597,
+        "roi_ci95": [
+          -0.2957594936708861,
+          0.09865822784810126
+        ],
+        "mean_shadow_ev": 0.1549279821120253
+      },
+      "holdout": {
+        "n": 23,
+        "roi": -0.30378260869565216,
+        "roi_ci95": [
+          -0.6417391304347826,
+          0.04895652173913043
+        ],
+        "mean_shadow_ev": 0.15587774298347826
+      },
+      "recent_2026_09_26": {
+        "n": 11,
+        "roi": -0.48227272727272724,
+        "roi_ci95": [
+          -1.0,
+          0.0731818181818182
+        ],
+        "mean_shadow_ev": 0.11866598420181816
+      }
+    }
+  },
+  "candidate_ranking": {
+    "weight_0_replayed": 244,
+    "weight_0_ou_top": 0,
+    "weight_0_same_as_published": 91,
+    "weight_1_replayed": 244,
+    "weight_1_ou_top": 71,
+    "weight_1_same_as_published": 162,
+    "baseline_matched": 162,
+    "matched_ou_best_bets": 71,
+    "matched_ou_to_1x2": 6,
+    "matched_ou_to_btts": 26,
+    "matched_ou_to_NO_BET": 38,
+    "matched_ou_to_double_chance": 1,
+    "baseline_matched_holdout": 27,
+    "matched_ou_best_bets_holdout": 20
+  },
+  "ranking_pairs": [
+    {
+      "id": 5,
+      "date": "2026-09-05",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 6,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 7,
+      "date": "2026-09-06",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 10,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 11,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "1x2"
+    },
+    {
+      "id": 12,
+      "date": "2026-09-06",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 13,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 14,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 16,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 17,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 18,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 21,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 22,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 23,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 27,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 28,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 29,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 30,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 31,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 32,
+      "date": "2026-09-06",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 34,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 35,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 36,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 39,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 41,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 42,
+      "date": "2026-09-06",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 43,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 44,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 45,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 46,
+      "date": "2026-09-06",
+      "published": "over_under",
+      "shadow": "1x2"
+    },
+    {
+      "id": 47,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 53,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 54,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 55,
+      "date": "2026-09-06",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 59,
+      "date": "2026-09-13",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 60,
+      "date": "2026-09-13",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 61,
+      "date": "2026-09-13",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 62,
+      "date": "2026-09-13",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 65,
+      "date": "2026-09-13",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 66,
+      "date": "2026-09-13",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 69,
+      "date": "2026-09-13",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 72,
+      "date": "2026-09-14",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 74,
+      "date": "2026-09-14",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 75,
+      "date": "2026-09-14",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 76,
+      "date": "2026-09-18",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 79,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "1x2"
+    },
+    {
+      "id": 80,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 81,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 82,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 83,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 84,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 85,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 86,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 87,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 88,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 89,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 90,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 91,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 92,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "1x2"
+    },
+    {
+      "id": 93,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 94,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 95,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 97,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 98,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 100,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 102,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 105,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 107,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 110,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 112,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 114,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 115,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 116,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 117,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 118,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 119,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 121,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 122,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 123,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 124,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 125,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 127,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 128,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 129,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 130,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 131,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "1x2"
+    },
+    {
+      "id": 132,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 133,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 135,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 136,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 137,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 138,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 139,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 142,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 145,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 147,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 148,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 149,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 151,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 153,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 156,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 159,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 162,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 163,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 164,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 165,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 166,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 168,
+      "date": "2026-09-19",
+      "published": "double_chance",
+      "shadow": "double_chance"
+    },
+    {
+      "id": 169,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 170,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 172,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 173,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 174,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 176,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 177,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 178,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 179,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 180,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 181,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 182,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 183,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 184,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 189,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "double_chance"
+    },
+    {
+      "id": 190,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 191,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 192,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 193,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 197,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 200,
+      "date": "2026-09-19",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 201,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 202,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 203,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 204,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 205,
+      "date": "2026-09-19",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 206,
+      "date": "2026-09-19",
+      "published": "over_under",
+      "shadow": "1x2"
+    },
+    {
+      "id": 208,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 210,
+      "date": "2026-09-20",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 211,
+      "date": "2026-09-20",
+      "published": "1x2",
+      "shadow": "1x2"
+    },
+    {
+      "id": 215,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 216,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 221,
+      "date": "2026-09-20",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 223,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 224,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 225,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 226,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 230,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 234,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 238,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 240,
+      "date": "2026-09-20",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 248,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 253,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 254,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 256,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 257,
+      "date": "2026-09-26",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 258,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 259,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "btts"
+    },
+    {
+      "id": 260,
+      "date": "2026-09-26",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 261,
+      "date": "2026-09-26",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 262,
+      "date": "2026-09-26",
+      "published": "btts",
+      "shadow": "btts"
+    },
+    {
+      "id": 263,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 265,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    },
+    {
+      "id": 266,
+      "date": "2026-09-26",
+      "published": "over_under",
+      "shadow": "NO_BET"
+    }
+  ],
+  "limitations": "Selected contracts only; no full bookmaker market universe. Historical code/config mixes across train and holdout. Holdout n and especially BB n may be small. Shadow ranking holds other market probabilities/eligibility fixed."
+}
