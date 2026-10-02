@@ -1141,6 +1141,15 @@ class TeamStats(Base):
     ws_xga_per_match       = Column(Float, nullable=True)
     ws_xg_apps             = Column(Integer, nullable=True)
     ws_xg_competition      = Column(String, nullable=True)
+    # Venue-split WhoScored xG/xGA (scope Home/Away). Scraper sudah mengambil
+    # scope ini; sebelumnya dibuang oleh persist kompatibilitas. Netral hanya
+    # bila split tak tersedia.
+    ws_xg_home_pm          = Column(Float, nullable=True)
+    ws_xga_home_pm         = Column(Float, nullable=True)
+    ws_xg_away_pm          = Column(Float, nullable=True)
+    ws_xga_away_pm         = Column(Float, nullable=True)
+    ws_xg_home_apps        = Column(Integer, nullable=True)
+    ws_xg_away_apps        = Column(Integer, nullable=True)
 
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -4014,6 +4023,12 @@ def init_db():
             ("team_stats",   "ws_xga_per_match",         "REAL"),
             ("team_stats",   "ws_xg_apps",               "INTEGER"),
             ("team_stats",   "ws_xg_competition",        "TEXT"),
+            ("team_stats",   "ws_xg_home_pm",            "REAL"),
+            ("team_stats",   "ws_xga_home_pm",           "REAL"),
+            ("team_stats",   "ws_xg_away_pm",            "REAL"),
+            ("team_stats",   "ws_xga_away_pm",           "REAL"),
+            ("team_stats",   "ws_xg_home_apps",          "INTEGER"),
+            ("team_stats",   "ws_xg_away_apps",          "INTEGER"),
             # Sofascore extended stats
             ("team_stats",   "sc_avg_rating",            "REAL"),
             ("team_stats",   "sc_assists_pm",            "REAL"),

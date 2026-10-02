@@ -344,6 +344,23 @@ _RECENT_XG_KEYS = (
 )
 _MIN_CURRENT_XG_MATCHES_FOR_L5 = 3
 
+
+def resolve_whoscored_lambda_pair(
+    overall_xg, overall_xga, home_xg, away_xg, home_xga, away_xga,
+) -> tuple:
+    """(xg_home, xg_away, xga_home, xga_away) dari WhoScored.
+
+    Split venue (scope Home/Away) dipakai bila tersedia; bila tidak, fallback
+    netral dari pasangan overall — mempertahankan perilaku lama untuk provider
+    yang tak membawa split.
+    """
+    return (
+        home_xg if home_xg is not None else overall_xg,
+        away_xg if away_xg is not None else overall_xg,
+        home_xga if home_xga is not None else overall_xga,
+        away_xga if away_xga is not None else overall_xga,
+    )
+
 # Sampel minimum sebelum agregat PIT boleh diterbitkan sebagai RATE MUSIM
 # (`xg_home_pm` dkk), berbeda dari ambang L5 di atas walau nilainya sama:
 # yang satu jendela 5-laga, yang satu rata-rata musim-sampai-kini. Disatukan
@@ -5037,6 +5054,10 @@ class PredictionService:
             "ws_xga_per_match":       getattr(stats, "ws_xga_per_match",       None),
             "ws_xg_apps":             getattr(stats, "ws_xg_apps",             None),
             "ws_xg_competition":      getattr(stats, "ws_xg_competition",      None),
+            "ws_xg_home_pm":          getattr(stats, "ws_xg_home_pm",          None),
+            "ws_xga_home_pm":         getattr(stats, "ws_xga_home_pm",         None),
+            "ws_xg_away_pm":          getattr(stats, "ws_xg_away_pm",          None),
+            "ws_xga_away_pm":         getattr(stats, "ws_xga_away_pm",         None),
             # Bug fix — var_goals (kritikal untuk NegBinomial)
             "var_goals_home":         getattr(stats, "var_goals_home",         None),
             "var_goals_away":         getattr(stats, "var_goals_away",         None),
@@ -5125,6 +5146,10 @@ class PredictionService:
         _ws_xga = _xg_or_none(d.get("ws_xga_per_match"))
         _ws_apps = int(d.get("ws_xg_apps") or 0)
         _ws_competition = str(d.get("ws_xg_competition") or "").strip()
+        _ws_xg_home = _xg_or_none(d.get("ws_xg_home_pm"))
+        _ws_xg_away = _xg_or_none(d.get("ws_xg_away_pm"))
+        _ws_xga_home = _xg_or_none(d.get("ws_xga_home_pm"))
+        _ws_xga_away = _xg_or_none(d.get("ws_xga_away_pm"))
         _use_current_tier_a_whoscored = (
             stats.league in TIER_A_LEAGUES
             and stats.league == league
@@ -5140,12 +5165,15 @@ class PredictionService:
             # different sources merely because one generic field was empty.
             d["xg_per_match"] = _ws_xg
             d["xga_per_match"] = _ws_xga
-            # Team-level WhoScored rates do not carry venue splits. Use the
-            # selected overall pair as a neutral current-season venue baseline
-            # so the per-metric prior fallback cannot reintroduce last season's
-            # (possibly SofaScore) home/away rates into the λ chain.
-            d["xg_home_pm"] = d["xg_away_pm"] = _ws_xg
-            d["xga_home_pm"] = d["xga_away_pm"] = _ws_xga
+            # WhoScored kini membawa split venue (scope Home/Away). Pakai split
+            # riil bila ada; baseline netral hanya fallback bila split tak
+            # tersedia — supaya per-metric prior fallback tidak memasukkan
+            # home/away musim lalu ke rantai λ.
+            d["xg_home_pm"], d["xg_away_pm"], d["xga_home_pm"], d["xga_away_pm"] = (
+                resolve_whoscored_lambda_pair(
+                    _ws_xg, _ws_xga, _ws_xg_home, _ws_xg_away, _ws_xga_home, _ws_xga_away,
+                )
+            )
             d["xg_home_matches"] = d["xg_away_matches"] = None
             d["native_xg_provider"] = "whoscored"
             logger.info(

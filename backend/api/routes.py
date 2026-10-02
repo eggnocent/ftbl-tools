@@ -6107,6 +6107,14 @@ def _save_whoscored_team_stats(
         r for r in records
         if r.get("scope") == "Overall" and r.get("xga_pm") is not None
     ]
+    # Split venue (scope Home/Away) — sebelumnya dibuang; simpan ke kolom ws_*
+    # supaya jalur baca bisa memakainya alih-alih baseline netral.
+    venue_by_ws_name: dict[str, dict[str, dict]] = {}
+    for _r in records:
+        _scope = str(_r.get("scope") or "")
+        _ws_nm = (_r.get("team_name") or "").strip()
+        if _scope in ("Home", "Away") and _ws_nm:
+            venue_by_ws_name.setdefault(_ws_nm, {})[_scope] = _r
     for r in overall:
         ws_name = (r.get("team_name") or "").strip()
         if not ws_name:
@@ -6126,11 +6134,19 @@ def _save_whoscored_team_stats(
         xg_pm  = round(r["xg_pm"], 4)  if r.get("xg_pm")  is not None else None
         xga_pm = round(r["xga_pm"], 4)
         apps   = int(r["apps"]) if r.get("apps") else None
+        venue = venue_by_ws_name.get(ws_name) or {}
+        home, away = venue.get("Home"), venue.get("Away")
         for ts in rows:
             ts.ws_xg_per_match   = xg_pm
             ts.ws_xga_per_match  = xga_pm
             ts.ws_xg_apps        = apps
             ts.ws_xg_competition = competition
+            ts.ws_xg_home_pm  = round(home["xg_pm"], 4) if home and home.get("xg_pm") is not None else None
+            ts.ws_xga_home_pm = round(home["xga_pm"], 4) if home and home.get("xga_pm") is not None else None
+            ts.ws_xg_away_pm  = round(away["xg_pm"], 4) if away and away.get("xg_pm") is not None else None
+            ts.ws_xga_away_pm = round(away["xga_pm"], 4) if away and away.get("xga_pm") is not None else None
+            ts.ws_xg_home_apps = int(home["apps"]) if home and home.get("apps") else None
+            ts.ws_xg_away_apps = int(away["apps"]) if away and away.get("apps") else None
             updated_rows += 1
         saved += 1
 

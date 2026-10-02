@@ -147,6 +147,18 @@ def save_whoscored_team_stats_club(
     identity_repairs: list[dict[str, Any]] = []
     used_ids: set[int] = set()
 
+    # Split venue dari record scope Home/Away. Scraper sudah mengambilnya; persist
+    # kompatibilitas sebelumnya hanya menyimpan Overall sehingga sinyal venue
+    # hilang dan λ terpaksa memakai baseline netral. Key = provider team id.
+    venue_by_provider_id: dict[str, dict[str, dict[str, Any]]] = {}
+    for _rec in records:
+        _pid = _rec.get("team_id") or _rec.get("teamId")
+        if _pid in (None, ""):
+            continue
+        _scope = str(_rec.get("scope") or "")
+        if _scope in ("Home", "Away"):
+            venue_by_provider_id.setdefault(str(_pid), {})[_scope] = _rec
+
     def apply(record: dict[str, Any], row: TeamStats, ratio: float) -> None:
         nonlocal saved
         used_ids.add(row.id)
@@ -165,6 +177,16 @@ def save_whoscored_team_stats_club(
         row.ws_xga_per_match = round(record["xga_pm"], 4)
         row.ws_xg_apps = int(record["apps"]) if record.get("apps") else None
         row.ws_xg_competition = league_display
+        # Venue split (bila scope Home/Away tersedia); None bila tak ada → jalur
+        # baca memakai fallback netral seperti sebelumnya.
+        venue = venue_by_provider_id.get(str(record.get("_provider_team_id"))) or {}
+        home, away = venue.get("Home"), venue.get("Away")
+        row.ws_xg_home_pm = round(home["xg_pm"], 4) if home and home.get("xg_pm") is not None else None
+        row.ws_xga_home_pm = round(home["xga_pm"], 4) if home and home.get("xga_pm") is not None else None
+        row.ws_xg_away_pm = round(away["xg_pm"], 4) if away and away.get("xg_pm") is not None else None
+        row.ws_xga_away_pm = round(away["xga_pm"], 4) if away and away.get("xga_pm") is not None else None
+        row.ws_xg_home_apps = int(home["apps"]) if home and home.get("apps") else None
+        row.ws_xg_away_apps = int(away["apps"]) if away and away.get("apps") else None
         saved += 1
         matched.append(f"{record['_ws_name']}→{row.team_name}({ratio:.2f})")
 
