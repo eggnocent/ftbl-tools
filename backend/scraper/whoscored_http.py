@@ -488,7 +488,10 @@ async def _async_scrape_tabs(
             pass
 
         for scope in non_overall:
-            for lbl, url_overall in _overall_urls.items():
+            # Snapshot: request Angular yang telat (mis. xg/Overall) bisa menambah
+            # entri ke `_overall_urls` saat replay berjalan → iterasi langsung
+            # memicu "dictionary changed size during iteration".
+            for lbl, url_overall in list(_overall_urls.items()):
                 if (scope, lbl) in _captured:
                     continue
                 url_scoped = url_overall.replace("field=Overall", f"field={scope}")
