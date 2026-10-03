@@ -3618,19 +3618,28 @@ def _python_select_markets(
         selector filters to `side`, applies `_ah_depth_cap`, and rejects 0.00
         or the opposite handicap sign as a fallback.
         """
-        if _AH_SNAP_LEGACY:
+        # Jaris ±0.50 TIDAK pernah dikuotasi 1xBet: ladder G2 = whole/half (±1, ±1.5,
+        # …) TANPA ±0.5, dan G2854 = quarter (±0.25/±0.75/…) juga tanpa ±0.5
+        # (terverifikasi live). Target ±0.50 therefore hanya bisa jatuh ke ±0.25.
+        # Ditandai kerana penanda ini → baru bisa diukur (bukan tersirat).
+        #
+        # Catatan terkait (dari banner lama, kini komentar): `P` pada garis 0
+        # DIHILANGKAN 1xBet — garis nol TETAP sah; `._ladder()` membacanya via
+        # `.get("P", 0)`, jadi menyaring None akan MENGHAPUS garis 0 yang sah.
+        _half = abs(abs(float(line_str)) - 0.5) < 1e-9
+
+        def _snap_resp(candidate, status, rejection=None):
             return {
-                "candidate": None,
-                "status": "LEGACY_DISABLED",
-                "policy_rejections": {},
+                "candidate": candidate,
+                "status": status,
+                "policy_rejections": dict(rejection or {}),
+                "target_half_ball_unquotable": _half,
             }
+        if _AH_SNAP_LEGACY:
+            return _snap_resp(None, "LEGACY_DISABLED")
         _md = poisson_data.get("margin_distribution") or {}
         if not _md or not (_spreads_lines_ah or spreads_odds):
-            return {
-                "candidate": None,
-                "status": "NO_QUOTES" if not (_spreads_lines_ah or spreads_odds) else "MARGIN_DISTRIBUTION_MISSING",
-                "policy_rejections": {},
-            }
+            return _snap_resp(None, "NO_QUOTES" if not (_spreads_lines_ah or spreads_odds) else "MARGIN_DISTRIBUTION_MISSING")
         try:
             _sel = select_target_matched_exact_ah(
                 _md, market_odds, side=side,
@@ -3640,18 +3649,10 @@ def _python_select_markets(
                 require_shallower_fallback=True,
             )
         except (TypeError, ValueError):
-            return {
-                "candidate": None,
-                "status": "INVALID_TARGET",
-                "policy_rejections": {},
-            }
+            return _snap_resp(None, "INVALID_TARGET")
         _cand = _sel.get("best_candidate")
         if not _cand:
-            return {
-                "candidate": None,
-                "status": str(_sel.get("selection_status") or "NO_EXACT_SIDE_QUOTE"),
-                "policy_rejections": dict(_sel.get("policy_rejections") or {}),
-            }
+            return _snap_resp(None, str(_sel.get("selection_status") or "NO_EXACT_SIDE_QUOTE"), _sel.get("policy_rejections"))
         # SATUAN: modul memakai fraksi 0-1, produksi memakai poin persen.
         # `_cand["edge"]` di modul adalah EV/odds — BUKAN padanan `edge_ah`;
         # edge produksi tetap dihitung `pct − implied` di pemanggil.
@@ -3660,14 +3661,10 @@ def _python_select_markets(
         # tampil sebagai "Away -0.00" di UI. Sisi Away pada garis level selalu
         # menghasilkan −0.0 karena mirror `-home_line`.
         _ln = float(_cand["line"]) or 0.0
-        return {
-            "candidate": (
-                f"{_ln:+.2f}",
-                round(float(_cand["model_probability"]) * 100, 1),
-            ),
-            "status": str(_sel.get("selection_status") or "FALLBACK_QUOTED"),
-            "policy_rejections": dict(_sel.get("policy_rejections") or {}),
-        }
+        return _snap_resp(
+            (f"{_ln:+.2f}", round(float(_cand["model_probability"]) * 100, 1)),
+            str(_sel.get("selection_status") or "FALLBACK_QUOTED"),
+        )
 
     # Placeholder sebelum selected line diketahui.  It must never escape as an
     # AH market price: the final result below is bound to an exact quote only.
@@ -3843,6 +3840,32 @@ def _python_select_markets(
         if _ah_snap_status == "NO_ALLOWED_QUOTE"
         else ("MISSING_EXACT_QUOTE" if (spreads_odds or _spreads_lines_ah) else "NO_AH_QUOTES")
     )
+    # Telemetri cakupan ladder (per match). Berapa lini terkuotasi, apakah ladder
+    # punya quarter (.25/.75) dan ±0.5 — 1xBet TIDAK menawarkan ±0.5 (terverifikasi
+    # live) dan quarter tersedia per-fixture (G2854), jadi cakupan ini menentukan
+    # apakah target AH bisa dieksekusi sama sekali.
+    _ah_ladder = sorted({round(float(q.get("line", 0) or 0), 2) for q in _spreads_lines_ah})
+    _ah_ladder_coverage = {
+        "lines": len(_ah_ladder),
+        "quarter_lines": sum(
+            1 for x in _ah_ladder
+            if abs(abs(x) % 1 - 0.25) < 1e-9 or abs(abs(x) % 1 - 0.75) < 1e-9
+        ),
+        "half_ball_0p5_lines": sum(1 for x in _ah_ladder if abs(abs(x) - 0.5) < 1e-9),
+        "whole_lines": sum(
+            1 for x in _ah_ladder if abs(x) > 1e-9 and abs(abs(x) % 1) < 1e-9
+        ),
+        "lines_list": _ah_ladder[:14],
+    }
+    _ah_target_half_ball = bool((_snap or {}).get("target_half_ball_unquotable"))
+    if _ah_ladder:
+        logger.info(
+            "[AH-Ladder] lines=%s quarter=%s ＋0.5=%s%s",
+            len(_ah_ladder),
+            _ah_ladder_coverage["quarter_lines"],
+            _ah_ladder_coverage["half_ball_0p5_lines"],
+            (f" | target {best_ah_line} TIDAK dikuotasi 1xBet (half-ball)" if _ah_target_half_ball else ""),
+        )
     if _ah_has_real_odds:
         implied_ah = round(float(_ah_quote["implied_prob"]) * 100, 1)
         edge_ah = round(best_ah_pct - implied_ah, 1)
@@ -4227,6 +4250,8 @@ def _python_select_markets(
         "quote_source": _ah_quote["source"],
         "execution_status": _ah_execution_status,
         "depth_cap": _ah_depth_cap,
+        "ladder_coverage": _ah_ladder_coverage,
+        "target_half_ball_unquotable": _ah_target_half_ball,
         "snap_status": _ah_snap_status,
         "snap_policy_rejections": _ah_snap_policy_rejections,
         "snap_fallback_used": bool(
