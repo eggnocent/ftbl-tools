@@ -99,6 +99,69 @@ def test_capture_entry_freezes_exact_selected_line_quote(mem_db):
     session.close()
 
 
+def test_capture_marks_edge_unit_and_profit_versions(mem_db):
+    """Baris baru membawa satuan edge eksplisit + marker kohort profit."""
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import (
+        MODEL_EDGE_CAPTURE_VERSION,
+        PROFIT_UNITS_VERSION,
+        capture_entry_snapshot,
+    )
+
+    session = TestSession()
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=_result(),
+        market_odds=_summary(fetched_at=kickoff - timedelta(hours=1)),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+
+    assert row.model_edge is not None
+    assert row.model_edge_unit == "fraction"
+    assert row.entry_debug_json["model_edge_capture_version"] == MODEL_EDGE_CAPTURE_VERSION
+    assert row.entry_debug_json["profit_units_version"] == PROFIT_UNITS_VERSION
+    session.close()
+
+
+def test_capture_freezes_direction_policy_without_prediction_link(mem_db):
+    TestSession, dbmod = mem_db
+    kickoff = datetime(2026, 8, 8, 12, 0)
+    _seed(TestSession, dbmod, kickoff=kickoff)
+
+    from backend.services.ah_forward_evaluation_service import capture_entry_snapshot
+
+    session = TestSession()
+    first_result = _result()
+    first_result["asian_handicap"]["direction_policy_version"] = "model_margin_direction_v1"
+    row = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=first_result,
+        market_odds=_summary(fetched_at=kickoff - timedelta(hours=1)),
+        captured_at=kickoff - timedelta(minutes=50),
+    )
+    second_result = _result()
+    second_result["asian_handicap"]["direction_policy_version"] = "future_direction_v2"
+    repeated = capture_entry_snapshot(
+        session,
+        match=session.get(dbmod.Match, 10),
+        result=second_result,
+        market_odds=_summary(fetched_at=kickoff - timedelta(minutes=30)),
+        captured_at=kickoff - timedelta(minutes=29),
+    )
+
+    assert repeated.id == row.id
+    row.prediction_id = None
+    session.commit()
+    session.expire_all()
+    assert session.get(dbmod.AhForwardEvaluation, row.id).direction_policy_version == "model_margin_direction_v1"
+    session.close()
+
+
 def test_capture_keeps_missing_quote_visible_and_does_not_interpolate(mem_db):
     TestSession, dbmod = mem_db
     kickoff = datetime(2026, 8, 8, 12, 0)

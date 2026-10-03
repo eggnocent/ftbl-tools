@@ -155,3 +155,73 @@ def test_non_finite_odds_cannot_become_an_executable_quote():
     )
 
     assert quote["executable"] is False
+
+
+# ── plafon devig refund-aware (audit 2026-09-29) ─────────────────────────────
+
+def test_ceiling_for_half_line_is_still_one_over_odds():
+    from backend.core.ah_quote import implied_cover_ceiling
+
+    assert implied_cover_ceiling(3.0, -0.5) == 1.0 / 3.0
+    assert implied_cover_ceiling(1.95, +0.5) == 1.0 / 1.95
+
+
+def test_ceiling_for_quarter_line_admits_refund_effective_cover():
+    from backend.core.ah_quote import implied_cover_ceiling
+
+    # Contoh audit: odds 3,00 pada −0,25 → plafon > 35,42% > 1/3.
+    ceiling = implied_cover_ceiling(3.0, -0.25)
+    assert ceiling > 0.3542 > 1.0 / 3.0
+    # Simetri: −0,25 dan +0,25 berbagi plafon yang sama.
+    assert implied_cover_ceiling(3.0, +0.25) == ceiling
+
+
+def test_ceiling_for_integer_line_admits_push_refund():
+    from backend.core.ah_quote import implied_cover_ceiling
+
+    assert implied_cover_ceiling(3.0, -1.0) > 1.0 / 3.0
+    assert implied_cover_ceiling(3.0, +2.0) > 1.0 / 3.0
+
+
+def test_ceiling_equals_one_over_odds_below_two():
+    """Di bawah odds 2, `1/odds` sudah batas yang benar — tanpa headroom."""
+    from backend.core.ah_quote import implied_cover_ceiling
+
+    for odds in (1.5, 1.8, 1.95, 1.999):
+        assert implied_cover_ceiling(odds, -0.25) == 1.0 / odds
+        assert implied_cover_ceiling(odds, -1.0) == 1.0 / odds
+
+
+def test_ceiling_never_reaches_one():
+    from backend.core.ah_quote import implied_cover_ceiling
+
+    for odds in (1.05, 1.1, 1.3, 2.0):
+        assert implied_cover_ceiling(odds, -0.25) < 1.0
+
+
+def _valid_quote_summary(odds, implied):
+    return {
+        "spreads": None,
+        "spreads_lines": [
+            {"line": -0.25, "home": odds, "away": 1.4, "implied_home": implied, "implied_away": round(1 - implied, 4)}
+        ],
+    }
+
+
+def test_refund_effective_cover_is_published_not_rejected():
+    """Nilai sah pada kontrak refund harus lolos (dulu ditolak `implied <= 1/odds`)."""
+    from backend.services.ah_forward_evaluation_service import _exact_ah_quote
+
+    out = _exact_ah_quote(_valid_quote_summary(3.0, 0.3542), "Home", -0.25)
+    assert out is not None
+    assert out["devig_implied"] == 0.3542
+
+
+def test_impossible_effective_cover_is_still_rejected():
+    from backend.services.ah_forward_evaluation_service import _exact_ah_quote
+
+    # 0,99 mustahil sebagai effective cover di odds 3,00 (plafon 0,375).
+    out = _exact_ah_quote(_valid_quote_summary(3.0, 0.99), "Home", -0.25)
+    assert out is not None
+    assert out["devig_implied"] is None
+

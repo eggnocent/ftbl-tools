@@ -23,6 +23,7 @@ from backend.core.prediction.ah_margin_surface import settlement_probabilities
 from backend.core.timeframes import utc_naive, wib_naive_to_utc_naive
 
 POLICY_VERSION = 'displayed_markets_net_ev_v3'
+AH_CANDIDATE_CONTRACT_VERSION = 'side_line_v1'
 TARGET_COVERAGE = .80
 EXECUTION_COST_BUFFER = .005
 UNCERTAINTY_RADIUS = .10  # ranking diagnostic only; no retrospective fitting
@@ -66,9 +67,40 @@ def matches_displayed_contract(result, candidate):
     item = result.get(market) or {}
     pick = str(item.get('prediction') or '').strip()
     selection = str(candidate.get('selection') or '').strip()
-    if not pick or not selection:
+    if not selection:
         return False
-    if market in ('over_under', 'asian_handicap', 'eu_handicap'):
+    if market == 'asian_handicap':
+        # Live AH cards expose `side` + `line`, not `prediction`. The latter
+        # remains supported for persisted Prediction rows and older callers.
+        parts = selection.split()
+        selected_line = _number(parts[1]) if len(parts) == 2 else None
+        candidate_line = _number(candidate.get('line'))
+        if (len(parts) != 2 or parts[0] not in ('Home', 'Away')
+                or selected_line is None
+                or (candidate.get('line') is not None and candidate_line != selected_line)):
+            return False
+        if 'side' in item:
+            displayed_side = item.get('side')
+            displayed_line = _number(item.get('line'))
+            if displayed_side not in ('Home', 'Away') or displayed_line is None:
+                return False
+            if pick:
+                displayed_parts = pick.split()
+                if (len(displayed_parts) != 2 or displayed_parts[0] != displayed_side
+                        or _number(displayed_parts[1]) != displayed_line):
+                    return False
+        else:
+            displayed_parts = pick.split()
+            if len(displayed_parts) != 2:
+                return False
+            displayed_side = displayed_parts[0]
+            displayed_line = _number(displayed_parts[1])
+            if (item.get('line') is not None and _number(item.get('line')) != displayed_line):
+                return False
+        return displayed_side == parts[0] and displayed_line == selected_line
+    if not pick:
+        return False
+    if market in ('over_under', 'eu_handicap'):
         def contract(value, line):
             parts = value.split()
             return (parts[0], _number(parts[1]) if len(parts) == 2 else _number(line)) if parts else (None, None)
@@ -97,6 +129,7 @@ def build_candidates(result, market_odds, context):
         input_ok = captured < wib_naive_to_utc_naive(kickoff) - timedelta(minutes=3)
     counts = Counter()
     candidates = {}
+    excluded_markets = set(result.get('bb_excluded_markets') or ())
     # Kebijakan tingkat-market dicatat dari pool `result`, bukan dari kontrak yang
     # kebetulan dibangun arm ini: `eu_handicap` memang tak pernah dibangun di sini,
     # tapi pembaca diagnostik harus melihat alasan yang SAMA dengan jalur
@@ -140,8 +173,7 @@ def build_candidates(result, market_odds, context):
             #
             # Diletakkan di `add()` karena ia satu-satunya tempat SEMUA market
             # masuk, jadi market baru tak bisa lolos hanya karena lupa disaring.
-            # Exclusion DINAMIS (`bb_excluded_markets`) tetap advisory di arm ini —
-            # itu memang kontraknya (lihat `preference_advisories`), bukan kebijakan.
+            # Match-level exclusions are checked below for supported markets.
             counts['POLICY_EXCLUDED_MARKET'] += 1
             unsupported.setdefault(market, ['POLICY_EXCLUDED_MARKET'])
             return
@@ -170,19 +202,24 @@ def build_candidates(result, market_odds, context):
             return
         net = score.expected_value - EXECUTION_COST_BUFFER
         item = result.get(market) or {}
+        match_excluded = market in excluded_markets
+        if match_excluded:
+            counts['BEST_BET_EXCLUDED_FOR_MATCH'] += 1
         analysis_side = str(item.get('prediction') or '')
         if market == 'over_under':
             matches_analysis = analysis_side == side and _number(item.get('line')) == line
         elif market == 'asian_handicap':
-            parts = analysis_side.split()
-            matches_analysis = len(parts) == 2 and parts[0] == side and _number(parts[1]) == line
+            matches_analysis = matches_displayed_contract(result, identity)
         else:
             matches_analysis = analysis_side == selection
         advisories = [item['gate_reason']] if matches_analysis and item.get('gate_reason') else []
-        if matches_analysis and market in set(result.get('bb_excluded_markets') or []):
-            advisories.append('LEGACY_PREFERENCE_EXCLUDED')
         if score.robust_expected_value < .02:
             advisories.append('UNCERTAINTY_MARGIN_THIN')
+        reasons = (
+            (['DISPLAYED_MARKET_GATED'] if card_gated else [])
+            + (['BEST_BET_EXCLUDED_FOR_MATCH'] if match_excluded else [])
+            + ([] if net > 0 else ['NON_POSITIVE_NET_EV'])
+        )
         identifier = hashlib.sha256(json.dumps([POLICY_VERSION,key,odds,observed],separators=(',',':')).encode()).hexdigest()
         candidates[key] = {
             'market':market, 'selection':selection, 'side':side, 'line':line,
@@ -191,10 +228,17 @@ def build_candidates(result, market_odds, context):
             'model_probability':float(model_p if model_p is not None else probs[0]),
             'confidence':item.get('confidence'), 'confidence_source':'DISPLAYED_MARKET',
             'implied_probability':1/odds,'expected_value':score.expected_value,'net_expected_value':net,
+            # Card edge is in percentage points against its analysis reference.
+            # EV is unit-stake return against this exact 1xBet execution quote.
+            'reference_edge_pp':item.get('edge'),
+            'reference_edge_source':item.get('implied_source') or 'analysis_card',
+            'execution_quote_odds':odds,
+            'execution_expected_value':score.expected_value,
+            'execution_net_expected_value':net,
             'robust_expected_value':score.robust_expected_value,'ranking_score':score.robust_expected_value,
             'uncertainty_radius':UNCERTAINTY_RADIUS,'uncertainty_source':'FIXED_RANKING_DIAGNOSTIC',
             'uncertainty_sample_size':0,'fair_odds':None,'price_edge':None,
-            'eligible':net > 0 and not card_gated,'reasons':(['DISPLAYED_MARKET_GATED'] if card_gated else []) + ([] if net > 0 else ['NON_POSITIVE_NET_EV']),
+            'eligible':net > 0 and not card_gated and not match_excluded,'reasons':reasons,
             'preference_advisories':advisories, 'policy_version':POLICY_VERSION,
             'settlement_contract':{'probabilities':list(probs),'profit_by_outcome':list(payouts)},
         }
@@ -262,7 +306,9 @@ def build_candidates(result, market_odds, context):
                     add('btts',selection,selection,None,quote.get(field),[p,1-p],stamp,'exact_btts')
     payload = sorted(candidates.values(),key=lambda c:(c['ranking_score'],c['net_expected_value']),reverse=True)
     best = next((c for c in payload if c['eligible']),None)
-    return {'selector_arm':'deepseek','policy_version':POLICY_VERSION,'selection_status':'CANDIDATE_READY' if best else 'NO_BET',
+    return {'selector_arm':'deepseek','policy_version':POLICY_VERSION,
+        'ah_candidate_contract_version':AH_CANDIDATE_CONTRACT_VERSION,
+        'selection_status':'CANDIDATE_READY' if best else 'NO_BET',
         'best':best,'candidates':payload,'unsupported_markets':unsupported,
         'coverage':{'target':TARGET_COVERAGE,'input_eligible':bool(input_ok and counts['valid_contracts']),
                     'valid_contracts':counts['valid_contracts'],'eligible_contracts':sum(c['eligible'] for c in payload)},

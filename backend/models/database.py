@@ -1705,11 +1705,19 @@ class AhForwardEvaluation(Base):
     match_id = Column(Integer, ForeignKey("matches.id", ondelete="RESTRICT"), nullable=False)
     bookmaker = Column(String, nullable=False, default="1xBet")
     selector_arm = Column(String, nullable=False, default="legacy_production")
+    # Frozen from the selector result at entry capture. Historical rows remain
+    # NULL: inferring a version later from replaceable Prediction rows would
+    # make a reconstructed label look like point-in-time evidence.
+    direction_policy_version = Column(String, nullable=True)
     side = Column(String, nullable=False)  # Home | Away
     line = Column(Float, nullable=False)
     home_perspective_line = Column(Float, nullable=False)
     model_probability = Column(Float, nullable=True)
     model_edge = Column(Float, nullable=True)
+    # New captures normalize edge to a fraction and freeze its meaning.
+    # Legacy rows stay NULL because their model_edge unit may be ambiguous.
+    model_edge_unit = Column(String, nullable=True)
+    model_edge_metric = Column(String, nullable=True)
     confidence = Column(Float, nullable=True)
     is_gated = Column(Boolean, nullable=False, default=False)
 
@@ -3911,6 +3919,9 @@ def init_db():
             ("ou_forward_evaluations", "selector_arm", "TEXT NOT NULL DEFAULT 'legacy_production'"),
             ("ou_forward_evaluations", "evidence_status", "TEXT NOT NULL DEFAULT 'QUARANTINED_PRE_INTEGRITY_FIX'"),
             ("ah_forward_evaluations", "selector_arm", "TEXT NOT NULL DEFAULT 'legacy_production'"),
+            ("ah_forward_evaluations", "direction_policy_version", "TEXT"),
+            ("ah_forward_evaluations", "model_edge_unit", "TEXT"),
+            ("ah_forward_evaluations", "model_edge_metric", "TEXT"),
             ("matches",      "best_bet",               "TEXT"),
             ("matches",      "best_bet_suppressed",    "TEXT"),
             ("matches",      "ai_analysis",            "TEXT"),

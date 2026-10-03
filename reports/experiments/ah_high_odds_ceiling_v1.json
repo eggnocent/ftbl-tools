@@ -1,0 +1,35 @@
+{
+  "experiment_id": "ah_high_odds_ceiling_v1",
+  "policy_version": "ah_high_odds_ceiling_v1",
+  "registered_at_wib": "2026-10-02T00:00:00+07:00",
+  "evaluation_start_wib": "2026-10-02T00:00:00+07:00",
+  "evaluation_end_exclusive_wib": "2026-10-23T00:00:00+07:00",
+  "status": "PROTOCOL_REGISTERED",
+  "automation": "No new scheduler installed; evaluate persisted AH forward observations for this window after settlement.",
+  "trigger": "AH_MAX_ENTRY_ODDS>0 hard-excludes any AH contract whose exact entry odds on the selected line are >= the ceiling (default 2.00).",
+  "evidence": "reports/diagnostics/ah_decision_path_audit_20260929.md: on 124 contracts with entry odds >= 2.00 (30.1% of paired fixtures) model effective cover 51.4% vs actual 30.6%; those contracts are 59.4% of net unit loss. Slices: <1.80 ROI -7.9%, 1.80-2.20 -4.8%, 2.20-3.00 -24.8%, >=3.00 -47.6%.",
+  "versions": {
+    "code_hash": "c30684a8a13df26871247299785cf53453a6f341d5d06aedc172a88c90d68327",
+    "config_hash": "f7c0b0ac0502df8c700d9fee6f310bb7cfb9e7b543ef0f5cc009d4dfa70511c4",
+    "artifact_hash": "a7ab4698f58a57f6042f437b1fcafc3e1d763ac31a89101fe6a563c98f7ea9b8"
+  },
+  "cohort": "First prematch AH forward observation per match in this window on the production selector arm, with exact entry odds; report separately the excluded (odds>=ceiling) cohort and the surviving cohort.",
+  "metrics": [
+    "Excluded cohort: settlement counts and flat-unit ROI (expected to remain negative if the gate is justified)",
+    "Surviving cohort (odds<ceiling): flat-unit ROI and effective cover vs model",
+    "Odds-band strata: <1.80, 1.80-ceiling, ceiling-3.00, >=3.00",
+    "Coverage: share of AH candidates removed by the gate"
+  ],
+  "strata": [
+    "entry odds < 1.80",
+    "1.80 <= entry odds < ceiling",
+    "ceiling <= entry odds < 3.00",
+    "entry odds >= 3.00",
+    "Home versus Away",
+    "Exact AH line"
+  ],
+  "threshold_policy": "Frozen at 2.00 for this window; do not select a new ceiling from the same retrospective. Any change creates a new experiment id.",
+  "reversal_policy": "AH_MAX_ENTRY_ODDS=0 reverts the gate without code change; the window must be reported as an interrupted cohort.",
+  "retrospective_reference": "reports/diagnostics/ah_decision_path_audit_20260929.md",
+  "manifest_hash": "b7fabdbff3e143b8acf483e66f06776d24e04895fb80e18e4729b852628b38ff"
+}

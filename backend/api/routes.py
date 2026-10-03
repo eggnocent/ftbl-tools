@@ -40,6 +40,7 @@ from backend.services.odds_service import (
     get_raw_odds,
     get_odds_summary,
     detect_value_bets,
+    matches_final_best_bet,
 )
 from backend.scraper.fbref import scrape_fixtures, scrape_team_stats, LEAGUES
 from backend.scraper.understat import (
@@ -612,9 +613,10 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
         svc = PredictionService(db=db)
         backtest = svc._evaluate_backtest(match_id, match)
 
+    match_payload = _match_to_dict(match)
     detail = {
-        **_match_to_dict(match),
-        "predictions": [_prediction_to_dict(p) for p in predictions],
+        **match_payload,
+        "predictions": [_prediction_to_dict(p, match_payload["best_bet"]) for p in predictions],
         "backtest": backtest,
     }
     detail["competition_context"] = _match_competition_context_payload(db, match)
@@ -629,6 +631,87 @@ def get_match_detail(match_id: int, db: Session = Depends(get_db)):
     detail["domestic_cup_policy"] = _domestic_cup_policy_payload(db, match)
     detail["uefa_phase_policy"] = _uefa_phase_policy_payload(db, match)
     return detail
+
+
+def _league_name_for_id(league_id: str) -> str | None:
+    """Resolve the stable public league ID without trusting a display name."""
+    for name, candidate_id in {**ESPN_LEAGUES, **ESPN_NT_COMPETITIONS}.items():
+        if candidate_id == league_id:
+            return name
+    return None
+
+
+@router.get("/leagues/{league_id}/matches")
+def get_league_matches(
+    league_id: str,
+    season: str | None = None,
+    status: str = "finished",
+    page: int = 1,
+    page_size: int = 30,
+    db: Session = Depends(get_db),
+):
+    """Return a season-scoped, paginated fixture history for one league.
+
+    This deliberately does not reuse ``GET /matches``: that endpoint models a
+    short operational date window, whereas this endpoint is an archive.  The
+    public ID is stable (for example ``eng.1``); the display name is retained
+    only for legacy rows written before ``league_id`` was populated.
+    """
+    league_name = _league_name_for_id(league_id)
+    if league_name is None:
+        raise HTTPException(status_code=404, detail=f"Liga '{league_id}' tidak ditemukan")
+    if status not in {"all", "finished", "scheduled", "in_progress", "postponed", "cancelled"}:
+        raise HTTPException(status_code=400, detail="status tidak valid")
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+
+    base_query = db.query(Match).filter(
+        or_(Match.league_id == league_id, Match.league == league_name),
+    )
+    available_seasons = sorted(
+        {value for (value,) in base_query.with_entities(Match.season).distinct() if value},
+        reverse=True,
+    )
+    if not available_seasons:
+        return {
+            "league": {"id": league_id, "name": league_name},
+            "season": season,
+            "available_seasons": [],
+            "status": status,
+            "page": page,
+            "page_size": page_size,
+            "total": 0,
+            "matches": [],
+        }
+
+    selected_season = season or (
+        canonical_season(league_name)
+        if canonical_season(league_name) in available_seasons
+        else available_seasons[0]
+    )
+    if selected_season not in available_seasons:
+        raise HTTPException(status_code=404, detail=f"Musim '{selected_season}' tidak tersedia untuk {league_name}")
+
+    query = base_query.filter(Match.season == selected_season)
+    if status != "all":
+        query = query.filter(Match.status == status)
+    total = query.count()
+    matches = (
+        query.order_by(Match.match_date.desc(), Match.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return {
+        "league": {"id": league_id, "name": league_name},
+        "season": selected_season,
+        "available_seasons": available_seasons,
+        "status": status,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "matches": [_match_to_dict(match) for match in matches],
+    }
 
 
 @router.get("/matches/{match_id}/data-summary")
@@ -2339,6 +2422,7 @@ def trigger_espn_backfill(
 @router.get("/standings")
 def get_standings(
     league: str | None = None,
+    season: str | None = None,
     db: Session = Depends(get_db),
 ):
     """Ambil klasemen musim terbaru untuk satu atau semua liga.
@@ -2362,7 +2446,11 @@ def get_standings(
     for league_name, league_rows in by_league.items():
         current = canonical_season(league_name)
         available = {row.season for row in league_rows if row.season}
-        target = current if current in available else max(available, default=None)
+        target = season if season is not None else (
+            current if current in available else max(available, default=None)
+        )
+        if target not in available:
+            continue
         selected_seasons[league_name] = target
         selected.extend(row for row in league_rows if row.season == target)
 
@@ -2542,6 +2630,8 @@ def get_match_odds(match_id: int, db: Session = Depends(get_db)):
         Prediction.match_id == match_id,
         Prediction.is_value_bet == True,  # noqa: E712
     ).all()
+    match = db.query(Match).filter(Match.id == match_id).first()
+    best_bet = _match_to_dict(match)["best_bet"] if match else None
     value_bets = [
         {
             "type":          p.prediction_type,
@@ -2551,6 +2641,7 @@ def get_match_odds(match_id: int, db: Session = Depends(get_db)):
             "edge_pct":      round(p.value_bet_edge * 100, 1) if p.value_bet_edge else None,
         }
         for p in preds
+        if matches_final_best_bet(p.prediction_type, p.prediction_value, best_bet)
     ]
 
     return {
@@ -2641,14 +2732,14 @@ def get_value_bets(
     elif status == "finished":
         q = q.filter(Match.status == "finished")
 
-    rows = (
-        q.order_by(Prediction.value_bet_edge.desc())
-        .limit(limit)
-        .all()
-    )
+    rows = q.order_by(Prediction.value_bet_edge.desc()).yield_per(500)
 
     result = []
     for p, m in rows:
+        if not matches_final_best_bet(
+            p.prediction_type, p.prediction_value, _match_to_dict(m)["best_bet"]
+        ):
+            continue
         result.append({
             "match_id":    m.id,
             "home_team":   m.home_team,
@@ -2665,6 +2756,8 @@ def get_value_bets(
             "edge_pct":    round(p.value_bet_edge * 100, 1) if p.value_bet_edge else None,
             "model_prob":  round((p.confidence or 0) * 100, 1),
         })
+        if len(result) >= limit:
+            break
 
     return {"total": len(result), "items": result}
 
@@ -3036,7 +3129,11 @@ def trigger_sofascore_stats_all_tier(
     job_id = job.id
 
     def _run_bulk():
-        from backend.scraper.sofascore_http import make_session, SofascoreChallengeError
+        from backend.scraper.sofascore_http import (
+            make_session,
+            SofascoreChallengeError,
+            inter_league_pause,
+        )
 
         job_db = None
         job_service = None
@@ -3279,6 +3376,9 @@ def trigger_sofascore_stats_all_tier(
                         return
                     processed_work += 2
                     logger.warning(f"{_tag} gagal {lg}: {type(exc).__name__}: {exc}")
+                # Jeda antar-liga (kecuali saat abort challenge / job selesai) —
+                # tempo konstan lintas puluhan liga itu pola yang mudah di-flag.
+                inter_league_pause()
 
             if challenge_aborted:
                 _skip_remaining_work("Sofascore challenge; remaining requests skipped")
@@ -7970,6 +8070,11 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
     if existing:
         # Resolve placeholder team names when ESPN returns the real name
         _resolve_placeholder_names(db, existing, f)
+        # ESPN mempertahankan event ID saat kickoff di-reschedule. Karena itu ID
+        # yang sama bukan alasan untuk mempertahankan waktu lama: refresh harus
+        # menjadikan `match_date` provider sebagai sumber kebenaran terbaru.
+        if f.get("match_date") is not None:
+            existing.match_date = f["match_date"]
         existing.status = f["status"]
         existing.home_score = f.get("home_score")
         existing.away_score = f.get("away_score")
@@ -8005,6 +8110,11 @@ def _upsert_espn_match(db: Session, f: dict, anchors: dict[str, str], *, context
     by_teams = by_teams_q.first()
     if by_teams:
         by_teams.sofascore_id = espn_id
+        # Jalur fallback ini juga menangani fixture lama tanpa ESPN ID. Terapkan
+        # waktu terbaru agar reschedule tidak meninggalkan jadwal stale hanya
+        # karena fixture awal berasal dari sumber atau skema lama.
+        if f.get("match_date") is not None:
+            by_teams.match_date = f["match_date"]
         by_teams.status = f["status"]
         by_teams.home_score = f.get("home_score")
         by_teams.away_score = f.get("away_score")
@@ -10032,13 +10142,25 @@ def _get_h2h(home_team: str, away_team: str, db: Session) -> list[dict]:
 
 def _visible_best_bet(match, best_bet):
     """Reject stale stored selections without rewriting prediction/settlement history."""
+    return best_bet if _stored_best_bet_blocking_reason(match, best_bet) is None else None
+
+
+def _stored_best_bet_blocking_reason(match, best_bet):
     from backend.services.best_bet_aggressive_service import displayed_contract_allowed
+    from backend.core.betting_economics import BB_EXTREME_REFERENCE_EDGE_PP
     if not isinstance(best_bet, dict):
-        return None
+        return 'OUTSIDE_DISPLAYED_MARKETS'
+    if getattr(match, 'status', None) == 'scheduled' and best_bet.get('policy_version') == 'displayed_markets_net_ev_v3':
+        edge = best_bet.get('reference_edge_pp')
+        try:
+            if edge is not None and abs(float(edge)) > BB_EXTREME_REFERENCE_EDGE_PP:
+                return 'EXTREME_REFERENCE_EDGE'
+        except (TypeError, ValueError):
+            pass
     cards = {}
     for pred in sorted(getattr(match, 'predictions', []) or [], key=lambda p: (p.created_at or datetime.min, p.id or 0)):
         cards[pred.prediction_type] = {'prediction': pred.prediction_value, 'gated': bool(pred.is_gated)}
-    return best_bet if displayed_contract_allowed(cards, best_bet) else None
+    return None if displayed_contract_allowed(cards, best_bet) else 'OUTSIDE_DISPLAYED_MARKETS'
 
 
 def _match_to_dict(m: Match) -> dict:
@@ -10052,6 +10174,11 @@ def _match_to_dict(m: Match) -> dict:
             # consumed `odds`.
             if isinstance(best_bet, dict) and "odds" not in best_bet:
                 best_bet["odds"] = best_bet.get("entry_odds")
+            if isinstance(best_bet, dict) and best_bet.get("policy_version") == "displayed_markets_net_ev_v3":
+                from backend.services.deepseek_best_bet_service import settlement_risk_summary
+                safe_summary = settlement_risk_summary(best_bet)
+                if safe_summary:
+                    best_bet["deepseek_risk_summary"] = safe_summary
         except Exception:
             pass
     best_bet_suppressed = None
@@ -10060,8 +10187,9 @@ def _match_to_dict(m: Match) -> dict:
             best_bet_suppressed = _json.loads(m.best_bet_suppressed)
         except Exception:
             pass
-    if best_bet and _visible_best_bet(m, best_bet) is None:
-        best_bet_suppressed = {'candidate': best_bet, 'blocking_reason_codes': ['OUTSIDE_DISPLAYED_MARKETS']}
+    blocking_reason = _stored_best_bet_blocking_reason(m, best_bet) if best_bet else None
+    if blocking_reason:
+        best_bet_suppressed = {'candidate': best_bet, 'blocking_reason_codes': [blocking_reason]}
         best_bet = None
     prediction_readiness = None
     try:
@@ -10096,7 +10224,7 @@ def _match_to_dict(m: Match) -> dict:
     }
 
 
-def _prediction_to_dict(p: Prediction) -> dict:
+def _prediction_to_dict(p: Prediction, best_bet: dict | None = None) -> dict:
     # Parse prediction_value → direction + numeric line
     # e.g. "Away -0.25" → ("Away", -0.25), "Over 2.5" → ("Over", 2.5), "Yes" → ("Yes", None)
     parts = (p.prediction_value or "").split(None, 1)
@@ -10114,7 +10242,8 @@ def _prediction_to_dict(p: Prediction) -> dict:
         "confidence": p.confidence,
         "reasoning": p.reasoning,
         "model": p.ollama_model,
-        "is_value_bet": p.is_value_bet,
+        "is_value_bet": bool(p.is_value_bet) and matches_final_best_bet(
+            p.prediction_type, p.prediction_value, best_bet),
         "value_bet_edge": p.value_bet_edge,
         "market_implied_prob": p.market_implied_prob,
         "execution_status": p.execution_status,

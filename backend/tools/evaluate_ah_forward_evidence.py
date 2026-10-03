@@ -42,6 +42,11 @@ def _arm(row: Any) -> str:
     return str(getattr(row, "selector_arm", None) or "legacy_production")
 
 
+def _direction_policy(row: Any) -> str:
+    value = getattr(row, "direction_policy_version", None)
+    return str(value).strip() if value is not None and str(value).strip() else "UNRECORDED_LEGACY"
+
+
 def _debug(row: Any) -> dict[str, Any]:
     value = getattr(row, "entry_debug_json", None)
     return value if isinstance(value, dict) else {}
@@ -50,6 +55,22 @@ def _debug(row: Any) -> dict[str, Any]:
 def _is_bet_decision(row: Any) -> bool:
     """No-bet diagnostics retain quote coverage but cannot enter performance."""
     return _debug(row).get("decision_status", "BET") == "BET"
+
+
+def _version_counts(rows: list[Any], key: str, present) -> dict[str, int]:
+    """Segment captured rows by a trust marker; unmarked rows are pre-fix legacy.
+
+    `model_edge_capture_version` and `profit_units_version` are written at capture
+    time.  Rows that predate the corresponding fix carry no marker, so exposing
+    them as `UNVERSIONED` lets a reader exclude the pre-fix cohort instead of
+    pooling incomparable evidence.
+    """
+    counts: Counter = Counter()
+    for row in rows:
+        if not present(row):
+            continue
+        counts[str(_debug(row).get(key) or "UNVERSIONED")] += 1
+    return dict(sorted(counts.items()))
 
 
 def _effective_cover_actual(outcome: str | None) -> float | None:
@@ -203,6 +224,14 @@ def _coverage(rows: list[Any]) -> dict[str, Any]:
             1 for debug in debug_rows
             if debug.get("price_aware_outside_production_depth_cap") is True
         ),
+        "model_edge_capture_versions": _version_counts(
+            rows, "model_edge_capture_version",
+            lambda row: getattr(row, "model_edge", None) is not None,
+        ),
+        "profit_units_versions": _version_counts(
+            rows, "profit_units_version",
+            lambda row: getattr(row, "profit_units", None) is not None,
+        ),
     }
 
 
@@ -290,12 +319,16 @@ def build_report(rows: Iterable[Any]) -> dict[str, Any]:
     ]
     by_selection: dict[str, list[Any]] = defaultdict(list)
     by_arm: dict[str, list[Any]] = defaultdict(list)
+    by_arm_policy: dict[str, dict[str, list[Any]]] = defaultdict(lambda: defaultdict(list))
+    policy_coverage_by_arm: dict[str, Counter[str]] = defaultdict(Counter)
     coverage_by_arm: dict[str, list[Any]] = defaultdict(list)
     for row in metric_rows:
         coverage_by_arm[_arm(row)].append(row)
+        policy_coverage_by_arm[_arm(row)][_direction_policy(row)] += 1
     for row in executable_settled:
         by_selection[_selection(row)].append(row)
         by_arm[_arm(row)].append(row)
+        by_arm_policy[_arm(row)][_direction_policy(row)].append(row)
     production_rows = list(_valid_settled_by_match(metric_rows, _PROMOTION_ARM).values())
     price_aware_rows = list(_valid_settled_by_match(metric_rows, _PRICE_AWARE_ARM).values())
     production_close_rows = [row for row in production_rows if getattr(row, "clv", None) is not None]
@@ -361,6 +394,14 @@ def build_report(rows: Iterable[Any]) -> dict[str, Any]:
         "overall": _summary(metric_rows),
         "by_selection": {key: _summary(value) for key, value in sorted(by_selection.items())},
         "by_arm": {key: _summary(value) for key, value in sorted(by_arm.items())},
+        "by_arm_and_direction_policy_version": {
+            arm: {policy: _summary(group) for policy, group in sorted(policies.items())}
+            for arm, policies in sorted(by_arm_policy.items())
+        },
+        "direction_policy_version_coverage_by_arm": {
+            arm: dict(sorted(counts.items()))
+            for arm, counts in sorted(policy_coverage_by_arm.items())
+        },
         "coverage_by_arm": {key: _coverage(value) for key, value in sorted(coverage_by_arm.items())},
         "price_aware_comparison": comparison,
         "integrity": {
@@ -436,6 +477,24 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{fmt(metrics['clv_mean'])} | {fmt(metrics['brier_effective_cover'])} | "
             f"{fmt(metrics['effective_rate'])} |"
         )
+    lines.extend([
+        "",
+        "## Frozen Direction Policy Cohorts",
+        "",
+        "Historical entries without a frozen version remain `UNRECORDED_LEGACY`; no Prediction join is used.",
+        "",
+        "| Arm | Direction policy | Rows | Executable settled | ROI | Effective |",
+        "|---|---|---:|---:|---:|---:|",
+    ])
+    for arm, versions in report["direction_policy_version_coverage_by_arm"].items():
+        for version, row_count in versions.items():
+            metrics = report["by_arm_and_direction_policy_version"].get(arm, {}).get(version)
+            fmt = lambda value: "—" if value is None else f"{value:.4f}"
+            lines.append(
+                f"| {arm} | {version} | {row_count} | {metrics['n'] if metrics else 0} | "
+                f"{fmt(metrics['roi'] if metrics else None)} | "
+                f"{fmt(metrics['effective_rate'] if metrics else None)} |"
+            )
     lines.extend([
         "",
         "## Selector Coverage",

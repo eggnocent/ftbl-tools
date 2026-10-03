@@ -48,6 +48,7 @@ def test_no_bet_card_is_not_eligible():
 
 def test_selector_rejects_stale_candidate_after_card_changes():
     result, quotes, context = fixture()
+    result['bb_excluded_markets'].remove('btts')
     result['btts']['gated'] = False
     diagnostic = build_candidates(result, quotes, context)
     candidate = next(c for c in diagnostic['candidates'] if c['market']=='btts' and c['eligible'])

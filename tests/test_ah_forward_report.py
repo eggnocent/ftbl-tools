@@ -1,6 +1,25 @@
 from types import SimpleNamespace
 
 
+def test_forward_report_groups_frozen_direction_policy_without_prediction():
+    from backend.tools.evaluate_ah_forward_evidence import build_report, render_markdown
+
+    row = SimpleNamespace(
+        match_id=901, prediction_id=None, selector_arm="target_matched_exact_v2",
+        direction_policy_version="model_margin_direction_v1",
+        entry_status="VALID", settlement_status="SETTLED", settlement_result="half_loss",
+        entry_odds=1.9, profit_units=-0.5, clv=None,
+        side="Home", line=-0.25, entry_debug_json={"decision_status": "BET"},
+    )
+
+    report = build_report([row])
+
+    cohort = report["by_arm_and_direction_policy_version"]["target_matched_exact_v2"]["model_margin_direction_v1"]
+    assert cohort["n"] == 1
+    assert cohort["roi"] == -0.5
+    assert "model_margin_direction_v1" in render_markdown(report)
+
+
 def test_forward_report_uses_only_executable_settled_rows():
     from backend.tools.evaluate_ah_forward_evidence import build_report
 
@@ -222,6 +241,37 @@ def test_forward_report_keeps_price_aware_no_bet_out_of_roi():
     coverage = report["coverage_by_arm"]["price_aware_shadow_v1"]
     assert coverage["valid_entry_rows"] == 1
     assert coverage["decision_statuses"] == {"NO_BET": 1}
+
+
+def test_forward_report_segments_prefix_legacy_markers():
+    """Baris pra-fix tanpa marker versi dipisahkan sebagai UNVERSIONED."""
+    from backend.tools.evaluate_ah_forward_evidence import build_report
+
+    rows = [
+        SimpleNamespace(
+            selector_arm="target_matched_exact_v2", match_id=31,
+            entry_status="VALID", settlement_status="SETTLED", settlement_result="win",
+            entry_odds=2.0, profit_units=1.0, clv=None, side="Home", line=-0.25,
+            model_edge=0.05, model_probability=0.55,
+            entry_debug_json={
+                "model_edge_capture_version": "explicit_units_v1",
+                "profit_units_version": "phantom_fixed_v1",
+            },
+        ),
+        SimpleNamespace(
+            selector_arm="target_matched_exact_v2", match_id=32,
+            entry_status="VALID", settlement_status="SETTLED", settlement_result="half_loss",
+            entry_odds=1.9, profit_units=-0.5, clv=None, side="Away", line=0.25,
+            model_edge=0.02, model_probability=0.52,
+            entry_debug_json={},
+        ),
+    ]
+
+    report = build_report(rows)
+    coverage = report["coverage_by_arm"]["target_matched_exact_v2"]
+
+    assert coverage["model_edge_capture_versions"] == {"UNVERSIONED": 1, "explicit_units_v1": 1}
+    assert coverage["profit_units_versions"] == {"UNVERSIONED": 1, "phantom_fixed_v1": 1}
 
 
 def test_forward_report_blocks_promotion_when_one_match_arm_is_duplicated():

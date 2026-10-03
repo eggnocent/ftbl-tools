@@ -1,0 +1,26 @@
+{
+  "experiment_id": "ah_value_first_shadow_v1",
+  "policy_version": "model_margin_direction_v1",
+  "registered_at_wib": "2026-10-02T00:00:00+07:00",
+  "status": "PROTOCOL_REGISTERED",
+  "production_change": false,
+  "summary": "Kebijakan arah produksi TETAP berbasis tanda margin (favorit, garis negatif). Alternatif 'value-first' — memilih sisi/garis yang memaksimalkan EV settlement pada exact quote — diukur sebagai arm shadow yang SUDAH ada: price_aware_shadow_v1 (select_price_aware_ah), bukan flip produksi.",
+  "rationale": "Akar 'lose 14 di Home -0.25': arah dipilih dari tanda margin, bukan dari value kontrak. Audit 2026-09-07/29 melarang mengubah kebijakan arah tanpa bukti forward; mirror comparison menyimpulkan jangan ubah arah pada korpus gated. Karena itu alternatif value-first diukur forward dulu.",
+  "arm_under_test": "price_aware_shadow_v1",
+  "selector": "backend/core/prediction/ah_margin_surface.py::select_price_aware_ah",
+  "selection_rule": "argmax conservative_expected_profit pada exact quote; edge = expected_profit / raw_odds (settlement-aware, bukan edge probabilitas biner)",
+  "cohort": "first prematch observation per (match, arm); entry VALID; settlement SETTLED; decision BET",
+  "metrics": [
+    "Paired per-match ROI delta (price_aware - production) dan 95% lower bound",
+    "Paired CLV delta dan 95% lower bound",
+    "Contract-change rate (sisi/garis berbeda dari produksi)"
+  ],
+  "promotion_gate": "evaluate_ah_forward_evidence: profit_delta_lower_95 >= 0 DAN clv_delta_lower_95 >= 0, dengan >= 200 baris executable per arm dan >= 140 closing valid per arm",
+  "threshold_policy": "Frozen; tidak men-tuning ambang dari retrospektif yang sama. Perubahan arah produksi hanya setelah gate terpenuhi.",
+  "non_production_flip": "Gate AH_CLOSING/side_line_v1 dan kebijakan arah produksi tidak diubah oleh eksperimen ini.",
+  "artifacts": [
+    "backend/tools/evaluate_ah_forward_evidence.py",
+    "reports/diagnostics/ah_forward_mirror_comparison_20260929.md",
+    "reports/diagnostics/ah_decision_path_audit_20260929.md"
+  ]
+}

@@ -52,7 +52,13 @@ def test_exact_ah_quote_can_become_a_value_bet():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine)()
-    db.add(Match(id=1, home_team="Home", away_team="Away", league="Test"))
+    db.add(Match(
+        id=1, home_team="Home", away_team="Away", league="Test",
+        best_bet=json.dumps({
+            "market": "asian_handicap", "selection": "Home -0.25", "line": -0.25,
+            "best_bet_eligible": True, "policy_version": "displayed_markets_net_ev_v3",
+        }),
+    ))
     db.add(
         MatchOdds(
             match_id=1,

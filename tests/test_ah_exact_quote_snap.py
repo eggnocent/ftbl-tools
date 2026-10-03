@@ -285,6 +285,28 @@ def test_fwb_disagreement_flip_is_quarantined_as_shadow_not_production():
     assert result["best_bet_line_policy_shadow_eligible"] is False
 
 
+def test_production_line_never_exceeds_depth_cap_after_snap():
+    """Bug audit 2026-08-09: cap tak boleh dilampaui hanya karena kuotasi lebih dalam.
+
+    Snap produksi boleh memindahkan garis, tapi hasil akhirnya WAJIB masih di dalam
+    `depth_cap`. Diuji untuk kasus "hanya kuotasi lebih dalam" (harus no-bet) dan
+    "ada kuotasi lebih dangkal" (harus snap ke dangkal, bukan dalam).
+    """
+    deep_only = [
+        {"line": -1.25, "home": 2.10, "away": 1.70, "implied_home": 0.45, "implied_away": 0.55},
+    ]
+    mixed = [
+        {"line": -1.25, "home": 2.10, "away": 1.70, "implied_home": 0.45, "implied_away": 0.55},
+        {"line": -0.50, "home": 1.90, "away": 2.00, "implied_home": 0.51, "implied_away": 0.49},
+    ]
+    for ladder in (deep_only, mixed):
+        r = strong_favourite_ah(ladder=ladder)
+        assert abs(float(r["line"])) <= r["depth_cap"] + 1e-9, (
+            f"line={r['line']} melampaui depth_cap={r['depth_cap']}"
+        )
+    assert strong_favourite_ah(ladder=deep_only)["snap_status"] == "NO_ALLOWED_QUOTE"
+
+
 # ── 6. tanpa ladder → tetap tak executable & ter-gate ───────────────────────
 
 def test_no_ladder_stays_unexecutable_and_gated():

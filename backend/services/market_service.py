@@ -6,7 +6,7 @@ from pathlib import Path
 
 from backend.core.eu_quote import resolve_eu_quote
 from backend.core.ah_quote import resolve_ah_quote
-from backend.core.betting_economics import POLICY_EXCLUDED_MARKETS
+from backend.core.betting_economics import BB_EXTREME_REFERENCE_EDGE_PP, POLICY_EXCLUDED_MARKETS
 from backend.core.best_bet_quote_contract import annotate_market_economics, valid_executable_odds
 from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
@@ -360,6 +360,24 @@ _OU_LEAGUE_BLOCK_CFG = {
 # conviction lebih tinggi, bukan menyelamatkan pick buruk. Diukur stake-weighted,
 # bukan boolean. Set mis. "0.15" untuk mengaktifkan arm.
 _AH_COINFLIP_ABSTAIN_MARGIN = float(os.environ.get("AH_COINFLIP_ABSTAIN_MARGIN", "0"))
+
+# AH_MAX_ENTRY_ODDS: plafon harga kontrak AH untuk Best Bet. Nilai > 0 mengaktifkan
+# gate; "0" mematikannya. Dasar (audit 2026-09-29, `ah_decision_path_audit`): kontrak
+# odds ≥ 2,00 punya mean EV model +31,3% tapi ROI realisasi −22,6%, dan 124 kontrak
+# odds ≥ 2,00 (30,1% sampel) menyumbang 59,4% net loss — model paling overconfident
+# justru saat ia menyimpang paling jauh dari harga 1xBet. Gate ini membuang ekor itu,
+# BUKAN mengklaim sisa permukaan menguntungkan. Diukur sebagai kohort terpisah
+# (`reports/experiments/ah_high_odds_ceiling_v1.json`), bukan threshold in-sample.
+_AH_MAX_ENTRY_ODDS = float(os.environ.get("AH_MAX_ENTRY_ODDS", "2.00"))
+
+# AH_DEFAULT_LAMBDA_EXCLUDED: 1=aktif. Hard-exclude AH dari Best Bet saat λ-nya
+# placeholder (`DEFAULT_1.3` — rantai xG kosong & tanpa penyelamat DC-ratings,
+# ditandai `poisson_data["lambda_placeholder_default"]`). Di rezim itu `model_pct`
+# AH hanyalah KONSTANTA (mis. −0.25 → 43.2) yang tak membawa informasi match,
+# sehingga "edge" cuma selisih terhadap konstanta. Terukur 2026-09: hanya ~54
+# baris historis (5 executable) → blast radius kecil, tapi menghapus pick yang
+# seolah ber-model padahal bukan. Env-toggle agar bisa dimatikan/diukur.
+_AH_DEFAULT_LAMBDA_EXCLUDED = int(os.environ.get("AH_DEFAULT_LAMBDA_EXCLUDED", "1"))
 
 
 def parse_league_edge_ceiling(raw: str) -> dict[str, float]:
@@ -2324,6 +2342,7 @@ def _python_select_markets(
         # tetap regex-parse `reasoning`. Berguna kalau nanti angka ini dipersist.
         "model_pct": round(model_pct_btts, 1),
         "edge": edge_btts,
+        "implied_source": "market_summary" if _btts_real.get(_btts_implied_key) is not None else "league_prior",
         "entry_odds": float(_btts_entry_odds) if _btts_executable else None,
         "quote_source": "exact_btts" if _btts_executable else "missing",
         "execution_status": "EXECUTABLE" if _btts_executable else "ANALYSIS_ONLY",
@@ -3890,6 +3909,7 @@ def _python_select_markets(
         "model_probability": round(best_ah_pct / 100.0, 8),
         "implied_pct": round(implied_ah, 1) if implied_ah is not None else None,
         "edge": round(edge_ah, 1) if _ah_has_real_odds else None,
+        "edge_unit": "percentage_points",
         "confidence": conf_ah,
         "entry_odds": _ah_quote["raw_odds"] if _ah_has_real_odds else None,
         "quote_source": _ah_quote["source"],
@@ -3932,6 +3952,7 @@ def _python_select_markets(
             "model_probability": round(selected_pct / 100.0, 8),
             "implied_pct": implied,
             "edge": round(selected_pct - implied, 1) if implied is not None else None,
+            "edge_unit": "percentage_points",
             "confidence": confidence,
             "entry_odds": quote["raw_odds"] if executable else None,
             "quote_source": quote["source"],
@@ -4169,6 +4190,22 @@ def _python_select_markets(
         if _ah_has_real_odds
         else f"model={best_ah_pct:.1f}% vs exact quote unavailable → edge=unknown"
     )
+    # EV settlement pada exact quote — metrik ekonomi UTAMA (unit return per stake,
+    # settlement-aware). Berbeda dari `edge` kartu (poin persen vs referensi tanpa
+    # margin): yang satu menghargai kontrak di harga 1xBet, yang lain tidak.
+    _ah_settlement_ev = None
+    if _ah_has_real_odds:
+        try:
+            from backend.core.prediction.ah_margin_surface import (
+                settlement_probabilities, _expected_profit,
+            )
+            _ah_probs = settlement_probabilities(
+                poisson_data.get("margin_distribution") or {}, ah_side, float(best_ah_line)
+            )
+            _ah_settlement_ev = round(_expected_profit(_ah_probs, float(_ah_quote["raw_odds"])), 4)
+        except Exception:
+            _ah_settlement_ev = None
+
     result_ah = {
         "direction_policy_version": ah_direction_policy,
         "direction_available": _ah_direction_available,
@@ -4178,9 +4215,14 @@ def _python_select_markets(
         "was_snapped": bool(_ah_snapped_from),
         "selector_arm": _AH_LEGACY_SELECTOR_ARM if _AH_SNAP_LEGACY else _AH_SELECTOR_ARM,
         "edge_metric": "effective_cover_pp",
+        "edge_unit": "percentage_points",
         "model_pct": round(best_ah_pct, 1),
         "implied_pct": round(implied_ah, 1) if implied_ah is not None else None,
         "edge": round(edge_ah, 1) if _ah_has_real_odds else None,
+        # Metrik ekonomi eksplisit (audit 2026-09-29 item #2).
+        "settlement_ev": _ah_settlement_ev,
+        "settlement_ev_unit": "unit_return_per_stake",
+        "settlement_ev_metric": "exact_quote_granular_settlement_v1",
         "entry_odds": _ah_quote["raw_odds"] if _ah_has_real_odds else None,
         "quote_source": _ah_quote["source"],
         "execution_status": _ah_execution_status,
@@ -4778,7 +4820,7 @@ def _python_select_markets(
     # sudah ter-cap di response yang sama. Pindah ke sini (pola sama HA-Penalty:
     # operasi pada variabel conf_* SEBELUM market_confs snapshot) → BB scoring &
     # best_bet konsisten dgn confidence yang dilaporkan sejak awal.
-    _EDGE_OVERCONF_THRESHOLD = 20.0
+    _EDGE_OVERCONF_THRESHOLD = BB_EXTREME_REFERENCE_EDGE_PP
     _eu_edge_capped = False   # audit kelas-2: dipakai guard rescue EU (loophole 0.55)
 
     # ── Plafon PER-MARKET yang wajib bertahan melewati Platt ──────────────────
@@ -4793,6 +4835,7 @@ def _python_select_markets(
     # capnya tidak pernah ada dalam dua salinan yang bisa drift — pelajaran
     # `_XGA_LEAGUES` dan `_lam_source`.
     _post_platt_market_caps: dict[str, float] = {}
+    _edge_cap_bb_excluded: set[str] = set()
     if _cross_market_narrow_capped:
         # Cross-market narrow cap (0.57) adalah cap epistemik per-market seperti
         # EdgeCap/Cup-E — wajib bertahan melewati Platt.  Dulu tidak terdaftar di
@@ -4813,6 +4856,9 @@ def _python_select_markets(
                      "asian_handicap": conf_ah, "eu_handicap": conf_eu}[_mkt]
         if abs(_edge) <= _EDGE_OVERCONF_THRESHOLD:
             continue
+        _edge_cap_bb_excluded.add(_mkt)
+        {"over_under": result_ou, "btts": result_btts,
+         "asian_handicap": result_ah, "eu_handicap": result_eu}[_mkt]["best_bet_edge_cap_excluded"] = True
         # Plafon dicatat selama KONDISINYA berlaku (edge ekstrem), terlepas dari
         # apakah conf saat ini sudah di bawahnya — Platt bisa mengangkatnya nanti.
         # Ini menyamakan perilakunya dengan cap global (NT/data-poor/early-season)
@@ -4915,7 +4961,10 @@ def _python_select_markets(
     # jalur legacy ini dan selektor robust-EV tak bisa berbeda pendapat soal
     # market mana yang tak boleh jadi Best Bet. Exclusion DINAMIS per-match
     # (guard prior AH, Away +0.50, |line|≥1.00, dst.) tetap ditambahkan di bawah.
-    _BB_HARD_EXCLUDED = set(POLICY_EXCLUDED_MARKETS)
+    _BB_HARD_EXCLUDED = set(POLICY_EXCLUDED_MARKETS) | _edge_cap_bb_excluded
+    if _edge_cap_bb_excluded:
+        logger.info("[BB-Score] extreme reference edge excluded from Best Bet: %s",
+                    sorted(_edge_cap_bb_excluded))
     _ah_bb_exclusion_reasons: list[str] = []
 
     # A model preference without its exact executable quote remains useful for
@@ -5056,12 +5105,13 @@ def _python_select_markets(
         _BB_HARD_EXCLUDED.add("over_under")
         logger.info(f"[BB-Score] O/U hard-excluded: Over 3.5 (36.1% accuracy)")
 
-    # Edge floor hard-exclude: O/U tidak punya genuine edge vs market → jangan jadi BB
+    # Flag ini juga menandai suppress-line, league block/ceiling, dan market
+    # anchor. Alasan spesifik sudah tercatat di _gate_reason_ou; jangan selalu
+    # mengklaim edge berada di bawah floor.
     if _ou_edge_floored:
         _BB_HARD_EXCLUDED.add("over_under")
         logger.info(
-            f"[BB-Score] O/U hard-excluded: edge floor aktif "
-            f"({ou_dir} {best_ou_line} edge={edge_ou:+.1f}% < floor={_ou_edge_floor:+.1f}%)"
+            f"[BB-Score] O/U hard-excluded: {_gate_reason_ou or 'selection gate active'}"
         )
 
     # Blowout gate hard-exclude: Under pada mismatch ekstrem → heavy-tailed risk
@@ -5207,6 +5257,42 @@ def _python_select_markets(
         logger.info(
             "[BB-Score] AH hard-excluded: edge=%+.1f%% < 0 pada kuotasi riil "
             "(pasar menghargai kontrak ini lebih baik daripada model)", edge_ah,
+        )
+
+    # Plafon harga AH (`AH_MAX_ENTRY_ODDS`) — gate 2026-10-02. Model paling
+    # overconfident di ekor odds tinggi: pada 124 kontrak odds ≥ 2,00 model
+    # mengklaim effective cover 51,4% vs aktual 30,6%, dan kontrak itu (30,1%
+    # sampel) menanggung 59,4% net loss. Menyetel `gated`+conf di sini (pola
+    # `AH_NEAR_LEVEL_LINE_NO_EDGE`) supaya efeknya bisa diverifikasi dari ledger
+    # forward, bukan cuma dari exclusion BB-only yang tak terlihat `is_gated`.
+    _ah_entry_odds = float(_ah_quote["raw_odds"]) if _ah_has_real_odds and _ah_quote else None
+    if _AH_MAX_ENTRY_ODDS > 0 and _ah_entry_odds is not None and _ah_entry_odds >= _AH_MAX_ENTRY_ODDS:
+        _exclude_ah_from_best_bet("AH_HIGH_ODDS_CEILING")
+        _gate_reason_ah = _gate_reason_ah or "AH_HIGH_ODDS_CEILING"
+        conf_ah = 0.52
+        result_ah["confidence"] = conf_ah
+        result_ah["gated"] = True
+        result_ah["gate_reason"] = _gate_reason_ah
+        market_confs["asian_handicap"] = conf_ah
+        logger.info(
+            "[BB-Score] AH hard-excluded: entry odds %.2f ≥ %.2f (high-odds tail; "
+            "odds≥2 = 59.4%% net loss pada n=124)", _ah_entry_odds, _AH_MAX_ENTRY_ODDS,
+        )
+
+    # λ placeholder (DEFAULT_1.3) — gate 2026-10-02. Di rezim ini `model_pct` AH
+    # konstan (bukan estimasi match), jadi tak ada model nyata untuk dipasang.
+    # Pola sama dengan gate near-level: set `gated`+conf 0.52 agar terukur.
+    if _AH_DEFAULT_LAMBDA_EXCLUDED and bool(poisson_data.get("lambda_placeholder_default")):
+        _exclude_ah_from_best_bet("AH_DEFAULT_LAMBDA_EXCLUDED")
+        _gate_reason_ah = _gate_reason_ah or "AH_DEFAULT_LAMBDA_EXCLUDED"
+        conf_ah = 0.52
+        result_ah["confidence"] = conf_ah
+        result_ah["gated"] = True
+        result_ah["gate_reason"] = _gate_reason_ah
+        market_confs["asian_handicap"] = conf_ah
+        logger.info(
+            "[BB-Score] AH hard-excluded: λ DEFAULT_1.3 (rantai xG kosong, tanpa "
+            "penyelamat DC-ratings) → model_pct konstan, bukan estimasi match",
         )
 
     # AH hard exclusions

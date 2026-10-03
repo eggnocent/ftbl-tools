@@ -5189,6 +5189,29 @@ class PredictionService:
         if d.get("xga_per_match") is None and _xg_or_none(d.get("sc_xga_per_match")) is not None:
             d["xga_per_match"] = d["sc_xga_per_match"]
 
+        # Fallback venue-split dari lapisan kanonik: dipakai hanya bila kunci venue
+        # masih kosong (mis. liga yang tak lewat WhoScored Tier-A). Musim harus
+        # cocok agar tidak memasang rate musim lalu sebagai "current".
+        if (d.get("xg_home_pm") is None and d.get("xg_away_pm") is None
+                and getattr(stats, "canonical_team_id", None) is not None
+                and _requested_stats_season):
+            try:
+                from backend.core.prediction.canonical_venue_xg import canonical_venue_xg
+
+                _canon_venue = canonical_venue_xg(
+                    self.db, canonical_team_id=stats.canonical_team_id,
+                    competition_name=league, season_key=str(_requested_stats_season),
+                )
+            except Exception:
+                _canon_venue = None
+            if _canon_venue:
+                d.update(_canon_venue)
+                d["native_xg_provider"] = "whoscored_canonical"
+                logger.info(
+                    "       [XGSource] %s [%s %s] canonical venue split (n/a)",
+                    team_name, stats.league, d.get("season"),
+                )
+
         # Blend dengan European competition stats jika match adalah UEFA/continental
         d = self._blend_euro_stats(
             d, team_name, league, available_as_of=available_as_of,

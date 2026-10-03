@@ -19,26 +19,17 @@ def fixture():
     return result,quotes,context
 
 
-def test_prefiltered_markets_reach_economics_without_mutating_analysis():
-    """`bb_excluded_markets` (dinamis) bersifat ADVISORY di arm ini, bukan exclusion.
-
-    Itu kontrak arm agresif dan diuji lewat `btts`: market yang ada di
-    `bb_excluded_markets` tetap sampai ke economics, dan penahanannya muncul
-    sebagai `preference_advisories` yang menginformasikan ranking.
-
-    Assertion `1x2` yang dulu ada di sini salah tempat: fixture memakai `1x2`
-    karena ia juga ada di `bb_excluded_markets`, tapi `1x2` sekaligus
-    ter-`POLICY_EXCLUDED_MARKETS` — jadi assertion itu diam-diam mengunci
-    kebocoran kebijakan (Sept 2026: 71 best bet `1x2` terbit). Exclusion
-    kebijakan diuji di `test_bb_policy_excluded_markets.py`.
-    """
+def test_prefiltered_markets_are_ineligible_without_mutating_analysis():
+    """A match-level Best Bet exclusion is a gate, even for positive EV."""
     from backend.services.best_bet_aggressive_service import build_candidates
     result,quotes,context=fixture(); result['btts']['gated']=False; before=deepcopy(result)
     diagnostic=build_candidates(result,quotes,context)
     yes=next(c for c in diagnostic['candidates'] if c['selection']=='Yes')
-    assert yes['eligible'] and yes['net_expected_value']==pytest.approx(.075)
+    assert not yes['eligible'] and yes['net_expected_value']==pytest.approx(.075)
     assert yes['robust_expected_value']<.02
-    assert 'LEGACY_PREFERENCE_EXCLUDED' in yes['preference_advisories']
+    assert 'BEST_BET_EXCLUDED_FOR_MATCH' in yes['reasons']
+    assert diagnostic['best'] is None
+    assert diagnostic['selection_status'] == 'NO_BET'
     assert not any(c['market'] in {'1x2','eu_handicap','double_chance'} for c in diagnostic['candidates'])
     assert diagnostic['coverage']['input_eligible'] is True
     assert result==before
@@ -104,14 +95,25 @@ def test_displayed_contract_publishes_and_revalidates_after_analysis_gate():
     from backend.services.ou_forward_evaluation_service import block_execution
     from backend.services.best_bet_aggressive_service import validate_published
     result,quotes,context=fixture();result['_best_bet_context']=context
-    result['over_under'].update(prediction='Over',line=2.5,gated=False,confidence=.67)
+    result['bb_excluded_markets'].remove('over_under')
+    result['over_under'].update(prediction='Over',line=2.5,gated=False,confidence=.67,edge=8.5,implied_source='market_average')
     diagnostic=apply_configured_selector(result,quotes)
     candidate=next(c for c in diagnostic['candidates'] if c['market']=='over_under' and c['eligible'])
-    select_validated_candidate(result,diagnostic,chooser=lambda _: {'selected_candidate_id':candidate['market_candidate_id']})
+    select_validated_candidate(result,diagnostic,chooser=lambda _: {
+        'selected_candidate_id':candidate['market_candidate_id'],
+        'risk_summary':'Under 2.5 has a half-loss outcome.',
+    })
     assert result['best_bet']['selection']=='Over 2.5'
     assert result['over_under']['prediction']=='Over' and result['over_under']['line']==2.5
     assert result['best_bet']['confidence'] == .67
     assert result['best_bet']['edge'] is None
+    assert result['best_bet']['reference_edge_pp'] == 8.5
+    assert result['best_bet']['reference_edge_source'] == 'market_average'
+    assert result['best_bet']['execution_expected_value'] == pytest.approx(candidate['expected_value'])
+    assert result['best_bet']['execution_net_expected_value'] == pytest.approx(candidate['net_expected_value'])
+    assert result['best_bet']['execution_quote_odds'] == candidate['odds']
+    assert result['best_bet']['deepseek_risk_summary'] == 'Possible settlements: full win, full loss.'
+    assert result['deepseek_best_bet']['risk_summary'] == result['best_bet']['deepseek_risk_summary']
     assert result['best_bet']['price_edge'] == pytest.approx(
         candidate['odds'] / candidate['fair_odds'] - 1)
     validate_published(result,quotes,now=datetime.fromisoformat('2026-09-06T10:00:01'))
@@ -119,6 +121,39 @@ def test_displayed_contract_publishes_and_revalidates_after_analysis_gate():
     block_execution(result,'MISSING_ANALYSIS_LINE_QUOTE')
     validate_published(result,quotes,now=datetime.fromisoformat('2026-09-06T10:00:02'))
     assert result['best_bet'] is None
+
+
+def test_dynamic_exclusion_blocks_published_pick_at_final_validation():
+    from backend.services.best_bet_aggressive_service import build_candidates, validate_published
+    from backend.services.deepseek_best_bet_service import select_validated_candidate
+
+    result, quotes, context = fixture()
+    result['_best_bet_context'] = context
+    result['bb_excluded_markets'].remove('btts')
+    result['btts'].update(gated=False)
+    diagnostic = build_candidates(result, quotes, context)
+    candidate = next(c for c in diagnostic['candidates'] if c['market'] == 'btts' and c['eligible'])
+    select_validated_candidate(result, diagnostic, chooser=lambda _: {'selected_candidate_id': candidate['market_candidate_id']})
+    result['bb_excluded_markets'].append('btts')
+    validate_published(result, quotes, now=datetime.fromisoformat('2026-09-06T10:00:01'))
+    assert result['best_bet'] is None
+    assert result['best_bet_selection_status'] == 'NO_BET'
+
+
+def test_dynamic_exclusion_added_during_selection_blocks_publication():
+    from backend.services.best_bet_aggressive_service import build_candidates
+    from backend.services.deepseek_best_bet_service import select_validated_candidate
+
+    result, quotes, context = fixture()
+    result['bb_excluded_markets'].remove('btts')
+    result['btts'].update(gated=False)
+    diagnostic = build_candidates(result, quotes, context)
+    candidate = next(c for c in diagnostic['candidates'] if c['market'] == 'btts' and c['eligible'])
+    result['bb_excluded_markets'].append('btts')
+    with pytest.raises(ValueError, match='excluded from Best Bet'):
+        select_validated_candidate(result, diagnostic, chooser=lambda _: {'selected_candidate_id': candidate['market_candidate_id']})
+    assert result['best_bet'] is None
+    assert result['best_bet_suppressed']['blocking_reason_codes'] == ['BEST_BET_EXCLUDED_FOR_MATCH']
 
 
 def test_provider_attempt_audit_records_the_enforced_stage_deadline(monkeypatch):
@@ -192,6 +227,7 @@ def test_frozen_decision_settles_and_coverage_keeps_negative_ev_denominator():
             match=Match(id=ident,home_team='H',away_team='A',league='Liga Uji',match_date=datetime(2026,9,6,19),status='finished',home_score=2,away_score=1)
             db.add(match);db.flush()
             result,quotes,context=fixture();result['_best_bet_context']=context
+            result['bb_excluded_markets'].remove('over_under')
             result['over_under'].update(prediction='Over',line=2.5,gated=False)
             if ident==2:
                 quotes['exact_best_bet_quotes']=quotes['exact_best_bet_quotes'][:1]

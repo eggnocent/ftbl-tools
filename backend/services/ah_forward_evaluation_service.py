@@ -14,9 +14,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from backend.core.ah_quote import resolve_ah_quote
+from backend.core.ah_quote import implied_cover_ceiling, resolve_ah_quote
 from backend.core.ah_settlement import settle_ah
 from backend.core.best_bet_surface import bb_surface_debug
+from backend.core.prediction.ah_ev_calibration import build_exact_ev_diagnostic
 from backend.core.prediction.ah_margin_surface import (
     TARGET_MATCHED_EXACT_SELECTOR_ARM,
     select_price_aware_ah,
@@ -29,6 +30,12 @@ PRODUCTION_SELECTOR_ARM = TARGET_MATCHED_EXACT_SELECTOR_ARM
 PRICE_AWARE_SELECTOR_ARM = "price_aware_shadow_v1"
 FWB_POLICY_SELECTOR_ARM = "fwb_policy_shadow_v1"
 BEST_BET_LINE_POLICY_SELECTOR_ARM = "best_bet_line_policy_shadow_v1"
+MODEL_EDGE_CAPTURE_VERSION = "explicit_units_v1"
+# Menandai baris yang di-capture SETELAH guard harga di `_profit_units` diperbaiki
+# (2026-09-24): baris tanpa `entry_odds` tidak lagi menyumbang kerugian phantom.
+# Baris pra-fix tak bisa dibedakan dari baris sah hanya dari nilainya, jadi marker
+# ini dipakai tool agregasi untuk memisahkan kohort lama.
+PROFIT_UNITS_VERSION = "phantom_fixed_v1"
 # The shadow selector's rule is intentionally fixed in code for the duration of
 # an experiment.  Changing this threshold would create incomparable rows under
 # one selector arm.
@@ -85,21 +92,22 @@ def _exact_ah_quote(summary: dict[str, Any] | None, side: str, line: float) -> d
         return None
     odds = float(quote["raw_odds"])
     implied = float(quote["implied_prob"])
-    # `_valid_exact_quote` mengembalikan field `implied_home`/`implied_away` dari feed
-    # odds — angka itu DISUPLAI data, bukan hasil devig atas pasangan odds di baris
-    # ini. Kalau ia melebihi 1/odds, ia mustahil sebagai devig (devig selalu ≤ implied
-    # mentah, karena margin book dihilangkan), artinya ia berasal dari snapshot atau
-    # normalisasi yang berbeda. Menerbitkannya sebagai "devig" mengotori tolok ukur
-    # kalibrasi, jadi kita MENOLAK menerbitkan angka yang tak bisa benar.
+    # `implied_home`/`implied_away` dari feed odds adalah angka yang DISUPLAI data,
+    # bukan hasil devig atas pasangan odds di baris ini. Kita hanya menolak nilai
+    # yang mustahil sebagai devig. Batasnya BUKAN `1/odds`: untuk kontrak dengan
+    # refund (integer/quarter) effective cover *fair* boleh melebihi `1/odds`,
+    # karena seri/dorong mengembalikan sebagian stake (audit 2026-09-29: odds 3,00
+    # pada −0,25 + draw 25% → 35,42% > 1/3). Asumsi `1/odds` yang lama keliru dan
+    # membuang 35 baris produksi yang sah. `implied_cover_ceiling` memakai batas
+    # refund-aware; nilainya tetap < 1 sehingga nilai mustahil tetap ditolak.
     #
-    # Sengaja TIDAK menggantinya dengan devig hitungan sendiri: `model_edge` di baris
-    # yang sama dihitung produksi terhadap angka ini, sehingga menggantinya membuat
-    # (edge, implied) tak lagi koheren — dan itu kerusakan yang lebih buruk daripada
-    # satu nilai kosong. Terukur 2026-09-24: 393 dari 1.008 baris AH (39%) begini,
-    # 88%-nya di arm shadow `price_aware_shadow_v1`, 35 di arm produksi.
+    # Sengaja TIDAK menggantinya dengan devig hitungan sendiri: `model_edge` di
+    # baris yang sama dihitung produksi terhadap angka ini, sehingga menggantinya
+    # membuat (edge, implied) tak lagi koheren.
+    ceiling = implied_cover_ceiling(odds, float(quote["line"]))
     return {
         "odds": odds,
-        "devig_implied": implied if implied <= 1.0 / odds else None,
+        "devig_implied": implied if implied <= ceiling else None,
         "line": float(quote["line"]),
         "source": str(quote["source"]),
     }
@@ -118,12 +126,28 @@ def _model_probability(selected: dict[str, Any]) -> float | None:
     return value if value is not None and 0.0 <= value <= 1.0 else None
 
 
-def _model_edge(selected: dict[str, Any]) -> float | None:
+def _model_edge(selected: dict[str, Any], *, input_unit: str | None = None) -> float | None:
+    """Return a fractional edge from an explicitly known source unit.
+
+    Production cards use percentage points; shadow probability edges are
+    already fractions. Magnitude cannot distinguish 0.8pp from a 0.8 fraction.
+    """
+    unit = input_unit or selected.get("edge_unit") or "percentage_points"
+    if unit not in {"percentage_points", "fraction"}:
+        return None
     value = _as_float(selected.get("edge"))
     if value is not None:
-        return value / 100.0 if abs(value) > 1.0 else value
+        if unit == "percentage_points":
+            return value / 100.0
+        return value
     match = _REASONING.search(str(selected.get("reasoning") or ""))
     return float(match.group(4)) / 100.0 if match else None
+
+
+def _model_edge_metric(raw_metric: str | None) -> str:
+    return {
+        "effective_cover_pp": "effective_cover_probability_minus_devig",
+    }.get(raw_metric or "legacy_unlabelled", raw_metric or "legacy_unlabelled")
 
 
 def capture_entry_snapshot(
@@ -186,6 +210,27 @@ def capture_entry_snapshot(
     if existing is not None:
         return existing
 
+    raw_direction_policy_version = (
+        selected.get("direction_policy_version")
+        or (result.get("asian_handicap") or {}).get("direction_policy_version")
+    )
+    direction_policy_version = (
+        str(raw_direction_policy_version).strip()
+        if raw_direction_policy_version is not None and str(raw_direction_policy_version).strip()
+        else None
+    )
+    edge_input_unit = selected.get("edge_unit")
+    if edge_input_unit is None:
+        # The production AH card's edge is defined in percentage points. An
+        # unlabeled ad-hoc shadow edge has no such contract and stays unknown.
+        edge_input_unit = (
+            "percentage_points"
+            if selection is None or selector_arm in (FWB_POLICY_SELECTOR_ARM, BEST_BET_LINE_POLICY_SELECTOR_ARM)
+            else "UNSPECIFIED"
+        )
+    model_edge = _model_edge(selected, input_unit=edge_input_unit)
+    edge_unit = "fraction" if model_edge is not None else None
+    edge_metric = _model_edge_metric(selected.get("edge_metric")) if model_edge is not None else None
     target_line = _as_float(selected.get("target_line"))
     if target_line is None:
         target_line = selected["line"]
@@ -194,6 +239,14 @@ def capture_entry_snapshot(
         "captured_at": now.isoformat(),
         "selector_arm": selector_arm,
         "edge_metric": selected.get("edge_metric", "legacy_unlabelled"),
+        "model_edge_capture_version": MODEL_EDGE_CAPTURE_VERSION,
+        "model_edge_input_unit": edge_input_unit,
+        "profit_units_version": PROFIT_UNITS_VERSION,
+        # Metrik ekonomi eksplisit: EV settlement pada exact quote (unit return per
+        # stake), bukan `edge` kartu (poin persen vs referensi tanpa margin).
+        "settlement_ev": _as_float(selected.get("settlement_ev")),
+        "settlement_ev_unit": selected.get("settlement_ev_unit"),
+        "settlement_ev_metric": selected.get("settlement_ev_metric"),
         "selected_line": selected["line"],
         "target_line": target_line,
         "was_snapped": bool(selected.get("was_snapped")),
@@ -222,17 +275,28 @@ def capture_entry_snapshot(
     }
     if entry_debug:
         debug.update(entry_debug)
+    if status == "VALID" and selector_arm == PRODUCTION_SELECTOR_ARM:
+        debug["exact_ev_calibration"] = build_exact_ev_diagnostic(
+            result=result,
+            market_odds=market_odds,
+            side=selected["side"],
+            line=selected["line"],
+            entry_odds=quote["odds"],
+        )
 
     row = AhForwardEvaluation(
         prediction_id=prediction.id if prediction else None,
         match_id=match.id,
         bookmaker=BOOKMAKER,
         selector_arm=selector_arm,
+        direction_policy_version=direction_policy_version,
         side=selected["side"],
         line=selected["line"],
         home_perspective_line=(selected["line"] if selected["side"] == "Home" else -selected["line"]),
         model_probability=_model_probability(selected),
-        model_edge=_model_edge(selected),
+        model_edge=model_edge,
+        model_edge_unit=edge_unit,
+        model_edge_metric=edge_metric,
         confidence=_as_float(selected.get("confidence")),
         is_gated=bool(selected.get("gated")),
         entry_odds=quote["odds"] if quote and status == "VALID" else None,
@@ -288,6 +352,8 @@ def capture_target_matched_shadow_snapshot(
             "line": candidate["line"],
             "model_probability": candidate["model_probability"],
             "edge": candidate["edge"],
+            "edge_unit": "fraction",
+            "edge_metric": "normalized_ev_per_odds",
             "confidence": target.get("confidence"),
             "gated": False,
         }
@@ -365,7 +431,11 @@ def capture_price_aware_shadow_snapshot(
         # Store the directly comparable effective-cover probability edge.  EV
         # remains in debug because it has different units from production edge.
         "edge": selected.get("probability_edge", target.get("edge")),
-        "edge_metric": "effective_cover_probability_minus_devig",
+        "edge_unit": "fraction" if observed is not None else "percentage_points",
+        "edge_metric": (
+            "effective_cover_probability_minus_devig" if observed is not None
+            else target.get("edge_metric", "effective_cover_pp")
+        ),
         "confidence": target.get("confidence"),
         "gated": decision_status == "NO_BET",
         "decision_role": "PRICE_AWARE_COUNTERFACTUAL",
@@ -415,6 +485,7 @@ def capture_fwb_policy_shadow_snapshot(
     selection = {
         **selection,
         "edge_metric": "effective_cover_pp",
+        "edge_unit": "percentage_points",
         "decision_role": "FWB_COUNTERFACTUAL",
     }
     return capture_entry_snapshot(

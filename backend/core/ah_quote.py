@@ -9,6 +9,49 @@ from typing import Any
 _QUARTER = Decimal("0.25")
 _LINE_ARTIFACT_TOLERANCE = Decimal("0.000001")
 
+# Batas probabilitas draw/push yang dipakai menghitung plafon effective cover
+# saat devig. Dipilih 0,5: jauh di atas P(draw) sepak bola yang wajar (≈0,25-0,30),
+# jadi plafon tetap permisif terhadap nilai sah, tapi tak menerima nilai mustahil.
+_AH_REFUND_BOUNDARY_CAP = 0.5
+
+
+def implied_cover_ceiling(odds: float, line: float) -> float:
+    """Plafon probabilitas effective cover yang SAH sebagai hasil devig AH.
+
+    `1/odds` hanya plafon yang benar untuk garis tanpa refund (.5). Untuk garis
+    integer/quarter, seri/dorong mengembalikan sebagian atau seluruh stake,
+    sehingga effective cover *fair* bisa MELEBIHI `1/odds`. Contoh dari audit
+    2026-09-29: odds 3,00 pada −0,25 dengan P(draw) 25% → 35,42% > 1/3 = 33,33%.
+
+    Turunannya: pada harga fair EV=0 dan effective cover = win + c·B, dengan
+    `c` koefisien batas dari `effective_cover_probability`. Untuk semua garis
+    quarter berlaku `ceiling = 1/odds + B·(0.25 − 0.5/odds)`; untuk garis
+    integer `ceiling = 1/odds + B·(0.5 − 1/odds)`. `B` di-cap oleh
+    `_AH_REFUND_BOUNDARY_CAP` dan hasil akhir selalu < 1.
+    """
+    try:
+        o = float(odds)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(o) or o <= 1.0:
+        return 1.0
+    base = 1.0 / o
+    try:
+        frac = round(abs(float(line)) % 1.0, 2)
+    except (TypeError, ValueError):
+        return base
+    if frac == 0.5:
+        headroom = 0.0
+    elif frac == 0.0:
+        headroom = _AH_REFUND_BOUNDARY_CAP * (0.5 - 1.0 / o)
+    else:
+        headroom = _AH_REFUND_BOUNDARY_CAP * (0.25 - 0.5 / o)
+    # Turunan break-even terhadap P(draw) bernilai (c − konstanta/odds): hanya
+    # positif saat odds ≥ 2. Di bawah itu plafon tetap `1/odds` (batas lama sudah
+    # benar), jadi headroom negatif di-clamp ke 0.
+    ceiling = base + max(0.0, headroom)
+    return min(ceiling, 1.0 - 1e-9)
+
 
 def resolve_ah_quote(
     side: str,

@@ -1,11 +1,27 @@
 from datetime import datetime
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from backend.models.database import AhForwardEvaluation, Base, Match
+
+
+def test_init_db_adds_direction_policy_version_to_existing_ah_ledger(monkeypatch):
+    import backend.models.database as dbmod
+
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE ah_forward_evaluations (id INTEGER PRIMARY KEY)"))
+    monkeypatch.setattr(dbmod, "engine", engine)
+
+    dbmod.init_db()
+    dbmod.init_db()
+
+    with engine.connect() as conn:
+        columns = [row[1] for row in conn.execute(text("PRAGMA table_info(ah_forward_evaluations)"))]
+    assert columns.count("direction_policy_version") == 1
 
 
 def _session():

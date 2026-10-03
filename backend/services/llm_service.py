@@ -93,6 +93,22 @@ import ollama
 logger = logging.getLogger(__name__)
 
 
+def lambda_placeholder_default(home_stats: dict, away_stats: dict) -> bool:
+    """True bila λ memakai placeholder `DEFAULT_1.3` (rantai xG kosong).
+
+    Cerminan `_lam_source` di prediction_service: sisi tanpa `xg_<side>_pm`/
+    `xg_per_match` → λ default. DC-ratings (MLE opponent-adjusted) adalah
+    penyelamat nyata → bukan placeholder telanjang.
+    """
+    placeholder_sides = [
+        st for side, st in (("home", home_stats), ("away", away_stats))
+        if not (st.get(f"xg_{side}_pm") or st.get("xg_per_match"))
+    ]
+    if not placeholder_sides:
+        return False
+    return not all(st.get("dc_lambda") for st in placeholder_sides)
+
+
 def _selector_input_snapshot(selection_kwargs: dict) -> dict:
     """Return an isolated selector input graph for a production or shadow arm.
 
@@ -257,6 +273,7 @@ def _candidate_shadow_assessment(
     budget: PredictionLLMBudget | None = None, priority: str | None = None,
     min_evidence_items: int = 2, min_semantic_categories: int = 2,
     generation_policy: dict | None = None,
+    production_expected_thinking_mode: bool | None = None,
 ) -> dict:
     """Exact-candidate DeepSeek assessment; never changes Python economics."""
     _subject_id = candidate.get("candidate_evaluation_id") or candidate.get("subject_id")
@@ -307,12 +324,16 @@ def _candidate_shadow_assessment(
         f"CANDIDATE={json.dumps(_candidate_prompt, sort_keys=True)}\n"
         f"EVIDENCE_ITEMS={json.dumps(prompt_evidence, sort_keys=True)}"
     )
-    # Evidence is a bounded structured assessment. Long hidden reasoning used
-    # the entire stage deadline before producing a single JSON token. Record
-    # this new transport contract independently from the old thinking cohort.
+    # Evidence is a bounded structured assessment.  Shadow/research keeps the
+    # non-thinking default, but a production canary must execute the exact
+    # registered transport contract.  In particular, never label a
+    # non-thinking request as a thinking treatment (or vice versa): that would
+    # make every otherwise-valid canary response fail identity validation.
+    if production_expected_thinking_mode is not None and generation_policy is not None:
+        raise ValueError("PRODUCTION_THINKING_MODE_WITH_RESEARCH_POLICY")
     generation = {
         "temperature": 0.1, "top_p": 0.9, "physical_max_tokens": 1024,
-        "allow_thinking": False, "allow_strict_tool": True,
+        "allow_thinking": bool(production_expected_thinking_mode), "allow_strict_tool": True,
         "version": "evidence_structured_bounded_v1",
         "purpose": f"{use_case}_assessment", "runtime_authorization": "PRODUCTION_DEFAULT",
     }
@@ -322,6 +343,15 @@ def _candidate_shadow_assessment(
             raise ValueError("EXPLICIT_GENERATION_POLICY_RESEARCH_ONLY")
         if generation.get("production_assignment_allowed") is not False:
             raise ValueError("BENCHMARK_PRODUCTION_ASSIGNMENT_FORBIDDEN")
+    # ``physical_max_tokens`` is a hard ceiling over both hidden reasoning and
+    # visible JSON.  The 1,024-token ceiling is useful for non-thinking shadow
+    # calls, but it made the registered thinking canary deterministically end
+    # with ``finish_reason=length``.  Let that exact treatment use the provider
+    # thinking headroom and its bounded truncation retry policy instead.
+    _physical_token_cap = (
+        None if production_expected_thinking_mode is True
+        else (1024 if generation_policy is None else None)
+    )
     try:
         call_priority = priority or ("P1" if use_case == "1x2_context" else "P2")
         (content, _), _runtime = execute_canonical(lambda: chat_structured_logprobs(
@@ -331,7 +361,7 @@ def _candidate_shadow_assessment(
             json_schema=_EVIDENCE_SIGNAL_V2_SCHEMA if is_v2 else _MARKET_CANDIDATE_SCHEMA,
             want_logprobs=False,
             allow_thinking=bool(generation["allow_thinking"]),
-            physical_max_tokens=1024 if generation_policy is None else None,
+            physical_max_tokens=_physical_token_cap,
             allow_strict_tool=True if generation_policy is None else bool(generation["allow_strict_tool"])),
             critical=call_priority == "P0",
             budget=budget, purpose=str(generation["purpose"]), priority=call_priority,
@@ -347,6 +377,12 @@ def _candidate_shadow_assessment(
         request_meta = get_last_request_metadata()
         if provider_meta.get('finish_reason') == 'length':
             raise ValueError('LLM_OUTPUT_TRUNCATED')
+        # Canary output is operational evidence: print the provider's compact
+        # JSON response before validation so an operator can review exactly
+        # what was accepted or rejected.  Do not emit the prompt/evidence
+        # payload, and keep shadow/paper collection quiet.
+        if production_expected_thinking_mode is True:
+            logger.info("[LLM-CanaryOutput] %s", content)
         return {
             "validation_status":"VALID",
             "raw":validate_claim_assessment(
@@ -2311,12 +2347,20 @@ def _react_predict(
             _v32_mirror_candidate = copy.deepcopy(_context_subject)
             _v32_mirror_snapshot = copy.deepcopy(_evidence_snapshot)
             if _evidence_context_required:
+                # The registered production treatment owns the transport
+                # identity as well as prompt/schema.  Shadow and paper paths
+                # deliberately retain the bounded non-thinking default.
+                _production_thinking_mode = (
+                    bool(_collection_treatment.get("thinking_mode"))
+                    if _production_canary_assigned else None
+                )
                 _one_x_two_evidence = _candidate_shadow_assessment(
                     candidate=_context_subject, evidence_snapshot=_evidence_snapshot,
                     use_case="1x2_context", model=model, budget=llm_budget,
                     priority="P0" if _production_canary_assigned else "P1" if _paper_context_assigned else "P2",
                     min_evidence_items=int((production_canary_assignment or {}).get("evidence_min_items") or 2),
                     min_semantic_categories=int((production_canary_assignment or {}).get("evidence_min_semantic_categories") or 2),
+                    production_expected_thinking_mode=_production_thinking_mode,
                 )
             else:
                 # CONTROL mirror-only path: never spend a V2 thinking call.
@@ -3042,6 +3086,7 @@ def predict_match(
         venue = "home" if side == "home" else "away"
         return {
             "matches_played": stats.get("matches_played"),
+            "xg_matches": stats.get("_current_xg_matches"),
             "overall_goals_pm": stats.get("avg_goals_for"),
             "overall_xg_pm_post_leagueeff": stats.get("xg_per_match"),
             "overall_xg_pm_pre_leagueeff": prior.get("overall_xg_pm_pre_leagueeff"),
@@ -3080,7 +3125,11 @@ def predict_match(
         and home_stats.get("adj_lambda") is None
         and not _abl("off_eff")
     ):
-        _offeff_h_eval = evaluate_offensive_efficiency(_gf_h, _xg_h)
+        _offeff_h_eval = evaluate_offensive_efficiency(
+            _gf_h, _xg_h,
+            score_matches=home_stats.get("matches_played"),
+            xg_matches=home_stats.get("_current_xg_matches"),
+        )
         if _offeff_h_eval.applied:
             lam_home_raw = round(lam_home_raw * _offeff_h_eval.factor, 3)
             logger.info(
@@ -3088,7 +3137,9 @@ def predict_match(
                 f"(goals={_gf_h:.2f}/xG={_xg_h:.2f}, Malikov&Kim 2024)"
             )
         elif _offeff_h_eval.reason != "OFFEFF_WITHIN_NEUTRAL_BAND":
-            logger.info("[OffEff] λ_home neutral: %s", _offeff_h_eval.reason)
+            logger.info("[OffEff] λ_home neutral: %s (score_n=%s xg_n=%s)",
+                        _offeff_h_eval.reason, home_stats.get("matches_played"),
+                        home_stats.get("_current_xg_matches"))
 
     _gf_a = away_stats.get("avg_goals_for")
     _xg_a = away_stats.get("xg_per_match")
@@ -3098,7 +3149,11 @@ def predict_match(
         and away_stats.get("adj_lambda") is None
         and not _abl("off_eff")
     ):
-        _offeff_a_eval = evaluate_offensive_efficiency(_gf_a, _xg_a)
+        _offeff_a_eval = evaluate_offensive_efficiency(
+            _gf_a, _xg_a,
+            score_matches=away_stats.get("matches_played"),
+            xg_matches=away_stats.get("_current_xg_matches"),
+        )
         if _offeff_a_eval.applied:
             lam_away_raw = round(lam_away_raw * _offeff_a_eval.factor, 3)
             logger.info(
@@ -3106,7 +3161,9 @@ def predict_match(
                 f"(goals={_gf_a:.2f}/xG={_xg_a:.2f}, Malikov&Kim 2024)"
             )
         elif _offeff_a_eval.reason != "OFFEFF_WITHIN_NEUTRAL_BAND":
-            logger.info("[OffEff] λ_away neutral: %s", _offeff_a_eval.reason)
+            logger.info("[OffEff] λ_away neutral: %s (score_n=%s xg_n=%s)",
+                        _offeff_a_eval.reason, away_stats.get("matches_played"),
+                        away_stats.get("_current_xg_matches"))
 
     for _side, _evaluation, _stats in (
         ("home", _offeff_h_eval, home_stats),
@@ -3770,6 +3827,9 @@ def predict_match(
     if ou_math_only:
         return {"poisson_data": poisson_data, "home_stats": home_stats, "away_stats": away_stats}
     poisson_data["_ou_upstream_inputs"] = _ou_upstream
+    # λ placeholder (rantai xG kosong, tanpa penyelamat DC) → dipakai gate AH
+    # `AH_DEFAULT_LAMBDA_EXCLUDED` di market_service.
+    poisson_data["lambda_placeholder_default"] = lambda_placeholder_default(home_stats, away_stats)
 
     # 2. ReAct pipeline: Turn 1 (LLM direction) + Python market selection (no Turn 2 LLM call)
     use_react = True
