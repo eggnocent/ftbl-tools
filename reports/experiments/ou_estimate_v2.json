@@ -1,0 +1,254 @@
+{
+  "experiment": "ou_estimate_v2",
+  "method": "Fit `model_weight` (Brier train) di train kronologis < 2026-09-20, bekukan, evaluasi holdout tanpa refit. Kandidat seleksi: edge, CLV.",
+  "cutoff": "2026-09-20",
+  "n_snapshots": 280,
+  "frozen_weight": 0.0,
+  "frozen_holdout": {
+    "n_decisions": 70,
+    "brier": 0.274,
+    "n_eligible": 0,
+    "win_pct": null,
+    "roi_pct": null,
+    "roi_ci95": null
+  },
+  "reference_w0.5_holdout": {
+    "n_decisions": 70,
+    "brier": 0.2518,
+    "n_eligible": 62,
+    "win_pct": 48.4,
+    "roi_pct": -18.11,
+    "roi_ci95": [
+      -39.47,
+      3.15
+    ]
+  },
+  "legacy_holdout": {
+    "n_decisions": 70,
+    "brier": 0.2879,
+    "n_eligible": 45,
+    "win_pct": 46.7,
+    "roi_pct": -16.86,
+    "roi_ci95": [
+      -43.2,
+      10.39
+    ]
+  },
+  "grid": {
+    "0.0": {
+      "train": {
+        "n_decisions": 196,
+        "brier": 0.2382,
+        "n_eligible": 0,
+        "win_pct": null,
+        "roi_pct": null,
+        "roi_ci95": null
+      },
+      "holdout": {
+        "n_decisions": 70,
+        "brier": 0.274,
+        "n_eligible": 0,
+        "win_pct": null,
+        "roi_pct": null,
+        "roi_ci95": null
+      },
+      "holdout_legacy": {
+        "n_decisions": 70,
+        "brier": 0.2879,
+        "n_eligible": 45,
+        "win_pct": 46.7,
+        "roi_pct": -16.86,
+        "roi_ci95": [
+          -43.2,
+          10.39
+        ]
+      }
+    },
+    "0.25": {
+      "train": {
+        "n_decisions": 196,
+        "brier": 0.246,
+        "n_eligible": 162,
+        "win_pct": 54.3,
+        "roi_pct": -10.49,
+        "roi_ci95": [
+          -23.27,
+          2.5
+        ]
+      },
+      "holdout": {
+        "n_decisions": 70,
+        "brier": 0.2658,
+        "n_eligible": 56,
+        "win_pct": 48.2,
+        "roi_pct": -18.18,
+        "roi_ci95": [
+          -40.24,
+          3.59
+        ]
+      },
+      "holdout_legacy": {
+        "n_decisions": 70,
+        "brier": 0.2879,
+        "n_eligible": 45,
+        "win_pct": 46.7,
+        "roi_pct": -16.86,
+        "roi_ci95": [
+          -43.2,
+          10.39
+        ]
+      }
+    },
+    "0.5": {
+      "train": {
+        "n_decisions": 196,
+        "brier": 0.2493,
+        "n_eligible": 180,
+        "win_pct": 53.9,
+        "roi_pct": -7.62,
+        "roi_ci95": [
+          -20.29,
+          4.95
+        ]
+      },
+      "holdout": {
+        "n_decisions": 70,
+        "brier": 0.2518,
+        "n_eligible": 62,
+        "win_pct": 48.4,
+        "roi_pct": -18.11,
+        "roi_ci95": [
+          -39.47,
+          3.15
+        ]
+      },
+      "holdout_legacy": {
+        "n_decisions": 70,
+        "brier": 0.2879,
+        "n_eligible": 45,
+        "win_pct": 46.7,
+        "roi_pct": -16.86,
+        "roi_ci95": [
+          -43.2,
+          10.39
+        ]
+      }
+    },
+    "0.75": {
+      "train": {
+        "n_decisions": 196,
+        "brier": 0.2552,
+        "n_eligible": 184,
+        "win_pct": 52.7,
+        "roi_pct": -8.05,
+        "roi_ci95": [
+          -20.8,
+          5.04
+        ]
+      },
+      "holdout": {
+        "n_decisions": 70,
+        "brier": 0.2531,
+        "n_eligible": 66,
+        "win_pct": 48.5,
+        "roi_pct": -17.32,
+        "roi_ci95": [
+          -38.62,
+          3.9
+        ]
+      },
+      "holdout_legacy": {
+        "n_decisions": 70,
+        "brier": 0.2879,
+        "n_eligible": 45,
+        "win_pct": 46.7,
+        "roi_pct": -16.86,
+        "roi_ci95": [
+          -43.2,
+          10.39
+        ]
+      }
+    },
+    "1.0": {
+      "train": {
+        "n_decisions": 196,
+        "brier": 0.265,
+        "n_eligible": 186,
+        "win_pct": 51.6,
+        "roi_pct": -8.22,
+        "roi_ci95": [
+          -21.29,
+          4.94
+        ]
+      },
+      "holdout": {
+        "n_decisions": 70,
+        "brier": 0.2541,
+        "n_eligible": 66,
+        "win_pct": 47.0,
+        "roi_pct": -20.0,
+        "roi_ci95": [
+          -40.98,
+          0.57
+        ]
+      },
+      "holdout_legacy": {
+        "n_decisions": 70,
+        "brier": 0.2879,
+        "n_eligible": 45,
+        "win_pct": 46.7,
+        "roi_pct": -16.86,
+        "roi_ci95": [
+          -43.2,
+          10.39
+        ]
+      }
+    }
+  },
+  "clv_study": {
+    "n_settled": 573,
+    "n_with_clv": 183,
+    "by_clv_pp": {
+      "<-2": {
+        "n": 31,
+        "win_pct": 54.8,
+        "roi_pct": -12.83
+      },
+      "-2..0": {
+        "n": 72,
+        "win_pct": 54.2,
+        "roi_pct": -10.63
+      },
+      "0..2": {
+        "n": 60,
+        "win_pct": 56.7,
+        "roi_pct": -12.0
+      },
+      "2..5": {
+        "n": 18,
+        "win_pct": 55.6,
+        "roi_pct": -15.43
+      },
+      ">=5": {
+        "n": 2,
+        "win_pct": 100.0,
+        "roi_pct": 68.0
+      }
+    },
+    "clv_gt0": {
+      "n": 76,
+      "win_pct": 55.3,
+      "roi_pct": -13.16
+    },
+    "clv_le0": {
+      "n": 107,
+      "win_pct": 56.1,
+      "roi_pct": -9.57
+    }
+  },
+  "market_brier_reference": {
+    "overall_from_audit": 0.2343,
+    "note": "reports/diagnostics/ou_market_audit_2026-10-04.md"
+  },
+  "decision": "REJECT_NOT_PROMOTED"
+}

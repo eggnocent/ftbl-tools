@@ -1,0 +1,42 @@
+{
+  "experiment": "ou_market_anchor_v1",
+  "status": "ARM_ACTIVATED_PENDING_FORWARD_EVIDENCE",
+  "activated_config": {
+    "OU_MARKET_ANCHOR_LAMBDA": 0.5,
+    "prev_value": 1.0,
+    "effect": "p' = 0.5*model_pct + 0.5*implied_pct; pick yang jatuh <50% di-GATE (tidak dibalik). Hanya berlaku bila ada real odds."
+  },
+  "activated_at_local": "2026-10-04T13:16+07:00",
+  "activated_at_utc": "2026-10-04T06:16:29Z",
+  "activation_requires": "restart backend agar env terbaca",
+  "hypothesis": "Model O/U overconfident; menarik probabilitas ke pasar menggeser seleksi dari kontrak over-priced dan menaikkan Brier mendekati pasar.",
+  "evidence_of_record": {
+    "audit_report": "reports/diagnostics/ou_market_audit_2026-10-04.md",
+    "n_settled": 573,
+    "brier_model": 0.2524,
+    "brier_market": 0.2343,
+    "roi_all_picks_pct": -7.4,
+    "roi_edge_ge_15pp_pct": -12.8,
+    "roi_h2h_over_band_blend_ge_50_pct": -36.3,
+    "shadow_shrink_best_weight": 0.0,
+    "shadow_note": "w=0 (anchor λ=0 setara) menang di train & holdout menurut reports/diagnostics/ou_ev_shadow_20261002.json"
+  },
+  "metrics_primary": [
+    "Brier O/U (model-anchored vs pasar) pada kontrak terpilih",
+    "ROI O/U pada ledger forward (profit_units / n)",
+    "jumlah pick di-gate karena anchored_pct < 50",
+    "jumlah arah berubah (tidak dibalik; hanya gate)"
+  ],
+  "decision_rule": "PROMOTE hanya jika pada cohort satu versi runtime pasca-aktivasi, dengan jumlah fixture & tanggal memadai: Brier mendekati pasar DAN ROI >= baseline DAN tidak menaikkan gate berlebihan. Selain itu -> ROLLBACK.",
+  "rollback": "comment baris OU_MARKET_ANCHOR_LAMBDA di .env lalu restart backend",
+  "evaluation_procedure": [
+    "Jalankan: bash reports/diagnostics/run_ou_forward_monitor.sh",
+    "Isolasi cohort lewat versi runtime (monitor memisahkan hash kode+config) — hanya hitung baris ou_forward_evaluations/created_at setelah aktivasi",
+    "Bandingkan Brier/ROI terhadap baseline di evidence_of_record; jangan refit anchor dari holdout"
+  ],
+  "caveats": [
+    "n holdout kecil pada korpus historis; Arm ini belum tervalidasi forward",
+    "Anchor hanya aktif bila real odds tersedia; laga tanpa odds tidak berubah",
+    "Tidak mengubah gate/rule lain (H2H, GAP) — kalau anchor belum cukup, tinjau GAP/H2H terpisah"
+  ]
+}

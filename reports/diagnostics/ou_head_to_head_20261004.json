@@ -1,0 +1,944 @@
+{
+  "arm": "ou_v2_estimate_ou",
+  "weight": 0.5,
+  "min_edge": 0.005,
+  "cutoff": "2026-09-20",
+  "n_snapshots": 280,
+  "overall": {
+    "legacy": {
+      "n_decisions": 271,
+      "brier": 0.2616,
+      "n_eligible": 149,
+      "win_pct": 51.0,
+      "roi_pct": -13.35,
+      "roi_ci95": [
+        -27.19,
+        0.13
+      ]
+    },
+    "v2": {
+      "n_decisions": 266,
+      "brier": 0.2499,
+      "n_eligible": 242,
+      "win_pct": 52.5,
+      "roi_pct": -10.31,
+      "roi_ci95": [
+        -21.25,
+        0.56
+      ]
+    }
+  },
+  "train": {
+    "legacy": {
+      "n_decisions": 201,
+      "brier": 0.2524,
+      "n_eligible": 104,
+      "win_pct": 52.9,
+      "roi_pct": -11.83,
+      "roi_ci95": [
+        -28.17,
+        4.41
+      ]
+    },
+    "v2": {
+      "n_decisions": 196,
+      "brier": 0.2493,
+      "n_eligible": 180,
+      "win_pct": 53.9,
+      "roi_pct": -7.62,
+      "roi_ci95": [
+        -20.29,
+        4.95
+      ]
+    }
+  },
+  "holdout": {
+    "legacy": {
+      "n_decisions": 70,
+      "brier": 0.2879,
+      "n_eligible": 45,
+      "win_pct": 46.7,
+      "roi_pct": -16.86,
+      "roi_ci95": [
+        -43.2,
+        10.39
+      ]
+    },
+    "v2": {
+      "n_decisions": 70,
+      "brier": 0.2518,
+      "n_eligible": 62,
+      "win_pct": 48.4,
+      "roi_pct": -18.11,
+      "roi_ci95": [
+        -39.47,
+        3.15
+      ]
+    }
+  },
+  "per_league": {
+    "2. Bundesliga": {
+      "legacy": {
+        "n_decisions": 14,
+        "brier": 0.254,
+        "n_eligible": 6,
+        "win_pct": 83.3,
+        "roi_pct": 29.38,
+        "roi_ci95": [
+          -24.78,
+          63.83
+        ]
+      },
+      "v2": {
+        "n_decisions": 14,
+        "brier": 0.2138,
+        "n_eligible": 13,
+        "win_pct": 76.9,
+        "roi_pct": 27.72,
+        "roi_ci95": [
+          -14.21,
+          63.4
+        ]
+      }
+    },
+    "AFC Champions League Elite": {
+      "legacy": {
+        "n_decisions": 2,
+        "brier": 0.0804,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 47.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 2,
+        "brier": 0.1666,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 47.0,
+        "roi_ci95": null
+      }
+    },
+    "Allsvenskan": {
+      "legacy": {
+        "n_decisions": 10,
+        "brier": 0.2595,
+        "n_eligible": 5,
+        "win_pct": 40.0,
+        "roi_pct": -39.7,
+        "roi_ci95": [
+          -100.0,
+          24.9
+        ]
+      },
+      "v2": {
+        "n_decisions": 10,
+        "brier": 0.2501,
+        "n_eligible": 10,
+        "win_pct": 60.0,
+        "roi_pct": -4.15,
+        "roi_ci95": [
+          -54.3,
+          44.75
+        ]
+      }
+    },
+    "Arabian Gulf League": {
+      "legacy": {
+        "n_decisions": 1,
+        "brier": 0.0405,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 39.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 1,
+        "brier": 0.2648,
+        "n_eligible": 1,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": null
+      }
+    },
+    "Austrian Bundesliga": {
+      "legacy": {
+        "n_decisions": 5,
+        "brier": 0.2342,
+        "n_eligible": 1,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 5,
+        "brier": 0.2708,
+        "n_eligible": 4,
+        "win_pct": 25.0,
+        "roi_pct": -67.25,
+        "roi_ci95": [
+          -100.0,
+          -1.75
+        ]
+      }
+    },
+    "Brasileir\u00e3o S\u00e9rie A": {
+      "legacy": {
+        "n_decisions": 10,
+        "brier": 0.2279,
+        "n_eligible": 2,
+        "win_pct": 100.0,
+        "roi_pct": 41.0,
+        "roi_ci95": [
+          39.0,
+          43.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 10,
+        "brier": 0.239,
+        "n_eligible": 8,
+        "win_pct": 100.0,
+        "roi_pct": 78.29,
+        "roi_ci95": [
+          60.64,
+          93.95
+        ]
+      }
+    },
+    "Bundesliga": {
+      "legacy": {
+        "n_decisions": 8,
+        "brier": 0.2686,
+        "n_eligible": 2,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 7,
+        "brier": 0.2994,
+        "n_eligible": 5,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      }
+    },
+    "CONCACAF Nations League": {
+      "legacy": {
+        "n_decisions": 4,
+        "brier": 0.1954,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 72.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 4,
+        "brier": 0.2821,
+        "n_eligible": 2,
+        "win_pct": 50.0,
+        "roi_pct": -14.0,
+        "roi_ci95": [
+          -100.0,
+          72.0
+        ]
+      }
+    },
+    "Championship": {
+      "legacy": {
+        "n_decisions": 13,
+        "brier": 0.2399,
+        "n_eligible": 8,
+        "win_pct": 50.0,
+        "roi_pct": -20.5,
+        "roi_ci95": [
+          -79.5,
+          38.5
+        ]
+      },
+      "v2": {
+        "n_decisions": 13,
+        "brier": 0.2522,
+        "n_eligible": 12,
+        "win_pct": 41.7,
+        "roi_pct": -30.83,
+        "roi_ci95": [
+          -73.83,
+          16.83
+        ]
+      }
+    },
+    "Chinese Super League": {
+      "legacy": {
+        "n_decisions": 4,
+        "brier": 0.1943,
+        "n_eligible": 2,
+        "win_pct": 50.0,
+        "roi_pct": -15.95,
+        "roi_ci95": [
+          -100.0,
+          68.1
+        ]
+      },
+      "v2": {
+        "n_decisions": 4,
+        "brier": 0.2217,
+        "n_eligible": 4,
+        "win_pct": 75.0,
+        "roi_pct": 26.4,
+        "roi_ci95": [
+          -57.98,
+          79.62
+        ]
+      }
+    },
+    "Copa Chile": {
+      "legacy": {
+        "n_decisions": 1,
+        "brier": 0.6106,
+        "n_eligible": 0,
+        "win_pct": null,
+        "roi_pct": null,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 1,
+        "brier": 0.298,
+        "n_eligible": 1,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": null
+      }
+    },
+    "Danish Superliga": {
+      "legacy": {
+        "n_decisions": 6,
+        "brier": 0.3556,
+        "n_eligible": 2,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 4,
+        "brier": 0.1875,
+        "n_eligible": 4,
+        "win_pct": 50.0,
+        "roi_pct": -26.0,
+        "roi_ci95": [
+          -100.0,
+          48.0
+        ]
+      }
+    },
+    "Eerste Divisie": {
+      "legacy": {
+        "n_decisions": 3,
+        "brier": 0.3338,
+        "n_eligible": 1,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 2,
+        "brier": 0.3025,
+        "n_eligible": 2,
+        "win_pct": 50.0,
+        "roi_pct": -29.5,
+        "roi_ci95": [
+          -100.0,
+          41.0
+        ]
+      }
+    },
+    "Egyptian Premier League": {
+      "legacy": {
+        "n_decisions": 1,
+        "brier": 0.0621,
+        "n_eligible": 0,
+        "win_pct": null,
+        "roi_pct": null,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 1,
+        "brier": 0.0678,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 28.0,
+        "roi_ci95": null
+      }
+    },
+    "Ekstraklasa": {
+      "legacy": {
+        "n_decisions": 6,
+        "brier": 0.2831,
+        "n_eligible": 5,
+        "win_pct": 40.0,
+        "roi_pct": -35.6,
+        "roi_ci95": [
+          -100.0,
+          31.2
+        ]
+      },
+      "v2": {
+        "n_decisions": 6,
+        "brier": 0.3132,
+        "n_eligible": 6,
+        "win_pct": 33.3,
+        "roi_pct": -46.33,
+        "roi_ci95": [
+          -100.0,
+          9.33
+        ]
+      }
+    },
+    "Eliteserien": {
+      "legacy": {
+        "n_decisions": 5,
+        "brier": 0.336,
+        "n_eligible": 2,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 5,
+        "brier": 0.3063,
+        "n_eligible": 5,
+        "win_pct": 20.0,
+        "roi_pct": -67.72,
+        "roi_ci95": [
+          -100.0,
+          -3.16
+        ]
+      }
+    },
+    "Eredivisie": {
+      "legacy": {
+        "n_decisions": 13,
+        "brier": 0.2236,
+        "n_eligible": 6,
+        "win_pct": 66.7,
+        "roi_pct": 6.9,
+        "roi_ci95": [
+          -51.67,
+          64.13
+        ]
+      },
+      "v2": {
+        "n_decisions": 13,
+        "brier": 0.2412,
+        "n_eligible": 12,
+        "win_pct": 50.0,
+        "roi_pct": -15.07,
+        "roi_ci95": [
+          -63.42,
+          33.28
+        ]
+      }
+    },
+    "FIFA Friendlies": {
+      "legacy": {
+        "n_decisions": 2,
+        "brier": 0.3958,
+        "n_eligible": 2,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 2,
+        "brier": 0.3635,
+        "n_eligible": 2,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      }
+    },
+    "HNL": {
+      "legacy": {
+        "n_decisions": 4,
+        "brier": 0.2157,
+        "n_eligible": 2,
+        "win_pct": 100.0,
+        "roi_pct": 39.5,
+        "roi_ci95": [
+          38.0,
+          41.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 4,
+        "brier": 0.2034,
+        "n_eligible": 4,
+        "win_pct": 50.0,
+        "roi_pct": -30.25,
+        "roi_ci95": [
+          -100.0,
+          39.5
+        ]
+      }
+    },
+    "J1 League": {
+      "legacy": {
+        "n_decisions": 19,
+        "brier": 0.303,
+        "n_eligible": 13,
+        "win_pct": 38.5,
+        "roi_pct": -26.9,
+        "roi_ci95": [
+          -71.6,
+          29.99
+        ]
+      },
+      "v2": {
+        "n_decisions": 19,
+        "brier": 0.2829,
+        "n_eligible": 17,
+        "win_pct": 41.2,
+        "roi_pct": -19.38,
+        "roi_ci95": [
+          -65.68,
+          27.8
+        ]
+      }
+    },
+    "K League 1": {
+      "legacy": {
+        "n_decisions": 8,
+        "brier": 0.2186,
+        "n_eligible": 4,
+        "win_pct": 50.0,
+        "roi_pct": -21.5,
+        "roi_ci95": [
+          -100.0,
+          57.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 8,
+        "brier": 0.2402,
+        "n_eligible": 7,
+        "win_pct": 57.1,
+        "roi_pct": -1.71,
+        "roi_ci95": [
+          -72.57,
+          58.29
+        ]
+      }
+    },
+    "La Liga 2": {
+      "legacy": {
+        "n_decisions": 2,
+        "brier": 0.3109,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 70.5,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 2,
+        "brier": 0.1774,
+        "n_eligible": 2,
+        "win_pct": 50.0,
+        "roi_pct": -14.75,
+        "roi_ci95": [
+          -100.0,
+          70.5
+        ]
+      }
+    },
+    "League One": {
+      "legacy": {
+        "n_decisions": 18,
+        "brier": 0.2711,
+        "n_eligible": 15,
+        "win_pct": 46.7,
+        "roi_pct": -15.33,
+        "roi_ci95": [
+          -62.6,
+          31.73
+        ]
+      },
+      "v2": {
+        "n_decisions": 18,
+        "brier": 0.2174,
+        "n_eligible": 14,
+        "win_pct": 50.0,
+        "roi_pct": -14.07,
+        "roi_ci95": [
+          -59.5,
+          31.71
+        ]
+      }
+    },
+    "League Two": {
+      "legacy": {
+        "n_decisions": 29,
+        "brier": 0.2322,
+        "n_eligible": 20,
+        "win_pct": 55.0,
+        "roi_pct": 0.56,
+        "roi_ci95": [
+          -39.09,
+          42.11
+        ]
+      },
+      "v2": {
+        "n_decisions": 29,
+        "brier": 0.2278,
+        "n_eligible": 26,
+        "win_pct": 57.7,
+        "roi_pct": -0.79,
+        "roi_ci95": [
+          -34.02,
+          32.72
+        ]
+      }
+    },
+    "Liga BetPlay": {
+      "legacy": {
+        "n_decisions": 2,
+        "brier": 0.2596,
+        "n_eligible": 2,
+        "win_pct": 50.0,
+        "roi_pct": -15.5,
+        "roi_ci95": [
+          -100.0,
+          69.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 2,
+        "brier": 0.2577,
+        "n_eligible": 2,
+        "win_pct": 50.0,
+        "roi_pct": -15.5,
+        "roi_ci95": [
+          -100.0,
+          69.0
+        ]
+      }
+    },
+    "Ligue 1": {
+      "legacy": {
+        "n_decisions": 9,
+        "brier": 0.1966,
+        "n_eligible": 6,
+        "win_pct": 100.0,
+        "roi_pct": 76.92,
+        "roi_ci95": [
+          62.82,
+          89.78
+        ]
+      },
+      "v2": {
+        "n_decisions": 9,
+        "brier": 0.1991,
+        "n_eligible": 9,
+        "win_pct": 77.8,
+        "roi_pct": 40.77,
+        "roi_ci95": [
+          -16.23,
+          85.13
+        ]
+      }
+    },
+    "Ligue 2": {
+      "legacy": {
+        "n_decisions": 3,
+        "brier": 0.694,
+        "n_eligible": 3,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 3,
+        "brier": 0.4286,
+        "n_eligible": 3,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      }
+    },
+    "MLS": {
+      "legacy": {
+        "n_decisions": 7,
+        "brier": 0.2063,
+        "n_eligible": 1,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 7,
+        "brier": 0.2231,
+        "n_eligible": 6,
+        "win_pct": 50.0,
+        "roi_pct": -14.35,
+        "roi_ci95": [
+          -75.93,
+          50.78
+        ]
+      }
+    },
+    "Premier League": {
+      "legacy": {
+        "n_decisions": 9,
+        "brier": 0.2654,
+        "n_eligible": 7,
+        "win_pct": 57.1,
+        "roi_pct": -2.9,
+        "roi_ci95": [
+          -69.81,
+          59.61
+        ]
+      },
+      "v2": {
+        "n_decisions": 8,
+        "brier": 0.2481,
+        "n_eligible": 8,
+        "win_pct": 62.5,
+        "roi_pct": 8.49,
+        "roi_ci95": [
+          -54.8,
+          67.31
+        ]
+      }
+    },
+    "Pro League": {
+      "legacy": {
+        "n_decisions": 9,
+        "brier": 0.223,
+        "n_eligible": 7,
+        "win_pct": 57.1,
+        "roi_pct": 0.64,
+        "roi_ci95": [
+          -72.04,
+          58.91
+        ]
+      },
+      "v2": {
+        "n_decisions": 9,
+        "brier": 0.2406,
+        "n_eligible": 9,
+        "win_pct": 66.7,
+        "roi_pct": 23.23,
+        "roi_ci95": [
+          -39.28,
+          75.78
+        ]
+      }
+    },
+    "Russian Premier League": {
+      "legacy": {
+        "n_decisions": 2,
+        "brier": 0.3198,
+        "n_eligible": 0,
+        "win_pct": null,
+        "roi_pct": null,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 2,
+        "brier": 0.2656,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 92.4,
+        "roi_ci95": null
+      }
+    },
+    "Scottish Premiership": {
+      "legacy": {
+        "n_decisions": 6,
+        "brier": 0.3274,
+        "n_eligible": 2,
+        "win_pct": 0.0,
+        "roi_pct": -100.0,
+        "roi_ci95": [
+          -100.0,
+          -100.0
+        ]
+      },
+      "v2": {
+        "n_decisions": 6,
+        "brier": 0.2512,
+        "n_eligible": 6,
+        "win_pct": 50.0,
+        "roi_pct": -24.0,
+        "roi_ci95": [
+          -76.67,
+          34.33
+        ]
+      }
+    },
+    "Serie A": {
+      "legacy": {
+        "n_decisions": 11,
+        "brier": 0.2909,
+        "n_eligible": 6,
+        "win_pct": 50.0,
+        "roi_pct": -0.22,
+        "roi_ci95": [
+          -71.7,
+          81.12
+        ]
+      },
+      "v2": {
+        "n_decisions": 11,
+        "brier": 0.2568,
+        "n_eligible": 10,
+        "win_pct": 60.0,
+        "roi_pct": 10.4,
+        "roi_ci95": [
+          -46.91,
+          66.28
+        ]
+      }
+    },
+    "Serie B": {
+      "legacy": {
+        "n_decisions": 8,
+        "brier": 0.2619,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 44.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 8,
+        "brier": 0.2617,
+        "n_eligible": 8,
+        "win_pct": 50.0,
+        "roi_pct": -18.75,
+        "roi_ci95": [
+          -78.0,
+          39.75
+        ]
+      }
+    },
+    "Super League": {
+      "legacy": {
+        "n_decisions": 7,
+        "brier": 0.2638,
+        "n_eligible": 4,
+        "win_pct": 25.0,
+        "roi_pct": -57.25,
+        "roi_ci95": [
+          -100.0,
+          28.25
+        ]
+      },
+      "v2": {
+        "n_decisions": 7,
+        "brier": 0.2719,
+        "n_eligible": 7,
+        "win_pct": 42.9,
+        "roi_pct": -24.29,
+        "roi_ci95": [
+          -75.57,
+          49.0
+        ]
+      }
+    },
+    "SuperLiga": {
+      "legacy": {
+        "n_decisions": 4,
+        "brier": 0.281,
+        "n_eligible": 3,
+        "win_pct": 66.7,
+        "roi_pct": 18.67,
+        "roi_ci95": [
+          -100.0,
+          81.1
+        ]
+      },
+      "v2": {
+        "n_decisions": 4,
+        "brier": 0.318,
+        "n_eligible": 4,
+        "win_pct": 50.0,
+        "roi_pct": -11.0,
+        "roi_ci95": [
+          -100.0,
+          78.0
+        ]
+      }
+    },
+    "Ta\u00e7a de Portugal": {
+      "legacy": {
+        "n_decisions": 1,
+        "brier": 0.0697,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 34.0,
+        "roi_ci95": null
+      },
+      "v2": {
+        "n_decisions": 1,
+        "brier": 0.0814,
+        "n_eligible": 1,
+        "win_pct": 100.0,
+        "roi_pct": 34.0,
+        "roi_ci95": null
+      }
+    },
+    "UEFA Nations League": {
+      "legacy": {
+        "n_decisions": 5,
+        "brier": 0.323,
+        "n_eligible": 4,
+        "win_pct": 50.0,
+        "roi_pct": -22.12,
+        "roi_ci95": [
+          -100.0,
+          55.75
+        ]
+      },
+      "v2": {
+        "n_decisions": 5,
+        "brier": 0.3515,
+        "n_eligible": 5,
+        "win_pct": 20.0,
+        "roi_pct": -66.7,
+        "roi_ci95": [
+          -100.0,
+          -0.1
+        ]
+      }
+    }
+  },
+  "changed_direction_or_line": 125,
+  "gate_counts": {
+    "legacy_gated": 129,
+    "v2_gated": 26
+  }
+}
