@@ -446,6 +446,12 @@ if not 0.0 < _OU_MARKET_ANCHOR_LAMBDA_CFG <= 1.0:
     )
     _OU_MARKET_ANCHOR_LAMBDA_CFG = 1.0
 
+# OU_SELECTOR_SHADOW=ou_v2 → hitung `estimate_ou` (deep module, arm ou_v2) sebagai
+# SHADOW pada hasil O/U (field `shadow_estimate_v2`). TIDAK mengubah pick terbit;
+# default kosong = mati. Dipakai mengumpulkan cohort forward tanpa risiko produksi.
+# Lihat plan ~/.commandcode/plans/ou-market-consolidation.md (Phase 2/4).
+_OU_SELECTOR_SHADOW = os.environ.get("OU_SELECTOR_SHADOW", "").strip().lower()
+
 
 def _anchor_ou_probability(
     model_pct: float, implied_pct: float, rule_trace: list
@@ -6551,6 +6557,47 @@ def _python_select_markets(
             "over_2_5_probability": _policy_o25_probability,
             "production_effect": _uefa_policy.get("production_effect"),
         }
+
+    # ── Shadow arm ou_v2 (`estimate_ou`) — opt-in, TIDAK mengubah pick terbit ──
+    if _OU_SELECTOR_SHADOW == "ou_v2":
+        try:
+            from backend.core.prediction.ou_decision import (
+                OuCalibration, OuEvidence, OuLine, OuMarket, estimate_ou)
+            _ou_lines_shadow = []
+            for _it in ((market_odds or {}).get("totals_lines") or []):
+                try:
+                    _ln, _ov, _un, _dv = (float(_it.get("line")), float(_it.get("over")),
+                                          float(_it.get("under")), float(_it.get("implied_over")))
+                except (TypeError, ValueError):
+                    continue
+                if min(_ln, _ov, _un, _dv) > 0 and _ov > 1 and _un > 1 and 0 < _dv < 1:
+                    _ou_lines_shadow.append(OuLine(_ln, _ov, _un, _dv))
+            _h2h_shadow = tuple(
+                (m.get("home_score") or 0) + (m.get("away_score") or 0)
+                for m in (h2h or [])
+                if m.get("home_score") is not None and m.get("away_score") is not None)
+            _v2 = estimate_ou(
+                OuEvidence(
+                    total_distribution=poisson_data.get("total_distribution") or {},
+                    lambda_home=poisson_data.get("lambda_home") or 0.0,
+                    lambda_away=poisson_data.get("lambda_away") or 0.0,
+                    gap_ou_pct=poisson_data.get("gap_ou_pct"),
+                    h2h_totals=_h2h_shadow,
+                    xga_home_pm=home_xga_pm, xga_away_pm=away_xga_pm,
+                    league=match_league or ""),
+                OuMarket(tuple(_ou_lines_shadow)),
+                config=OuCalibration(model_weight=_OU_MARKET_ANCHOR_LAMBDA_CFG),
+            )
+            result_ou["shadow_estimate_v2"] = {
+                "side": _v2.side, "line": _v2.line, "p_calibrated": _v2.p_calibrated,
+                "edge": _v2.edge, "eligible": _v2.eligible,
+                "abstain_reason": _v2.abstain_reason,
+            }
+            logger.info(
+                "[OU-Shadow] estimate_v2 side=%s line=%s p=%s edge=%s eligible=%s",
+                _v2.side, _v2.line, _v2.p_calibrated, _v2.edge, _v2.eligible)
+        except Exception as _e:  # shadow tidak boleh menggagalkan prediksi
+            logger.warning("[OU-Shadow] estimate_v2 gagal: %s", _e)
 
     return {
         **_final_markets,
