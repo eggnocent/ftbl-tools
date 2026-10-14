@@ -7674,16 +7674,29 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
                     thin_xg_suppressed += 1
             ts.sc_xg_per_match  = _avg(xg.get("overall_xg", []),  _n)
             ts.sc_xga_per_match = _avg(xg.get("overall_xga", []), _n)
-            ts.xg_home_pm  = _avg(xg.get("home_xg", []),  _n)
-            ts.xga_home_pm = _avg(xg.get("home_xga", []), _n)
-            ts.xg_away_pm  = _avg(xg.get("away_xg", []),  _n)
-            ts.xga_away_pm = _avg(xg.get("away_xga", []), _n)
+            # Kolom venue punya BEBERAPA penulis (match-stats Sofascore di sini, plus
+            # TSDL/Understat/WhoScored di jalur lain). Menulis `None` saat sampel
+            # tipis akan MENGHAPUS nilai sah dari penulis lain — jadi venue hanya
+            # ditulis bila benar-benar terhitung; kalau tidak, nilai lama dibiarkan.
+            _home_xg, _home_xga = _avg(xg.get("home_xg", []), _n), _avg(xg.get("home_xga", []), _n)
+            _away_xg, _away_xga = _avg(xg.get("away_xg", []), _n), _avg(xg.get("away_xga", []), _n)
+            if _home_xg is not None:
+                ts.xg_home_pm = _home_xg
+            if _home_xga is not None:
+                ts.xga_home_pm = _home_xga
+            if _away_xg is not None:
+                ts.xg_away_pm = _away_xg
+            if _away_xga is not None:
+                ts.xga_away_pm = _away_xga
             # Jumlah laga yang membentuk rata-rata di atas. Wajib disimpan, bukan
             # dihitung ulang saat baca: window musimnya (`season_date_bounds`)
             # ditentukan DI SINI, dan menghitung ulangnya di jalur baca akan
-            # melahirkan dua sumber kebenaran untuk satu angka.
-            ts.xg_home_matches = len(xg.get("home_xg", [])) or None
-            ts.xg_away_matches = len(xg.get("away_xg", [])) or None
+            # melahirkan dua sumber kebenaran untuk satu angka. Ikut ditahan saat
+            # venue-nya tidak ditulis, agar penghitung tetap menggambarkan nilainya.
+            if _home_xg is not None or _home_xga is not None:
+                ts.xg_home_matches = len(xg.get("home_xg", [])) or None
+            if _away_xg is not None or _away_xga is not None:
+                ts.xg_away_matches = len(xg.get("away_xg", [])) or None
 
         # variance dari actual goals
         home_goals = gls.get("home", [])

@@ -279,6 +279,53 @@ def test_overall_venue_and_recent_sample_thresholds() -> None:
     assert not recent.home.metrics
 
 
+def test_tier_a_venue_prefers_whoscored_when_available() -> None:
+    """Tier A venue harus SEPAKAT dengan jalur legacy yang memakai venue WhoScored.
+
+    Venue WhoScored datang dari snapshot scope home/away (metrik `xg_for_pm`) yang
+    terpetakan ke family VENUE_XG. Kalau ia tak ada di daftar prioritas Tier A,
+    menyalakan arbitrase akan diam-diam memindahkan venue Tier A ke sofascore_pit.
+    """
+    home = [
+        candidate("home", metric_key="xg_home_pm", provider=WHOSCORED, sample_size=6),
+        candidate(
+            "home", metric_key="xg_home_pm", provider=SOFASCORE,
+            source_key=SOFASCORE_PIT, sample_size=6,
+        ),
+    ]
+    away = [
+        candidate("away", metric_key="xg_away_pm", provider=WHOSCORED, sample_size=6),
+        candidate(
+            "away", metric_key="xg_away_pm", provider=SOFASCORE,
+            source_key=SOFASCORE_PIT, sample_size=6,
+        ),
+    ]
+
+    result = resolve(home, away)
+
+    assert result.pair_coherent is True
+    assert result.family_sources["venue_xg"] == WHOSCORED
+
+
+def test_tier_a_venue_falls_back_to_sofascore_pit_without_whoscored() -> None:
+    result = resolve(
+        [
+            candidate(
+                "home", metric_key="xg_home_pm", provider=SOFASCORE,
+                source_key=SOFASCORE_PIT, sample_size=6,
+            )
+        ],
+        [
+            candidate(
+                "away", metric_key="xg_away_pm", provider=SOFASCORE,
+                source_key=SOFASCORE_PIT, sample_size=6,
+            )
+        ],
+    )
+
+    assert result.family_sources["venue_xg"] == SOFASCORE_PIT
+
+
 def test_short_tournament_reduces_minimum_sample_to_two() -> None:
     result = resolve(
         [candidate("home", sample_size=2)],

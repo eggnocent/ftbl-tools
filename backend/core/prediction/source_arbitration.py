@@ -154,7 +154,13 @@ TEAM_STATS_SOURCE_POLICY_V2 = SourceArbitrationPolicy(
         ),
         VENUE_XG: _family_policy(
             VENUE_XG,
-            (SOFASCORE_PIT, VENUE_GENERIC, PIT_GOALS, GOALS_PROXY),
+            # Tier A: WHOSCORED di depan agar arbitrase SEPAKAT dengan jalur legacy,
+            # yang sudah memakai venue split WhoScored (`resolve_whoscored_lambda_pair`).
+            # Venue WhoScored berasal dari snapshot ber-scope home/away dengan metrik
+            # `xg_for_pm` → terpetakan ke family VENUE_XG (`metric_family`), dan tetap
+            # tersaring gerbang sampel `venue_min_matches`. Tanpa ini, menyalakan
+            # arbitrase akan diam-diam memindahkan venue Tier A ke `sofascore_pit`.
+            (WHOSCORED, SOFASCORE_PIT, VENUE_GENERIC, PIT_GOALS, GOALS_PROXY),
             (SOFASCORE, SOFASCORE_PIT, VENUE_GENERIC, PIT_GOALS, GOALS_PROXY),
             (TSDL, PIT_GOALS, GOALS_PROXY),
         ),
