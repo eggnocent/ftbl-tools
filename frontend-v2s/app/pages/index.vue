@@ -27,6 +27,7 @@ import { useFlatLeagues, useLeaguesByTier } from '~/composables/useLeagues'
 const PAGE_SIZE = 16
 
 const DAY_RANGES = [
+  { label: '3 Hari Lalu', daysAhead: 1, daysFrom: -3 },
   { label: 'Kemarin',  daysAhead: 1, daysFrom: -1 },
   { label: 'Hari ini', daysAhead: 1, daysFrom: 0 },
   { label: 'Besok',    daysAhead: 1, daysFrom: 1 },
@@ -71,7 +72,7 @@ const leagueFromQuery = computed(() => {
 })
 
 const flatLeagues = useFlatLeagues()
-const { refresh: refreshLeagues } = useLeaguesByTier()
+const { tierGroups, refresh: refreshLeagues } = useLeaguesByTier()
 const {
   data: tierACoverage,
   pending: tierACoveragePending,
@@ -103,7 +104,7 @@ const NT_SLUGS = new Set([
 const isNTLeague = computed(() => !!leagueFromQuery.value && NT_SLUGS.has(leagueFromQuery.value))
 
 // Filter state
-const selectedDayIndex  = ref(4) // default "7 Hari"
+const selectedDayIndex  = ref(5) // default "7 Hari"
 const status            = ref<string>('scheduled')
 const teamSearch        = ref('')
 const searchOpen        = ref(false)
@@ -112,7 +113,7 @@ const selectedHourIndex = ref(0)
 const page              = ref(1)
 
 // Derived filter values
-const currentDayRange = computed(() => DAY_RANGES[selectedDayIndex.value] ?? DAY_RANGES[4]!)
+const currentDayRange = computed(() => DAY_RANGES[selectedDayIndex.value] ?? DAY_RANGES[5]!)
 const currentHour     = computed(() => HOUR_OPTIONS[selectedHourIndex.value] ?? HOUR_OPTIONS[0]!)
 const hourIsFiltered  = computed(() => selectedHourIndex.value > 0)
 
@@ -320,7 +321,7 @@ async function handleRefreshEspn() {
   scraping.value = true
   scrapeMessage.value = 'Scraping ESPN...'
   try {
-    await $fetch('/scrape/espn/all', { baseURL: config.public.apiBase, method: 'POST' })
+    await $fetch('/scrape/espn/all?tiers=A,B', { baseURL: config.public.apiBase, method: 'POST' })
     scrapeMessage.value = 'Scrape ESPN berjalan di background...'
     const poll = async () => {
       try {
@@ -566,6 +567,37 @@ async function handleScrapeTierB() {
     stopTierBScrapePolling()
     scrapeMessage.value = 'Gagal scrape Tier B'
     scrapingTierB.value = false
+  }
+}
+
+// ─── Refresh xG semua liga Tier B/C ─────────────────────────────────────────────
+
+const refreshingXgAll = ref(false)
+
+async function handleRefreshXgAll() {
+  if (refreshingXgAll.value) return
+  refreshingXgAll.value = true
+  statsMenuOpen.value = false
+
+  scrapeMessage.value = 'Refresh xG semua liga Tier B (Sofascore + TSDL) dimulai...'
+  try {
+    const res = await $fetch<{ message: string; league_count?: number }>(
+      '/scrape/xg-all?tiers=B',
+      { baseURL: config.public.apiBase, method: 'POST' }
+    )
+    scrapeMessage.value = res.message
+  } catch (err: any) {
+    const status = err?.response?.status
+    if (status === 409) {
+      scrapeMessage.value = 'Refresh xG lain masih berjalan; tunggu selesai'
+    } else if (status === 404) {
+      scrapeMessage.value = 'Tidak ada liga Tier B/C untuk refresh xG'
+    } else {
+      scrapeMessage.value = 'Gagal memulai refresh xG semua liga'
+    }
+  } finally {
+    refreshingXgAll.value = false
+    scrapeTimer = setTimeout(() => { scrapeMessage.value = null }, 5000)
   }
 }
 
@@ -866,6 +898,14 @@ const activeFilterCount = computed(() => {
                 >
                   <Cloud :class="['w-3.5 h-3.5 text-sky-500', scrapingTierB ? 'animate-pulse' : '']" />
                   Tier B (Sofascore)
+                </button>
+                <button
+                  class="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-semibold text-sky-800 hover:bg-sky-50 transition-colors disabled:opacity-40"
+                  :disabled="refreshingXgAll || scrapingTierB"
+                  @click="handleRefreshXgAll"
+                >
+                  <RefreshCw :class="['w-3.5 h-3.5 text-sky-500', refreshingXgAll ? 'animate-spin' : '']" />
+                  Refresh xG Tier B
                 </button>
                 <div v-if="tierBScrapeJob" class="px-3 pt-1 pb-2">
                   <div class="mb-1 flex items-center justify-between text-[10px] font-medium text-sky-700">

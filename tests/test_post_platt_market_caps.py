@@ -78,6 +78,22 @@ def test_edge_cap_survives_platt():
     )
 
 
+def test_extreme_reference_edge_is_excluded_from_best_bet():
+    from backend.core.math.ensemble import _compute_ensemble_markets
+    odds = {
+        'totals': {'line': 2.5, 'over': 2.1, 'under': 1.705,
+                   'implied_over': .4343, 'implied_under': .5657},
+        'totals_lines': [{'line': 2.5, 'over': 2.1, 'under': 1.705,
+                          'implied_over': .4343, 'implied_under': .5657,
+                          'fetched_at': '2026-09-28T00:00:00'}],
+        'fetched_at': '2026-09-28T00:00:00',
+    }
+    result = _run(_compute_ensemble_markets(.826, .582), odds=odds)
+    assert result['over_under']['edge'] > 20
+    assert result['over_under']['best_bet_edge_cap_excluded'] is True
+    assert 'over_under' in result['bb_excluded_markets']
+
+
 def test_normal_edge_is_not_capped():
     """Anti-over-fix: edge wajar TIDAK boleh ikut ter-clamp ke 0.55.
 

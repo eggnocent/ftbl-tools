@@ -81,20 +81,27 @@ type BtnStatus = 'idle' | 'loading' | 'success' | 'error'
 const scrapeStatus = ref<Record<string, { status: BtnStatus; message?: string }>>({})
 const bulkStatus = ref<{ status: BtnStatus; message?: string }>({ status: 'idle' })
 
-// Endpoint riil: POST /scrape/sofascore/stats/{nama} & /scrape/sofascore/full/{nama}
+// Endpoint riil: POST /scrape/sofascore/stats/{nama}, /full/{nama}, dan /xg/{nama}
 // (path param = NAMA display liga, bukan slug ESPN — endpoint lama
 // /scrape/sofascore/team-stats?league=<slug> tidak pernah ada → button lama 404).
-async function trigger(league: string, kind: 'stats' | 'full') {
+async function trigger(league: string, kind: 'stats' | 'full' | 'xg') {
   const key = `${league}:${kind}`
   scrapeStatus.value[key] = { status: 'loading' }
   try {
+    const encodedLeague = encodeURIComponent(league)
     const path = kind === 'stats'
-      ? `/scrape/sofascore/stats/${encodeURIComponent(league)}`
-      : `/scrape/sofascore/full/${encodeURIComponent(league)}`
+      ? `/scrape/sofascore/stats/${encodedLeague}`
+      : kind === 'xg'
+        ? `/scrape/sofascore/xg/${encodedLeague}`
+        : `/scrape/sofascore/full/${encodedLeague}`
     await $fetch(path, { baseURL: config.public.apiBase, method: 'POST' })
     scrapeStatus.value[key] = {
       status: 'success',
-      message: kind === 'stats' ? 'Scrape team stats dimulai (background)' : 'Full flow dimulai (background)',
+      message: kind === 'stats'
+        ? 'Scrape team stats dimulai (background)'
+        : kind === 'xg'
+          ? 'Refresh xG (maks. 15 laga/30 hari) dimulai; challenge akan ditunda'
+          : 'Full flow dimulai (background)',
     }
     setTimeout(() => { scrapeStatus.value[key] = { status: 'idle' } }, 4000)
   } catch (error) {
@@ -173,7 +180,7 @@ function issueText(issue: CoverageIssue) {
   return `${label} (${issue.count})${teams}`
 }
 
-function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
+function btnState(league: string, kind: 'stats' | 'full' | 'xg'): BtnStatus {
   return scrapeStatus.value[`${league}:${kind}`]?.status ?? 'idle'
 }
 </script>
@@ -231,7 +238,9 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
               <strong>Full Flow</strong> = team stats + lineups (FotMob fallback) + match stats + H2H
               (lebih lama, ~beberapa menit/liga).
               <strong>Scrape All</strong> = bulk team stats semua liga berurutan; otomatis abort
-              bila Sofascore nge-flag IP. Semua jalan di background — cek hasil via Refresh Coverage.
+              bila Sofascore nge-flag IP. <strong>Refresh xG</strong> berjalan terpisah per liga
+              (maks. 15 laga dalam 30 hari), sehingga challenge xG tidak mengganggu roster statistik tim.
+              Semua jalan di background — cek hasil via Refresh Coverage.
             </p>
             <p class="mt-2">
               Status musim, xG, identitas, dan match context dinilai terpisah. Label
@@ -394,14 +403,29 @@ function btnState(league: string, kind: 'stats' | 'full'): BtnStatus {
               <Zap v-else class="w-3.5 h-3.5" />
               <span>Full Flow</span>
             </button>
+            <button
+              :disabled="btnState(lg.league, 'xg') === 'loading'"
+              :class="[
+                'flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-xs font-semibold transition-all',
+                btnState(lg.league, 'xg') === 'success' ? 'bg-emerald-500/20 text-emerald-600'
+                  : btnState(lg.league, 'xg') === 'error' ? 'bg-red-500/20 text-red-600'
+                    : 'bg-sky-500/10 text-sky-700 hover:bg-sky-500/20',
+              ]"
+              @click="trigger(lg.league, 'xg')"
+            >
+              <Loader2 v-if="btnState(lg.league, 'xg') === 'loading'" class="w-3.5 h-3.5 animate-spin" />
+              <CheckCircle2 v-else-if="btnState(lg.league, 'xg') === 'success'" class="w-3.5 h-3.5" />
+              <RefreshCw v-else class="w-3.5 h-3.5" />
+              <span>Refresh xG</span>
+            </button>
           </div>
 
           <!-- Status Message -->
           <div
-            v-if="scrapeStatus[`${lg.league}:stats`]?.message || scrapeStatus[`${lg.league}:full`]?.message"
+            v-if="scrapeStatus[`${lg.league}:stats`]?.message || scrapeStatus[`${lg.league}:full`]?.message || scrapeStatus[`${lg.league}:xg`]?.message"
             class="text-xs text-muted-foreground"
           >
-            {{ scrapeStatus[`${lg.league}:stats`]?.message ?? scrapeStatus[`${lg.league}:full`]?.message }}
+            {{ scrapeStatus[`${lg.league}:stats`]?.message ?? scrapeStatus[`${lg.league}:full`]?.message ?? scrapeStatus[`${lg.league}:xg`]?.message }}
           </div>
         </div>
       </div>

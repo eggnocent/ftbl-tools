@@ -1,7 +1,7 @@
 ---                                                                           
   Terminal 1 — Backend    
-  cd /home/egnooc/Documents/footballTools                                       
-  venv/bin/uvicorn backend.main:app --reload --port 8001                        
+  cd /home/egnooc/Documents/footballTools
+  SOFASCORE_CLIENT__RATE=10 venv/bin/uvicorn backend.main:app --reload --port 8001
                                                                                 
   ---                                                                           
   Terminal 2 — Frontend

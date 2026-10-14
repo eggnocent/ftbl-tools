@@ -56,6 +56,7 @@ Buat file `.env` di root project:
 OLLAMA_HOST=http://localhost:11434   # atau IP Windows host jika Ollama di VM host
 ODDS_API_KEY=                        # The Odds API (legacy, opsional)
 RAPIDAPI_KEY=                        # RapidAPI / API-Football (legacy, opsional)
+WHOSCORED_PROXY=                     # Opsional: http://[user:pass@]host:port atau socks5://host:port
 TEAM_STATS_ARBITRATION_MODE=legacy   # legacy | shadow | canary | full
 TEAM_STATS_ARBITRATION_CANARY_PERCENT=0
 DOMESTIC_CUP_KILL_SWITCH=0            # 1 = semua arm cup fail-closed ke CONTROL
@@ -65,6 +66,12 @@ CONTEXT_BRIEF_MODE=off               # off (default) | shadow | on — brief ber
 ```
 
 > **Catatan VM:** Jika backend jalan di Linux VM dan Ollama di Windows host, set `OLLAMA_HOST=http://192.168.0.162:11434` (bridged) atau `http://10.0.2.2:11434` (NAT). Windows harus set `OLLAMA_HOST=0.0.0.0:11434`.
+
+`WHOSCORED_PROXY` dipakai oleh transport team stats, scraper match context, dan
+discovery URL match WhoScored. Kosong berarti koneksi langsung. URL-encode karakter
+khusus pada username/password (misalnya `@` menjadi `%40`); restart backend setelah
+mengubah proxy agar sesi browser memakai konfigurasi baru. Skrip standalone perlu
+mengekspor variabel ini ke environment shell.
 
 ## Menjalankan
 

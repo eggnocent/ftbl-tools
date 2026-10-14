@@ -508,9 +508,10 @@ def test_dc_identity_merge_preserves_clean_leagues():
     assert len({keys[n] for n in names}) == len(names)
 
 
-def test_ou_suppress_lines_abstains_without_rerouting(monkeypatch):
+def test_ou_suppress_lines_abstains_without_rerouting(monkeypatch, caplog):
     from backend.services import market_service as ms
 
+    caplog.set_level("INFO", logger=ms.__name__)
     probs = _compute_ensemble_markets(1.275, 1.275)  # λ_sum=2.55 → baseline pilih Under 3.5
     monkeypatch.setattr(ms, "_OU_SUPPRESS_LINES_CFG", set())
     base = ms._python_select_markets(probs, None, [], "", "Home", "Away")["over_under"]
@@ -522,6 +523,14 @@ def test_ou_suppress_lines_abstains_without_rerouting(monkeypatch):
     assert sup["line"] == "3.5"
     assert sup["edge_floored"] is True
     assert sup["gated"] is True
+    assert any(
+        "[BB-Score] O/U hard-excluded: OU-SuppressLine:" in record.message
+        for record in caplog.records
+    )
+    assert not any(
+        "[BB-Score] O/U hard-excluded: edge floor aktif" in record.message
+        for record in caplog.records
+    )
 
 
 def test_ou_league_block_abstains_for_listed_league(monkeypatch):
@@ -660,4 +669,3 @@ def test_cross_market_flip_reevaluates_edge_floor_and_records_trace():
     assert over_under["edge"] > 1.5
     assert over_under["raw_confidence"] == 0.55
     assert any(entry.get("rule") == "cross_market" for entry in over_under["rule_trace"])
-

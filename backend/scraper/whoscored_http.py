@@ -42,16 +42,59 @@ Usage:
 import asyncio
 import json
 import logging
+import os
 import random
 import re
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import unquote, urlsplit
 
 logger = logging.getLogger(__name__)
 
 _BASE = "https://www.whoscored.com"
-_UA   = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
+
+
+def ws_proxy_config() -> dict[str, str] | None:
+    """Proxy opsional (env WHOSCORED_PROXY) — escape hatch saat egress IP ke-flag.
+
+    Format: http://[user:pass@]host:port / socks5://host:port. Default off.
+    Dipakai oleh transport team stats, match context, dan discovery URL match.
+    Kredensial dengan karakter khusus harus di-URL-encode.
+    """
+    raw = (os.getenv("WHOSCORED_PROXY") or "").strip()
+    if not raw:
+        return None
+    try:
+        u = urlsplit(raw)
+        host, port = u.hostname, u.port
+        if (
+            u.scheme not in {"http", "https", "socks5"}
+            or not host
+            or any(char.isspace() for char in host)
+            or port == 0
+            or u.path not in {"", "/"}
+            or u.query
+            or u.fragment
+        ):
+            raise ValueError
+    except ValueError:
+        # Jangan sertakan URL mentah: berpotensi mengandung password proxy.
+        raise ValueError(
+            "WHOSCORED_PROXY must be an http://, https://, or socks5:// proxy URL "
+            "with a host and optional valid port (no path, query, or fragment)."
+        ) from None
+
+    server_host = f"[{host}]" if ":" in host else host
+    server = f"{u.scheme}://{server_host}"
+    if port is not None:
+        server += f":{port}"
+    cfg = {"server": server}
+    if u.username is not None:
+        cfg["username"] = unquote(u.username)
+        cfg["password"] = unquote(u.password or "")
+    return cfg
+
 
 _STATS_PATH = "/statisticsfeed/1/getteamstatistics"
 _CATEGORIES = ["summaryteam", "defensiveteam", "offensiveteam", "passingteam"]
@@ -115,9 +158,9 @@ async def _async_init() -> None:
 
     logger.info("[WS-HTTP] Launching Playwright Firefox (CF warm-up)...")
     _pw = await async_playwright().start()
-    _browser = await _pw.firefox.launch(headless=True)
+    _browser = await _pw.firefox.launch(headless=True, proxy=ws_proxy_config())
+    # Pakai UA bawaan agar selalu sesuai dengan versi Firefox yang terpasang.
     _context = await _browser.new_context(
-        user_agent=_UA,
         viewport={"width": 1366, "height": 768},
         locale="en-US",
         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},

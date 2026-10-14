@@ -70,6 +70,20 @@ def executable_candidates(diagnostic: dict | None) -> list[dict]:
     ]
 
 
+def settlement_risk_summary(candidate: dict) -> str | None:
+    """Describe only outcomes with positive modeled probability."""
+    contract = candidate.get('settlement_contract') or {}
+    probabilities = contract.get('probabilities') or []
+    labels = ('full win', 'half win', 'push', 'half loss', 'full loss')
+    if len(probabilities) == 2:
+        labels = ('full win', 'full loss')
+    elif len(probabilities) != 5:
+        return None
+    possible = [label for label, probability in zip(labels, probabilities)
+                if isinstance(probability, (int, float)) and probability > 0]
+    return 'Possible settlements: ' + ', '.join(possible) + '.' if possible else None
+
+
 def _publish(result: dict, candidate: dict, response: dict) -> dict:
     market_result = result.get(candidate["market"]) or {}
     result["best_bet"] = {
@@ -104,12 +118,21 @@ def _publish(result: dict, candidate: dict, response: dict) -> dict:
             'policy_version':candidate['policy_version'], 'line':candidate.get('line'),
             'confidence':candidate.get('confidence'), 'confidence_source':candidate.get('confidence_source'),
             'net_expected_value':candidate.get('net_expected_value'),
-            # Use the exact quote economics; confidence belongs to the matching card.
+            # Keep the analysis reference comparison separate from unit-stake
+            # EV calculated from the frozen execution quote and settlement.
+            'reference_edge_pp':candidate.get('reference_edge_pp'),
+            'reference_edge_source':candidate.get('reference_edge_source'),
+            'execution_quote_odds':candidate.get('execution_quote_odds'),
+            'execution_expected_value':candidate.get('execution_expected_value'),
+            'execution_net_expected_value':candidate.get('execution_net_expected_value'),
+            'deepseek_risk_summary':settlement_risk_summary(candidate) or result['best_bet']['deepseek_risk_summary'],
+            # Confidence belongs to the matching card, not the quote economics.
             'edge':None, 'price_edge':candidate.get('price_edge'),
             'settlement_contract':copy.deepcopy(candidate.get('settlement_contract')),
             'preference_advisories':list(candidate.get('preference_advisories') or []),
             'independent_contract':True,
         })
+        result['deepseek_best_bet']['risk_summary'] = result['best_bet']['deepseek_risk_summary']
     result['best_bet_suppressed'] = None
     return candidate
 
@@ -151,6 +174,9 @@ def select_validated_candidate(
 
     if candidate.get('policy_version'):
         from backend.services.best_bet_aggressive_service import displayed_contract_allowed
+        if candidate['market'] in set(result.get('bb_excluded_markets') or ()):
+            fail_closed(result, 'BEST_BET_EXCLUDED_FOR_MATCH')
+            raise ValueError('selected market is excluded from Best Bet for this match')
         if not displayed_contract_allowed(result, candidate):
             fail_closed(result, 'OUTSIDE_DISPLAYED_MARKETS')
             raise ValueError('selected contract differs from the displayed market or is gated')
@@ -189,6 +215,7 @@ def build_selection_messages(home_team: str, away_team: str, candidates: list[di
                    "Robust EV and legacy preference warnings inform ranking, not automatic exclusion. "
                    "For Asian contracts model_probability means full win only; half wins, pushes "
                    "and half losses are already included in expected_value and net_expected_value. "
+                   "Describe only settlement outcomes with positive probability in the candidate contract. "
                    "Abstain only for a concrete unresolved issue and state that issue. "
                    "Do not invent evidence or claim a coverage target proves accuracy."
                    if any(c.get('policy_version') == 'displayed_markets_net_ev_v3' for c in candidates) else '')

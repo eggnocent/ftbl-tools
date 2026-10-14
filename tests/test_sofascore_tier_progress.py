@@ -40,6 +40,14 @@ def _isolate_sofascore_provider_bulk_lock():
     assert not leaked, "Tier B provider lock was not released"
 
 
+@pytest.fixture(autouse=True)
+def _no_inter_league_pause(monkeypatch):
+    """Jeda anti-flag antar-liga (15–45 dtk) — tak relevan untuk logika progres."""
+    monkeypatch.setattr(
+        "backend.scraper.sofascore_http.inter_league_pause", lambda: None
+    )
+
+
 def test_tier_b_bulk_job_reports_progress(monkeypatch) -> None:
     engine = create_engine(
         "sqlite://",
@@ -65,20 +73,12 @@ def test_tier_b_bulk_job_reports_progress(monkeypatch) -> None:
             (league, scrape_job_id)
         ),
     )
-    def _freshness_hook(*_args, **_kwargs):
-        audit_db = Session()
-        try:
-            current = audit_db.query(ScrapeJob).one()
-            assert current.status == "RUNNING"
-        finally:
-            audit_db.close()
-        return {
-            "pending": 0,
-            "saved": 0,
-            "teams_updated": 0,
-        }
-
-    monkeypatch.setattr(routes, "scrape_batch_match_stats", _freshness_hook)
+    freshness_calls: list[str] = []
+    monkeypatch.setattr(
+        routes,
+        "scrape_batch_match_stats",
+        lambda league, **_kwargs: freshness_calls.append(league),
+    )
     monkeypatch.setattr(
         "backend.scraper.sofascore_http.make_session",
         lambda: http_session,
@@ -93,7 +93,7 @@ def test_tier_b_bulk_job_reports_progress(monkeypatch) -> None:
 
     assert queued["status"] == "RUNNING"
     assert queued["progress_percent"] == 0.0
-    assert queued["total_items"] == 4
+    assert queued["total_items"] == 2
     assert queued["job_id"] == queued["id"]
     assert len(tasks.tasks) == 1
 
@@ -103,14 +103,15 @@ def test_tier_b_bulk_job_reports_progress(monkeypatch) -> None:
     payload = scrape_job_to_dict(job)
 
     assert payload["status"] == "SUCCESS"
-    assert payload["processed_items"] == 4
-    assert payload["success_count"] == 4
+    assert payload["processed_items"] == 2
+    assert payload["success_count"] == 2
     assert payload["failed_count"] == 0
     assert payload["progress_percent"] == 100.0
     assert scraped == [
         ("League One", job.id),
         ("League Two", job.id),
     ]
+    assert freshness_calls == []
     assert http_session.closed is True
     request_db.close()
     engine.dispose()
@@ -242,10 +243,10 @@ def test_tier_b_bulk_marks_failed_when_all_leagues_fail(monkeypatch) -> None:
     payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
 
     assert payload["status"] == "FAILED"
-    assert payload["processed_items"] == 4
+    assert payload["processed_items"] == 2
     assert payload["success_count"] == 0
     assert payload["failed_count"] == 2
-    assert payload["skipped_count"] == 2
+    assert payload["skipped_count"] == 0
     assert payload["progress_percent"] == 100.0
     request_db.close()
     engine.dispose()
@@ -422,9 +423,9 @@ def test_tier_b_main_challenge_aborts_all_follow_up_requests(monkeypatch) -> Non
     payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
 
     assert payload["status"] == "FAILED"
-    assert payload["processed_items"] == 4
+    assert payload["processed_items"] == 2
     assert payload["failed_count"] == 1
-    assert payload["skipped_count"] == 3
+    assert payload["skipped_count"] == 1
     assert payload["progress_percent"] == 100.0
     assert freshness_calls == []
     request_db.close()
@@ -477,13 +478,174 @@ def test_tier_b_freshness_challenge_marks_partial_and_stops_hook(monkeypatch) ->
     request_db.expire_all()
     payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
 
-    assert payload["status"] == "PARTIAL_SUCCESS"
-    assert payload["processed_items"] == 4
+    assert payload["status"] == "SUCCESS"
+    assert payload["processed_items"] == 2
     assert payload["success_count"] == 2
-    assert payload["failed_count"] == 1
-    assert payload["skipped_count"] == 1
+    assert payload["failed_count"] == 0
+    assert payload["skipped_count"] == 0
     assert payload["progress_percent"] == 100.0
-    assert freshness_calls == ["League One"]
+    assert freshness_calls == []
+    request_db.close()
+    engine.dispose()
+
+
+def test_xg_refresh_challenge_is_deferred_without_affecting_team_stats(monkeypatch) -> None:
+    from backend.scraper.sofascore_http import SofascoreChallengeError
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda _tier: ["League One"])
+    monkeypatch.setattr(
+        routes,
+        "scrape_batch_match_stats",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            SofascoreChallengeError("provider flagged")
+        ),
+    )
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_xg_refresh(
+        "League One", tasks, request_db,
+    )
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert payload["job_type"] == "MATCH_XG_REFRESH"
+    assert payload["status"] == "PARTIAL_SUCCESS"
+    assert payload["processed_items"] == 1
+    assert payload["success_count"] == 0
+    assert payload["failed_count"] == 0
+    assert payload["skipped_count"] == 1
+    assert payload["result_json"]["deferred"] is True
+    assert payload["result_json"]["deferred_reason"].startswith("CHALLENGE:")
+    request_db.close()
+    engine.dispose()
+
+
+def test_xg_refresh_is_bounded_to_one_league_and_fifteen_recent_matches(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    calls: list[tuple[str, dict]] = []
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda _tier: ["League One"])
+
+    def _refresh(league, **kwargs):
+        calls.append((league, kwargs))
+        return {"pending": 3, "processed": 3, "saved": 3, "teams_updated": 6}
+
+    monkeypatch.setattr(routes, "scrape_batch_match_stats", _refresh)
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_xg_refresh("League One", tasks, request_db)
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert len(calls) == 1
+    called_league, kwargs = calls[0]
+    assert called_league == "League One"
+    assert kwargs["limit"] == 15
+    assert kwargs["skip_fotmob"] is True
+    assert kwargs["db"] is not None
+    assert len(kwargs["since_date"]) == 10
+    assert payload["status"] == "SUCCESS"
+    assert payload["result_json"]["deferred"] is False
+    assert payload["result_json"]["response"]["teams_updated"] == 6
+    request_db.close()
+    engine.dispose()
+
+
+def test_xg_all_refresh_queues_known_leagues_sequentially(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    calls: list[str] = []
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(routes, "_tier_league_list", lambda tier: ["League One", "League Two"] if tier == "B" else [])
+
+    def _refresh(league, **kwargs):
+        calls.append(league)
+        return {"pending": 3, "processed": 3, "saved": 3, "teams_updated": 6}
+
+    monkeypatch.setattr(routes, "scrape_batch_match_stats", _refresh)
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_sofascore_xg_all_refresh(tasks, db=request_db)
+    assert queued["league_count"] == 2
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert calls == ["League One", "League Two"]
+    assert payload["status"] == "SUCCESS"
+    assert payload["processed_items"] == 2
+    assert payload["success_count"] == 2
+    request_db.close()
+    engine.dispose()
+
+
+def test_xg_all_combined_runs_tsdl_gap_fill_per_league(monkeypatch) -> None:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    request_db = Session()
+    sofa_calls: list[str] = []
+    tsdl_calls: list[str] = []
+
+    monkeypatch.setattr(routes, "SessionLocal", Session)
+    monkeypatch.setattr(
+        routes, "_tier_league_list",
+        lambda tier: ["League One", "League Two"] if tier == "B" else [],
+    )
+
+    def _refresh(league, **kwargs):
+        sofa_calls.append(league)
+        return {"pending": 3, "processed": 3, "saved": 3, "teams_updated": 6}
+
+    def _gap_fill(db, league):
+        tsdl_calls.append(league)
+        return {"source": "tsdl", "filled": []}
+
+    monkeypatch.setattr(routes, "scrape_batch_match_stats", _refresh)
+    monkeypatch.setattr(routes, "_tsdl_xg_gap_fill", _gap_fill)
+
+    tasks = BackgroundTasks()
+    queued = routes.trigger_tier_xg_refresh_all(tasks, db=request_db)
+    assert queued["include_tsdl"] is True
+    assert queued["league_count"] == 2
+    tasks.tasks[0].func()
+    request_db.expire_all()
+    payload = scrape_job_to_dict(request_db.query(ScrapeJob).one())
+
+    assert sofa_calls == ["League One", "League Two"]
+    assert tsdl_calls == ["League One", "League Two"]
+    assert payload["status"] == "SUCCESS"
     request_db.close()
     engine.dispose()
 
@@ -528,8 +690,8 @@ def test_tier_b_incomplete_team_coverage_is_not_full_success(monkeypatch) -> Non
     payload = scrape_job_to_dict(job)
 
     assert payload["status"] == "PARTIAL_SUCCESS"
-    assert payload["processed_items"] == 2
-    assert payload["success_count"] == 1
+    assert payload["processed_items"] == 1
+    assert payload["success_count"] == 0
     assert payload["failed_count"] == 1
     assert job.result_json["partial_team_stats"]["League One"]["fetched_teams"] == 1
     request_db.close()
@@ -580,8 +742,8 @@ def test_tier_b_stale_provider_season_is_reported_not_promoted(monkeypatch) -> N
 
     assert job.status == "PARTIAL_SUCCESS"
     assert (job.processed_items, job.success_count, job.failed_count, job.skipped_count) == (
-        2,
         1,
+        0,
         0,
         1,
     )
@@ -626,7 +788,7 @@ def test_tier_b_worker_session_init_failure_is_terminal(monkeypatch) -> None:
     engine.dispose()
 
 
-def test_tier_b_fatal_after_team_stats_is_partial_and_releases_lock(monkeypatch) -> None:
+def test_tier_b_team_stats_does_not_open_a_second_xg_session(monkeypatch) -> None:
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -667,12 +829,12 @@ def test_tier_b_fatal_after_team_stats_is_partial_and_releases_lock(monkeypatch)
     request_db.expire_all()
     job = request_db.query(ScrapeJob).one()
 
-    assert job.status == "PARTIAL_SUCCESS"
+    assert job.status == "SUCCESS"
     assert job.processed_items == 1
     assert job.success_count == 1
-    assert "freshness session unavailable" in job.error_summary
+    assert calls == 1
+    assert job.error_summary is None
     assert job.result_json["successful_leagues"] == ["League One"]
-    assert job.result_json["fatal_error"].endswith("freshness session unavailable")
     assert not routes._sofascore_provider_bulk_lock.locked()
     request_db.close()
     engine.dispose()

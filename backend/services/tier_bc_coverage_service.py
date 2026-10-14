@@ -216,8 +216,29 @@ def _richer_prior(rows: list[TeamStats], current_season: str, current_xg_pct: fl
     return best
 
 
+def _current_season_for_league(db: Session, league: str) -> str | None:
+    """Determine the current season for a league from its most recent finished match.
+
+    Coverage should reflect the season that actually has data, not the theoretical
+    canonical season. Many leagues use calendar-year labels ("2026") or sponsor
+    labels ("Chance Liga 25/26") that differ from the cross-year canonical form.
+    """
+    row = (
+        db.query(Match.season)
+        .filter(
+            Match.league == league,
+            Match.status == "finished",
+            Match.season.isnot(None),
+            Match.season.notin_(SENTINEL_SEASONS),
+        )
+        .order_by(Match.match_date.desc())
+        .first()
+    )
+    return row[0] if row else None
+
+
 def _league_coverage(db: Session, league: str, tier: Tier) -> dict:
-    target_season = canonical_season(league)
+    target_season = _current_season_for_league(db, league) or canonical_season(league)
     all_rows = (
         db.query(TeamStats)
         .filter(
@@ -339,7 +360,13 @@ def _league_coverage(db: Session, league: str, tier: Tier) -> dict:
         or _positive(row.avg_possession)
         or _positive(row.accurate_passes_pm)
     )
+    # `sc_xg_per_match` = xG overall dari agregat match-stats Sofascore. Jalur
+    # prediksi memasangnya sebagai fallback `xg_per_match` saat yang terakhir
+    # kosong (prediction_service `[XGSource]`), dan resolver UI pun fallback ke
+    # kolom yang sama — jadi ia dihitung sebagai xG tersedia, sejalan dengan
+    # venue split yang berasal dari sumber match-stats yang sama.
     xg_overall = sum(1 for row in target_rows if _positive(row.xg_per_match))
+    xg_sc_overall = sum(1 for row in target_rows if _positive(row.sc_xg_per_match))
     xg_venue = sum(
         1 for row in target_rows
         if _positive(row.xg_home_pm) or _positive(row.xg_away_pm)
@@ -347,6 +374,7 @@ def _league_coverage(db: Session, league: str, tier: Tier) -> dict:
     xg_count = sum(
         1 for row in target_rows
         if _positive(row.xg_per_match)
+        or _positive(row.sc_xg_per_match)
         or _positive(row.xg_home_pm)
         or _positive(row.xg_away_pm)
     )
@@ -355,9 +383,10 @@ def _league_coverage(db: Session, league: str, tier: Tier) -> dict:
     xg_pct = round(xg_count / row_count * 100, 1) if row_count else 0.0
     xg_status = "ready" if row_count and xg_count == row_count else "partial" if xg_count else "missing"
     xg_source = (
-        "overall+venue" if xg_overall and xg_venue
+        "overall+venue" if (xg_overall or xg_sc_overall) and xg_venue
         else "venue (match-stats)" if xg_venue
         else "overall (tsdl/understat)" if xg_overall
+        else "overall (match-stats)" if xg_sc_overall
         else "none"
     )
     richer = _richer_prior(all_rows, target_season, xg_pct)

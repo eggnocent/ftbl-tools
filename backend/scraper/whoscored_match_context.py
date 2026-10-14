@@ -16,9 +16,9 @@ from __future__ import annotations
 import asyncio
 import logging
 
-logger = logging.getLogger(__name__)
+from backend.scraper.whoscored_http import ws_proxy_config
 
-_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
+logger = logging.getLogger(__name__)
 
 # ─── JS helpers ───────────────────────────────────────────────────────────────
 
@@ -264,9 +264,9 @@ async def _scrape_async(match_url: str) -> dict:
     }
 
     async with async_playwright() as p:
-        browser = await p.firefox.launch(headless=True)
+        browser = await p.firefox.launch(headless=True, proxy=ws_proxy_config())
+        # Pakai UA bawaan agar sesuai dengan versi Firefox yang terpasang.
         ctx = await browser.new_context(
-            user_agent=_UA,
             viewport={"width": 1366, "height": 768},
             locale="en-US",
             extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
@@ -471,9 +471,9 @@ async def _discover_match_url_async(home_team: str, away_team: str, match_date) 
 
     from playwright.async_api import async_playwright
     async with async_playwright() as p:
-        browser = await p.firefox.launch(headless=True)
+        browser = await p.firefox.launch(headless=True, proxy=ws_proxy_config())
+        # Pakai UA bawaan agar sesuai dengan versi Firefox yang terpasang.
         ctx = await browser.new_context(
-            user_agent=_UA,
             viewport={"width": 1366, "height": 768},
             locale="en-US",
             extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},

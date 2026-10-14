@@ -109,16 +109,12 @@ def test_non_numeric_inputs_do_not_crash():
 
 # ── Terhubung ke jadwal blend yang sesungguhnya ──────────────────────────────
 
-def test_schedule_boundary_matches_the_gate():
-    """Gerbangnya harus jatuh persis di titik prior berhenti menyumbang.
-
-    Mengunci hubungan ke `SEASONAL_BLEND_SCHEDULE`: kalau jadwalnya digeser
-    kelak, test ini yang memberi tahu bahwa maknanya ikut bergeser.
-    """
-    for completed, expect_haircut in ((7, True), (9, True), (10, False), (14, False)):
+def test_current_season_policy_never_applies_a_prior_haircut():
+    """Jumlah laga tidak lagi membuat prior ikut menyumbang ke rate aktif."""
+    for completed in (0, 3, 7, 9, 10, 14):
         blend = {"prior_weight": round(1.0 - current_season_weight(completed), 3)}
         applied = applied_confidence_haircut(blend, 0.08)
-        assert (applied > 0) is expect_haircut, f"completed={completed}"
+        assert applied == 0.0, f"completed={completed}"
 
 
 def test_real_blend_output_at_fourteen_matches_carries_no_prior():
@@ -137,8 +133,8 @@ def test_real_blend_output_at_fourteen_matches_carries_no_prior():
     assert blended["xg_per_match"] == pytest.approx(1.16)
 
 
-def test_early_season_blend_still_earns_the_haircut():
-    """KONTROL pasangan test di atas: musim muda memang bercampur estimasi."""
+def test_current_season_rate_never_inherits_prior_haircut():
+    """Prior yang hanya jadi fallback tidak boleh menghukum rate musim ini."""
     current = {"xg_per_match": 1.16, "xga_per_match": 1.51}
     prior = {"xg_per_match": 1.75, "xga_per_match": 1.33}
     blended = blend_lambda_inputs(
@@ -146,9 +142,9 @@ def test_early_season_blend_still_earns_the_haircut():
         prior_source="calibrated_non_goal_v1", prior_matches=30,
     )
     meta = blended["seasonal_blend"]
-    assert meta["prior_weight"] > 0
-    assert applied_confidence_haircut(meta, 0.08) == 0.08
-    assert blended["xg_per_match"] != pytest.approx(1.16)
+    assert meta["prior_weight"] == 0.0
+    assert applied_confidence_haircut(meta, 0.08) == 0.0
+    assert blended["xg_per_match"] == pytest.approx(1.16)
 
 
 # ── Provenance mentah tak boleh ikut hilang ──────────────────────────────────

@@ -75,8 +75,9 @@ const steps = [
     description: 'Ambil data xG, xGA, PPDA, dan statistik musim per tim.',
     endpoints: [
       { method: 'POST', path: '/api/scrape/xg?league=eng.1', desc: 'Scrape xG satu liga (Understat → fallback thestatsdontlie)' },
+      { method: 'POST', path: '/api/scrape/xg-all?tiers=B', desc: 'Refresh xG semua liga Tier B dalam satu proses: Sofascore match-xG (primer) + fallback TSDL (isi celah)' },
       { method: 'POST', path: '/api/scrape/understat/all', desc: 'Scrape xG semua liga Understat (~4 menit)' },
-      { method: 'POST', path: '/api/scrape/sofascore/team-stats?league=eng.1', desc: 'Sofascore team stats (possession, shots, big chances)' },
+      { method: 'POST', path: '/api/scrape/sofascore/stats/{league}', desc: 'Sofascore team stats musiman (possession, shots, big chances)' },
     ],
     notes: [
       'xG tersedia: Top 5 Eropa + beberapa liga lain via thestatsdontlie.com.',

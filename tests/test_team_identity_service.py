@@ -182,9 +182,11 @@ def test_team_fuzzy_handles_diacritics_without_league_alias():
     assert team_fuzzy("Sønderjyske", "Sonderjyske") >= 0.92
 
 
-def test_tier_b_registry_has_all_34_leagues():
-    assert len(TIER_B_LEAGUES) == 34
-    assert len(set(TIER_B_LEAGUES)) == 34
+def test_tier_b_registry_has_the_29_verified_sofascore_leagues():
+    assert len(TIER_B_LEAGUES) == 29
+    assert len(set(TIER_B_LEAGUES)) == 29
+    assert {"Super League", "SuperLiga", "J1 League", "J2 League"} <= set(TIER_B_LEAGUES)
+    assert {"A-League Men", "La Liga 2", "ISL", "Liga 1"}.isdisjoint(TIER_B_LEAGUES)
 
 
 def test_tier_a_registry_has_all_17_leagues():

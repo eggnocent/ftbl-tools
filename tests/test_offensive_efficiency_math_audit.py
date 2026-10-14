@@ -72,6 +72,41 @@ def test_offeff_invalid_or_tiny_denominator_is_neutral(goals, xg, reason):
     assert result.reason == reason
 
 
+def test_offeff_coverage_mismatch_is_neutral():
+    # Southampton replay: goals averaged over 19 score matches, xG over only
+    # 11 xG matches.  The ratio compares two different samples and is invalid.
+    result = evaluate_offensive_efficiency(2.2105, 1.6127, score_matches=19, xg_matches=11)
+    assert result.factor == 1.0
+    assert result.applied is False
+    assert result.reason == "OFFEFF_COVERAGE_MISMATCH"
+
+
+def test_offeff_coverage_comparable_still_applies():
+    # Full xG coverage: the same 19 matches back both rates, so the adjustment
+    # must still fire (a healthy control, not a false disable).
+    result = evaluate_offensive_efficiency(1.5, 1.0, score_matches=19, xg_matches=19)
+    assert result.applied is True
+    assert result.factor == pytest.approx(1.22)
+
+
+def test_offeff_coverage_unknown_preserves_legacy():
+    # Without sample sizes the guard must not change the frozen behaviour.
+    result = evaluate_offensive_efficiency(1.5, 1.0)
+    assert result.applied is True
+    assert result.factor == pytest.approx(1.22)
+
+
+def test_lambda_computer_offeff_skipped_on_coverage_mismatch():
+    from backend.core.prediction.lambda_computer import compute_legacy_lambda
+
+    home = {"xg_per_match": 1.5, "avg_goals_for": 2.2105,
+            "matches_played": 19, "_current_xg_matches": 11}
+    away = {"xg_per_match": 1.1, "avg_goals_for": 1.1}
+    _, _, meta = compute_legacy_lambda(home, away, "Test League")
+    assert not any(step["name"].startswith("off_eff") for step in meta["steps"])
+    assert "OFFEFF_COVERAGE_MISMATCH" in meta["warnings"]
+
+
 def test_offeff_clamps_are_almost_reciprocal_in_log_space():
     assert OFFEFF_LOWER_CLAMP == pytest.approx(1.0 / OFFEFF_UPPER_CLAMP, abs=0.0004)
 
@@ -123,6 +158,28 @@ def test_runtime_offeff_invalid_inputs_cannot_mutate_production_lambda(goals, xg
         "Home", "Away", home, away, [], use_llm_turn1=False,
         match_league="Test League", prediction_id="offeff-runtime-invalid",
     )
+    assert result["poisson_probs"]["lambda_home"] == pytest.approx(1.4)
+
+
+def test_runtime_offeff_coverage_mismatch_cannot_mutate_production_lambda():
+    """Production λ must not apply OffEff when goals and xG use different samples."""
+    from backend.services.llm_service import predict_match
+
+    home = {
+        "league": "Test League",
+        "xg_home_pm": 1.4,
+        "xg_per_match": 1.6127,
+        "avg_goals_for": 2.2105,
+        "matches_played": 19,
+        "_current_xg_matches": 11,
+    }
+    away = {"league": "Test League", "xg_away_pm": 1.1, "xg_per_match": 1.1,
+            "avg_goals_for": 1.1}
+    result = predict_match(
+        "Home", "Away", home, away, [], use_llm_turn1=False,
+        match_league="Test League", prediction_id="offeff-coverage-mismatch",
+    )
+    # Without the guard, factor 1.22 would lift this to 1.4 * 1.22 = 1.708.
     assert result["poisson_probs"]["lambda_home"] == pytest.approx(1.4)
 
 

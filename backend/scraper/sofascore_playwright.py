@@ -39,6 +39,7 @@ Usage:
 import asyncio
 import json
 import logging
+import os
 import random
 import threading
 import time
@@ -100,17 +101,56 @@ _last_ts   = 0.0
 async def _async_init() -> None:
     global _pw, _browser, _context, _page
 
-    from playwright.async_api import async_playwright
+    import json
+    from patchright.async_api import async_playwright
 
-    logger.info("[SF-PW] Launching Playwright Firefox (CF warm-up)...")
+    logger.info("[SF-PW] Launching Patchright Chromium (CF warm-up)...")
     _pw = await async_playwright().start()
-    _browser = await _pw.firefox.launch(headless=True)
+    _browser = await _pw.chromium.launch(headless=True)
     _context = await _browser.new_context(
-        user_agent=_UA,
+        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         viewport={"width": 1366, "height": 768},
         locale="en-US",
         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
     )
+
+    # Optional: inject cookies exported from a real browser to bypass CF challenge.
+    # Set env SOFASCORE_COOKIES to path of a JSON cookies file.
+    cookie_path = (os.getenv("SOFASCORE_COOKIES") or "").strip()
+    if cookie_path:
+        try:
+            with open(cookie_path, "r") as f:
+                cookies = json.load(f)
+            if cookies:
+                # Normalize Cookie-Editor / Chrome formats to Playwright format.
+                _same_site_map = {"no_restriction": "None", "lax": "Lax", "strict": "Strict"}
+                normalized = []
+                for c in cookies:
+                    if not isinstance(c, dict):
+                        continue
+                    same_site = c.get("sameSite") or c.get("same_site")
+                    same_site = _same_site_map.get(str(same_site).lower(), same_site)
+                    if same_site and same_site not in ("None", "Lax", "Strict"):
+                        same_site = same_site.capitalize()
+                    expires = c.get("expires") or c.get("expirationDate")
+                    nc = {
+                        "name": c["name"],
+                        "value": c["value"],
+                        "domain": c["domain"],
+                        "path": c.get("path", "/"),
+                        "httpOnly": bool(c.get("httpOnly", False)),
+                        "secure": bool(c.get("secure", True)),
+                    }
+                    if expires:
+                        nc["expires"] = expires
+                    if same_site:
+                        nc["sameSite"] = same_site
+                    normalized.append(nc)
+                await _context.add_cookies(normalized)
+                logger.info(f"[SF-PW] Loaded {len(normalized)} cookies from {cookie_path}")
+        except Exception as e:
+            logger.warning(f"[SF-PW] Failed to load cookies ({e}) — continuing without")
+
     _page = await _context.new_page()
 
     logger.info("[SF-PW] Warm-up: https://www.sofascore.com/ ...")
@@ -362,7 +402,13 @@ async def _async_fetch_endpoints(event_id: int, keys: list[str], custom_id: str 
     for key in missing:
         if key not in _FETCH_PATHS:
             continue
-        path = _FETCH_PATHS[key].format(id=event_id)
+        tmpl = _FETCH_PATHS[key]
+        if "{custom_id}" in tmpl:
+            if not custom_id:
+                continue
+            path = tmpl.format(custom_id=custom_id)
+        else:
+            path = tmpl.format(id=event_id)
         data = await _async_fetch(path)
         if data is not None:
             results[key] = data

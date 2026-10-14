@@ -279,21 +279,20 @@ with _TIER_A_CATALOG_PATH.open(encoding="utf-8") as _tier_a_catalog_file:
     _TIER_A_CATALOG_RECORDS = json.load(_tier_a_catalog_file)
 TIER_A_LEAGUES = [record["name"] for record in _TIER_A_CATALOG_RECORDS]
 TIER_B_LEAGUES = [
-    # Tier B — Sofascore stats (33)
-    "Liga Profesional", "A-League Men", "Austrian Bundesliga",
+    # Tier B — hanya liga yang statistik tim Sofascore musim aktifnya berhasil
+    # diverifikasi pada batch 2026-10-10 (29).  Nama adalah nama kanonik
+    # internal/provider, bukan nama sponsor: Greece = Super League dan Serbia
+    # = SuperLiga.  A-League Men tidak masuk karena musim belum tersedia;
+    # Spain Segunda Federación sengaja tidak dipromosikan.
+    "Liga Profesional", "Austrian Bundesliga",
     "Brasileirão Série B", "Chilean Primera División", "Chinese Super League",
     "Liga BetPlay", "HNL", "Fortuna Liga", "Danish Superliga",
-    "LigaPro Ecuador", "Egyptian Premier League", "La Liga 2", "Ligue 2",
-    "Super League", "ISL", "Israeli Premier League", "Serie B", "J1 League",
+    "LigaPro Ecuador", "Egyptian Premier League", "Ligue 2",
+    "Swiss Super League", "Israeli Premier League", "Serie B",
     "K League 1", "Eerste Divisie", "Eliteserien", "Liga 1 Peru",
     "Ekstraklasa", "Qatar Stars League", "Romanian Superliga",
-    "Saudi Pro League", "SuperLiga", "Swiss Super League", "Allsvenskan",
-    "Thai League 1", "Arabian Gulf League", "Venezuelan Primera División",
-    # Promosi 2026-07-20: venue-xG + var_goals lengkap dari agregat match-stats
-    # Sofascore (18/18 tim, 72 match-stats ber-xG). Sempat ke-takeout 07-17 karena
-    # klasifikasi saat itu memakai xg_per_match (TSDL/overall) yang NULL —
-    # blind-spot yang sama dgn Uruguayan Primera.
-    "Liga 1",
+    "Saudi Pro League", "Allsvenskan", "Thai League 1",
+    "Super League", "SuperLiga", "J1 League", "J2 League",
 ]
 TIER_C_LEAGUES = [
     # Tier C — TSDL xG only (1)
@@ -341,6 +340,7 @@ _ESPN_DEAD_SLUGS = {
     "cro.1",                      # HNL
     "cro.2",                      # Croatian 1. NL
     "cro.cup",                    # Croatian Cup
+    "cze.1",                      # Fortuna Liga — ESPN tak layani musim aktif, Sofascore punya data
     "cze.2",                      # Czech FNL
     "cze.cup",                    # Czech Cup
     "den.cup",                    # Danish Cup
@@ -352,6 +352,7 @@ _ESPN_DEAD_SLUGS = {
     "irn.1",                      # Persian Gulf Pro League
     "irn.2",                      # Azadegan League
     "irn.cup",                    # Hazfi Cup
+    "isr.1",                      # Israeli Premier League — ESPN tak layani musim aktif, Sofascore punya data
     "jpn.2",                      # J2 League
     "jpn.emp_cup",                # Emperor's Cup
     "kor.1",                      # K League 1
@@ -369,6 +370,7 @@ _ESPN_DEAD_SLUGS = {
     "qat.1",                      # Qatar Stars League
     "qat.2",                      # Qatar League 2
     "qat.cup",                    # Amir Cup
+    "rou.1",                      # Romanian Superliga — ESPN tak layani musim aktif, Sofascore punya data
     "rou.2",                      # Liga II
     "rou.cup",                    # Romanian Cup
     "rus.2",                      # Russian National League
@@ -376,8 +378,10 @@ _ESPN_DEAD_SLUGS = {
     "srb.1",                      # SuperLiga
     "srb.2",                      # Serbian First League
     "srb.cup",                    # Serbian Cup
+    "sui.1",                      # Swiss Super League — ESPN tak layani musim aktif, Sofascore punya data
     "sui.cup",                    # Swiss Cup
     "swe.cup",                    # Swedish Cup
+    "tha.1",                      # Thai League 1 — ESPN tak layani musim aktif, Sofascore punya data
     "tha.2",                      # Thai League 2
     "tha.3",                      # Thai League 3
     "tha.cup",                    # Thai League Cup

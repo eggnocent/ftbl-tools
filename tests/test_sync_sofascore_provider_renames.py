@@ -26,6 +26,7 @@ from backend.models.database import (
     Base, TeamAliasCanonical, TeamCanonical, TeamProviderId,
 )
 from backend.services.team_identity_service import identity_team_names
+from backend.services.team_stat_ingestion_service import persist_sofascore_snapshots
 from backend.tools import sync_sofascore_provider_renames as S
 
 
@@ -146,6 +147,59 @@ def test_missing_provider_id_is_skipped_not_created(db):
 
     assert stat["update"] == 0 and stat["skip"] == 1
     assert db.query(TeamProviderId).count() == 0
+
+
+@pytest.mark.parametrize(
+    ("provider_team_id", "old_name", "new_name", "canonical_id"),
+    [
+        ("511206", "ADC Juan Pablo II", "ACD Juan Pablo II", 279),
+        ("853574", "Al Diriyah", "Diriyah", 2522),
+    ],
+)
+def test_shipped_rename_unblocks_the_current_tier_b_identity_conflicts(
+    db, provider_team_id, old_name, new_name, canonical_id,
+):
+    """Regression for the two leagues that failed in the 2026-10-10 bulk run."""
+    rename = next(
+        item for item in S.VERIFIED_RENAMES
+        if item.provider_team_id == provider_team_id
+    )
+    assert (rename.old_name, rename.new_name, rename.canonical_team_id) == (
+        old_name, new_name, canonical_id,
+    )
+
+    db.add(TeamCanonical(id=canonical_id, canonical_name=old_name))
+    db.add(TeamProviderId(
+        canonical_team_id=canonical_id,
+        provider="sofascore",
+        provider_team_id=provider_team_id,
+        provider_team_name=old_name,
+        status="AUTO_VERIFIED",
+        updated_at=datetime(2026, 10, 10),
+    ))
+    db.commit()
+
+    stat = _run(db, renames=(rename,), apply=True)
+
+    assert stat == {"update": 1, "already": 0, "skip": 0}
+    assert db.query(TeamProviderId).one().provider_team_name == new_name
+    assert new_name in identity_team_names(db, canonical_id)
+
+    result = persist_sofascore_snapshots(
+        db,
+        [{
+            "sofascore_team_id": int(provider_team_id),
+            "sofascore_team_name": new_name,
+            "matches_played": 5,
+            "avg_shots": 10.0,
+        }],
+        league=rename.league,
+        season="2026-2027",
+        ingestion_run_id=f"regression:{provider_team_id}",
+        available_at=datetime(2026, 10, 10),
+    )
+    assert result["persisted"] == 1
+    assert result["unmapped"] == []
 
 
 def test_shipped_allowlist_has_no_duplicate_provider_ids():

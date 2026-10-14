@@ -37,9 +37,13 @@ from backend.tools.evaluate_deepseek_treatments import evaluate
 def _latest_runtime_identity(db, expected: dict) -> tuple[dict, dict | None]:
     extensions = expected.get("material_extensions") or {}
     requested = extensions.get("requested_model") or expected.get("model")
+    # Find the newest response to the configured request, then validate its
+    # *returned* model/fingerprint below.  Filtering on ``actual_model`` here
+    # used to select an older matching response and could conceal a current
+    # provider alias/model drift from the operator preflight.
     attempt = db.query(LLMProviderAttemptAudit).filter(
         LLMProviderAttemptAudit.status == "SUCCESS",
-        LLMProviderAttemptAudit.actual_model == expected.get("model"),
+        LLMProviderAttemptAudit.requested_model == requested,
     ).order_by(LLMProviderAttemptAudit.started_at.desc()).first()
     if not attempt:
         return {}, None
@@ -87,6 +91,10 @@ def validate(db) -> dict:
         blockers.append("EXECUTION_BOUNDARY_VIOLATION")
 
     treatment = db.query(EvaluationTreatment).filter_by(treatment_id=identity["treatment_id"]).one_or_none()
+    if not treatment:
+        # A matching live response proves only runtime compatibility.  It does
+        # not authorize a fresh treatment identity to influence production.
+        blockers.append("TREATMENT_UNREGISTERED")
     if treatment and treatment.kill_switch_active:
         blockers.append("KILL_SWITCH_ACTIVE")
     report = evaluate(identity["treatment_id"]) if treatment else None

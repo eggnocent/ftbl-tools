@@ -2,9 +2,9 @@
 
 Two questions, deliberately separated:
   1. the AH CARD — which side/line the selector would print, and how it settles;
-  2. the PUBLISHED best_bet — what the six-card policy actually recommends.
-Only (2) is what a user acts on.  Measuring (1) alone would overstate the reach
-of a change that AH best-bet exclusions can absorb entirely.
+  2. the intermediate Python best-bet candidate before final candidate building.
+Neither is a replay of the final published DeepSeek recommendation. The aggressive
+six-card builder and final selector are not called by this diagnostic.
 """
 import copy
 import json
@@ -54,27 +54,27 @@ def main():
             outcomes[arm]['outcome']=settled[0] if settled else None
             outcomes[arm]['profit_at_quote']=settled[1] if settled and odds else None
             outcomes[arm]['bb_exclusions']=list(ah.get('best_bet_hard_exclusion_reasons') or [])
-            # The published recommendation.  Settled at a flat unit because the
-            # six markets carry different prices; counts only, never an ROI.
+            # Intermediate Python candidate only; final builder/DeepSeek is not run.
+            # Placeholder odds support outcome classification only, never ROI.
             bb=full.get('best_bet') or {}
-            outcomes[arm]['best_bet']={'market':bb.get('market'),'selection':bb.get('selection'),
+            outcomes[arm]['python_candidate']={'market':bb.get('market'),'selection':bb.get('selection'),
                                        'confidence':bb.get('confidence')}
             if bb.get('market'):
                 bb_settled=_settle(SimpleNamespace(active_market=bb['market'],
                                                    active_selection=bb.get('selection'),
                                                    active_odds=2.0),hs,aws)
-                outcomes[arm]['best_bet']['outcome']=bb_settled[0] if bb_settled else None
+                outcomes[arm]['python_candidate']['outcome']=bb_settled[0] if bb_settled else None
             else:
-                outcomes[arm]['best_bet']['outcome']='NO_BET'
+                outcomes[arm]['python_candidate']['outcome']='NO_BET'
         rows.append({'match_id':saved['match_id'],'snapshot_id':raw[0],'fixture':saved['fixture'],'margin':saved['expected_margin'],'saved_pick':saved['selection'],
           'baseline_matches':outcomes[LEGACY]['prediction']==saved['selection'],'arms':outcomes})
 
     def bb_key(r,arm):
-        b=r['arms'][arm]['best_bet']
+        b=r['arms'][arm]['python_candidate']
         return (b['market'],b['selection'])
     ungated_both=lambda r: not r['arms'][LEGACY]['gated'] and not r['arms'][AH_DIRECTION_POLICY]['gated']
     report={'policy':AH_DIRECTION_POLICY,'cohort':'49 prematch fixtures generated 2026-09-06 WIB; same immutable selector inputs for each arm',
-       'limitation':'Retrospective descriptive replay only; no production writes, no LLM, no threshold selection, not forward validation.',
+       'limitation':'Retrospective descriptive replay only; no production writes, no LLM, no threshold selection, not forward validation. Python candidates are intermediate; final published best bets are not replayed.',
        'baseline_matches':sum(r['baseline_matches'] for r in rows),'fixtures':len(rows),
        'changed_side':sum(r['arms'][AH_DIRECTION_POLICY]['side']!=r['arms'][LEGACY]['side'] for r in rows),
        'strong_margin_changed':sum(r['arms'][AH_DIRECTION_POLICY]['prediction']!=r['arms'][LEGACY]['prediction'] for r in rows if abs(r['margin'])>=.5),
@@ -83,9 +83,9 @@ def main():
                            'ungated_both_arms':_roi(rows,arm,ungated_both),
                            'ungated_this_arm':_roi(rows,arm,lambda r,a=arm: not r['arms'][a]['gated'])}
                       for arm in arms_order},
-       'best_bet_changed':sum(bb_key(r,LEGACY)!=bb_key(r,AH_DIRECTION_POLICY) for r in rows),
-       'best_bet_market_mix':{arm:dict(Counter(r['arms'][arm]['best_bet']['market'] or 'NO_BET' for r in rows)) for arm in arms_order},
-       'best_bet_results':{arm:dict(Counter(r['arms'][arm]['best_bet']['outcome'] for r in rows)) for arm in arms_order},
+       'python_candidate_changed':sum(bb_key(r,LEGACY)!=bb_key(r,AH_DIRECTION_POLICY) for r in rows),
+       'python_candidate_market_mix':{arm:dict(Counter(r['arms'][arm]['python_candidate']['market'] or 'NO_BET' for r in rows)) for arm in arms_order},
+       'python_candidate_results':{arm:dict(Counter(r['arms'][arm]['python_candidate']['outcome'] for r in rows)) for arm in arms_order},
        'ah_bb_exclusions':{arm:dict(Counter(x for r in rows for x in (r['arms'][arm]['bb_exclusions'] or ['<none>']))) for arm in arms_order},
        'rows':rows}
     Path('reports/ah_direction_replay_2026-09-07.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')

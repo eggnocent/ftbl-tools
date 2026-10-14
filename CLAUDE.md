@@ -148,15 +148,29 @@ Tier = **provider season-level apa yang meng-cover liga itu**, BUKAN cara kita s
   `_compute_venue_xg_from_stats` → `xg_home_pm`/`xg_away_pm` + `var_goals_*` (NB aktif).
   Jalur ini dipakai liga Tier B maupun C; liga Tier C bisa punya xG riil tanpa TSDL
   (contoh: Uruguayan Primera, 168 match-stats).
-- **Metrik coverage** (`/tiers/{tier}/coverage`): `xg_pct` = punya xG overall **ATAU** venue
+- **Metrik coverage** (`/tiers/{tier}/coverage`): `xg_pct` = punya xG overall (`xg_per_match`
+  **atau** `sc_xg_per_match` — agregat match-stats Sofascore) **ATAU** venue split
   (+ `xg_source`), `sc_pct` = sc_* advanced, `sc_basic_pct` = sc_* dasar (duel/umpan/
-  possession), `nb_pct` = `var_goals` terisi. Dulu `xg_pct` cuma menghitung overall dan
-  `sc_pct` cuma advanced → liga ber-xG-venue tampil 0% (Liga 1 sampai ke-takeout dari
-  refresh karena blind-spot ini).
+  possession), `nb_pct` = `var_goals` terisi. Dua blind-spot pernah ada: (1) `xg_pct` cuma
+  menghitung `xg_per_match` (dan `sc_pct` cuma advanced) → liga ber-xG-venue tampil 0% (Liga 1
+  sampai ke-takeout); (2) `sc_xg_per_match` terlewat → tim yang hanya punya xG overall
+  Sofascore (venue split-nya di bawah `_MIN_VENUE_XG_MATCHES`, mis. J2) salah terbaca kosong.
+  Keduanya xG yang benar-benar dipakai model: `prediction_service` memasang `sc_xg_per_match`
+  sebagai fallback `xg_per_match` di jalur fitur λ.
 - **Guard xG-nol**: `scrape_xg_only` MENOLAK nilai `xg*`/`xga*` ≤ 0 (data lama tak ditimpa,
   response `zero_xg_rejected`). Sebab: TSDL Uruguayan Primera mengembalikan nama+MP benar
   tapi xG 0.0 untuk 16/16 tim → DB ke-nol-kan sekelas liga & ke-label Tier C palsu.
   TSDL sendiri masih sehat untuk liga lain (Liga BetPlay xG 1.41) — ini data gap per-liga.
+- **Refresh xG Tier B = SATU proses, Sofascore di atas TSDL.** `POST /scrape/xg-all`
+  (tombol "Refresh xG Tier B") menjalankan per liga: Sofascore match-xG → fallback TSDL →
+  recompute venue. Policy `source_arbitration.TEAM_STATS_SOURCE_POLICY_V2` menaruh
+  **SOFASCORE di atas TSDL** untuk `OVERALL_XG`/`DEFENSE_DETAIL` Tier B, jadi TSDL **hanya
+  mengisi tim yang belum punya xG** (`_tsdl_xg_gap_fill`; tak pernah menimpa hasil Sofascore)
+  dan langkahnya **dijalankan terlepas dari hasil Sofascore** — challenge provider tidak
+  mematikan sumber murah ini. Endpoint Sofascore-only (`/scrape/sofascore/xg-all`) dan TSDL
+  per-liga (`/scrape/xg`) tetap ada. TSDL tak tersedia untuk semua liga (J2: sheet tanpa tabel
+  xG; SuperLiga Serbia: tak ada di `LEAGUE_URL_MAP`; Liga BetPlay: La Equidad absen dari
+  sheet) → celah itu tetap butuh Sofascore.
 - **Promosi tier** = ubah daftar di `espn.py` setelah data terbukti (contoh: Liga 1 naik ke
   B pada 2026-07-20 — venue-xG 18/18, var_goals 18, 72 match-stats ber-xG). Kandidat
   berikutnya butuh batch match-stats dulu: Primera Nacional (414 finished), Malaysian Super
@@ -175,6 +189,8 @@ Tier = **provider season-level apa yang meng-cover liga itu**, BUKAN cara kita s
 
 - `POST /api/scrape/xg?league=X` — scrape xG for one league (tries Understat first, falls back to thestatsdontlie.com)
 - `GET /api/scrape/tsdl/preview?league=X` — preview thestatsdontlie.com xG data without saving
+- `POST /api/scrape/xg-all?tiers=B` — refresh xG **dalam satu proses** per liga Tier B/C: Sofascore match-xG (primer, 15 laga/30 hari) lalu fallback TSDL (hanya mengisi tim tanpa xG). Ini yang dipanggil tombol "Refresh xG Tier B".
+- `POST /api/scrape/sofascore/xg-all?tiers=B,C` — versi **Sofascore-only** dari batch di atas (endpoint lama, dipertahankan)
 - `POST /api/scrape/sofascore/compute-xg-all` — recompute `sc_xg_per_match` across all leagues from stored Sofascore stats
 - `GET /api/gap/coefficients` — return current GAP + GAP-BTTS coefficients from JSON files
 - `POST /api/dc/fit?train_only=true` — fit Dixon-Coles rho from historical matches; saves `dc_rho.json`

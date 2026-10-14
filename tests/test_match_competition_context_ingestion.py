@@ -71,6 +71,47 @@ def test_espn_fixture_upsert_persists_provider_identity_and_round_context():
         db.close()
 
 
+def test_espn_fixture_upsert_refreshes_rescheduled_kickoff():
+    """ESPN dapat memindahkan kickoff tanpa mengganti event ID.
+
+    Refresh harus mengubah waktu pada baris yang sama; jika tidak, dashboard
+    terus menampilkan jadwal lama sampai operator menghapus fixture secara manual.
+    """
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    fixture = {
+        "espn_id": "401908124",
+        "provider": "espn",
+        "home_team": "Blackpool",
+        "away_team": "Lincoln City",
+        "home_team_espn_id": "346",
+        "away_team_espn_id": "314",
+        "match_date": datetime(2026, 8, 26, 1, 45),
+        "league": "Carabao Cup",
+        "league_id": "eng.league_cup",
+        "season": "2026-2027",
+        "status": "scheduled",
+        "home_score": None,
+        "away_score": None,
+        "competition_context": {},
+    }
+    try:
+        match = _upsert_espn_match(db, fixture, {}, context="Carabao Cup")
+        db.commit()
+
+        rescheduled_kickoff = datetime(2026, 8, 26, 3, 30)
+        fixture["match_date"] = rescheduled_kickoff
+        refreshed = _upsert_espn_match(db, fixture, {}, context="Carabao Cup")
+        db.commit()
+
+        assert refreshed.id == match.id
+        assert db.query(Match).count() == 1
+        assert refreshed.match_date == rescheduled_kickoff
+    finally:
+        db.close()
+
+
 def test_active_sofascore_fixture_path_persists_identity_and_context(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)

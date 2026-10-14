@@ -31,7 +31,7 @@ diam-diam lewat `.env`.
 
 ## Verifikasi
 
-- `tests/test_ah_direction_policy.py` (6 case) + seluruh test AH: **158 pass**.
+- `tests/test_ah_direction_policy.py` (16 kasus setelah parametrization) + seluruh test AH: **158 pass**.
 - **Suite penuh menemukan 2 regresi yang test ber-nama-AH TIDAK menangkap.** Baseline
   `market_service.py` versi HEAD: 8 gagal; dengan perubahan: 10. Dua tambahannya
   `test_1x2_contracts.py::test_draw_top_1x2_fix_keeps_handicap_side_policies_independent`
@@ -57,30 +57,35 @@ diam-diam lewat `.env`.
 | legacy (underdog) | 15 | 23 | 7 | 4 | −25,2% |
 | model_margin_direction_v1 | 26 | 12 | 0 | 11 | +6,4% |
 
+Hitungan settlement mencakup 49 fixture; ROI memakai 48 fixture dengan odds eksak.
 Sisi berubah di 32 fixture. Di subset itu ROI −26,2% → +22,7%.
 
-### Rekomendasi yang DITERBITKAN (best_bet)
+### Kandidat best bet Python sebelum seleksi final
 
-Angka yang benar-benar dipakai user, dan jauh lebih kecil dari angka kartu:
+Koreksi audit 8 September: tabel ini berasal dari keluaran `_python_select_markets`,
+bukan best bet yang diterbitkan. Replay tidak menjalankan pembentukan kandidat enam
+kartu maupun selector DeepSeek final. Angka ini tidak mengukur coverage atau hasil
+best bet produksi.
 
-| Arm | best_bet AH | Menang | Kalah | NO_BET |
+| Arm | Kandidat AH | Menang | Kalah | Tanpa kandidat |
 |---|---:|---:|---:|---:|
 | legacy | 9 | 14 | 16 | 19 |
 | model_margin_direction_v1 | 5 | 17 | 12 | 20 |
 
-**best_bet berubah di 8 dari 49 (16%)**.
+**Kandidat Python berubah di 8 dari 49 (16%)**. Dampak pada pilihan final belum direplay.
 
 ### Batas bukti — baca ini sebelum mengutip angka di atas
 
 Ini **replay deskriptif retrospektif**, bukan validasi forward: satu hari, satu campuran liga,
-n=49 (best_bet n=29-30). Tak ada threshold yang dipilih dari data ini — perubahannya prinsipil
+n=49 (kandidat Python n=29–30). Tak ada threshold yang dipilih dari data ini — perubahannya prinsipil
 (arah mengikuti model), bukan hasil pencarian parameter, dan itulah satu-satunya alasan angka
 in-sample ini boleh ditampilkan sama sekali.
 
 Yang paling perlu disadari: pada subset **ungated di KEDUA arm** (n=20, apple-to-apple penuh)
 **dua-duanya masih rugi** — −27,4% vs −10,1%. Keunggulan headline sebagian datang dari baris
 yang legacy-nya ter-gate sementara arm baru tidak. Jadi klaim yang didukung bukti adalah
-*"aturan lama memilih sisi yang salah"*, BUKAN *"AH sekarang profitable"*.
+*"pembalikan otomatis ke lawan arah margin telah dihapus"*. Data ini belum
+membuktikan bahwa arah baru selalu lebih tepat atau AH akan menghasilkan profit.
 
 ## Konsekuensi yang DISENGAJA
 
@@ -120,10 +125,30 @@ yang legacy-nya ter-gate sementara arm baru tidak. Jadi klaim yang didukung bukt
   sehingga routing bucket 5-8% tak pernah tercapai dan shadow tak terbentuk; butuh ladder baru
   yang mendaratkan edge di bucket itu.
 
-## Cutover korpus 2026-09-07
+## Pemisahan korpus berdasarkan versi
 
-Baris `Prediction` AH sebelum tanggal ini lahir dari aturan arah yang berbeda dan didominasi
-garis positif. Jangan campur lintas-cutover saat refit `_AH_PRIOR`/Platt; jangan recompute retro
+Gunakan penanda versi tersimpan sebagai dasar pemisahan; tanggal commit saja tidak
+membuktikan kapan proses produksi memuat kode baru. Baris dari kebijakan lama
+memakai aturan arah yang berbeda dan didominasi garis positif. Jangan campur lintas-cutover saat refit `_AH_PRIOR`/Platt; jangan recompute retro
 (reasoning baris lama benar untuk aturan yang berlaku saat itu). Penanda per baris:
 `asian_handicap.direction_policy_version`, ikut tersimpan di feature snapshot sebagai
 `ah_direction_policy_version`.
+
+## Verifikasi lanjutan — 8 September 2026
+
+- Suite terarah 11 berkas (arah/quote/gate AH, kontrak 1X2, SPT/SDM, serta best bet
+  enam kartu): **106 passed, 1 failed, 2 skipped**.
+- Kegagalan `test_spt_boost_still_raises_when_below_ceiling` menghasilkan confidence
+  BTTS 0,559 pada kedua payload. Kasus yang sama juga gagal dengan
+  `market_service.py` dari parent commit `52f2209^`, dimuat dalam proses terpisah
+  tanpa mengganti berkas workspace. Ini kegagalan yang sudah ada sebelum fix AH;
+  suite tidak diklaim sepenuhnya hijau.
+- Replay dijalankan ulang: baseline cocok **49/49**, sisi berubah **32/49**, dan
+  `strong_margin_changed=0`. Nilai settlement/ROI tidak berubah setelah koreksi label
+  kandidat Python; tidak ada pemanggilan LLM atau penulisan DB.
+- Protokol observasi terpisah tersimpan di
+  `reports/experiments/ah_model_margin_direction_v1.json`: **9–29 September WIB**
+  (akhir eksklusif 30 September), dengan hash kode/config/artifact dibekukan.
+  Penanda versi dan hash tersimpan menentukan cohort, bukan sekadar tanggal commit.
+  Manifest eksperimen sebelumnya dipertahankan. Protokol ini belum memasang job
+  evaluasi otomatis baru; hasil baru dapat dinilai setelah pertandingan selesai.

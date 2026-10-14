@@ -1,23 +1,18 @@
-"""Early-season, point-in-time-safe seasonal-stat blending.
+"""Point-in-time-safe current-season lambda inputs.
 
-Team-season aggregates are deliberately not trusted as a complete early-season
-sample.  Consumers provide a current-season stat dictionary plus a completed
-prior-season baseline; this module applies the deterministic transition policy
-without doing any database I/O.
+Current-season rates are the sole baseline for a prediction.  A completed
+prior season is retained only as a per-metric fallback when the current rate is
+absent; it must never dilute a rate that is available for the active season.
 """
 from __future__ import annotations
 
 from typing import Any, Mapping
 
 
-# (inclusive upper bound, current-season weight).  Ten completed league games
-# is the point at which the current season becomes the sole baseline.
-SEASONAL_BLEND_SCHEDULE: tuple[tuple[int, float], ...] = (
-    (2, 0.10),
-    (4, 0.25),
-    (7, 0.50),
-    (9, 0.75),
-)
+# Retained as an exported compatibility symbol for tools that import it.  The
+# old transition schedule is intentionally empty: no prior-season blending is
+# performed in production.
+SEASONAL_BLEND_SCHEDULE: tuple[tuple[int, float], ...] = ()
 
 # Seasonal rates used directly by the lambda/venue-lambda chains.  Recent
 # metrics are deliberately excluded: previous-season L5 is not current form.
@@ -45,11 +40,7 @@ def prior_season_key(season: str | None) -> str | None:
 
 
 def current_season_weight(completed_matches: int | None) -> float:
-    """Weight of the current season under the agreed transition schedule."""
-    n = max(0, int(completed_matches or 0))
-    for upper_bound, weight in SEASONAL_BLEND_SCHEDULE:
-        if n <= upper_bound:
-            return weight
+    """Current-season rates are never mixed with a prior-season baseline."""
     return 1.0
 
 
@@ -114,11 +105,11 @@ def blend_lambda_inputs(
     prior_source: str | None,
     prior_matches: int | None = None,
 ) -> dict[str, Any]:
-    """Blend lambda-bearing rates and attach immutable decision provenance.
+    """Use current lambda-bearing rates with an explicit prior-only fallback.
 
-    A missing metric never becomes zero.  If either side of an individual
-    metric is unavailable, its available value is retained and explicitly
-    recorded; the policy remains useful when one provider lacks venue splits.
+    A missing metric never becomes zero.  A prior rate is used only when that
+    exact current metric is unavailable, and the provenance records it as
+    ``prior_only``.
     """
     result = dict(current)
     # Provider totals (errors, fast-break goals) retain their own sample even
@@ -133,13 +124,7 @@ def blend_lambda_inputs(
     for key in LAMBDA_RATE_KEYS:
         current_value = _number(result.get(key))
         prior_value = _number(baseline.get(key))
-        if current_value is not None and prior_value is not None and current_weight < 1.0:
-            result[key] = round(
-                current_weight * current_value + prior_weight * prior_value,
-                4,
-            )
-            metrics[key] = "blended"
-        elif current_value is not None:
+        if current_value is not None:
             metrics[key] = "current_only"
         elif prior_value is not None:
             result[key] = prior_value
@@ -147,7 +132,7 @@ def blend_lambda_inputs(
 
     result["matches_played"] = n_current
     metadata = {
-        "policy": "early_season_v1",
+        "policy": "current_season_only_v2",
         "current_completed_matches": n_current,
         "current_weight": current_weight,
         "prior_weight": prior_weight,

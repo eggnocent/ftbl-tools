@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RefreshCw, Trophy } from 'lucide-vue-next'
+import { ArrowUpRight, RefreshCw, Trophy } from 'lucide-vue-next'
 import { useLeagues } from '~/composables/useLeagues'
 
 const config = useRuntimeConfig()
@@ -264,6 +264,14 @@ function gdClass(gd: number): string {
             </span>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
+            <NuxtLink
+              v-if="selectedLeague"
+              :to="`/leagues/${selectedLeague}`"
+              class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-muted text-foreground hover:bg-muted/70 transition-colors"
+            >
+              Halaman liga
+              <ArrowUpRight class="w-4 h-4" />
+            </NuxtLink>
             <!-- Scrape semua liga -->
             <button
               :disabled="scrapingAll"

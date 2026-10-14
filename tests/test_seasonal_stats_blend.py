@@ -20,16 +20,14 @@ def _db():
     return sessionmaker(bind=engine)()
 
 
-def test_transition_weights_and_season_keys():
+def test_current_season_is_the_sole_lambda_baseline_and_season_keys():
     assert prior_season_key("2026-2027") == "2025-2026"
     assert prior_season_key("2026") == "2025"
     assert prior_season_key("PIT") is None
-    assert [current_season_weight(n) for n in (0, 2, 3, 4, 5, 7, 8, 9, 10)] == [
-        0.10, 0.10, 0.25, 0.25, 0.50, 0.50, 0.75, 0.75, 1.00,
-    ]
+    assert [current_season_weight(n) for n in (0, 2, 3, 4, 5, 7, 8, 9, 10)] == [1.00] * 9
 
 
-def test_blend_is_per_metric_and_never_fabricates_zero():
+def test_current_rate_wins_per_metric_and_missing_rate_falls_back_to_prior():
     out = blend_lambda_inputs(
         {"xg_per_match": 2.0, "xga_per_match": None, "matches_played": 3},
         {"xg_per_match": 1.0, "xga_per_match": 1.4},
@@ -37,11 +35,11 @@ def test_blend_is_per_metric_and_never_fabricates_zero():
         prior_source="team_prior",
         prior_matches=30,
     )
-    assert out["xg_per_match"] == 1.25
+    assert out["xg_per_match"] == 2.0
     assert out["xga_per_match"] == 1.4
     assert out["matches_played"] == 3
     assert out["seasonal_blend"]["metrics"] == {
-        "xg_per_match": "blended", "xga_per_match": "prior_only",
+        "xg_per_match": "current_only", "xga_per_match": "prior_only",
     }
 
 
@@ -76,8 +74,8 @@ def test_prediction_service_uses_only_completed_pre_kickoff_matches_and_prior_te
         target, "A", None,
     )
 
-    # At three games: 25% current (2.0) + 75% prior (1.0) = 1.25.
-    assert out["xg_per_match"] == 1.25
+    # Current-season evidence is never averaged with a prior-season baseline.
+    assert out["xg_per_match"] == 2.0
     assert out["matches_played"] == 3
     assert out["seasonal_blend"]["prior_source"] == "team_prior"
     assert out["seasonal_blend"]["recent_xg"]["available"] is True
@@ -124,8 +122,8 @@ def test_observed_rates_do_not_cross_season_labels_inside_same_calendar_year():
 
     assert out["matches_played"] == 2
     assert out["seasonal_blend"]["current_completed_matches"] == 2
-    assert out["seasonal_blend"]["current_weight"] == 0.10
-    assert out["seasonal_blend"]["prior_weight"] == 0.90
+    assert out["seasonal_blend"]["current_weight"] == 1.00
+    assert out["seasonal_blend"]["prior_weight"] == 0.00
     assert out["seasonal_blend"]["prior_source"] == "team_prior"
     # Guard kebocoran — subjek test ini — TIDAK berubah: 18 laga berlabel
     # 2025-2026 (xG 4.0) tetap tak terserap. Kalau bocor, nilainya akan

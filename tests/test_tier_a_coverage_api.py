@@ -143,7 +143,7 @@ def test_tier_a_coverage_does_not_enable_the_sofascore_bulk_helper() -> None:
     assert exc.value.status_code == 400
 
 
-def test_leagues_always_labels_registry_members_as_tier_a_without_stats() -> None:
+def test_leagues_always_labels_registry_members_as_configured_tier() -> None:
     api, db, engine = _client()
     try:
         db.add(TeamStats(
@@ -152,6 +152,12 @@ def test_leagues_always_labels_registry_members_as_tier_a_without_stats() -> Non
             season=canonical_season("FA Cup"),
             ws_xg_per_match=1.4,
             ws_xga_per_match=1.1,
+        ))
+        db.add(TeamStats(
+            team_name="Legacy Sofa Team",
+            league="La Liga 2",
+            season=canonical_season("La Liga 2"),
+            sc_xg_per_match=1.4,
         ))
         db.commit()
         payload = api.get("/api/leagues").json()
@@ -162,13 +168,19 @@ def test_leagues_always_labels_registry_members_as_tier_a_without_stats() -> Non
             for competition in country["competitions"]
         ]
         tier_a = {item["name"] for item in competitions if item["tier"] == "A"}
+        tier_b = {item["name"] for item in competitions if item["tier"] == "B"}
 
         assert len(tier_a) == 17
         assert "Premier League" in tier_a
         assert "MLS" in tier_a
+        assert len(tier_b) == 29
+        assert "J2 League" in tier_b
+        assert "Super League" in tier_b
         # WhoScored-shaped data cannot silently promote an unmanaged competition
         # into the product tier; membership is registry-owned.
         assert next(item for item in competitions if item["name"] == "FA Cup")["tier"] == "C"
+        # The same rule applies to a historical Sofascore-shaped row.
+        assert next(item for item in competitions if item["name"] == "La Liga 2")["tier"] == "C"
     finally:
         db.close()
         engine.dispose()

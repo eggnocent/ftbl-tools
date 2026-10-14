@@ -40,7 +40,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'filter-bar',
     title: '🗓️ Filter Waktu & Status',
-    body: 'Filter pertandingan berdasarkan:\n• Rentang waktu: Kemarin / Hari ini / Besok / 3 Hari / 7 Hari / Semua\n• Status: Akan Datang / Selesai / Semua\n\nDefault: 7 Hari ke depan + status Akan Datang.',
+    body: 'Filter pertandingan berdasarkan:\n• Rentang waktu: 3 Hari Lalu / Kemarin / Hari ini / Besok / 3 Hari / 7 Hari / Semua\n• Status: Akan Datang / Selesai / Semua\n\nDefault: 7 Hari ke depan + status Akan Datang.',
     target: '[data-tour="filter-bar"]',
     route: '/',
     position: 'bottom',

@@ -83,6 +83,7 @@ def test_production_canary_runs_grounded_context_before_adjusted_selector_and_ne
     import backend.services.best_bet_economics_service as economics_service
 
     events = []
+    context_call = {}
 
     def select(**kwargs):
         events.append("python_selector")
@@ -90,6 +91,9 @@ def test_production_canary_runs_grounded_context_before_adjusted_selector_and_ne
 
     def context_assessment(**kwargs):
         events.append(f"context:{kwargs['priority']}")
+        context_call["production_expected_thinking_mode"] = kwargs[
+            "production_expected_thinking_mode"
+        ]
         return {
             "validation_status": "VALID",
             "raw": {
@@ -123,6 +127,7 @@ def test_production_canary_runs_grounded_context_before_adjusted_selector_and_ne
     )
 
     assert events == ["python_selector", "context:P0", "python_selector"]
+    assert context_call["production_expected_thinking_mode"] is True
     assert result["production_canary"]["status"] == "CANARY_APPLIED"
     assert result["1x2"]["home_prob"] == pytest.approx(.56)
     assert result["production_canary"]["applied_delta"] == pytest.approx(.01)
@@ -562,7 +567,20 @@ def test_evidence_v2_config_creates_new_identity_without_mutating_old_treatment(
     assert extensions["assignment_version"] == "case5_early_canary_v1"
 
 
-def test_grounded_context_v2_assessment_calls_provider_with_corroborative_evidence(monkeypatch):
+def test_runtime_drift_candidate_is_a_distinct_frozen_treatment():
+    from backend.core.production_early_canary import load_production_canary_config
+
+    current = load_production_canary_config(path="config/deepseek_production_canary_evidence_v2.json")
+    candidate = load_production_canary_config(
+        path="config/deepseek_production_canary_evidence_v2_deepseek_flash_20260926.json"
+    )
+
+    assert candidate["treatment"]["identity"]["treatment_id"] != current["treatment"]["identity"]["treatment_id"]
+    assert candidate["treatment"]["identity"]["model"] == "deepseek-flash"
+    assert candidate["treatment"]["identity"]["model_fingerprint"] == "aeb56401ca74e127821c4f9126dcb669"
+
+
+def test_grounded_context_v2_assessment_calls_provider_with_corroborative_evidence(monkeypatch, caplog):
     import json
     from backend.core.llm_evidence import build_evidence_snapshot
     from backend.services import llm_service
@@ -593,7 +611,14 @@ def test_grounded_context_v2_assessment_calls_provider_with_corroborative_eviden
 
     monkeypatch.setattr(llm_service, "chat_structured_logprobs", fake_chat)
     monkeypatch.setattr(llm_service, "execute_canonical", lambda call, **_kwargs: (call(), {"latency_ms": 2}))
-    monkeypatch.setattr(llm_service, 'get_last_request_metadata', lambda: {'thinking_type':'disabled','max_tokens':1024})
+    monkeypatch.setattr(
+        llm_service,
+        'get_last_request_metadata',
+        lambda: {
+            'thinking_type': 'enabled' if captured['request']['allow_thinking'] else 'disabled',
+            'max_tokens': 1024,
+        },
+    )
     monkeypatch.setattr(llm_service, "get_last_response_metadata", lambda: {
         "provider": "deepseek", "response_model": "deepseek-v4-flash", "system_fingerprint": "fp-test",
     })
@@ -612,6 +637,19 @@ def test_grounded_context_v2_assessment_calls_provider_with_corroborative_eviden
     assert captured['request']['physical_max_tokens'] == 1024
     assert captured['request']['options']['num_predict'] == 1024
     assert result['runtime_identity']['thinking_mode'] is False
+
+    caplog.set_level("INFO", logger="backend.services.llm_service")
+    thinking_result = llm_service._candidate_shadow_assessment(
+        candidate={"subject_id": "subject-1", "market": "1x2_context", "selection": "Home"},
+        evidence_snapshot=snapshot, use_case="1x2_context", model="deepseek-v4-flash", priority="P0",
+        production_expected_thinking_mode=True,
+    )
+    assert captured['request']['allow_thinking'] is True
+    assert captured['request']['physical_max_tokens'] is None
+    assert captured['request']['options']['num_predict'] == 1024
+    assert thinking_result['runtime_identity']['thinking_mode'] is True
+    assert "[LLM-CanaryOutput]" in caplog.text
+    assert '"assessment": "support"' in caplog.text
 
 
 def test_grounded_context_v2_insufficient_categories_never_calls_provider(monkeypatch):
@@ -882,6 +920,87 @@ def test_full_case5_treatment_assigns_every_eligible_cohort(monkeypatch):
     assert all(item["assigned_arm"] == "CANARY" for item in assignments)
     assert all(item["canary_percent"] == 100.0 for item in assignments)
     assert all(item["rollout_state"] == "FULL" for item in assignments)
+    db.close()
+
+
+def test_activation_preflight_checks_latest_response_for_requested_model():
+    """A historical matching response must not hide current provider drift."""
+    from datetime import datetime, timedelta
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from backend.models import database as dbmod
+    from backend.models.database import LLMProviderAttemptAudit
+    from backend.tools.activate_production_early_canary import _latest_runtime_identity
+    from backend.core.llm_bounded_influence import validate_runtime_identity
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    dbmod.Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    expected = _v2_identity()
+    requested = expected["material_extensions"]["requested_model"]
+    now = datetime.utcnow()
+    db.add_all([
+        LLMProviderAttemptAudit(
+            attempt_id="old-matching", logical_call_id="old", purpose="1x2_context",
+            provider="deepseek", requested_model=requested, actual_model="deepseek-v4-flash",
+            model_fingerprint=expected["model_fingerprint"], status="SUCCESS", started_at=now,
+        ),
+        LLMProviderAttemptAudit(
+            attempt_id="new-drifted", logical_call_id="new", purpose="1x2_context",
+            provider="deepseek", requested_model=requested, actual_model="deepseek-flash",
+            model_fingerprint="aeb56401ca74e127821c4f9126dcb669", status="SUCCESS",
+            started_at=now + timedelta(seconds=1),
+        ),
+    ])
+    db.commit()
+
+    observed, attempt = _latest_runtime_identity(db, expected)
+
+    assert attempt["attempt_id"] == "new-drifted"
+    assert observed["actual_model"] == "deepseek-flash"
+    assert validate_runtime_identity(expected, observed) == "TREATMENT_RUNTIME_IDENTITY_MISMATCH"
+    db.close()
+
+
+def test_activation_preflight_does_not_mark_unregistered_runtime_as_ready(monkeypatch):
+    from datetime import datetime
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from backend.models import database as dbmod
+    from backend.models.database import LLMProviderAttemptAudit
+    import backend.tools.activate_production_early_canary as activation
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    dbmod.Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    candidate = _v2_identity() | {
+        "treatment_id": "candidate-unregistered",
+        "model": "deepseek-flash",
+        "model_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+    }
+    extensions = dict(candidate["material_extensions"])
+    extensions["actual_model"] = "deepseek-flash"
+    candidate["material_extensions"] = extensions
+    db.add(LLMProviderAttemptAudit(
+        attempt_id="matching-unregistered", logical_call_id="candidate", purpose="1x2_context",
+        provider="deepseek", requested_model=extensions["requested_model"], actual_model="deepseek-flash",
+        model_fingerprint=candidate["model_fingerprint"], status="SUCCESS", started_at=datetime.utcnow(),
+    ))
+    db.commit()
+    monkeypatch.setattr(activation, "load_production_canary_config", lambda: {
+        "treatment": {"identity": candidate}, "max_probability_delta": .01,
+    })
+    monkeypatch.setattr(activation, "startup_validation", lambda: {
+        "deployment_scope": "PRIVATE_ANALYTICS", "deepseek_policy_effect_allowed": True,
+        "execution_capability_status": "DISABLED", "real_money_execution": False, "statuses": [],
+    })
+
+    report = activation.validate(db)
+
+    assert report["status"] == "BLOCKED"
+    assert report["hard_blockers"] == ["TREATMENT_UNREGISTERED"]
     db.close()
 
 

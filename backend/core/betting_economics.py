@@ -97,6 +97,7 @@ _DC_BEST_BET_LEGACY = os.environ.get("DC_BEST_BET_LEGACY", "0").lower() in (
 POLICY_EXCLUDED_MARKETS: frozenset[str] = frozenset(
     {"1x2", "eu_handicap"} | (set() if _DC_BEST_BET_LEGACY else {"double_chance"})
 )
+BB_EXTREME_REFERENCE_EDGE_PP = 20.0
 
 
 @dataclass(frozen=True)

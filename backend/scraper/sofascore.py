@@ -17,9 +17,12 @@ Perubahan perilaku vs versi Playwright:
   memperparah & memperpanjang flag).
 """
 
+import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from backend.scraper.sofascore_http import (
@@ -32,6 +35,36 @@ from backend.core.league_seasons import canonical_season_from_name, current_seas
 logger = logging.getLogger(__name__)
 
 _WIB = ZoneInfo("Asia/Jakarta")
+
+# Cache daftar event musim agar tidak fetch ulang tiap kali refresh xG.
+# TTL 24 jam — cukup panjang untuk daily run tanpa warm-up ulang,
+# tapi tetap merefresh daftar event tiap hari.
+_SEASON_EVENTS_CACHE_DIR = Path(__file__).resolve().parents[2] / "cache" / "sofascore_season_events"
+_SEASON_EVENTS_CACHE_TTL = 24 * 3600
+
+
+def _season_events_cache_path(tournament_id: int, season_id: int) -> Path:
+    return _SEASON_EVENTS_CACHE_DIR / f"{tournament_id}_{season_id}.json"
+
+
+def get_cached_season_events(tournament_id: int, season_id: int) -> list[dict] | None:
+    path = _season_events_cache_path(tournament_id, season_id)
+    if not path.exists():
+        return None
+    if time.time() - path.stat().st_mtime > _SEASON_EVENTS_CACHE_TTL:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def set_cached_season_events(tournament_id: int, season_id: int, events: list[dict]) -> None:
+    path = _season_events_cache_path(tournament_id, season_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(events, f)
 
 
 def _fixture_local_datetime(timestamp: int | float) -> datetime:
@@ -822,6 +855,7 @@ def batch_fetch_match_stats_for_season(
     season_id: int,
     matches: list[dict],
     *,
+    events: list[dict] | None = None,
     raise_on_challenge: bool = False,
 ) -> list[dict]:
     """Fetch xG for DB matches using the exact historical season event list.
@@ -829,6 +863,9 @@ def batch_fetch_match_stats_for_season(
     The normal batch helper resolves IDs through ``scheduled-events/{date}``,
     which is not reliable for old seasons.  Historical backfills must walk the
     season-scoped ``events/last`` pages instead, then match by team/date.
+
+    ``events`` can be passed to skip the tournament event-list fetch (useful
+    when the list has been cached).
     """
     from collections import defaultdict
     from datetime import timedelta
@@ -846,20 +883,21 @@ def batch_fetch_match_stats_for_season(
     results: list[dict] = []
     try:
         with make_session() as session:
-            events: list[dict] = []
-            page = 0
-            while True:
-                data = api_get(
-                    session,
-                    f"/unique-tournament/{int(tournament_id)}/season/{int(season_id)}/events/last/{page}",
-                ) or {}
-                batch = data.get("events", [])
-                if not batch:
-                    break
-                events.extend(batch)
-                if not data.get("hasNextPage", False):
-                    break
-                page += 1
+            if events is None:
+                events: list[dict] = []
+                page = 0
+                while True:
+                    data = api_get(
+                        session,
+                        f"/unique-tournament/{int(tournament_id)}/season/{int(season_id)}/events/last/{page}",
+                    ) or {}
+                    batch = data.get("events", [])
+                    if not batch:
+                        break
+                    events.extend(batch)
+                    if not data.get("hasNextPage", False):
+                        break
+                    page += 1
 
             by_date: dict[str, list[dict]] = defaultdict(list)
             for event in events:
@@ -881,16 +919,33 @@ def batch_fetch_match_stats_for_season(
                 )
                 best = ranked[0][0] if ranked and ranked[0][1] >= 0.78 else None
                 if not best:
-                    results.append({"match_id": match["match_id"], "event_id": None, "home_xg": None, "away_xg": None})
+                    results.append({
+                        "match_id": match["match_id"],
+                        "event_id": None,
+                        "fetched": False,
+                        "home_xg": None,
+                        "away_xg": None,
+                    })
                     continue
                 event_id = int(best["id"])
                 used.add(event_id)
-                parsed = _parse_statistics(api_get(session, f"/event/{event_id}/statistics") or {})
+                stat_data = api_get(session, f"/event/{event_id}/statistics")
+                if not stat_data:
+                    results.append({
+                        "match_id": match["match_id"],
+                        "event_id": event_id,
+                        "fetched": False,
+                        "home_xg": None,
+                        "away_xg": None,
+                    })
+                    continue
+                parsed = _parse_statistics(stat_data)
                 if _is_swapped(match["home_team"], match["away_team"], best):
                     parsed = _flip_statistics(parsed)
                 results.append({
                     "match_id": match["match_id"],
                     "event_id": event_id,
+                    "fetched": True,
                     "home_xg": parsed.get("home_xg"),
                     "away_xg": parsed.get("away_xg"),
                     "stats": parsed,

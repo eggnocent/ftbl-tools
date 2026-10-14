@@ -114,6 +114,12 @@ VERIFIED_RENAMES: tuple[Rename, ...] = (
            "Suez Petrojet FC", 2571, "transliterasi berbeda"),
     Rename("J1 League", "3144", "JEF United Ichihara-Chiba",
            "JEF United Chiba", 1672, "penyingkatan label provider"),
+    Rename("Liga 1 Peru", "511206", "ADC Juan Pablo II", "ACD Juan Pablo II",
+           279, "transposisi singkatan provider; fixture Liga 1 Peru tetap "
+           "mengarah ke klub kanonis yang sama"),
+    Rename("Saudi Pro League", "853574", "Al Diriyah", "Diriyah",
+           2522, "provider menghilangkan prefiks Al; fixture Saudi tetap "
+           "mengarah ke klub kanonis yang sama"),
     Rename("Arabian Gulf League", "264115", "Al-Wahda FC", "Al-Wahda FC II",
            1999, "suffiks 'II' keliru dari provider — ID ini SATU-SATUNYA "
                  "Al Wahda di roster UAE Pro League 26/27"),

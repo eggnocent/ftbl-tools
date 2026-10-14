@@ -591,6 +591,7 @@ def capture_economic_shadow(db, *, match, result: dict, market_odds: dict | None
         "coverage": diagnostic.get('coverage'),
         "input_context": diagnostic.get('input_context'),
         "policy_version": diagnostic.get('policy_version'),
+        "ah_candidate_contract_version": diagnostic.get('ah_candidate_contract_version'),
         "final_selection": result.get('deepseek_best_bet'),
     }
     active_arm = configured_selector_arm()

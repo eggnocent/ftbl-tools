@@ -1,3 +1,7 @@
+from backend.core.prediction.offensive_efficiency import evaluate_offensive_efficiency
+from backend.core.prediction.xg_quality import XG_STALE_DAYS
+
+
 def _format_team_section(
     team: str,
     stats: dict,
@@ -15,24 +19,36 @@ def _format_team_section(
     xga_l5 = stats.get("xga_last5")
     gf_l5  = stats.get("goals_for_last5")
     ga_l5  = stats.get("goals_against_last5")
+    _venue_for_side = side.lower()
+    _xg_stale = any(
+        value is not None and value > XG_STALE_DAYS
+        for value in (
+            stats.get("_current_xg_age_days"),
+            stats.get(f"_current_{_venue_for_side}_xg_age_days"),
+        )
+    )
 
     position = stats.get("standing_position")
     points   = stats.get("standing_points")
     standing_str = f"#{position} ({points}pt)" if position else "N/A"
 
-    # Offensive efficiency = Goals/xG (>1 overperform, <1 underperform)
-    off_eff_str = ""
-    try:
-        if xg_pm and avg_gf and float(xg_pm) > 0:
-            eff = round(float(avg_gf) / float(xg_pm), 2)
-            off_eff_str = f" OffEff:{eff}"
-    except (TypeError, ValueError):
-        pass
+    # The prompt must not resurrect a ratio rejected by the Python guard.
+    off_eff = evaluate_offensive_efficiency(
+        avg_gf, xg_pm, score_matches=stats.get("matches_played"),
+        xg_matches=stats.get("_current_xg_matches"),
+    )
+    off_eff_str = (
+        f" OffEff:{round(off_eff.raw_factor, 2)}" if off_eff.raw_factor is not None
+        else f" OffEff:N/A ({off_eff.reason})"
+    )
+    _withhold_goals_for_xg = off_eff.reason == "OFFEFF_COVERAGE_MISMATCH"
+    _display_avg_gf = "withheld (incomparable xG sample)" if _withhold_goals_for_xg else avg_gf
 
     # Defensive efficiency = xGA/GC (>1 solid, <1 fragile)
     def_eff_str = ""
     try:
-        if xga_pm and avg_ga and float(avg_ga) > 0:
+        if (off_eff.reason != "OFFEFF_COVERAGE_MISMATCH"
+                and xga_pm and avg_ga and float(avg_ga) > 0):
             eff = round(float(xga_pm) / float(avg_ga), 2)
             def_eff_str = f" DefEff:{eff}"
     except (TypeError, ValueError):
@@ -41,7 +57,7 @@ def _format_team_section(
     # Offensive momentum: (xG_L5 - xG_season) / xG_season * 100
     off_mom_str = ""
     try:
-        if xg_l5 and xg_pm and float(xg_pm) > 0:
+        if not _xg_stale and xg_l5 and xg_pm and float(xg_pm) > 0:
             m = round((float(xg_l5) - float(xg_pm)) / float(xg_pm) * 100, 1)
             off_mom_str = f" Off:{'+' if m >= 0 else ''}{m}%"
     except (TypeError, ValueError):
@@ -50,7 +66,7 @@ def _format_team_section(
     # Defensive momentum: (xGA_season - xGA_L5) / xGA_season * 100 (positif = improving)
     def_mom_str = ""
     try:
-        if xga_l5 and xga_pm and float(xga_pm) > 0:
+        if not _xg_stale and xga_l5 and xga_pm and float(xga_pm) > 0:
             m = round((float(xga_pm) - float(xga_l5)) / float(xga_pm) * 100, 1)
             def_mom_str = f" Def:{'+' if m >= 0 else ''}{m}%"
     except (TypeError, ValueError):
@@ -60,7 +76,7 @@ def _format_team_section(
 
     # Last 5 compact string
     l5_str = ""
-    if xg_l5:
+    if xg_l5 and not _xg_stale:
         l5_str = (
             f"\n  Last5 : xG/M:{xg_l5} xGA/M:{xga_l5} Gol/M:{gf_l5} KC/M:{ga_l5}"
             f"{mom_str}"
@@ -78,10 +94,12 @@ def _format_team_section(
         # Mark which venue stat is relevant for THIS match
         h_mark = " ◄ relevant (playing HOME)" if side == "HOME" else ""
         a_mark = " ◄ relevant (playing AWAY)" if side == "AWAY" else ""
-        home_v = f"@Home xG:{xg_h} xGA:{xga_h} Gol:{gf_h} KC:{ga_h}{h_mark}"
-        away_v = f"Tandang xG:{xg_a} xGA:{xga_a} Gol:{gf_a} KC:{ga_a}{a_mark}"
+        _home_gf = "withheld" if _withhold_goals_for_xg else gf_h
+        _away_gf = "withheld" if _withhold_goals_for_xg else gf_a
+        home_v = f"@Home xG:{xg_h} xGA:{xga_h} Gol:{_home_gf} KC:{ga_h}{h_mark}"
+        away_v = f"Tandang xG:{xg_a} xGA:{xga_a} Gol:{_away_gf} KC:{ga_a}{a_mark}"
         venue_str = f"\n  Venue : {home_v} | {away_v}"
-        if xg_hl5 or xg_al5:
+        if (xg_hl5 or xg_al5) and not _xg_stale:
             hl5_mark = " ◄ relevant" if side == "HOME" else ""
             al5_mark = " ◄ relevant" if side == "AWAY" else ""
             venue_str += f"\n  VnL5  : @Home xG:{xg_hl5} xGA:{xga_hl5}{hl5_mark} | Tandang xG:{xg_al5} xGA:{xga_al5}{al5_mark}"
@@ -136,9 +154,30 @@ def _format_team_section(
 
     lines = [
         f"[{side}: {team}] Klasemen:{standing_str} | Main:{mp} | Form:{form}{rest_str}{stats_src_str}",
-        f"  Season: xG/M:{xg_pm} xGA/M:{xga_pm} Gol/M:{avg_gf} KC/M:{avg_ga}"
+        f"  Season: xG/M:{xg_pm} xGA/M:{xga_pm} Gol/M:{_display_avg_gf} KC/M:{avg_ga}"
         f"{off_eff_str}{def_eff_str}{ppda_str}",
     ]
+    if off_eff.reason == "OFFEFF_COVERAGE_MISMATCH":
+        lines.append(
+            "  Coverage: goals and xG use incomparable match samples. "
+            "Goals/M is withheld so do not infer finishing efficiency, scoring inflation, or "
+            "defensive efficiency by comparing goals with xG."
+        )
+    if "_current_xg_matches" in stats:
+        venue = _venue_for_side
+        age = stats.get("_current_xg_age_days")
+        venue_age = stats.get(f"_current_{venue}_xg_age_days")
+        lines.append(
+            f"  xG evidence: overall_n={stats.get('_current_xg_matches')} "
+            f"score_n={stats.get('_current_score_matches', mp)} age_days={age}; "
+            f"{venue}_n={stats.get(f'_current_{venue}_xg_matches')} "
+            f"{venue}_age_days={venue_age}. Counts refer to local match-level observations."
+        )
+        if _xg_stale:
+            lines.append(
+                "  xG evidence is old: xG Last5/VnL5 and xG momentum are withheld. "
+                "Do not infer current form from stale xG; qualify conclusions with sample age and coverage."
+            )
     if l5_str:
         lines.append(l5_str)
     # Form per-laga — `Form:` di atas hanya "W D L L W", yang membuang kualitas lawan,

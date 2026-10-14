@@ -18,6 +18,9 @@ from backend.scraper.sofascore_http import (
     make_session, api_get, api_get_detailed, OUTCOME_ABSENT, OUTCOME_OK,
     SofascoreChallengeError,
 )
+from backend.scraper.sofascore_team_stats_fallback import (
+    aggregate_team_stats_from_ssc,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -294,10 +297,13 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
         logger.info(f"[SofaStats] Tournament {tournament_id} → season (latest-started): {season_name} (id={season_id})")
 
     # 2. Daftar tim dalam liga ini
-    teams_data = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")
+    try:
+        teams_data = api_get(session, f"/unique-tournament/{tournament_id}/season/{season_id}/teams")
+    except SofascoreChallengeError:
+        teams_data = None
     if not teams_data:
-        logger.error("[SofaStats] Tidak dapat daftar tim")
-        return []
+        logger.warning("[SofaStats] Tidak dapat daftar tim; fallback ke agregasi match stats")
+        return aggregate_team_stats_from_ssc(tournament_id, int(season_id))
 
     teams = teams_data.get("teams", [])
     logger.info(f"[SofaStats] {len(teams)} tim ditemukan")
@@ -309,16 +315,42 @@ def _scrape(tournament_id: int, session, season_id: int | None = None) -> list[d
     unavailable_teams: list[dict] = []   # gagal dapat jawaban → data hilang
 
     # 3. Stats per tim
+    # Coba endpoint per-tim untuk tim pertama. Jika kena challenge, fallback ke
+    # agregasi match stats via ssc browser bridge.
+    probed_stats: dict[int, tuple[dict | None, str]] = {}
+    first_team = next((t for t in teams if t.get("id")), None)
+    if first_team:
+        try:
+            first_team_id = int(first_team["id"])
+            probed_stats[first_team_id] = api_get_detailed(
+                session,
+                f"/team/{first_team_id}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall"
+            )
+        except SofascoreChallengeError:
+            logger.warning(
+                f"[SofaStats] Endpoint per-tim kena challenge; fallback ke agregasi match stats"
+            )
+            return aggregate_team_stats_from_ssc(tournament_id, int(season_id))
+
     for team in teams:
         team_id   = team.get("id")
         team_name = team.get("name", "")
         if not team_id:
             continue
 
-        stats_data, outcome = api_get_detailed(
-            session,
-            f"/team/{team_id}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall"
-        )
+        if team_id in probed_stats:
+            stats_data, outcome = probed_stats.pop(team_id)
+        else:
+            try:
+                stats_data, outcome = api_get_detailed(
+                    session,
+                    f"/team/{team_id}/unique-tournament/{tournament_id}/season/{season_id}/statistics/overall"
+                )
+            except SofascoreChallengeError:
+                logger.warning(
+                    f"[SofaStats] Endpoint per-tim kena challenge untuk {team_name}; fallback ke agregasi match stats"
+                )
+                return aggregate_team_stats_from_ssc(tournament_id, int(season_id))
         if not stats_data:
             record = {"sofascore_team_id": team_id, "sofascore_team_name": team_name}
             # 200 ber-body kosong ikut ke UNAVAILABLE: itu bukan pernyataan

@@ -57,6 +57,7 @@ from sqlalchemy.pool import StaticPool
 
 from backend.api import routes
 from backend.models.database import Base, ScrapeJob
+from backend.scraper import sofascore_bridge
 from backend.scraper import sofascore_http as http
 from backend.scraper import sofascore_team_stats as sts
 from backend.services.scrape_job_service import scrape_job_to_dict
@@ -141,9 +142,52 @@ def test_network_failure_is_unavailable():
     assert outcome == http.OUTCOME_UNAVAILABLE
 
 
-def test_403_challenge_still_raises():
+def test_403_challenge_uses_browser_bridge(monkeypatch):
+    monkeypatch.setattr(http, "_fetch_via_browser_bridge", lambda path: {"via": path})
+    sess = _Sess({"/x": _Resp(403, {"error": {"reason": "challenge"}})})
+    payload, outcome = http.api_get_detailed(sess, "/x")
+    assert payload == {"via": "/x"}
+    assert outcome == http.OUTCOME_OK
+
+
+def test_403_challenge_still_raises_when_browser_bridge_is_unavailable(monkeypatch):
+    monkeypatch.setattr(http, "_fetch_via_browser_bridge", lambda _path: None)
     sess = _Sess({"/x": _Resp(403, {"error": {"reason": "challenge"}})})
     with pytest.raises(http.SofascoreChallengeError):
+        http.api_get_detailed(sess, "/x")
+
+
+def test_bridge_dir_missing_raises_clear_error(tmp_path):
+    """Bila direktori bridge tidak ada, pesan error harus jelas, bukan ModuleNotFoundError."""
+    with pytest.raises(sofascore_bridge.BridgeNotInstalledError) as exc:
+        sofascore_bridge._load_bridge_module_from_dir(tmp_path / "missing_bridge")
+
+    message = str(exc.value)
+    assert "Browser bridge tidak ditemukan" in message
+    assert "SOFASCORE_BRIDGE_DIR" in message
+
+
+def test_bridge_checkout_without_package_raises_clear_error(tmp_path):
+    """Bila direktori ada tapi tidak berisi package, pesan error harus jelas."""
+    empty = tmp_path / "not_a_bridge"
+    empty.mkdir()
+    with pytest.raises(sofascore_bridge.BridgeNotInstalledError) as exc:
+        sofascore_bridge._load_bridge_module_from_dir(empty)
+
+    assert "tidak berisi package sofascore_scraper" in str(exc.value)
+
+
+def test_403_challenge_propagates_bridge_install_error(monkeypatch):
+    """Setup bridge yang belum lengkap harus terlihat saat challenge, bukan tenggelam."""
+    monkeypatch.setattr(
+        sofascore_bridge,
+        "fetch_api_via_browser",
+        lambda _path, timeout=120.0: (_ for _ in ()).throw(
+            sofascore_bridge.BridgeNotInstalledError("bridge belum di-clone")
+        ),
+    )
+    sess = _Sess({"/x": _Resp(403, {"error": {"reason": "challenge"}})})
+    with pytest.raises(sofascore_bridge.BridgeNotInstalledError):
         http.api_get_detailed(sess, "/x")
 
 
@@ -403,7 +447,7 @@ def test_absent_only_league_is_not_a_failure(monkeypatch):
     """404 boleh keluar dari penyebut hanya setelah bukti nonpartisipasi lengkap."""
     payload = _run_gate(monkeypatch, _QATAR)
     assert payload["failed_count"] == 0
-    assert payload["success_count"] == 2      # team_stats + freshness
+    assert payload["success_count"] == 1      # team_stats only; xG is a separate job
     assert payload["status"] == "SUCCESS"
     assert not (payload["result_json"] or {}).get("partial_team_stats")
 

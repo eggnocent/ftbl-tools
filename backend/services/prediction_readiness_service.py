@@ -65,6 +65,10 @@ _REASON_ACTIONS = {
     "MARKET_EU_HANDICAP_MISSING": "REFRESH_1XBET_ODDS",
     "IDENTITY_CANONICAL_MISSING": "FIX_GRAPH_DATA",
     "MODEL_PROBABILITY_MISSING": "FIX_GRAPH_DATA",
+    "XG_HOME_SAMPLE_TOO_SMALL": "FIX_GRAPH_DATA",
+    "XG_AWAY_SAMPLE_TOO_SMALL": "FIX_GRAPH_DATA",
+    "XG_HOME_STALE": "FIX_GRAPH_DATA",
+    "XG_AWAY_STALE": "FIX_GRAPH_DATA",
     "PLAYER_POST_KICKOFF_BLOCKED": "NO_ACTION_INFO",
     "PLAYER_FEATURE_SHADOW_ONLY": "NO_ACTION_INFO",
     "DRY_RUN": "NO_ACTION_INFO",
@@ -113,6 +117,9 @@ def build_prediction_readiness(
     warnings = set(audit.get("warnings") or [])
     blocking_reason_codes: list[str] = []
     advisory_reason_codes: list[str] = []
+    xg_gate = ((model_result or {}).get("data_quality") or {}).get("xg_gate") or {}
+    blocking_reason_codes.extend(xg_gate.get("blocking_reason_codes") or [])
+    advisory_reason_codes.extend(xg_gate.get("advisory_reason_codes") or [])
 
     # Prefer the prediction-relevance status when supplied by the snapshot
     # builder.  Older snapshots retain the strict graph-audit behavior.
@@ -334,6 +341,14 @@ def build_current_prediction_readiness(
         if getattr(row, "prediction_type", None)
     } or None
     if model_result:
+        # Refreshing odds cannot repair the xG inputs behind a frozen pick.
+        # Preserve that run's quality gate until a new prediction is generated.
+        latest_row = max(rows, key=lambda row: (
+            getattr(row, "created_at", None) or datetime.min,
+            getattr(row, "id", None) or 0,
+        ))
+        features = _json_dict(getattr(latest_row, "feature_snapshot", None)) or {}
+        model_result["data_quality"] = features.get("data_quality") or {}
         candidate = _json_dict(getattr(match, "best_bet", None))
         if not candidate:
             suppressed = _json_dict(getattr(match, "best_bet_suppressed", None))

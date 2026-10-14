@@ -8,6 +8,7 @@ Flow:
   3. detect_value_bets(match_id)   → bandingkan Ollama confidence vs implied prob
 """
 
+import json
 import logging
 import math
 import re
@@ -30,6 +31,18 @@ ODDS_STALE_AFTER_HOURS = 24
 # (datetime.now() dipanggil di dalam loop insert) sehingga satu fetch menghasilkan
 # timestamp yang beda mikrodetik — window ini mengelompokkannya kembali.
 ODDS_SNAPSHOT_WINDOW_MIN = 5
+
+
+def matches_final_best_bet(prediction_type: str, prediction_value: str, best_bet: dict | None) -> bool:
+    """A VALUE badge belongs only to the final executable selection."""
+    if not isinstance(best_bet, dict) or best_bet.get('best_bet_eligible') is not True:
+        return False
+    if prediction_type != best_bet.get('market'):
+        return False
+    from backend.services.best_bet_aggressive_service import matches_displayed_contract
+    return matches_displayed_contract(
+        {prediction_type: {'prediction': prediction_value}}, best_bet
+    )
 
 
 def _similarity(a: str, b: str) -> float:
@@ -558,6 +571,11 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
 
     predictions = db.query(Prediction).filter(Prediction.match_id == match_id).all()
     value_bets  = []
+    match = db.query(Match).filter(Match.id == match_id).first()
+    try:
+        final_bet = json.loads(match.best_bet) if match and match.best_bet else None
+    except (TypeError, ValueError):
+        final_bet = None
 
     # ── NT x-confed market-divergence guard (audit 15769) ─────────────────────
     # Suppress value-bet saat model 1x2 divergen jauh dari pasar di NT lintas-
@@ -724,7 +742,10 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
                 if model_prob is None:
                     model_prob = pred.confidence or 0.0
             edge = model_prob - implied_prob
-            is_value = edge >= VALUE_BET_THRESHOLD and not _is_guard_suppressed(pred)
+            is_value = (edge >= VALUE_BET_THRESHOLD
+                        and not _is_guard_suppressed(pred)
+                        and matches_final_best_bet(
+                            pred.prediction_type, pred.prediction_value, final_bet))
 
             pred.market_implied_prob = round(implied_prob, 4)
             pred.value_bet_edge      = round(edge, 4)
@@ -748,6 +769,12 @@ def detect_value_bets(match_id: int, db: Session) -> list[dict]:
             # null instead of an artificial zero so reports can distinguish an
             # unknown price from a measured no-edge price.  EU obeys the same
             # rule via its exact equivalent contract resolver.
+            pred.market_implied_prob = None
+            pred.value_bet_edge = None
+            pred.is_value_bet = False
+        else:
+            # A previously flagged binary market must not keep its old badge
+            # when its reference quote has disappeared.
             pred.market_implied_prob = None
             pred.value_bet_edge = None
             pred.is_value_bet = False
