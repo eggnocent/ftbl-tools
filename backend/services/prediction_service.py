@@ -2827,7 +2827,11 @@ class PredictionService:
                     self.db.query(Prediction).filter_by(match_id=match.id, prediction_type="over_under").update({
                         "is_gated": True, "confidence": _ou_blocked.get("confidence"),
                         "raw_confidence": _ou_blocked.get("raw_confidence"),
-                        "execution_status": _ou_blocked.get("execution_status")})
+                        "execution_status": _ou_blocked.get("execution_status"),
+                        # Baris O/U sudah ditulis di langkah 9, SEBELUM kontrak/entry block
+                        # berjalan — tanpa ikut menulis ulang `reasoning`, alasan gate-nya
+                        # hilang dari DB walau item sudah membawanya.
+                        "reasoning": _ou_blocked.get("reasoning")})
                 self.db.commit()
                 if _ou_eval:
                     logger.info(
@@ -2839,7 +2843,9 @@ class PredictionService:
                 from backend.services.ou_forward_evaluation_service import block_execution
                 block_execution(result, "OU_EVIDENCE_PERSISTENCE_FAILED")
                 self.db.query(Prediction).filter_by(match_id=match.id, prediction_type="over_under").update({
-                    "is_gated": True, "confidence": .52, "raw_confidence": .52, "execution_status": "UNAVAILABLE_OU_INTEGRITY"})
+                    "is_gated": True, "confidence": .52, "raw_confidence": .52,
+                    "execution_status": "OU_EVIDENCE_PERSISTENCE_FAILED",
+                    "reasoning": (result.get("over_under") or {}).get("reasoning")})
                 self.db.commit()
                 logger.warning("       [OU-FwdEval] execution blocked; entry snapshot failed: %s", _ou_eval_error)
             try:

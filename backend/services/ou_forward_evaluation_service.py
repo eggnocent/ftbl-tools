@@ -234,12 +234,26 @@ def settle_finished_evaluations(db: Session, *, limit: int | None = None) -> dic
 
 
 def block_execution(result, reason):
-    """Fail closed without offering a legacy O/U Best Bet fallback."""
+    """Fail closed without offering a legacy O/U Best Bet fallback.
+
+    `reason` dipakai apa adanya sebagai `execution_status` — konvensi yang sama
+    dengan AH (`MISSING_ALLOWED_EXACT_QUOTE`) dan O/U non-kanonik
+    (`INVALID_CANONICAL_OU_DISTRIBUTION`). Sebelumnya semua sebab ditulis sebagai
+    satu string tetap `UNAVAILABLE_OU_INTEGRITY`, sehingga dari baris DB tak bisa
+    dibedakan: kuotasi hilang, quote pra-kickoff, anchor, atau snapshot replay yang
+    gagal — audit 2026-10-14 kehilangan sebabnya persis karena ini.
+    """
     item = result.get('over_under')
     if not isinstance(item, dict):
         return
     item.update(gated=True, gate_reason=reason, best_bet_eligible=False, bb_excluded=True, confidence=.52, raw_confidence=.52,
-                economics_status='UNAVAILABLE_OU_INTEGRITY', execution_status='UNAVAILABLE_OU_INTEGRITY')
+                economics_status=reason, execution_status=reason)
+    # Alasan juga ditulis ke `reasoning` (kolom yang dipersist ke DB): `execution_status`
+    # pada baris prediksi bisa ditimpa jalur lain, sedangkan `reasoning` dibaca audit.
+    marker = f'[GATED: {reason}]'
+    reasoning = item.get('reasoning') if isinstance(item.get('reasoning'), str) else ''
+    if marker not in reasoning:
+        item['reasoning'] = f'{reasoning} {marker}'.strip()
     for key in ('python_expected_return', 'python_fair_odds', 'python_price_edge', 'robust_ev', 'market_candidate_id'):
         item[key] = None
     result['bb_excluded_markets'] = sorted(set(result.get('bb_excluded_markets') or []) | {'over_under'})
@@ -256,9 +270,19 @@ def enforce_entry_contract(result, match, market_odds, *, captured_at=None):
     try:
         line, direction = float(item['line']), item['prediction']
         p = probability((result.get('poisson_probs') or {}).get('total_distribution'), direction, line)
-        if item.get('model_probability') is None or not math.isfinite(float(item['model_probability'])) or abs(float(item['model_probability']) - p) > 1e-12:
+        # Yang diverifikasi adalah probabilitas KANONIK, bukan `model_probability`:
+        # jalur produksi sengaja memasang OU market anchor pada `model_probability`
+        # (market_service, "Anchor dipasang DI SINI JUGA") agar `model_pct` sepakat
+        # dengan `edge`. Membandingkan angka ter-anchor terhadap distribusi mentah
+        # membuat SETIAP pick ter-anchor diblokir palsu — dan karena λ anchor hanya
+        # <1 di produksi (OU_MARKET_ANCHOR_LAMBDA=0.5, default modul 1.0), tak ada
+        # test yang pernah melihatnya.
+        canonical = (item.get('settlement_probabilities') or {}).get('win')
+        if canonical is None:
+            canonical = item.get('model_probability')
+        if canonical is None or not math.isfinite(float(canonical)) or abs(float(canonical) - p) > 1e-12:
             raise ValueError('CANONICAL_OU_PROBABILITY_MISMATCH')
-    except (ValueError, TypeError, KeyError) as exc:
+    except (ValueError, TypeError, KeyError):
         block_execution(result, 'INVALID_CANONICAL_OU_PROBABILITY')
         return 'INVALID_CANONICAL_OU_PROBABILITY'
     quote = _exact_totals_quote(market_odds, line, direction)

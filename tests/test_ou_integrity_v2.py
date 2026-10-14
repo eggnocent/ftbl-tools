@@ -49,7 +49,13 @@ def inputs():
         'fetched_at': '2026-09-05T17:00:00Z'}, h2h=[], turn1_verdict='', home_team='A', away_team='B')
 
 
-def test_selector_canonical_probability_is_independent_of_display_smile_and_survives_flip():
+def test_selector_canonical_probability_is_independent_of_display_smile_and_survives_flip(monkeypatch):
+    from backend.services import market_service as ms
+    # λ dipatok 1.0 (anchor mati) supaya yang diuji memang probabilitas KANONIK.
+    # Tanpa pin ini, test bergantung pada OU_MARKET_ANCHOR_LAMBDA yang di-set .env
+    # (0.5 di produksi) — dan `model_probability` yang ter-anchor <1 memang sengaja
+    # tidak sama dengan angka kanonik (lihat market_service "Anchor dipasang DI SINI JUGA").
+    monkeypatch.setattr(ms, '_OU_MARKET_ANCHOR_LAMBDA_CFG', 1.0)
     kwargs = inputs()
     kwargs['poisson_data']['ou_table'] = {'2.5': 99.0, '3.5': 99.0}
     selected = _python_select_markets(**kwargs)['over_under']
@@ -262,6 +268,76 @@ def test_entry_guard_blocks_ou_after_kickoff_even_with_an_old_valid_quote():
     assert reason == 'EXCLUDED_NOT_PRE_KICKOFF'
     assert result['best_bet'] is None
     assert not result['over_under']['best_bet_eligible']
+    # Sebab gate harus terbaca dari data yang dipersist — alasan spesifiknya, bukan
+    # satu string tetap yang menyembunyikan kuotasi/pra-kickoff/anchor/snapshot.
+    assert result['over_under']['execution_status'] == 'EXCLUDED_NOT_PRE_KICKOFF'
+    assert result['over_under']['gate_reason'] == 'EXCLUDED_NOT_PRE_KICKOFF'
+    assert '[GATED: EXCLUDED_NOT_PRE_KICKOFF]' in result['over_under']['reasoning']
+
+
+def test_entry_contract_verifies_canonical_probability_not_anchored_value(monkeypatch):
+    """λ anchor <1 (produksi) menggeser `model_probability`; kontrak tak boleh memblokir.
+
+    Bug produksi 2026-10-14: 5/5 pick O/U diblokir karena `model_probability`
+    (ter-anchor) dibandingkan dengan probabilitas kanonik dari `total_distribution`.
+    λ anchor hanya <1 di produksi (OU_MARKET_ANCHOR_LAMBDA=0.5), jadi suite ini tak
+    pernah melihatnya.
+    """
+    from types import SimpleNamespace
+    from backend.services import market_service as ms
+    from backend.services.ou_forward_evaluation_service import enforce_entry_contract
+    monkeypatch.setattr(ms, '_OU_MARKET_ANCHOR_LAMBDA_CFG', 0.5)
+    kwargs = inputs()
+    result = ms._python_select_markets(**kwargs)
+    result['poisson_probs'] = kwargs['poisson_data']
+    ou = result['over_under']
+    canonical = ou['settlement_probabilities']['win']
+    # Inilah kondisi yang dulu memicu blokir palsu: `model_probability` bergeser
+    # dari probabilitas kanonik lebih dari toleransi kontrak (1e-12).
+    assert abs(ou['model_probability'] - canonical) > 1e-12
+    assert ou['model_probability'] == pytest.approx(0.5 * canonical + 0.5 * 0.5)
+    captured = UTC_KO - timedelta(minutes=30)          # pra-kickoff, setelah quote
+    assert enforce_entry_contract(
+        result, SimpleNamespace(match_date=KO), kwargs['market_odds'], captured_at=captured) == 'VALID'
+    # `block_execution` menimpa `execution_status` dengan alasannya — nilai yang tetap
+    # `EXECUTABLE` membuktikan kontrak tidak memblokir.
+    assert ou['execution_status'] == 'EXECUTABLE'
+    assert 'INVALID_CANONICAL_OU_PROBABILITY' not in (ou.get('reasoning') or '')
+
+
+def test_entry_contract_blocks_when_canonical_probability_drifts_from_distribution():
+    from types import SimpleNamespace
+    from backend.services.ou_forward_evaluation_service import enforce_entry_contract
+    kwargs = inputs()
+    result = _python_select_markets(**kwargs)
+    result['poisson_probs'] = kwargs['poisson_data']
+    result['best_bet'] = {'market': 'over_under'}
+    ou = result['over_under']
+    ou['settlement_probabilities'] = dict(
+        ou['settlement_probabilities'], win=ou['settlement_probabilities']['win'] - .05)
+    reason = enforce_entry_contract(result, SimpleNamespace(match_date=KO), kwargs['market_odds'],
+                                    captured_at=UTC_KO - timedelta(minutes=30))
+    assert reason == 'INVALID_CANONICAL_OU_PROBABILITY'
+    assert ou['gated'] and not ou['best_bet_eligible']
+    assert ou['execution_status'] == 'INVALID_CANONICAL_OU_PROBABILITY'
+    assert ou['gate_reason'] == 'INVALID_CANONICAL_OU_PROBABILITY'
+    assert '[GATED: INVALID_CANONICAL_OU_PROBABILITY]' in ou['reasoning']
+    assert result['best_bet'] is None
+
+
+def test_entry_contract_still_fails_closed_without_settlement_probabilities():
+    """Item lama tanpa `settlement_probabilities` → fallback ke `model_probability`."""
+    from types import SimpleNamespace
+    from backend.services.ou_forward_evaluation_service import enforce_entry_contract
+    kwargs = inputs()
+    result = _python_select_markets(**kwargs)
+    result['poisson_probs'] = kwargs['poisson_data']
+    ou = result['over_under']
+    ou.pop('settlement_probabilities')
+    ou['model_probability'] = float(ou['model_probability']) + .05
+    assert enforce_entry_contract(result, SimpleNamespace(match_date=KO), kwargs['market_odds'],
+                                  captured_at=UTC_KO - timedelta(minutes=30)) == 'INVALID_CANONICAL_OU_PROBABILITY'
+    assert ou['gated']
 
 
 @pytest.mark.parametrize('rule', ['cup_dampen', 'cup_venue_blend'])
