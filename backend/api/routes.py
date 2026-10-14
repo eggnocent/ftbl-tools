@@ -7672,8 +7672,17 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
             for _bucket in ("overall_xg", "home_xg", "away_xg"):
                 if 0 < len(xg.get(_bucket, [])) < _n:
                     thin_xg_suppressed += 1
-            ts.sc_xg_per_match  = _avg(xg.get("overall_xg", []),  _n)
-            ts.sc_xga_per_match = _avg(xg.get("overall_xga", []), _n)
+            # `sc_*` juga ditulis NON-DESTRUKTIF. Dulu `_avg()` mengembalikan None
+            # saat sampel < `_n`, lalu menulisnya → MENGHAPUS nilai sah yang berasal
+            # dari sumber lain (mis. scrape season-stats / run match-xg sebelumnya).
+            # Terukur 2026-10-14: satu run `compute-xg-all` menghapus 8+ nilai
+            # `sc_xg_per_match` Tier B dan menjatuhkan coverage SuperLiga
+            # (OFK Beograd, cuma 1 laga ber-xG) dari 100% → 92.9%.
+            _sc_xg, _sc_xga = _avg(xg.get("overall_xg", []), _n), _avg(xg.get("overall_xga", []), _n)
+            if _sc_xg is not None:
+                ts.sc_xg_per_match = _sc_xg
+            if _sc_xga is not None:
+                ts.sc_xga_per_match = _sc_xga
             # Kolom venue punya BEBERAPA penulis (match-stats Sofascore di sini, plus
             # TSDL/Understat/WhoScored di jalur lain). Menulis `None` saat sampel
             # tipis akan MENGHAPUS nilai sah dari penulis lain — jadi venue hanya
