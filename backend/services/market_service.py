@@ -4699,28 +4699,15 @@ def _python_select_markets(
         result_btts["confidence"] = conf_btts
         logger.info(f"[PySelect] Data-poor league '{match_league}' → all conf capped 0.62")
 
-    # ── Early-Season Cap ──
-    # Marttinen (2001): parameter model tidak stabil sebelum pekan ke-10 musim.
-    # Jika salah satu tim belum memainkan ≥10 pertandingan di musim ini,
-    # cap semua confidence ke 0.60 untuk mencerminkan ketidakpastian model.
     _min_matches = min(
         x for x in [n_home_matches, n_away_matches] if x is not None
     ) if (n_home_matches is not None or n_away_matches is not None) else None
-    if _min_matches is not None and _min_matches < 10:
-        conf_1x2  = min(conf_1x2,  0.60)
-        conf_ou   = min(conf_ou,   0.60)
-        conf_ah   = min(conf_ah,   0.60)
-        conf_eu   = min(conf_eu,   0.60)
-        conf_btts = min(conf_btts, 0.60)
-        result_1x2["confidence"] = conf_1x2
-        result_ou["confidence"]  = conf_ou
-        result_ah["confidence"]  = conf_ah
-        result_eu["confidence"]  = conf_eu
-        result_btts["confidence"] = conf_btts
-        logger.info(
-            f"[PySelect] Early-season cap: min_matches={_min_matches} < 10 "
-            f"(home={n_home_matches}, away={n_away_matches}) → all conf capped 0.60"
-        )
+    # ── Early-Season Cap (0.60) ── DIHAPUS 2026-10-14.
+    # Dulu `min_matches < 10` men-cap SEMUA confidence ke 0.60 (Marttinen 2001).
+    # Dicabut bersama gerbang "minimal 10 laga" yang lain supaya konsisten dengan
+    # data-quality (kini tak lagi menurunkan tier untuk sampel 5-9 laga) — dan
+    # supaya confidence berhenti "berbohong" di bawah label tier HIGH.
+    # `_min_matches` TETAP dihitung: NT-cap di bawah masih memakainya.
 
     # ── NT Competition Cap (Dynamic) ──
     # Tiered cap berdasarkan data quality: min(n_home, n_away) + shots availability.
@@ -4792,8 +4779,7 @@ def _python_select_markets(
     _dc_src = "mkt" if _dc_imp is not None else "model"
     conf_dc = _calibrate_confidence(_dc_mpct, edge=(_dc_edge or 0.0), market="double_chance")
     # warisi cap induk (DC turunan 1x2 — jangan lebih PD dari 1x2)
-    if _min_matches is not None and _min_matches < 10:
-        conf_dc = min(conf_dc, 0.60)
+    # (cap early-season 0.60 dihapus 2026-10-14; NT-cap di bawah tetap berlaku)
     if _nt_cap is not None:
         conf_dc = min(conf_dc, _nt_cap)
     # FIX audit #9 (moderate, 2026-07-03): DC dulu satu-satunya market yang lolos
@@ -5985,15 +5971,14 @@ def _python_select_markets(
 
     # ── Re-enforce hard caps after calibration ──────────────────────────────────
     # Platt/hand-tuned calibration bisa override hard epistemic caps
-    # (NT=0.57, early-season=0.60, data-poor=0.62) yang sudah di-set sebelumnya.
-    # Re-apply di sini agar nilai final tetap menghormati batas tersebut.
+    # (NT tier-cap, data-poor=0.62) yang sudah di-set sebelumnya. Re-apply di sini
+    # agar nilai final tetap menghormati batas tersebut.
+    # (cap early-season=0.60 DIHAPUS 2026-10-14 bersama gerbang "minimal 10 laga".)
     _hard_cap_val: float | None = None
     if _nt_cap is not None:
         _hard_cap_val = _nt_cap
     elif _is_data_poor:
         _hard_cap_val = 0.62
-    elif _min_matches is not None and _min_matches < 10:
-        _hard_cap_val = 0.60
     if _hard_cap_val is not None:
         for _hres in [result_1x2, result_ou, result_ah, result_eu, result_btts, result_double_chance]:
             if _hres.get("confidence", 0) > _hard_cap_val:
