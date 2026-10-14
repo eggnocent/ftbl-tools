@@ -3493,7 +3493,10 @@ def predict_match(
         if var_away and _pre_a > 0 and lam_away >= var_away:
             var_away = round(var_away * lam_away / _pre_a, 3)
 
-    # n_matches: minimum matches kedua tim → gate NB jika < 10 (variance tidak stabil)
+    # n_matches: minimum matches kedua tim — diteruskan ke ensemble sebagai konteks.
+    # Ambang `n_matches < 10` yang dulu mematikan NB DIHAPUS 2026-10-14 (kebijakan
+    # operator: pakai xG/xGA musim berjalan apa adanya); kelayakan NB kini murni
+    # ditentukan datanya — `_nb_params` menolak variance ≤ mean.
     _n_mp_home = home_stats.get("matches_played") or None
     _n_mp_away = away_stats.get("matches_played") or None
     _n_min_matches = (

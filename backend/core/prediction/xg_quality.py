@@ -44,8 +44,10 @@ def assess_xg_evidence(stats: dict, side: str, *, minimum_matches: int) -> dict:
     if uses_local:
         if sample is not None and sample < minimum_matches:
             (advisory if prior_backed else blocking).append(f"{code}_SAMPLE_TOO_SMALL")
-        elif sample is not None and sample < 10:
-            advisory.append(f"{code}_SAMPLE_LIMITED")
+        # Advisory `_SAMPLE_LIMITED` (sample < 10) DIHAPUS 2026-10-14: keputusan
+        # operator agar xG/xGA musim berjalan dipakai apa adanya tanpa ambang
+        # minimal laga. Blokir `SAMPLE_TOO_SMALL` (< `minimum_matches`) TETAP —
+        # itu penjaga kelayakan, bukan label awal-musim.
         if coverage is not None and coverage < OFFEFF_MIN_XG_COVERAGE_RATIO:
             advisory.append(f"{code}_COVERAGE_LOW")
         if age is not None and age > XG_STALE_DAYS:

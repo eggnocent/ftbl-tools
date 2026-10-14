@@ -143,8 +143,10 @@ def _compute_ensemble_markets(
     - NT:     55% NB + 45% Poisson — compromise between league and cup (mixed group/knockout).
     Dixon-Coles correction diterapkan setelah ensemble untuk adjust low-scoring cells.
 
-    n_matches: minimum matches kedua tim — jika < 10, NB dinonaktifkan (Marttinen 2001:
-               variance estimate dari < 10 match tidak stabil, SE(var) ≈ var × √(2/(n-1))).
+    n_matches: minimum matches kedua tim. TIDAK lagi mematikan NB: kelayakannya
+               ditentukan variance itu sendiri (`_nb_params` menolak variance ≤ mean).
+               Ambang `< 10` dihapus 2026-10-14 (kebijakan operator: pakai xG/xGA
+               musim berjalan apa adanya, tanpa minimal laga).
     is_nt: True untuk national team matches — uses intermediate NB weight and DC rho.
     """
     lam_home = _validate_lambda(lam_home, name="lambda_home")
@@ -162,12 +164,10 @@ def _compute_ensemble_markets(
     nb_params_home = _nb_params(lam_home, var_home) if var_home is not None else None
     nb_params_away = _nb_params(lam_away, var_away) if var_away is not None else None
     use_nb = nb_params_home is not None and nb_params_away is not None
-    if use_nb and n_matches is not None and n_matches < 10:
-        use_nb = False
-        _logger.debug(
-            f"[Ensemble] NB disabled: n_matches={n_matches} < 10 "
-            f"(variance estimate tidak stabil, Marttinen 2001)"
-        )
+    # Ambang `n_matches < 10` DIHAPUS 2026-10-14 (keputusan operator): xG/xGA musim
+    # berjalan dipakai apa adanya tanpa minimal laga. Penjaga yang tersisa adalah
+    # sifat datanya sendiri — `_nb_params` menolak variance ≤ mean (non-overdispersed
+    # → Poisson), jadi hanya overdispersion nyata yang mengaktifkan NB.
 
     home_pmfs = [lambda k: _poisson_prob(k, lam_home)]
     away_pmfs = [lambda k: _poisson_prob(k, lam_away)]

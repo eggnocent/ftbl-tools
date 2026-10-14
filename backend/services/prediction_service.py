@@ -6235,9 +6235,10 @@ class PredictionService:
             ) > 0:
                 issues.append("baseline xG musim lalu adalah estimate non-goal (confidence haircut aktif)")
                 tier = "medium"
-            if mp_min < 10:
-                issues.append(f"sampel kecil (min matches_played={mp_min})")
-                tier = "medium"
+            # Ambang `mp_min < 10` -> MEDIUM DIHAPUS 2026-10-14 (keputusan operator):
+            # xG/xGA musim berjalan dipakai apa adanya tanpa minimal laga. Penjaga
+            # yang tersisa adalah `mp_min < 5` (sampel sangat kecil -> LOW) di atas.
+
             blend_sources = {
                 (home_stats.get("seasonal_blend") or {}).get("prior_source"),
                 (away_stats.get("seasonal_blend") or {}).get("prior_source"),

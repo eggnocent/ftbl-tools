@@ -117,11 +117,21 @@ def test_mature_season_unaffected_by_new_logic():
 
 
 @pytest.mark.parametrize("mp", [5, 7, 9])
-def test_small_but_not_tiny_sample_still_medium(mp):
-    """Cabang `mp_min < 10` (MEDIUM) tak boleh ikut hilang."""
+def test_small_but_not_tiny_sample_no_longer_downgrades(mp):
+    """Ambang `mp_min < 10` → MEDIUM DIHAPUS 2026-10-14 (keputusan operator:
+    xG/xGA musim berjalan dipakai apa adanya, tanpa minimal laga). Sampel 5-9 laga
+    tak lagi menurunkan tier dan tak lagi menandai "sampel kecil"."""
     dq = _assess(_stats(mp), _stats(mp))
-    assert dq["tier"] == "medium"
-    assert any("sampel kecil" in i for i in dq["issues"])
+    assert dq["tier"] == "high"
+    assert not any("sampel kecil" in i for i in dq["issues"])
+
+
+@pytest.mark.parametrize("mp", [1, 3])
+def test_tiny_sample_guard_is_kept(mp):
+    """Penjaga `mp_min < 5` (LOW) TETAP — itu kelayakan, bukan label awal musim."""
+    dq = _assess(_stats(mp), _stats(mp))
+    assert dq["tier"] == "low"
+    assert any("sampel sangat kecil" in i for i in dq["issues"])
 
 
 def test_blend_rescue_does_not_upgrade_to_high():
