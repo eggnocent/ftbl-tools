@@ -548,6 +548,11 @@ def test_legacy_projection_preserves_source_neutral_fields_and_adds_provenance()
             "goals_for": 50,
             "sc_xg_per_match": 9.9,
             "ws_features": {"raw": True},
+            # Varians dihitung dari SKOR (source-neutral) → harus BERTAHAN;
+            # kalau ikut dibuang, arm Negative-Binomial mati diam-diam.
+            "var_goals_home": 1.5,
+            "var_goals_away": 1.2,
+            "var_goals_overall": 1.4,
         },
         {
             "rest_days": 4,
@@ -560,6 +565,9 @@ def test_legacy_projection_preserves_source_neutral_fields_and_adds_provenance()
 
     assert home["rest_days"] == 6
     assert away["rest_days"] == 4
+    assert home["var_goals_home"] == 1.5
+    assert home["var_goals_away"] == 1.2
+    assert home["var_goals_overall"] == 1.4
     assert home["xg_home_pm"] == 1.7
     assert away["xg_away_pm"] == 1.1
     for provider_key in (

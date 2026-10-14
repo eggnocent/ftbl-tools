@@ -405,6 +405,29 @@ def _drop_zero_xg_sentinels(d: dict) -> list[str]:
     return dropped
 
 
+# Label provenance yang mengisi `stats_source` alih-alih nama kompetisi.
+_ARBITRATED_SOURCE_PREFIXES = ("arbitrated:", "diagnostic:")
+
+
+def effective_stats_league(stats: dict, match_league: str | None) -> str:
+    """Kompetisi ASAL stats, sadar label provenance arbitrase.
+
+    Setelah arbitrase sumber aktif, `stats_source` berisi label provenance
+    (`arbitrated:<provider>`, `diagnostic:<arm>`), BUKAN nama kompetisi. Label
+    itu bukan jawaban atas "kompetisi mana", jadi jatuh ke `stats_competition`
+    lalu `league`, dan terakhir ke liga laga. Dipakai dua pembaca yang dulu
+    menafsirkannya sendiri-sendiri: agregat PIT (`_seasonal_observed_rates`) dan
+    penilaian data-quality — yang kedua sempat menandai stats satu-liga sebagai
+    "dari kompetisi lain" hanya karena labelnya `arbitrated:*`.
+    """
+    raw = str(stats.get("stats_source") or "")
+    if raw.startswith(_ARBITRATED_SOURCE_PREFIXES):
+        return str(
+            stats.get("stats_competition") or stats.get("league") or match_league or ""
+        )
+    return raw or str(match_league or "")
+
+
 def _xg_or_none(value):
     """Nilai xG legacy valid hanya bila > 0 (0.0 = sentinel kosong)."""
     return value if value is not None and value > 0 else None
@@ -5587,9 +5610,7 @@ class PredictionService:
         # (terukur match 48715 Copa do Brasil: xG 0.79 → None, λ → default 1.3).
         # Musimnya ikut kompetisi asal juga: kalender Brasil "2026" ≠ "2026-2027"
         # yang di-resolve dari nama cup.
-        stats_league = str(stats.get("stats_source") or "") or match.league
-        if stats_league.startswith(("arbitrated:", "diagnostic:")):
-            stats_league = stats.get("stats_competition") or stats.get("league") or match.league
+        stats_league = effective_stats_league(stats, match.league)
         season_for_stats = (
             match_season
             if stats_league == match.league and match_season
@@ -6159,8 +6180,10 @@ class PredictionService:
         has_var = bool(home_stats.get("var_goals_home") or home_stats.get("var_goals_overall")) and \
                   bool(away_stats.get("var_goals_away") or away_stats.get("var_goals_overall"))
         has_odds = market_odds is not None
-        src_mismatch = (home_stats.get("stats_source") not in (None, "", league)) or \
-                       (away_stats.get("stats_source") not in (None, "", league))
+        src_mismatch = (
+            effective_stats_league(home_stats, league) != league
+            or effective_stats_league(away_stats, league) != league
+        )
 
         tier = "high"
         if _lam_placeholder and not _dc_rescued:

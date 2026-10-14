@@ -239,9 +239,14 @@ LEGACY_TEAM_STAT_EVIDENCE_KEYS: Final[frozenset[str]] = frozenset(
         "clean_sheets",
         "clean_sheet_pct",
         "dribbles_pm",
-        "var_goals_home",
-        "var_goals_away",
-        "var_goals_overall",
+        # CATATAN: `var_goals_*` SENGAJA TIDAK ada di sini. Varians dihitung dari
+        # SKOR (bukan metrik milik provider — lihat komentar yang sama di
+        # `tests/test_venue_xg_min_sample.py`), dan arbitrase sumber tak punya
+        # konsep varians. Memasukkannya ke daftar "governed" membuat proyeksi
+        # tertutup MEMBUANG-nya → arm Negative-Binomial mati diam-diam
+        # (terukur 2026-10-14 saat mode=full: DQ "variance absen — NB off,
+        # Poisson murni"). Ia harus ikut kelas field source-neutral seperti
+        # `rest_days`.
         "avg_red_cards",
         "aerial_win_rate",
         "box_shot_rate",
