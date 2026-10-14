@@ -3966,15 +3966,72 @@ def _run_sofascore_full_flow(league: str, season: str | None):
         logger.error(f"[API] Full flow failed: {e}", exc_info=True)
 
 
-@router.post("/scrape/sofascore/compute-xg-all")
-def compute_xg_all_leagues(db: Session = Depends(get_db), season: str | None = None):
+def _leagues_for_tier(tier: str) -> list[str]:
+    """Daftar liga untuk satu tier ('A'|'B'|'C'). 400 bila tier tak dikenal."""
+    token = (tier or "").strip().upper()
+    if token == "A":
+        from backend.scraper.espn import TIER_A_LEAGUES
+
+        return list(TIER_A_LEAGUES)
+    if token in ("B", "C"):
+        return _tier_league_list(token)
+    raise HTTPException(status_code=400, detail="tier harus 'A', 'B', atau 'C'")
+
+
+def _select_xg_recompute_leagues(
+    available: list[str],
+    *,
+    leagues: str | None = None,
+    tier: str | None = None,
+) -> tuple[list[str], list[str], str]:
+    """Pilih liga mana yang di-recompute; `leagues`/`tier` mempersempit cakupan.
+
+    Mengembalikan `(selected, unknown, scope)`.
+      - `unknown` = liga yang diminta tapi TIDAK punya MatchStatistics ber-xG di DB
+        (dilaporkan apa adanya, bukan error — datanya memang belum ada).
+      - `scope` = "leagues" | "tier:A" | "all".
     """
-    Aggregate xG venue split + var_goals dari MatchStatistics → TeamStats
-    untuk semua liga yang sudah punya data di MatchStatistics.
+    requested: list[str] | None = None
+    scope = "all"
+    if leagues:
+        requested = [item.strip() for item in leagues.split(",") if item.strip()]
+        scope = "leagues"
+    if tier:
+        tier_leagues = _leagues_for_tier(tier)
+        # Tier dan daftar liga boleh dipakai bersamaan: irisan keduanya.
+        requested = (
+            tier_leagues if requested is None
+            else [name for name in requested if name in set(tier_leagues)]
+        )
+        scope = f"tier:{(tier or '').strip().upper()}"
+    if requested is None:
+        return sorted(available), [], scope
+    known = set(available)
+    selected = sorted(name for name in set(requested) if name in known)
+    unknown = sorted(name for name in set(requested) if name not in known)
+    return selected, unknown, scope
+
+
+@router.post("/scrape/sofascore/compute-xg-all")
+def compute_xg_all_leagues(
+    db: Session = Depends(get_db),
+    season: str | None = None,
+    leagues: str | None = None,
+    tier: str | None = None,
+):
+    """
+    Aggregate xG venue split + var_goals dari MatchStatistics → TeamStats.
     Tidak scrape apapun — hanya recompute dari data yang sudah ada.
+
+    Default (tanpa filter) menyapu SEMUA liga yang punya MatchStatistics ber-xG —
+    puluhan liga sekaligus. Untuk pemakaian rutin, batasi cakupannya:
+      - `leagues`: nama liga dipisah koma, mis. `?leagues=Championship,Serie A`
+      - `tier`: "A" | "B" | "C", mis. `?tier=A` (dipakai untuk mengisi var_goals
+        Tier A yang tidak punya alur batch sendiri)
+
     season: window musim (mis. "2025-2026"). None = musim berjalan per liga.
     """
-    leagues = [
+    available = [
         row[0] for row in
         db.query(Match.league)
         .join(MatchStatistics, Match.id == MatchStatistics.match_id)
@@ -3982,18 +4039,32 @@ def compute_xg_all_leagues(db: Session = Depends(get_db), season: str | None = N
         .distinct()
         .all()
     ]
-    if not leagues:
-        return {"message": "Tidak ada MatchStatistics dengan xG di DB", "leagues": [], "teams_updated": 0}
+    selected, unknown, scope = _select_xg_recompute_leagues(
+        available, leagues=leagues, tier=tier
+    )
+    if not selected:
+        return {
+            "message": "Tidak ada liga yang cocok untuk di-recompute",
+            "leagues": [], "teams_updated": 0,
+            "unknown_leagues": unknown, "scope": scope,
+        }
 
     total = 0
     results = {}
-    for league in sorted(leagues):
+    for league in selected:
         n = _compute_venue_xg_from_stats(league, db, season=season)
         results[league] = n
         total += n
         logger.info(f"[ComputeXG] {league}: {n} teams updated")
 
-    return {"leagues_processed": len(leagues), "teams_updated": total, "detail": results, "season": season}
+    return {
+        "leagues_processed": len(selected),
+        "teams_updated": total,
+        "detail": results,
+        "season": season,
+        "scope": scope,
+        "unknown_leagues": unknown,
+    }
 
 
 @router.post("/scrape/sofascore/{match_id}")
