@@ -361,6 +361,28 @@ def resolve_whoscored_lambda_pair(
         away_xga if away_xga is not None else overall_xga,
     )
 
+
+def gate_whoscored_venue_by_sample(
+    xg_home, xg_away, xga_home, xga_away, home_apps, away_apps, min_matches: int,
+) -> tuple[tuple, list[str]]:
+    """Nol-kan split venue WhoScored yang sampel per-venue-nya < `min_matches`.
+
+    Mengembalikan `((xg_home, xg_away, xga_home, xga_away), venue_ditahan)`.
+    Nilai yang di-None-kan TIDAK dibuang dari rantai λ: `resolve_whoscored_lambda_pair`
+    akan memakai baseline overall untuk venue itu. Dipisah sebagai fungsi murni
+    supaya gerbangnya bisa diuji tanpa merakit `TeamStats`/DB.
+    """
+    dropped: list[str] = []
+    if int(home_apps or 0) < min_matches:
+        if xg_home is not None or xga_home is not None:
+            dropped.append("home")
+        xg_home = xga_home = None
+    if int(away_apps or 0) < min_matches:
+        if xg_away is not None or xga_away is not None:
+            dropped.append("away")
+        xg_away = xga_away = None
+    return (xg_home, xg_away, xga_home, xga_away), dropped
+
 # Sampel minimum sebelum agregat PIT boleh diterbitkan sebagai RATE MUSIM
 # (`xg_home_pm` dkk), berbeda dari ambang L5 di atas walau nilainya sama:
 # yang satu jendela 5-laga, yang satu rata-rata musim-sampai-kini. Disatukan
@@ -5058,6 +5080,10 @@ class PredictionService:
             "ws_xga_home_pm":         getattr(stats, "ws_xga_home_pm",         None),
             "ws_xg_away_pm":          getattr(stats, "ws_xg_away_pm",          None),
             "ws_xga_away_pm":         getattr(stats, "ws_xga_away_pm",         None),
+            # Sampel per-venue: dipakai menyaring split venue di jalur legacy
+            # (dulu ditulis tapi tak pernah dibaca).
+            "ws_xg_home_apps":        getattr(stats, "ws_xg_home_apps",        None),
+            "ws_xg_away_apps":        getattr(stats, "ws_xg_away_apps",        None),
             # Bug fix — var_goals (kritikal untuk NegBinomial)
             "var_goals_home":         getattr(stats, "var_goals_home",         None),
             "var_goals_away":         getattr(stats, "var_goals_away",         None),
@@ -5150,6 +5176,20 @@ class PredictionService:
         _ws_xg_away = _xg_or_none(d.get("ws_xg_away_pm"))
         _ws_xga_home = _xg_or_none(d.get("ws_xga_home_pm"))
         _ws_xga_away = _xg_or_none(d.get("ws_xga_away_pm"))
+        # Split venue WhoScored hanya diterbitkan bila sampel per-venue cukup.
+        # `ws_xg_home_apps`/`ws_xg_away_apps` selama ini DITULIS tapi tak pernah
+        # dibaca, sehingga rata-rata 1-2 laga venue bisa lolos ke λ lewat gerbang
+        # overall `ws_xg_apps >= 2`. Ambangnya memakai dial yang sama dengan jalur
+        # tulis kolom (`VENUE_XG_MIN_MATCHES`); venue yang ditahan tidak dibuang —
+        # `resolve_whoscored_lambda_pair` memakai baseline overall untuknya.
+        _ws_venue_min = _MIN_CURRENT_XG_MATCHES_FOR_RATE
+        (
+            _ws_xg_home, _ws_xg_away, _ws_xga_home, _ws_xga_away,
+        ), _ws_venue_dropped = gate_whoscored_venue_by_sample(
+            _ws_xg_home, _ws_xg_away, _ws_xga_home, _ws_xga_away,
+            d.get("ws_xg_home_apps"), d.get("ws_xg_away_apps"),
+            _ws_venue_min,
+        )
         _use_current_tier_a_whoscored = (
             stats.league in TIER_A_LEAGUES
             and stats.league == league
@@ -5181,6 +5221,13 @@ class PredictionService:
                 "(xG=%.3f xGA=%.3f n=%s)",
                 team_name, stats.league, d.get("season"), _ws_xg, _ws_xga, _ws_apps,
             )
+            if _ws_venue_dropped:
+                logger.info(
+                    "       [XGSource] %s [%s %s] venue WhoScored DITAHAN (%s): "
+                    "sampel venue < %d laga → λ pakai baseline overall",
+                    team_name, stats.league, d.get("season"),
+                    ",".join(_ws_venue_dropped), _ws_venue_min,
+                )
 
         # Sofascore aggregates remain a fallback for other tiers and when a
         # valid current-season Tier-A WhoScored pair is unavailable.
