@@ -78,6 +78,26 @@ VERIFIED_MANUAL_MERGES: tuple[ManualMerge, ...] = (
         ),
         drop_aliases_on_survivor=("Fortaleza",),
     ),
+    ManualMerge(
+        survivor_id=1621, loser_id=1191,
+        reason=(
+            "SC Heerenveen (Belanda) terdaftar dua kali: cid 1621 memegang 4 "
+            "pemetaan provider (whoscored/fotmob/espn×2) + team_stats 2025-2026 & "
+            "2026-2027 + 34 laga; cid 1191 memegang mapping sofascore:2964 + 70 "
+            "laga (label lama) + team_stats 2024-2025. Pemenang = pemetaan provider "
+            "terbanyak. Ditemukan lewat IDENTITY_CONFLICT coverage Tier A Eredivisie."
+        ),
+    ),
+    ManualMerge(
+        survivor_id=1616, loser_id=723,
+        reason=(
+            "Famalicao (Portugal) terdaftar dua kali: cid 1616 memegang 4 pemetaan "
+            "provider (whoscored/fotmob/espn×2) + team_stats 2025-2026 & 2026-2027 + "
+            "29 laga; cid 723 memegang mapping sofascore:49531 + 68 laga (label lama) "
+            "+ team_stats 2024-2025. Pemenang = pemetaan provider terbanyak. "
+            "Ditemukan lewat IDENTITY_CONFLICT coverage Tier A Primeira Liga."
+        ),
+    ),
 )
 
 # Nilai `country` yang BUKAN negara. Diturunkan dari data (`teams_canonical`
