@@ -37,7 +37,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def _stats(**over):
     base = {"xg_home_pm": 0.68, "xg_away_pm": 1.12, "xg_per_match": 1.29,
-            "xg_home_matches": 3, "xg_away_matches": 5}
+            "xg_home_matches": 3, "xg_away_matches": 5,
+            "var_goals_home_matches": 3, "var_goals_away_matches": 5}
     base.update(over)
     return base
 
@@ -158,7 +159,7 @@ def test_default_arm_in_subprocess_shrinks():
 
 
 def test_nb_variance_thin_venue_pulled_toward_overall():
-    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, xg_home_matches=4)
+    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, var_goals_home_matches=4)
     out = shrink_nb_variance(s, "home")
     assert out is not None and out["n"] == 4 and out["overall"] == 2.111
     assert s["var_goals_home"] == pytest.approx((4 * 1.667 + 8 * 2.111) / 12, abs=1e-4)
@@ -172,7 +173,7 @@ def test_nb_variance_zero_venue_is_not_a_special_path():
     Dulu nilai 0.0 falsy sehingga pembaca NB jatuh ke overall, sementara 1.667
     tidak — semantik yang bergantung pada truthiness, bukan pada bukti.
     """
-    s = _stats(var_goals_away=0.0, var_goals_overall=2.444, xg_away_matches=3)
+    s = _stats(var_goals_away=0.0, var_goals_overall=2.444, var_goals_away_matches=3)
     out = shrink_nb_variance(s, "away")
     assert out is not None
     assert s["var_goals_away"] == pytest.approx(8 * 2.444 / 11, abs=1e-4)
@@ -181,27 +182,28 @@ def test_nb_variance_zero_venue_is_not_a_special_path():
 
 def test_nb_variance_large_sample_barely_moves():
     """KONTROL: sampel besar hampir tak bergeser (shrinkage ≠ 'selalu pakai overall')."""
-    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, xg_home_matches=30)
+    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, var_goals_home_matches=30)
     shrunk = (30 * 1.667 + 8 * 2.111) / 38
     shrink_nb_variance(s, "home")
     assert s["var_goals_home"] == pytest.approx(shrunk, abs=1e-4)
     assert s["var_goals_home"] == pytest.approx(1.667, abs=0.10)   # dekat nilai venue
 
 
-def test_nb_variance_unknown_sample_count_falls_back_to_overall():
-    """Sampel venue tak tercatat (Tier A: venue-xG dari WhoScored) → pakai overall.
+def test_nb_variance_unknown_sample_count_is_untouched():
+    """Sampel tak tercatat → JANGAN menebak.
 
-    Menahan diri di sini membuat angka venue paling tak terpercaya yang menentukan
-    (kasus 49910: 1.667 mematikan NB vs λ 1.965).
+    Menukarnya dengan `var_goals_overall` adalah scope-mixing (terukur 49913:
+    var_goals_away 0.667 → 2.778). Sejak penulis varians mencatat
+    `var_goals_<side>_matches`, ketiadaan penghitung hanya berarti baris lama yang
+    belum di-backfill.
     """
-    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, xg_home_matches=None)
-    out = shrink_nb_variance(s, "home")
-    assert out is not None and out["n"] is None and out["fallback"] == "overall"
-    assert s["var_goals_home"] == 2.111
+    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, var_goals_home_matches=None)
+    assert shrink_nb_variance(s, "home") is None
+    assert s["var_goals_home"] == 1.667
 
 
 def test_nb_variance_unknown_count_with_equal_values_is_untouched():
-    s = _stats(var_goals_home=2.0, var_goals_overall=2.0, xg_home_matches=None)
+    s = _stats(var_goals_home=2.0, var_goals_overall=2.0, var_goals_home_matches=None)
     assert shrink_nb_variance(s, "home") is None
 
 
@@ -211,7 +213,7 @@ def test_nb_variance_missing_inputs_untouched():
 
 
 def test_nb_variance_already_equal_returns_none():
-    s = _stats(var_goals_home=2.0, var_goals_overall=2.0, xg_home_matches=4)
+    s = _stats(var_goals_home=2.0, var_goals_overall=2.0, var_goals_home_matches=4)
     assert shrink_nb_variance(s, "home") is None
 
 
@@ -225,7 +227,8 @@ def test_nb_variance_killswitch_leaves_venue_untouched():
     script = (
         "import sys; sys.path.insert(0, %r)\n"
         "from backend.core.prediction.venue_xg_shrink import shrink_nb_variance\n"
-        "s={'var_goals_home':1.667,'var_goals_overall':2.111,'xg_home_matches':4}\n"
+        "s={'var_goals_home':1.667,'var_goals_overall':2.111,"
+        "'var_goals_home_matches':4}\n"
         "shrink_nb_variance(s,'home'); print(round(s['var_goals_home'],4))\n" % REPO
     )
     for legacy, expected in ((True, 1.667), (False, round((4 * 1.667 + 8 * 2.111) / 12, 4))):

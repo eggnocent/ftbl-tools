@@ -5121,6 +5121,9 @@ class PredictionService:
             "var_goals_home":         getattr(stats, "var_goals_home",         None),
             "var_goals_away":         getattr(stats, "var_goals_away",         None),
             "var_goals_overall":      getattr(stats, "var_goals_overall",      None),
+            # Ukuran sampel varians venue — dipakai `shrink_nb_variance`.
+            "var_goals_home_matches": getattr(stats, "var_goals_home_matches", None),
+            "var_goals_away_matches": getattr(stats, "var_goals_away_matches", None),
             # Kartu (disiplin)
             "avg_yellow_cards":       getattr(stats, "avg_yellow_cards",       None),
             "avg_red_cards":          getattr(stats, "avg_red_cards",          None),

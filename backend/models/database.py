@@ -1042,6 +1042,11 @@ class TeamStats(Base):
     var_goals_home      = Column(Float, nullable=True)
     var_goals_away      = Column(Float, nullable=True)
     var_goals_overall   = Column(Float, nullable=True)
+    # Jumlah laga yang membentuk varians venue di atas. Tanpa ini, varians venue
+    # yang tipis tak bisa di-shrink (`shrink_nb_variance`) karena ukuran sampelnya
+    # tak diketahui → pembaca dulu jatuh ke `var_goals_overall` (scope-mixing).
+    var_goals_home_matches = Column(Integer, nullable=True)
+    var_goals_away_matches = Column(Integer, nullable=True)
 
     # Pressing intensity (Passes Per Defensive Action — makin kecil makin agresif)
     ppda                = Column(Float, nullable=True)
@@ -4014,6 +4019,8 @@ def init_db():
             ("team_stats",   "var_goals_home",         "REAL"),
             ("team_stats",   "var_goals_away",         "REAL"),
             ("team_stats",   "var_goals_overall",      "REAL"),
+            ("team_stats",   "var_goals_home_matches", "INTEGER"),
+            ("team_stats",   "var_goals_away_matches", "INTEGER"),
             ("team_stats",   "ppda",                    "REAL"),
             ("team_stats",   "accurate_passes_pm",      "REAL"),
             ("team_stats",   "sofascore_team_id",        "INTEGER"),

@@ -134,8 +134,8 @@ def shrink_venue_xg(stats: dict, side: str) -> dict | None:
 
 
 _NB_VAR_KEYS = {
-    "home": ("var_goals_home", "xg_home_matches"),
-    "away": ("var_goals_away", "xg_away_matches"),
+    "home": ("var_goals_home", "var_goals_home_matches"),
+    "away": ("var_goals_away", "var_goals_away_matches"),
 }
 
 
@@ -156,12 +156,11 @@ def shrink_nb_variance(stats: dict, side: str) -> dict | None:
     Aturan aman:
       - killswitch `VENUE_XG_SHRINK_LEGACY` aktif → venue apa adanya
       - `var_goals_<side>` atau `var_goals_overall` kosong → tak menyentuh
-      - jumlah sampel venue TIDAK TERCATAT (mis. Tier A: venue-xG dari WhoScored
-        sehingga `xg_<side>_matches` NULL) → pakai `var_goals_overall`. Menahan diri
-        di sini justru membuat angka venue yang paling tak terpercaya yang
-        menentukan (kasus 49910: 1,667 mematikan NB vs λ 1,965) — jadi jatuh ke
-        estimasi yang lebih penuh. Baris NT tak terpengaruh: `nt_service` tidak
-        menulis `var_goals_*` sama sekali.
+      - jumlah sampel venue TIDAK TERCATAT → tak menyentuh apa pun (JANGAN menebak).
+        Sejak `var_goals_<side>_matches` dicatat oleh penulis varians, ketiadaan
+        penghitung berarti baris lama yang belum di-backfill — dan menukarnya dengan
+        `var_goals_overall` adalah scope-mixing (terukur 49913: 0,667 → 2,778).
+        Baris NT tak terpengaruh: `nt_service` tidak menulis `var_goals_*`.
     """
     if VENUE_SHRINK_LEGACY:
         return None
@@ -182,19 +181,15 @@ def shrink_nb_variance(stats: dict, side: str) -> dict | None:
     except (TypeError, ValueError):
         return None
     raw_n = stats.get(count_key)
+    if raw_n is None:
+        # Sampel venue tak tercatat (baris lama / penulis lain) → JANGAN menebak.
+        return None
     try:
-        n = int(raw_n) if raw_n is not None else 0
+        n = int(raw_n)
     except (TypeError, ValueError):
-        n = 0
-
+        return None
     if n <= 0:
-        # Sampel venue tak tercatat → pakai estimasi yang lebih penuh (overall).
-        if overall_f == venue_f:
-            return None
-        stats[venue_key] = overall_f
-        return {"side": side, "key": venue_key, "before": venue_f, "after": overall_f,
-                "overall": overall_f, "n": None, "k": VENUE_SHRINK_K,
-                "fallback": "overall"}
+        return None
 
     k = VENUE_SHRINK_K
     shrunk = round((n * venue_f + k * overall_f) / (n + k), 4)

@@ -7795,8 +7795,13 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
         all_goals  = home_goals + away_goals
         if home_goals:
             ts.var_goals_home = _var(home_goals)
+            # Ukuran sampel varians venue WAJIB ikut disimpan: tanpa itu
+            # `shrink_nb_variance` tak bisa menilai seberapa tipis angkanya, dan
+            # pembaca terpaksa jatuh ke `var_goals_overall` (scope-mixing).
+            ts.var_goals_home_matches = len(home_goals)
         if away_goals:
             ts.var_goals_away = _var(away_goals)
+            ts.var_goals_away_matches = len(away_goals)
         if all_goals:
             ts.var_goals_overall = _var(all_goals)
 
