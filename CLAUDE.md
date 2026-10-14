@@ -171,6 +171,25 @@ Tier = **provider season-level apa yang meng-cover liga itu**, BUKAN cara kita s
   per-liga (`/scrape/xg`) tetap ada. TSDL tak tersedia untuk semua liga (J2: sheet tanpa tabel
   xG; SuperLiga Serbia: tak ada di `LEAGUE_URL_MAP`; Liga BetPlay: La Equidad absen dari
   sheet) → celah itu tetap butuh Sofascore.
+- **Kepemilikan kolom venue xG** (`xg_home_pm`/`xga_home_pm`/`xg_away_pm`/`xga_away_pm`)
+  dipakai BEBERAPA provider (match-stats Sofascore, TSDL, Understat) → dulu penulis
+  terakhir menang. Sekarang ada aturan eksplisit (`_venue_column_owner`, `routes.py`)
+  mengikuti `TEAM_STATS_SOURCE_POLICY_V2` family VENUE_XG: **Tier A/B → Sofascore
+  match-stats, Tier C → TSDL** (Understat diperlakukan sama). Pemilik BOLEH menimpa
+  (dan meng-update seiring musim); non-pemilik hanya MENGISI nilai kosong
+  (`_apply_valid_xg_fields(..., fill_only_keys=...)`). Penulisan tanpa penjaga ini pernah
+  membuat venue bolak-balik antar-run.
+- **Penulisan `sc_xg_per_match`/`sc_xga_per_match` + venue bersifat NON-DESTRUKTIF** di
+  `_compute_venue_xg_from_stats`: ditulis hanya bila nilainya benar-benar terhitung.
+  `_avg()` mengembalikan None saat sampel < ambang, dan menulisnya MENGHAPUS nilai sah
+  dari sumber lain — terukur 2026-10-14: satu run `compute-xg-all` global menghapus 8+
+  nilai `sc_xg_per_match` Tier B dan menjatuhkan coverage SuperLiga 100% → 92.9%.
+- **`POST /scrape/sofascore/compute-xg-all` bisa di-scope**: `?leagues=A,B` atau
+  `?tier=A|B|C` (irisan bila keduanya); response memuat `scope` + `unknown_leagues`.
+  Default tanpa filter menyapu SEMUA liga ber-MatchStatistics-xG (58 liga) — pakai filter
+  untuk pemakaian rutin. `?tier=A` adalah cara mengisi `var_goals` Tier A (liga Tier A
+  tak punya alur batch sendiri → `var_goals` kosong → arm NB mati di seluruh Tier A;
+  terukur 2026-10-14: 50/336 → 320/336 tim).
 - **Promosi tier** = ubah daftar di `espn.py` setelah data terbukti (contoh: Liga 1 naik ke
   B pada 2026-07-20 — venue-xG 18/18, var_goals 18, 72 match-stats ber-xG). Kandidat
   berikutnya butuh batch match-stats dulu: Primera Nacional (414 finished), Malaysian Super

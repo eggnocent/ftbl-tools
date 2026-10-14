@@ -73,6 +73,7 @@ from backend.scraper.espn import (
     NT_COMPETITIONS as ESPN_NT_COMPETITIONS,
     TIER_A_LEAGUES,
     TIER_B_LEAGUES,
+    TIER_C_LEAGUES,
     LEAGUES_BY_COUNTRY,
 )
 from backend.scraper.sofascore_fixtures import (
@@ -3970,8 +3971,6 @@ def _leagues_for_tier(tier: str) -> list[str]:
     """Daftar liga untuk satu tier ('A'|'B'|'C'). 400 bila tier tak dikenal."""
     token = (tier or "").strip().upper()
     if token == "A":
-        from backend.scraper.espn import TIER_A_LEAGUES
-
         return list(TIER_A_LEAGUES)
     if token in ("B", "C"):
         return _tier_league_list(token)
@@ -7760,22 +7759,34 @@ def _compute_venue_xg_from_stats(league: str, db: Session, season: str | None = 
             # ditulis bila benar-benar terhitung; kalau tidak, nilai lama dibiarkan.
             _home_xg, _home_xga = _avg(xg.get("home_xg", []), _n), _avg(xg.get("home_xga", []), _n)
             _away_xg, _away_xga = _avg(xg.get("away_xg", []), _n), _avg(xg.get("away_xga", []), _n)
-            if _home_xg is not None:
-                ts.xg_home_pm = _home_xg
-            if _home_xga is not None:
-                ts.xga_home_pm = _home_xga
-            if _away_xg is not None:
-                ts.xg_away_pm = _away_xg
-            if _away_xga is not None:
-                ts.xga_away_pm = _away_xga
+            # Aturan pemilik kolom venue (lihat `_venue_column_owner`): match-stats
+            # Sofascore pemiliknya di Tier A/B; di Tier C venue milik TSDL, jadi di
+            # sini hanya MENGISI nilai kosong. Non-pemilik tak boleh menimpa.
+            _venue_fill_only = _venue_write_is_fill_only(league, "sofascore")
+            _wrote_home = _wrote_away = False
+            for _field, _value, _side in (
+                ("xg_home_pm", _home_xg, "home"),
+                ("xga_home_pm", _home_xga, "home"),
+                ("xg_away_pm", _away_xg, "away"),
+                ("xga_away_pm", _away_xga, "away"),
+            ):
+                if _value is None:
+                    continue
+                if _venue_fill_only and getattr(ts, _field, None) is not None:
+                    continue
+                setattr(ts, _field, _value)
+                if _side == "home":
+                    _wrote_home = True
+                else:
+                    _wrote_away = True
             # Jumlah laga yang membentuk rata-rata di atas. Wajib disimpan, bukan
             # dihitung ulang saat baca: window musimnya (`season_date_bounds`)
             # ditentukan DI SINI, dan menghitung ulangnya di jalur baca akan
             # melahirkan dua sumber kebenaran untuk satu angka. Ikut ditahan saat
             # venue-nya tidak ditulis, agar penghitung tetap menggambarkan nilainya.
-            if _home_xg is not None or _home_xga is not None:
+            if _wrote_home:
                 ts.xg_home_matches = len(xg.get("home_xg", [])) or None
-            if _away_xg is not None or _away_xga is not None:
+            if _wrote_away:
                 ts.xg_away_matches = len(xg.get("away_xg", [])) or None
 
         # variance dari actual goals
@@ -10341,7 +10352,14 @@ def _save_uefa_feeder_stats(leagues: list[str]):
                         str(s.get("team_name") or ""),
                     )
                     if existing:
-                        _apply_valid_xg_fields(existing, s, fields)
+                        _apply_valid_xg_fields(
+                            existing, s, fields,
+                            fill_only_keys=(
+                                _VENUE_XG_COLUMNS
+                                if _venue_write_is_fill_only(league, "tsdl")
+                                else None
+                            ),
+                        )
                         updated += 1
                 db.commit()
                 _dual_write_generic_xg_snapshots(
@@ -10387,8 +10405,46 @@ _XG_FIELDS = {
 }
 
 
-def _apply_valid_xg_fields(target, record: dict, fields: set[str]) -> int:
-    """Apply provider fields while treating non-positive xG as missing sentinels."""
+# ── Kepemilikan kolom xG bersama ──────────────────────────────────────────────
+# `xg_home_pm`/`xga_home_pm`/`xg_away_pm`/`xga_away_pm` ditulis BEBERAPA provider
+# (match-stats Sofascore, TSDL, Understat). Tanpa aturan pemilik, penulis terakhir
+# menang dan nilainya bolak-balik antar-run (terukur 2026-10-14: satu run
+# `compute-xg-all` global mengubah venue banyak liga sekaligus).
+#
+# Pemilik per tier diambil dari `TEAM_STATS_SOURCE_POLICY_V2` family VENUE_XG:
+#   Tier A → whoscored (menulis `ws_*`, BUKAN kolom kanonik → pemilik kolomnya
+#            praktis sofascore match-stats)
+#   Tier B → sofascore (match-stats)
+#   Tier C → tsdl (Understat diperlakukan sama — policy memetakannya ke tsdl)
+#
+# Aturan: PEMILIK boleh menimpa (dan meng-update seiring musim bertambah);
+# NON-pemilik hanya MENGISI nilai yang masih kosong.
+_VENUE_XG_COLUMNS = frozenset({"xg_home_pm", "xga_home_pm", "xg_away_pm", "xga_away_pm"})
+_VENUE_TSDL_OWNED_LEAGUES = frozenset(TIER_C_LEAGUES)
+
+
+def _venue_column_owner(league: str | None) -> str:
+    """Provider pemilik kolom venue kanonik untuk liga ini (lihat policy VENUE_XG)."""
+    return "tsdl" if league in _VENUE_TSDL_OWNED_LEAGUES else "sofascore"
+
+
+def _venue_write_is_fill_only(league: str | None, provider: str) -> bool:
+    """True bila `provider` bukan pemilik kolom venue liga ini → hanya boleh mengisi."""
+    return _venue_column_owner(league) != provider
+
+
+def _apply_valid_xg_fields(
+    target,
+    record: dict,
+    fields: set[str],
+    *,
+    fill_only_keys: frozenset[str] | None = None,
+) -> int:
+    """Apply provider fields while treating non-positive xG as missing sentinels.
+
+    `fill_only_keys` = key yang TIDAK boleh menimpa nilai yang sudah ada (dipakai
+    kolom venue saat penulisnya bukan pemilik — lihat `_venue_column_owner`).
+    """
     rejected = 0
     for key in fields:
         value = record.get(key)
@@ -10398,6 +10454,12 @@ def _apply_valid_xg_fields(target, record: dict, fields: set[str]) -> int:
             if not _valid_xg_provider_value(value):
                 rejected += 1
                 continue
+        if (
+            fill_only_keys
+            and key in fill_only_keys
+            and getattr(target, key, None) is not None
+        ):
+            continue
         setattr(target, key, value)
     return rejected
 
@@ -10673,7 +10735,14 @@ def _save_team_stats(league: str, db: Session):
             )
             if existing:
                 # Update hanya xG fields — jangan overwrite goals/form dari FotMob
-                _apply_valid_xg_fields(existing, s, _XG_FIELDS)
+                _apply_valid_xg_fields(
+                    existing, s, _XG_FIELDS,
+                    fill_only_keys=(
+                        _VENUE_XG_COLUMNS
+                        if _venue_write_is_fill_only(league, "tsdl")
+                        else None
+                    ),
+                )
                 logger.debug("Understat xG updated: %s [%s]", existing.team_name, league)
             else:
                 logger.debug("Understat: tim tidak ada di DB — skip '%s' [%s]", s["team_name"], league)
@@ -10706,7 +10775,14 @@ def _save_team_stats(league: str, db: Session):
                 str(s.get("team_name") or ""),
             )
             if existing:
-                _apply_valid_xg_fields(existing, s, _XG_FIELDS | {"matches_played"})
+                _apply_valid_xg_fields(
+                    existing, s, _XG_FIELDS | {"matches_played"},
+                    fill_only_keys=(
+                        _VENUE_XG_COLUMNS
+                        if _venue_write_is_fill_only(league, "tsdl")
+                        else None
+                    ),
+                )
                 logger.debug("TSDL xG updated: %s [%s]", existing.team_name, league)
             else:
                 logger.debug("TSDL: tim tidak ada di DB — skip '%s' [%s]", s["team_name"], league)
@@ -11151,7 +11227,14 @@ def scrape_xg_only(league: str, db: Session = Depends(get_db)):
         _core = s.get("xg_per_match")
         if _core is not None and not _valid_xg_provider_value(_core):
             _zero_teams.append(provider_name)
-        _apply_valid_xg_fields(existing, s, fields)
+        _apply_valid_xg_fields(
+            existing, s, fields,
+            fill_only_keys=(
+                _VENUE_XG_COLUMNS
+                if _venue_write_is_fill_only(league, source)
+                else None
+            ),
+        )
         updated += 1
 
     db.commit()
