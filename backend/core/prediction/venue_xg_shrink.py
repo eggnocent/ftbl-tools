@@ -66,7 +66,12 @@ from __future__ import annotations
 
 import os
 
-__all__ = ["shrink_venue_xg", "VENUE_SHRINK_K", "VENUE_SHRINK_LEGACY"]
+__all__ = [
+    "shrink_venue_xg",
+    "shrink_nb_variance",
+    "VENUE_SHRINK_K",
+    "VENUE_SHRINK_LEGACY",
+]
 
 VENUE_SHRINK_K = float(os.environ.get("VENUE_XG_SHRINK_K", "8"))
 VENUE_SHRINK_LEGACY = os.environ.get("VENUE_XG_SHRINK_LEGACY", "0").lower() in (
@@ -126,3 +131,75 @@ def shrink_venue_xg(stats: dict, side: str) -> dict | None:
     stats[venue_key] = shrunk
     return {"side": side, "key": venue_key, "before": venue,
             "after": shrunk, "season": season, "n": n, "k": k}
+
+
+_NB_VAR_KEYS = {
+    "home": ("var_goals_home", "xg_home_matches"),
+    "away": ("var_goals_away", "xg_away_matches"),
+}
+
+
+def shrink_nb_variance(stats: dict, side: str) -> dict | None:
+    """Tarik varians venue (input NB) ke `var_goals_overall` dengan k yang SAMA.
+
+    KENAPA. Varians venue dihitung dari ~n/2 laga → SE(var) ≈ var·√(2/(n−1)); di
+    n=4 itu ≈0,8·var, tak layak dipakai MENTAH sebagai pemicu/veto dispersi NB.
+    Mean λ sudah lewat shrinkage k=8 (`shrink_venue_xg`); variance harus lewat jalur
+    yang sama — kalau tidak, parameter dispersi NB jadi campuran dua scope, kelas
+    bug yang sama dengan yang ditutup modul ini.
+
+    Terukur 2026-10-14 (match 49910): `var_goals_home`=1,667 (n≈4) mematikan NB
+    terhadap λ=1,965, padahal `var_goals_overall`=2,111. Tanpa shrinkage, angka
+    venue yang tipis yang menentukan — dan `0,0` bahkan lolos lewat jalur berbeda
+    (falsy → pembaca jatuh ke overall), jadi semantiknya kecelakaan.
+
+    Aturan aman:
+      - killswitch `VENUE_XG_SHRINK_LEGACY` aktif → venue apa adanya
+      - `var_goals_<side>` atau `var_goals_overall` kosong → tak menyentuh
+      - jumlah sampel venue TIDAK TERCATAT (mis. Tier A: venue-xG dari WhoScored
+        sehingga `xg_<side>_matches` NULL) → pakai `var_goals_overall`. Menahan diri
+        di sini justru membuat angka venue yang paling tak terpercaya yang
+        menentukan (kasus 49910: 1,667 mematikan NB vs λ 1,965) — jadi jatuh ke
+        estimasi yang lebih penuh. Baris NT tak terpengaruh: `nt_service` tidak
+        menulis `var_goals_*` sama sekali.
+    """
+    if VENUE_SHRINK_LEGACY:
+        return None
+    keys = _NB_VAR_KEYS.get(side)
+    if keys is None:
+        raise ValueError(f"side harus 'home' atau 'away', bukan {side!r}")
+    venue_key, count_key = keys
+
+    venue = stats.get(venue_key)
+    overall = stats.get("var_goals_overall")
+    if venue is None or overall is None:
+        return None
+    try:
+        # Nol di sini NILAI SAH (semua laga venue menghasilkan gol yang sama),
+        # bukan sentinel seperti di kolom xG — jadi sengaja tidak lewat `_pos`.
+        venue_f = float(venue)
+        overall_f = float(overall)
+    except (TypeError, ValueError):
+        return None
+    raw_n = stats.get(count_key)
+    try:
+        n = int(raw_n) if raw_n is not None else 0
+    except (TypeError, ValueError):
+        n = 0
+
+    if n <= 0:
+        # Sampel venue tak tercatat → pakai estimasi yang lebih penuh (overall).
+        if overall_f == venue_f:
+            return None
+        stats[venue_key] = overall_f
+        return {"side": side, "key": venue_key, "before": venue_f, "after": overall_f,
+                "overall": overall_f, "n": None, "k": VENUE_SHRINK_K,
+                "fallback": "overall"}
+
+    k = VENUE_SHRINK_K
+    shrunk = round((n * venue_f + k * overall_f) / (n + k), 4)
+    if shrunk == round(venue_f, 4):
+        return None
+    stats[venue_key] = shrunk
+    return {"side": side, "key": venue_key, "before": venue_f, "after": shrunk,
+            "overall": overall_f, "n": n, "k": k}

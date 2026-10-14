@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest  # noqa: E402
 
 from backend.core.prediction.venue_xg_shrink import (  # noqa: E402
-    VENUE_SHRINK_K, shrink_venue_xg,
+    VENUE_SHRINK_K, shrink_nb_variance, shrink_venue_xg,
 )
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -149,3 +149,91 @@ def test_legacy_arm_restores_untouched_venue():
 def test_default_arm_in_subprocess_shrinks():
     """Pasangan kontrol: bedanya dari flag, bukan dari harness."""
     assert _run(legacy=False) == pytest.approx(1.1236, abs=1e-4)
+
+
+# ── Varians NB (input dispersi) — shrinkage yang SAMA ───────────────────────
+# Measured 2026-10-14, match 49910 (Norwich–Southampton): `var_goals_home`=1.667
+# dari n≈4 mematikan NB terhadap λ_home=1.965, padahal `var_goals_overall`=2.111.
+# Angka venue yang tipis tak boleh memutuskan; mean λ sudah lewat k=8.
+
+
+def test_nb_variance_thin_venue_pulled_toward_overall():
+    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, xg_home_matches=4)
+    out = shrink_nb_variance(s, "home")
+    assert out is not None and out["n"] == 4 and out["overall"] == 2.111
+    assert s["var_goals_home"] == pytest.approx((4 * 1.667 + 8 * 2.111) / 12, abs=1e-4)
+    # berada DI ANTARA venue dan overall (bukan salah satu ekstrem)
+    assert 1.667 < s["var_goals_home"] < 2.111
+
+
+def test_nb_variance_zero_venue_is_not_a_special_path():
+    """0.0 = varians sah (semua laga venue sama), bukan sentinel → ikut di-shrink.
+
+    Dulu nilai 0.0 falsy sehingga pembaca NB jatuh ke overall, sementara 1.667
+    tidak — semantik yang bergantung pada truthiness, bukan pada bukti.
+    """
+    s = _stats(var_goals_away=0.0, var_goals_overall=2.444, xg_away_matches=3)
+    out = shrink_nb_variance(s, "away")
+    assert out is not None
+    assert s["var_goals_away"] == pytest.approx(8 * 2.444 / 11, abs=1e-4)
+    assert s["var_goals_away"] > 0.0
+
+
+def test_nb_variance_large_sample_barely_moves():
+    """KONTROL: sampel besar hampir tak bergeser (shrinkage ≠ 'selalu pakai overall')."""
+    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, xg_home_matches=30)
+    shrunk = (30 * 1.667 + 8 * 2.111) / 38
+    shrink_nb_variance(s, "home")
+    assert s["var_goals_home"] == pytest.approx(shrunk, abs=1e-4)
+    assert s["var_goals_home"] == pytest.approx(1.667, abs=0.10)   # dekat nilai venue
+
+
+def test_nb_variance_unknown_sample_count_falls_back_to_overall():
+    """Sampel venue tak tercatat (Tier A: venue-xG dari WhoScored) → pakai overall.
+
+    Menahan diri di sini membuat angka venue paling tak terpercaya yang menentukan
+    (kasus 49910: 1.667 mematikan NB vs λ 1.965).
+    """
+    s = _stats(var_goals_home=1.667, var_goals_overall=2.111, xg_home_matches=None)
+    out = shrink_nb_variance(s, "home")
+    assert out is not None and out["n"] is None and out["fallback"] == "overall"
+    assert s["var_goals_home"] == 2.111
+
+
+def test_nb_variance_unknown_count_with_equal_values_is_untouched():
+    s = _stats(var_goals_home=2.0, var_goals_overall=2.0, xg_home_matches=None)
+    assert shrink_nb_variance(s, "home") is None
+
+
+def test_nb_variance_missing_inputs_untouched():
+    assert shrink_nb_variance(_stats(var_goals_home=None, var_goals_overall=2.1), "home") is None
+    assert shrink_nb_variance(_stats(var_goals_home=1.5, var_goals_overall=None), "home") is None
+
+
+def test_nb_variance_already_equal_returns_none():
+    s = _stats(var_goals_home=2.0, var_goals_overall=2.0, xg_home_matches=4)
+    assert shrink_nb_variance(s, "home") is None
+
+
+def test_nb_variance_invalid_side_raises():
+    with pytest.raises(ValueError):
+        shrink_nb_variance(_stats(), "neutral")
+
+
+def test_nb_variance_killswitch_leaves_venue_untouched():
+    """Killswitch yang SAMA dengan shrinkage rate — mean & variance tetap sejalan."""
+    script = (
+        "import sys; sys.path.insert(0, %r)\n"
+        "from backend.core.prediction.venue_xg_shrink import shrink_nb_variance\n"
+        "s={'var_goals_home':1.667,'var_goals_overall':2.111,'xg_home_matches':4}\n"
+        "shrink_nb_variance(s,'home'); print(round(s['var_goals_home'],4))\n" % REPO
+    )
+    for legacy, expected in ((True, 1.667), (False, round((4 * 1.667 + 8 * 2.111) / 12, 4))):
+        env = dict(os.environ)
+        env.pop("VENUE_XG_SHRINK_LEGACY", None)
+        if legacy:
+            env["VENUE_XG_SHRINK_LEGACY"] = "1"
+        out = subprocess.run([sys.executable, "-c", script], env=env, cwd=REPO,
+                             capture_output=True, text=True, timeout=180)
+        assert out.returncode == 0, out.stderr[-800:]
+        assert float(out.stdout.strip().splitlines()[-1]) == pytest.approx(expected)

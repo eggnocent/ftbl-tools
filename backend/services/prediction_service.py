@@ -49,7 +49,7 @@ from backend.services.form_calculator import (
 )
 from backend.services import odds_service
 from backend.core.math.poisson import _first_not_none
-from backend.core.prediction.venue_xg_shrink import shrink_venue_xg
+from backend.core.prediction.venue_xg_shrink import shrink_nb_variance, shrink_venue_xg
 from backend.core.prediction.seasonal_stats_blend import (
     LAMBDA_RATE_KEYS,
     applied_confidence_haircut,
@@ -873,6 +873,16 @@ class PredictionService:
                     "       [VenueShrink] %s %s %.3f → %.3f (n=%d, musim=%.3f, k=%g)",
                     _side, _shr["key"], _shr["before"], _shr["after"],
                     _shr["n"], _shr["season"], _shr["k"],
+                )
+            # Input NB = varians venue; ia di-shrink ke varians overall dengan k
+            # YANG SAMA supaya mean (λ) dan variance lewat shrinkage yang identik.
+            _vshr = shrink_nb_variance(_st, _side)
+            if _vshr:
+                logger.info(
+                    "       [NBVarShrink] %s %s %.3f → %.3f (n=%s, overall=%.3f, k=%g)",
+                    _side, _vshr["key"], _vshr["before"], _vshr["after"],
+                    _vshr["n"] if _vshr["n"] is not None else "tak-tercatat",
+                    _vshr["overall"], _vshr["k"],
                 )
 
         h_xg = _first_not_none(
