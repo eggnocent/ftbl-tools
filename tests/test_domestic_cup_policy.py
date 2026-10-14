@@ -135,7 +135,13 @@ def test_candidate_probabilities_use_the_production_dixon_coles_engine():
     strength = decision.candidate_probabilities["strength"]
     assert control["p1x2"] == {"home": 46.5, "draw": 27.7, "away": 25.8}
     assert control["btts"] == {"yes": 37.3, "no": 62.7}
-    assert control["over_2_5"] == 33.3
+    # 33.3 → 32.3: ekspektasi lama di-pin 2026-08-26 (`d5472ca`); jalur O/U
+    # sengaja disatukan ke tabel replay setelahnya (`6fcf307`, 2026-09-05
+    # "fix(ou): unify probability and time evidence with replay evaluation").
+    # Test ini menguji PARITAS dengan engine produksi, jadi nilainya ikut nilai
+    # produksi sekarang. `over_2_5` yang bergeser adalah satu-satunya sel yang
+    # terpengaruh (p1x2 & btts tak berubah, `dc_rho_effective` tetap 0.0886).
+    assert control["over_2_5"] == 32.3
     assert control["market_model"]["model_used"] == "Poisson+DixonColes"
     assert control["market_model"]["dc_rho_effective"] == 0.0886
     assert strength["p1x2"] == {"home": 57.9, "draw": 24.5, "away": 17.6}
