@@ -394,13 +394,21 @@ def test_legacy_xga_counterfactual_cannot_change_btts_economics_or_direction():
         "fetched_at": "2026-08-14T00:00:00+00:00",
     }
 
+    # P(1-1) dipatok < 8% supaya konflik "BTTS Yes + Under 2.5" diselesaikan lewat
+    # jalur flip (O/U → Over), BUKAN lewat cap narrow 0.57. Dengan fixture default
+    # (p_1_1=10%) arm O/U memilih Under 2.5 → cap narrow menekan conf BTTS ke 0.57
+    # → di bawah syarat BB-eligible (`conf >= 0.65`) → market tak pernah sampai ke
+    # `build_economic_shadow`, jadi yang diuji di sini adalah cap cross-market,
+    # bukan efek counterfactual xGA-nya.
     near_threshold = _selector_input(60.0)
     near_threshold["xga_signal_ownership"] = _upstream_xga_ownership()
+    near_threshold["p_1_1_pct"] = 5.0
     near_result = _select(
         near_threshold, market_odds=odds, home_xga_pm=1.3, away_xga_pm=1.3,
     )
     strong = _selector_input(60.0)
     strong["xga_signal_ownership"] = _upstream_xga_ownership()
+    strong["p_1_1_pct"] = 5.0
     strong_result = _select(
         strong, market_odds=odds, home_xga_pm=2.0, away_xga_pm=2.0,
     )

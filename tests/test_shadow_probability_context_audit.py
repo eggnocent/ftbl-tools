@@ -102,17 +102,24 @@ def test_variance_lte_mean_fallback_poisson():
 
 # ── 4. n_matches < 10 → fallback Poisson ─────────────────────────────────────
 
-def test_n_matches_lt_10_fallback_poisson():
-    """n_matches=5 → NB disabled (Marttinen 2001: variance estimate unstable < 10)."""
+def test_n_matches_lt_10_no_longer_disables_nb():
+    """Gate 10-laga DICABUT (permintaan operator, 2026-10-14): xG/var_goals dipakai
+    apa adanya tanpa minimum sampel, jadi n_matches=5 dengan varian > rata-rata kini
+    MEMAKAI blend NB, bukan jatuh ke Poisson.
+
+    `variance_context.fallback_reason` masih merekam alasan lama sebagai telemetri
+    (dan `valid=False`) — nilai itu TIDAK lagi mematikan NB; menahannya berarti
+    mengunci perilaku yang sengaja dihapus.
+    """
     from backend.core.prediction.shadow_probability_engine_v2 import build_shadow_probabilities_v2
     result = build_shadow_probabilities_v2(
         lambda_home=1.5,
         lambda_away=1.0,
         variance_context={"var_home": 2.5, "var_away": 1.8, "n_matches": 5},
     )
-    assert result["metadata"]["distribution"] == "poisson_only"
-    warns = result["warnings"]
-    assert any("N_MATCHES_TOO_LOW" in w for w in warns)
+    assert result["metadata"]["distribution"] == "nb_poisson_blend"
+    assert result["nb_params"] is not None
+    assert not any("N_MATCHES_TOO_LOW" in w for w in result["warnings"])
     assert result["variance_context"]["n_matches"] == 5
     assert result["variance_context"]["fallback_reason"] == "n_matches=5_lt_10"
 

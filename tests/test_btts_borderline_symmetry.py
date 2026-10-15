@@ -49,7 +49,14 @@ def btts(p_yes: float):
             "lambda_home": 1.3, "lambda_away": 1.1,
             "expected_margin": 0.2,
             "top_scores": [{"score": "1-0", "prob_pct": 9.0}],
-            "p_1_1_pct": 10.0,
+            # P(1-1) sengaja DI BAWAH ambang cross-market (≥8%) supaya cap narrow
+            # "BTTS Yes + Under 2.5" TIDAK menyala. Tanpa ini fixture memuat DUA
+            # mekanisme clamp sekaligus, dan p_yes=58 (pick Yes) ter-clamp 0.57 oleh
+            # cap itu — bukan oleh band — sehingga kontrol "di luar band tak ter-clamp"
+            # memerah padahal batasnya utuh (terukur 2026-10-14 lewat line-trace:
+            # L3406 `conf_btts = min(conf_btts, 0.57)`). Sama alasannya dengan
+            # `home_btts_rate=None` di atas: satu fixture, satu mekanisme.
+            "p_1_1_pct": 4.0,
         },
         market_odds=None, h2h=[], turn1_verdict="",
         home_team="A", away_team="B", match_league="Championship",

@@ -83,6 +83,10 @@ def test_anchor_is_identity_at_lambda_one(monkeypatch):
 # ── integrasi seleksi produksi ───────────────────────────────────────────────
 
 def test_anchor_raises_the_effective_floor_until_the_pick_is_gated(monkeypatch):
+    # Floor dipatok 1.5% (nilai yang dimaksud test ini). `.env` produksi menyetel
+    # OU_EDGE_FLOOR=-999 (floor dimatikan), sehingga `assert on["edge"] < floor` di
+    # bawah mengukur .env, bukan efek anchor terhadap floor.
+    monkeypatch.setattr(ms, "_OU_EDGE_FLOOR_CFG", 1.5)
     monkeypatch.setattr(ms, "_OU_MARKET_ANCHOR_LAMBDA_CFG", LAMBDA_OFF)
     probe = _select(0.50)
     assert probe["prediction"] == "Over"

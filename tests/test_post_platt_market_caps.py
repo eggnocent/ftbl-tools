@@ -78,8 +78,13 @@ def test_edge_cap_survives_platt():
     )
 
 
-def test_extreme_reference_edge_is_excluded_from_best_bet():
+def test_extreme_reference_edge_is_excluded_from_best_bet(monkeypatch):
     from backend.core.math.ensemble import _compute_ensemble_markets
+    from backend.services import market_service as _ms
+    # Anchor OU dipatok MATI (λ=1.0). Dengan λ=0.5 dari .env produksi, `edge` di
+    # laporan adalah setengah edge mentah (26.6 → 13.3), sehingga ambang ">20" di
+    # bawah mengukur konfigurasi .env, bukan aturan cap yang sedang diuji.
+    monkeypatch.setattr(_ms, '_OU_MARKET_ANCHOR_LAMBDA_CFG', 1.0)
     odds = {
         'totals': {'line': 2.5, 'over': 2.1, 'under': 1.705,
                    'implied_over': .4343, 'implied_under': .5657},

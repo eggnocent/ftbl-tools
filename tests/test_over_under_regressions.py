@@ -645,8 +645,18 @@ def test_cross_market_flip_under_to_over_resets_blowout_gate(caplog):
     assert caplog.text.count("blowout gate (Under-only) di-reset") == 1
 
 
-def test_cross_market_flip_reevaluates_edge_floor_and_records_trace():
-    """Post-flip Over edge passes the floor -> the stale Under floor must be cleared."""
+def test_cross_market_flip_reevaluates_edge_floor_and_records_trace(monkeypatch):
+    """Post-flip Over edge passes the floor -> the stale Under floor must be cleared.
+
+    λ anchor dipatok MATI (1.0) supaya arm O/U yang dibandingkan adalah model mentah
+    (56%) dan BTTS (60%) jelas LEBIH kuat → konflik diselesaikan dengan FLIP O/U ke
+    Over (branch yang diuji di sini). Dengan λ produksi (.env 0.5) O/U ter-anchor
+    menjadi 60.5% → BTTS dianggap lebih lemah → konflik diselesaikan dengan ABSTAIN
+    pada BTTS (`gate_reason=cross_market`), bukan flip; branch abstain itu sudah
+    punya cakupannya sendiri (test_btts_gate_reason_tag / test_btts_no_bet_gates).
+    """
+    from backend.services import market_service as _ms
+    monkeypatch.setattr(_ms, '_OU_MARKET_ANCHOR_LAMBDA_CFG', 1.0)
     probabilities = _compute_ensemble_markets(1.5, 1.0)
     probabilities["total_distribution"] = _over_2_5_equals_over_3_5()
     probabilities["p_btts"] = {"yes": 60.0, "no": 40.0}

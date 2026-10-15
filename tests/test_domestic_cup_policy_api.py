@@ -102,7 +102,18 @@ def test_match_policy_endpoint_fails_closed_without_forward_evidence():
         assert payload["production_effect"] == "NONE"
         assert payload["policy_version"] == DOMESTIC_CUP_POLICY_VERSION
         assert payload["policy_checksum"] == DOMESTIC_CUP_POLICY_CHECKSUM
-        assert payload["input_scope"]["home"]["competition_key"] == "League One"
+        # `input_scope` melaporkan scope yang BENAR-BENAR dipakai. Parent league hanya
+        # ter-resolve bila ada bukti pyramid/TeamCompetitionContext; fixture ini hanya
+        # menyemai TeamStats → resolusi parent gagal dan scope fail-closed ke kompetisi
+        # cup, dengan reason code yang menjelaskan sebabnya (bukan diam-diam mengklaim
+        # "League One" dari league TeamStats yang tak pernah dipakai sebagai parent).
+        assert payload["input_scope"]["home"]["competition_key"] == "Carabao Cup"
+        assert payload["input_scope"]["home"]["scope_source"] == "CUP_FALLBACK"
+        assert payload["input_scope"]["home"]["parent_eligible"] is False
+        assert (
+            "CUP_HOME_INPUT_SCOPE_PARENT_UNRESOLVED"
+            in payload["input_scope"]["home"]["reason_codes"]
+        )
         assert set(payload["components"]) == {"strength", "match_state", "joint"}
         assert "NO_POLICY_DECISION_CAPTURED" in payload["reason_codes"]
     finally:

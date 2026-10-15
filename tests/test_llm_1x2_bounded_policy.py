@@ -53,12 +53,21 @@ def test_bounded_signal_never_changes_python_direction_or_probability():
     assert disagree["confidence"] == base["confidence"] - 0.015
 
 
-def test_bounded_delta_cannot_bypass_early_season_cap():
+def test_bounded_delta_stays_bounded_after_early_season_cap_removal():
+    """Cap early-season 0.60 DICABUT (permintaan operator, 2026-10-14) — n_matches=3
+    tak lagi memaksa confidence ≤0.60; yang tersisa adalah bound delta LLM: 0.015.
+
+    Versi lama (`..._cannot_bypass_early_season_cap`) menguji cap yang kini tak ada;
+    menahannya berarti mengunci perilaku yang sengaja dihapus.
+    """
+    import pytest
+
     base = _select(n_matches=3)
     agree = _select(llm_pick="Home", n_matches=3)
 
     assert base["prediction"] == agree["prediction"] == "Home"
-    assert agree["confidence"] <= 0.60
+    assert agree["confidence"] > 0.60          # cap lama sudah tidak menggigit
+    assert agree["confidence"] == pytest.approx(base["confidence"] + 0.015)
     assert agree["experimental_policy_weight_requested"] == 0.015
 
 

@@ -91,19 +91,25 @@ def test_spt_boost_never_lowers_btts_confidence(caplog):
     assert after >= before, f"SPT boost MENURUNKAN confidence: {line}"
 
 
-def test_spt_boost_still_raises_when_below_ceiling():
+def test_spt_boost_still_raises_when_below_ceiling(caplog):
     """Jangan over-fix: di bawah plafon 0.70, boost tetap HARUS menaikkan.
 
-    Tanpa kontrol ini, implementasi yang sekadar mematikan boost sepenuhnya juga
-    akan lolos test di atas.
+    Diukur DI LANGKAHNYA (`conf x→y` pada baris `[SC-SPT]`), bukan pada confidence
+    akhir arm ber-SPT vs tanpa-SPT: cap hilir (cross-market narrow 0.57 / Platt /
+    re-enforce) memampatkan kedua arm ke nilai yang SAMA, sehingga perbandingan akhir
+    lolos untuk implementasi yang mematikan boost — kelas yang sama dengan pelajaran
+    yang sudah ditulis di test di atas (match 23565: 0.562 di kedua arm).
     """
     pdata = _poisson(p_yes=58.0)
-    tanpa_spt = _run(pdata, home_xga_pm=1.2, away_xga_pm=1.2)["btts"]
-    dengan_spt = _run(pdata, home_xga_pm=1.2, away_xga_pm=1.2, **_SPT_KW)["btts"]
-    if tanpa_spt["prediction"] != "Yes":
-        import pytest
-        pytest.skip("payload tak menghasilkan pick BTTS Yes — boost tak relevan")
-    assert dengan_spt["confidence"] > tanpa_spt["confidence"]
+    with caplog.at_level(logging.INFO, logger="backend.services.market_service"):
+        _run(pdata, home_xga_pm=1.2, away_xga_pm=1.2, **_SPT_KW)
+    line = next((r.message for r in caplog.records if "[SC-SPT]" in r.message), None)
+    assert line, "baris [SC-SPT] tak muncul — payload tak mengaktifkan boost"
+    m = re.search(r"conf ([\d.]+)→([\d.]+)", line)
+    assert m, line
+    before, after = float(m.group(1)), float(m.group(2))
+    assert before < 0.70, f"payload harus DI BAWAH plafon untuk kontrol ini: {line}"
+    assert after > before, f"SPT boost tidak menaikkan confidence: {line}"
 
 
 def test_spt_log_reports_applied_delta_not_intended_boost(caplog):
