@@ -1,6 +1,12 @@
 import logging as _logging
 import math
+import os
 from typing import Any, Mapping
+
+# Killswitch perilaku lama: komponen NB hanya dibangun bila KEDUA sisi overdispersed
+# (membuang overdispersi sisi yang sah). Default 0 = per-sisi.
+NB_COMPONENT_ALL_OR_NOTHING = os.environ.get("NB_COMPONENT_ALL_OR_NOTHING", "0").lower() in (
+    "1", "true", "yes")
 
 from .poisson import (
     _bound_dc_rho,
@@ -163,7 +169,19 @@ def _compute_ensemble_markets(
     # historic 0..6 grid is retained as a minimum, not a hard truncation.
     nb_params_home = _nb_params(lam_home, var_home) if var_home is not None else None
     nb_params_away = _nb_params(lam_away, var_away) if var_away is not None else None
-    use_nb = nb_params_home is not None and nb_params_away is not None
+    # Komponen overdispersi dibangun PER SISI. Sebelumnya syaratnya `and`, sehingga
+    # satu sisi dengan variance ≤ mean (NB tidak terdefinisi untuk sisi itu) membuang
+    # overdispersi sisi lain yang SAH — dan karena `not use_nb` memaksa w_nb=1.0,
+    # seluruh distribusi jadi Poisson murni. Docstring modul & komentar penjaga
+    # (`hanya overdispersion nyata yang mengaktifkan NB`) menyebut syarat itu
+    # per-sisi, dan `home_pmfs`/`away_pmfs` memang daftar pmf per sisi — jadi
+    # penggandengan ini bug, bukan desain. Terukur di korpus PIT-safe 281 laga:
+    # 112 laga punya λ ≥ var di ≥1 sisi, 54 di kedua sisi → puluhan laga kehilangan
+    # komponen NB tanpa alasan.
+    home_nb, away_nb = nb_params_home is not None, nb_params_away is not None
+    if NB_COMPONENT_ALL_OR_NOTHING:
+        home_nb = away_nb = (home_nb and away_nb)
+    use_nb = home_nb or away_nb
     # Ambang `n_matches < 10` DIHAPUS 2026-10-14 (keputusan operator): xG/xGA musim
     # berjalan dipakai apa adanya tanpa minimal laga. Penjaga yang tersisa adalah
     # sifat datanya sendiri — `_nb_params` menolak variance ≤ mean (non-overdispersed
@@ -171,10 +189,11 @@ def _compute_ensemble_markets(
 
     home_pmfs = [lambda k: _poisson_prob(k, lam_home)]
     away_pmfs = [lambda k: _poisson_prob(k, lam_away)]
-    if use_nb:
+    if home_nb:
         r_h, p_h = nb_params_home
-        r_a, p_a = nb_params_away
         home_pmfs.append(lambda k: _nb_prob(k, r_h, p_h))
+    if away_nb:
+        r_a, p_a = nb_params_away
         away_pmfs.append(lambda k: _nb_prob(k, r_a, p_a))
     home_support = max(_support_size(pmf, max_goals)[0] for pmf in home_pmfs)
     away_support = max(_support_size(pmf, max_goals)[0] for pmf in away_pmfs)
@@ -187,13 +206,16 @@ def _compute_ensemble_markets(
 
     # 2. Build NB matrix (atau fallback ke Poisson jika variance tidak cukup)
     if use_nb:
-        r_h, p_h = nb_params_home
-        r_a, p_a = nb_params_away
+        # Sisi yang tidak punya NB sah tetap Poisson DI DALAM komponen ini, sehingga
+        # bobot w_nb hanya menggerakkan sisi yang memang punya bukti overdispersi.
+        _home_component = home_pmfs[-1] if home_nb else home_pmfs[0]
+        _away_component = away_pmfs[-1] if away_nb else away_pmfs[0]
         nb_matrix = {}
         for h in range(home_support):
             for a in range(away_support):
-                nb_matrix[(h, a)] = _nb_prob(h, r_h, p_h) * _nb_prob(a, r_a, p_a)
-        model_used = "NegBinomial+DixonColes"
+                nb_matrix[(h, a)] = _home_component(h) * _away_component(a)
+        model_used = ("NegBinomial+DixonColes" if (home_nb and away_nb)
+                      else "NegBinomial(hybrid)+DixonColes")
     else:
         nb_matrix = poisson_matrix
         model_used = "Poisson+DixonColes"

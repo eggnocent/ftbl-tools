@@ -1,0 +1,17 @@
+# A/B komponen NB per sisi vs all-or-nothing (2026-10-15)
+# dijalankan: PYTHONPATH=. ./venv/bin/python reports/experiments/nb_perside_ab_20261015.py
+
+
+PRIMER: n=281
+  baris yang berubah (fix vs legacy): 60  | jadi hybrid: 60
+  Δlogloss = -0.00557   ΔBrier = -0.00112   ΔBTTS-Brier = -0.00034
+  var(distribusi) rata2: legacy=3.0125 → fixed=3.1450 (+4.40%)
+  kontrol drift legacy-vs-frozen (max abs per baris, rata2) = 0.001866
+  baris menang/kalah (log-loss): 25 menang / 35 kalah
+
+SEKUNDER: n=301
+  baris yang berubah (fix vs legacy): 66  | jadi hybrid: 66
+  Δlogloss = -0.00805   ΔBrier = -0.00137   ΔBTTS-Brier = -0.00061
+  var(distribusi) rata2: legacy=3.0371 → fixed=3.1676 (+4.30%)
+  kontrol drift legacy-vs-frozen (max abs per baris, rata2) = 0.001767
+  baris menang/kalah (log-loss): 31 menang / 35 kalah
