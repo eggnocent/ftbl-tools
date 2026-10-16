@@ -1,0 +1,623 @@
+{
+  "title": "Adversarial AH EV stress test",
+  "source": "football.db read-only; same-decision paired 1x2 + settled exact AH quote; quarter-line cohort",
+  "cutoff": "2026-09-09",
+  "rows": 412,
+  "train_n": 249,
+  "holdout_n": 163,
+  "excluded": {
+    "not_same_decision": 5
+  },
+  "fit": {
+    "objective": "training multiclass log-loss",
+    "search": "beta in [-2,4] step 0.05; temperature in [0.50,1.60] step 0.05; p=softmax(((1-beta)log(market)+beta log(model))/T)",
+    "best_beta": 0.3,
+    "best_temperature": 0.7,
+    "best_train_logloss": 0.9638529844902529,
+    "market_only_temperature": 0.79,
+    "model_only_temperature": 0.75,
+    "direct_blend_weight": 0.0
+  },
+  "holdout": {
+    "adversarial_ev_ge_0_n": 84,
+    "adversarial_ev_ge_0_roi": -0.15536904761904763,
+    "cluster_bootstrap_roi_95": [
+      -0.31486904761904766,
+      0.008023809523809515
+    ],
+    "adversarial_ev_ge_0_mean_ev": 0.04152999206673308,
+    "scores": {
+      "market_anchor": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.022592153104456,
+        "brier": 0.613765323476411,
+        "mean_ev": -0.07077921800012192,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 1,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.03543200000000002,
+          "positive_realized": 0
+        },
+        "ev_ge_0.05": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      },
+      "raw_model": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.0620712251050264,
+        "brier": 0.6398003435582822,
+        "mean_ev": 0.016368865030674848,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 57,
+          "realized_roi": -0.18257894736842106,
+          "mean_predicted_ev": 0.3248491754385965,
+          "positive_realized": 17
+        },
+        "ev_ge_0.05": {
+          "n": 49,
+          "realized_roi": -0.2666734693877551,
+          "mean_predicted_ev": 0.3730440612244898,
+          "positive_realized": 12
+        },
+        "ev_ge_0.10": {
+          "n": 44,
+          "realized_roi": -0.31936363636363635,
+          "mean_predicted_ev": 0.40715670454545455,
+          "positive_realized": 9
+        },
+        "ev_ge_0.20": {
+          "n": 31,
+          "realized_roi": -0.3067741935483871,
+          "mean_predicted_ev": 0.5170412580645162,
+          "positive_realized": 6
+        }
+      },
+      "direct_blend_trainfit": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.022592153104456,
+        "brier": 0.613765323476411,
+        "mean_ev": -0.07077921800012192,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 1,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.03543200000000002,
+          "positive_realized": 0
+        },
+        "ev_ge_0.05": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      },
+      "market_temperature_trainfit": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.029308369340949,
+        "brier": 0.6186132530425134,
+        "mean_ev": -0.045563154867832564,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 46,
+          "realized_roi": -0.0716304347826087,
+          "mean_predicted_ev": 0.018023147217707827,
+          "positive_realized": 25
+        },
+        "ev_ge_0.05": {
+          "n": 3,
+          "realized_roi": -0.227,
+          "mean_predicted_ev": 0.05333017103130903,
+          "positive_realized": 1
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      },
+      "model_temperature_trainfit": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.0703225489006392,
+        "brier": 0.6449585114100649,
+        "mean_ev": 0.0775790622984242,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 79,
+          "realized_roi": -0.16026582278481014,
+          "mean_predicted_ev": 0.3045788278351504,
+          "positive_realized": 26
+        },
+        "ev_ge_0.05": {
+          "n": 62,
+          "realized_roi": -0.14625806451612902,
+          "mean_predicted_ev": 0.381569746913236,
+          "positive_realized": 21
+        },
+        "ev_ge_0.10": {
+          "n": 53,
+          "realized_roi": -0.20950943396226415,
+          "mean_predicted_ev": 0.43490924380627505,
+          "positive_realized": 15
+        },
+        "ev_ge_0.20": {
+          "n": 42,
+          "realized_roi": -0.27235714285714285,
+          "mean_predicted_ev": 0.5114019388622846,
+          "positive_realized": 10
+        }
+      },
+      "adversarial_logit_mix_trainfit": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.0331862596539405,
+        "brier": 0.6198850229307302,
+        "mean_ev": 0.0011554707102246274,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 84,
+          "realized_roi": -0.15536904761904763,
+          "mean_predicted_ev": 0.04152999206673308,
+          "positive_realized": 36
+        },
+        "ev_ge_0.05": {
+          "n": 27,
+          "realized_roi": -0.03992592592592595,
+          "mean_predicted_ev": 0.08391038696659604,
+          "positive_realized": 12
+        },
+        "ev_ge_0.10": {
+          "n": 7,
+          "realized_roi": 0.4831428571428571,
+          "mean_predicted_ev": 0.14327145522625284,
+          "positive_realized": 5
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      }
+    }
+  },
+  "scores": {
+    "market_anchor": {
+      "train": {
+        "n": 249,
+        "matches": 249,
+        "log_loss": 0.9732663104925307,
+        "brier": 0.5782603759592786,
+        "mean_ev": -0.06720504596921412,
+        "realized_roi": -0.16225100401606427,
+        "ev_ge_0.00": {
+          "n": 2,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.1292100000000001,
+          "positive_realized": 0
+        },
+        "ev_ge_0.05": {
+          "n": 2,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.1292100000000001,
+          "positive_realized": 0
+        },
+        "ev_ge_0.10": {
+          "n": 1,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.19352000000000014,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      },
+      "holdout": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.022592153104456,
+        "brier": 0.613765323476411,
+        "mean_ev": -0.07077921800012192,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 1,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.03543200000000002,
+          "positive_realized": 0
+        },
+        "ev_ge_0.05": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      }
+    },
+    "raw_model": {
+      "train": {
+        "n": 249,
+        "matches": 249,
+        "log_loss": 1.0203729678479547,
+        "brier": 0.6126730763052208,
+        "mean_ev": 0.036811658634538155,
+        "realized_roi": -0.16225100401606427,
+        "ev_ge_0.00": {
+          "n": 103,
+          "realized_roi": -0.2360145631067961,
+          "mean_predicted_ev": 0.3142375388349515,
+          "positive_realized": 40
+        },
+        "ev_ge_0.05": {
+          "n": 76,
+          "realized_roi": -0.2663092105263158,
+          "mean_predicted_ev": 0.41776520394736844,
+          "positive_realized": 27
+        },
+        "ev_ge_0.10": {
+          "n": 63,
+          "realized_roi": -0.2890079365079365,
+          "mean_predicted_ev": 0.48857883333333335,
+          "positive_realized": 21
+        },
+        "ev_ge_0.20": {
+          "n": 45,
+          "realized_roi": -0.2717,
+          "mean_predicted_ev": 0.6277970333333334,
+          "positive_realized": 15
+        }
+      },
+      "holdout": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.0620712251050264,
+        "brier": 0.6398003435582822,
+        "mean_ev": 0.016368865030674848,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 57,
+          "realized_roi": -0.18257894736842106,
+          "mean_predicted_ev": 0.3248491754385965,
+          "positive_realized": 17
+        },
+        "ev_ge_0.05": {
+          "n": 49,
+          "realized_roi": -0.2666734693877551,
+          "mean_predicted_ev": 0.3730440612244898,
+          "positive_realized": 12
+        },
+        "ev_ge_0.10": {
+          "n": 44,
+          "realized_roi": -0.31936363636363635,
+          "mean_predicted_ev": 0.40715670454545455,
+          "positive_realized": 9
+        },
+        "ev_ge_0.20": {
+          "n": 31,
+          "realized_roi": -0.3067741935483871,
+          "mean_predicted_ev": 0.5170412580645162,
+          "positive_realized": 6
+        }
+      }
+    },
+    "direct_blend_trainfit": {
+      "train": {
+        "n": 249,
+        "matches": 249,
+        "log_loss": 0.9732663104925307,
+        "brier": 0.5782603759592786,
+        "mean_ev": -0.06720504596921412,
+        "realized_roi": -0.16225100401606427,
+        "ev_ge_0.00": {
+          "n": 2,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.1292100000000001,
+          "positive_realized": 0
+        },
+        "ev_ge_0.05": {
+          "n": 2,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.1292100000000001,
+          "positive_realized": 0
+        },
+        "ev_ge_0.10": {
+          "n": 1,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.19352000000000014,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      },
+      "holdout": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.022592153104456,
+        "brier": 0.613765323476411,
+        "mean_ev": -0.07077921800012192,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 1,
+          "realized_roi": -1.0,
+          "mean_predicted_ev": 0.03543200000000002,
+          "positive_realized": 0
+        },
+        "ev_ge_0.05": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      }
+    },
+    "market_temperature_trainfit": {
+      "train": {
+        "n": 249,
+        "matches": 249,
+        "log_loss": 0.9682260137542994,
+        "brier": 0.575289474568796,
+        "mean_ev": -0.08495050176632775,
+        "realized_roi": -0.16225100401606427,
+        "ev_ge_0.00": {
+          "n": 44,
+          "realized_roi": 0.006977272727272729,
+          "mean_predicted_ev": 0.01541623569766847,
+          "positive_realized": 30
+        },
+        "ev_ge_0.05": {
+          "n": 2,
+          "realized_roi": -0.08350000000000002,
+          "mean_predicted_ev": 0.05524816868937028,
+          "positive_realized": 1
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      },
+      "holdout": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.029308369340949,
+        "brier": 0.6186132530425134,
+        "mean_ev": -0.045563154867832564,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 46,
+          "realized_roi": -0.0716304347826087,
+          "mean_predicted_ev": 0.018023147217707827,
+          "positive_realized": 25
+        },
+        "ev_ge_0.05": {
+          "n": 3,
+          "realized_roi": -0.227,
+          "mean_predicted_ev": 0.05333017103130903,
+          "positive_realized": 1
+        },
+        "ev_ge_0.10": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      }
+    },
+    "model_temperature_trainfit": {
+      "train": {
+        "n": 249,
+        "matches": 249,
+        "log_loss": 1.0151504864039225,
+        "brier": 0.6092709491125128,
+        "mean_ev": 0.03938110437490177,
+        "realized_roi": -0.16225100401606427,
+        "ev_ge_0.00": {
+          "n": 104,
+          "realized_roi": -0.2548701923076923,
+          "mean_predicted_ev": 0.3319849833798617,
+          "positive_realized": 40
+        },
+        "ev_ge_0.05": {
+          "n": 86,
+          "realized_roi": -0.22584302325581396,
+          "mean_predicted_ev": 0.3960250606503463,
+          "positive_realized": 33
+        },
+        "ev_ge_0.10": {
+          "n": 73,
+          "realized_roi": -0.15497945205479452,
+          "mean_predicted_ev": 0.45320689102998424,
+          "positive_realized": 30
+        },
+        "ev_ge_0.20": {
+          "n": 41,
+          "realized_roi": -0.22864634146341462,
+          "mean_predicted_ev": 0.6956041419212579,
+          "positive_realized": 14
+        }
+      },
+      "holdout": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.0703225489006392,
+        "brier": 0.6449585114100649,
+        "mean_ev": 0.0775790622984242,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 79,
+          "realized_roi": -0.16026582278481014,
+          "mean_predicted_ev": 0.3045788278351504,
+          "positive_realized": 26
+        },
+        "ev_ge_0.05": {
+          "n": 62,
+          "realized_roi": -0.14625806451612902,
+          "mean_predicted_ev": 0.381569746913236,
+          "positive_realized": 21
+        },
+        "ev_ge_0.10": {
+          "n": 53,
+          "realized_roi": -0.20950943396226415,
+          "mean_predicted_ev": 0.43490924380627505,
+          "positive_realized": 15
+        },
+        "ev_ge_0.20": {
+          "n": 42,
+          "realized_roi": -0.27235714285714285,
+          "mean_predicted_ev": 0.5114019388622846,
+          "positive_realized": 10
+        }
+      }
+    },
+    "adversarial_logit_mix_trainfit": {
+      "train": {
+        "n": 249,
+        "matches": 249,
+        "log_loss": 0.9638529844902529,
+        "brier": 0.5730235112095455,
+        "mean_ev": -0.06324453498887721,
+        "realized_roi": -0.16225100401606427,
+        "ev_ge_0.00": {
+          "n": 79,
+          "realized_roi": -0.07346835443037975,
+          "mean_predicted_ev": 0.060674882618460706,
+          "positive_realized": 43
+        },
+        "ev_ge_0.05": {
+          "n": 44,
+          "realized_roi": -0.11797727272727271,
+          "mean_predicted_ev": 0.09292305366356066,
+          "positive_realized": 19
+        },
+        "ev_ge_0.10": {
+          "n": 12,
+          "realized_roi": 0.003750000000000031,
+          "mean_predicted_ev": 0.1549576499406392,
+          "positive_realized": 5
+        },
+        "ev_ge_0.20": {
+          "n": 2,
+          "realized_roi": -0.75,
+          "mean_predicted_ev": 0.2584837511726409,
+          "positive_realized": 0
+        }
+      },
+      "holdout": {
+        "n": 163,
+        "matches": 163,
+        "log_loss": 1.0331862596539405,
+        "brier": 0.6198850229307302,
+        "mean_ev": 0.0011554707102246274,
+        "realized_roi": -0.1285521472392638,
+        "ev_ge_0.00": {
+          "n": 84,
+          "realized_roi": -0.15536904761904763,
+          "mean_predicted_ev": 0.04152999206673308,
+          "positive_realized": 36
+        },
+        "ev_ge_0.05": {
+          "n": 27,
+          "realized_roi": -0.03992592592592595,
+          "mean_predicted_ev": 0.08391038696659604,
+          "positive_realized": 12
+        },
+        "ev_ge_0.10": {
+          "n": 7,
+          "realized_roi": 0.4831428571428571,
+          "mean_predicted_ev": 0.14327145522625284,
+          "positive_realized": 5
+        },
+        "ev_ge_0.20": {
+          "n": 0,
+          "realized_roi": null,
+          "mean_predicted_ev": null,
+          "positive_realized": 0
+        }
+      }
+    }
+  },
+  "caveat": "Holdout records are historical selector entries, not a fully enumerated market universe; threshold results are retrospective and subject to selection bias."
+}

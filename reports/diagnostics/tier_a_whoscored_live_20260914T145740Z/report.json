@@ -1,0 +1,797 @@
+{
+  "started_at": "2026-09-14T14:57:41.032403+00:00",
+  "proxy_configured": false,
+  "scope": "Live full team statistics for all 17 Tier A leagues, active seasons",
+  "validation": "15 nonempty groups, unique named teams, matching team sets across tabs/scopes, finite nonnegative normalized xG/xGA; provider Tier A validation",
+  "production_database_mode": "read_only",
+  "leagues": [
+    {
+      "league_key": "eng.1",
+      "name": "Premier League",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "eng.1",
+        "competition": "Premier League",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 252,
+        "tournament_id": 2,
+        "season_id": 11141,
+        "stage_id": 25544,
+        "stats_url": "https://www.whoscored.com/regions/252/tournaments/2/seasons/11141/stages/25544/show/england-premier-league-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Home": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Away": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        }
+      },
+      "teams": 20,
+      "complete_groups": 15,
+      "normalized_records": 60,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 49.5
+    },
+    {
+      "league_key": "eng.2",
+      "name": "Championship",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "eng.2",
+        "competition": "Championship",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 252,
+        "tournament_id": 7,
+        "season_id": 11184,
+        "stage_id": 25588,
+        "stats_url": "https://www.whoscored.com/regions/252/tournaments/7/seasons/11184/stages/25588/show/england-championship-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        },
+        "Home": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        },
+        "Away": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        }
+      },
+      "teams": 24,
+      "complete_groups": 15,
+      "normalized_records": 72,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 37.8
+    },
+    {
+      "league_key": "eng.3",
+      "name": "League One",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "eng.3",
+        "competition": "League One",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 252,
+        "tournament_id": 8,
+        "season_id": 11185,
+        "stage_id": 25589,
+        "stats_url": "https://www.whoscored.com/regions/252/tournaments/8/seasons/11185/stages/25589/show/england-league-one-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        },
+        "Home": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        },
+        "Away": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        }
+      },
+      "teams": 24,
+      "complete_groups": 15,
+      "normalized_records": 72,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 40.1
+    },
+    {
+      "league_key": "eng.4",
+      "name": "League Two",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "eng.4",
+        "competition": "League Two",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 252,
+        "tournament_id": 9,
+        "season_id": 11186,
+        "stage_id": 25590,
+        "stats_url": "https://www.whoscored.com/regions/252/tournaments/9/seasons/11186/stages/25590/show/england-league-two-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        },
+        "Home": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        },
+        "Away": {
+          "summary": 24,
+          "defensive": 24,
+          "offensive": 24,
+          "xg": 24,
+          "xga": 24
+        }
+      },
+      "teams": 24,
+      "complete_groups": 15,
+      "normalized_records": 72,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 41.5
+    },
+    {
+      "league_key": "esp.1",
+      "name": "La Liga",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "esp.1",
+        "competition": "La Liga",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 206,
+        "tournament_id": 4,
+        "season_id": 11213,
+        "stage_id": 25662,
+        "stats_url": "https://www.whoscored.com/regions/206/tournaments/4/seasons/11213/stages/25662/show/spain-laliga-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Home": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Away": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        }
+      },
+      "teams": 20,
+      "complete_groups": 15,
+      "normalized_records": 60,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 39.3
+    },
+    {
+      "league_key": "ita.1",
+      "name": "Serie A",
+      "season": "2026-2027",
+      "status": "FAIL",
+      "issues": [
+        "Home/summary: incomplete or inconsistent team set (19 rows; summary 20)",
+        "Home/defensive: incomplete or inconsistent team set (19 rows; summary 20)",
+        "Home/offensive: incomplete or inconsistent team set (19 rows; summary 20)",
+        "Home/xg: incomplete or inconsistent team set (19 rows; summary 20)",
+        "Home/xga: incomplete or inconsistent team set (19 rows; summary 20)"
+      ],
+      "resolved": {
+        "league_key": "ita.1",
+        "competition": "Serie A",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 108,
+        "tournament_id": 5,
+        "season_id": 11126,
+        "stage_id": 25518,
+        "stats_url": "https://www.whoscored.com/regions/108/tournaments/5/seasons/11126/stages/25518/show/italy-serie-a-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Home": {
+          "summary": 19,
+          "defensive": 19,
+          "offensive": 19,
+          "xg": 19,
+          "xga": 19
+        },
+        "Away": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        }
+      },
+      "teams": 20,
+      "complete_groups": 10,
+      "normalized_records": 59,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 36.8
+    },
+    {
+      "league_key": "ger.1",
+      "name": "Bundesliga",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "ger.1",
+        "competition": "Bundesliga",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 81,
+        "tournament_id": 3,
+        "season_id": 11217,
+        "stage_id": 25666,
+        "stats_url": "https://www.whoscored.com/regions/81/tournaments/3/seasons/11217/stages/25666/show/germany-bundesliga-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 37.3
+    },
+    {
+      "league_key": "ger.2",
+      "name": "2. Bundesliga",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "ger.2",
+        "competition": "2. Bundesliga",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 81,
+        "tournament_id": 6,
+        "season_id": 11218,
+        "stage_id": 25667,
+        "stats_url": "https://www.whoscored.com/regions/81/tournaments/6/seasons/11218/stages/25667/show/germany-2-bundesliga-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 37.2
+    },
+    {
+      "league_key": "fra.1",
+      "name": "Ligue 1",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "fra.1",
+        "competition": "Ligue 1",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 74,
+        "tournament_id": 22,
+        "season_id": 11150,
+        "stage_id": 25554,
+        "stats_url": "https://www.whoscored.com/regions/74/tournaments/22/seasons/11150/stages/25554/show/france-ligue-1-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 37.2
+    },
+    {
+      "league_key": "ned.1",
+      "name": "Eredivisie",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "ned.1",
+        "competition": "Eredivisie",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 155,
+        "tournament_id": 13,
+        "season_id": 11135,
+        "stage_id": 25537,
+        "stats_url": "https://www.whoscored.com/regions/155/tournaments/13/seasons/11135/stages/25537/show/netherlands-eredivisie-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 39.2
+    },
+    {
+      "league_key": "por.1",
+      "name": "Primeira Liga",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "por.1",
+        "competition": "Primeira Liga",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 177,
+        "tournament_id": 21,
+        "season_id": 11222,
+        "stage_id": 25672,
+        "stats_url": "https://www.whoscored.com/regions/177/tournaments/21/seasons/11222/stages/25672/show/portugal-liga-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 38.2
+    },
+    {
+      "league_key": "bel.1",
+      "name": "Pro League",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "bel.1",
+        "competition": "Pro League",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 22,
+        "tournament_id": 18,
+        "season_id": 11160,
+        "stage_id": 25564,
+        "stats_url": "https://www.whoscored.com/regions/22/tournaments/18/seasons/11160/stages/25564/show/belgium-jupiler-pro-league-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 38.6
+    },
+    {
+      "league_key": "tur.1",
+      "name": "Süper Lig",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "tur.1",
+        "competition": "Süper Lig",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 225,
+        "tournament_id": 17,
+        "season_id": 11231,
+        "stage_id": 25681,
+        "stats_url": "https://www.whoscored.com/regions/225/tournaments/17/seasons/11231/stages/25681/show/turkey-super-lig-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Home": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        },
+        "Away": {
+          "summary": 18,
+          "defensive": 18,
+          "offensive": 18,
+          "xg": 18,
+          "xga": 18
+        }
+      },
+      "teams": 18,
+      "complete_groups": 15,
+      "normalized_records": 54,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 37.2
+    },
+    {
+      "league_key": "rus.1",
+      "name": "Russian Premier League",
+      "season": "2026-2027",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "rus.1",
+        "competition": "Russian Premier League",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 182,
+        "tournament_id": 77,
+        "season_id": 11195,
+        "stage_id": 25631,
+        "stats_url": "https://www.whoscored.com/regions/182/tournaments/77/seasons/11195/stages/25631/show/russia-premier-league-2026-2027",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 16,
+          "defensive": 16,
+          "offensive": 16,
+          "xg": 16,
+          "xga": 16
+        },
+        "Home": {
+          "summary": 16,
+          "defensive": 16,
+          "offensive": 16,
+          "xg": 16,
+          "xga": 16
+        },
+        "Away": {
+          "summary": 16,
+          "defensive": 16,
+          "offensive": 16,
+          "xg": 16,
+          "xga": 16
+        }
+      },
+      "teams": 16,
+      "complete_groups": 15,
+      "normalized_records": 48,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 36.6
+    },
+    {
+      "league_key": "sco.1",
+      "name": "Scottish Premiership",
+      "season": "2026-2027",
+      "status": "FAIL",
+      "issues": [
+        "RuntimeError: dictionary changed size during iteration"
+      ],
+      "resolved": {
+        "league_key": "sco.1",
+        "competition": "Scottish Premiership",
+        "target_season": "2026-2027",
+        "provider_season": "2026-2027",
+        "region_id": 253,
+        "tournament_id": 20,
+        "season_id": 11142,
+        "stage_id": 25545,
+        "stats_url": "https://www.whoscored.com/regions/253/tournaments/20/seasons/11142/stages/25545/show/scotland-premiership-2026-2027",
+        "discovery_source": "cache"
+      },
+      "page": {
+        "url": "https://www.whoscored.com/regions/253/tournaments/20/seasons/11142/stages/25545/teamstatistics",
+        "title": "Premiership Team Statistics | WhoScored.com",
+        "body_excerpt": "LIVE SCORES\nSTATISTICS\nPREVIEWS\nNEWS\nTOP FACTS\nFREE BETS\nWHOSCORED+\nTEAMMATE\nOdds\nTop Tournaments\nFavourites\nAll Tournaments\nScotland\n»\n»\nPremiership\nAdd to favourites\nSummaryFixturesTeam StatisticsPlayer StatisticsReferee Statistics\n\t\nPremiership Team Statistics\nSummary\nDefensive\nOffensive\nxG\nDetailed\nOverall\nHome\nAway\nFor\nAgainst\nAll\nExclude Penalties\nTeam\nxG\tGoals*\txGDiff\tShots\txG/Shots\tRating\n\n1. Celtic\n19.69\t14\t-5.69\t135\t0.15\t7.07\n\n2. Rangers\n14.59\t6\t-8.59\t128\t0.11\t6.79\n\n3. Dundee United\n11.31\t6\t-5.31\t99\t0.11\t6.60\n\n4. St. Mirren\n10.57\t8\t-2.57\t90\t0.12\t6.77\n\n5. Heart of Midlothian\n9.98\t11\t1.02\t90\t0.11\t6.83\n\n6. Hibernian\n9.94\t7\t-2.94\t83\t0.12\t6.54\n\n7. Motherwell\n9.43\t8\t-1.43\t75\t0.13\t6.73\n\n8. St. Johnstone\n9.34\t7\t-2.34\t66\t0.14\t6.54\n\n9. Dundee FC\n7.71\t7\t-0.71\t68\t0.11\t6.68\n\n10. Kilmarnock\n5.53\t3\t-2.53\t52\t0.11\t6.37\n\n11. Aberdeen\n5.33\t2\t-3.33\t49\t0.11\t6.43\n\n12. Falkirk\n4.07\t1\t-3.07\t50\t0.08\t6.44\nPremiership Situational Statistics\nGoal Types\nPass Types\nCard Situations\nView:\nOverall\nHome\nAway\n"
+      },
+      "elapsed_seconds": 23.7
+    },
+    {
+      "league_key": "bra.1",
+      "name": "Brasileirão Série A",
+      "season": "2026",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "bra.1",
+        "competition": "Brasileirão Série A",
+        "target_season": "2026",
+        "provider_season": "2026",
+        "region_id": 31,
+        "tournament_id": 95,
+        "season_id": 10980,
+        "stage_id": 25039,
+        "stats_url": "https://www.whoscored.com/regions/31/tournaments/95/seasons/10980/stages/25039/show/brazil-brasileir%C3%A3o-2026",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Home": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        },
+        "Away": {
+          "summary": 20,
+          "defensive": 20,
+          "offensive": 20,
+          "xg": 20,
+          "xga": 20
+        }
+      },
+      "teams": 20,
+      "complete_groups": 15,
+      "normalized_records": 60,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 47.5
+    },
+    {
+      "league_key": "usa.1",
+      "name": "MLS",
+      "season": "2026",
+      "status": "PASS",
+      "issues": [],
+      "resolved": {
+        "league_key": "usa.1",
+        "competition": "MLS",
+        "target_season": "2026",
+        "provider_season": "2026",
+        "region_id": 233,
+        "tournament_id": 85,
+        "season_id": 10957,
+        "stage_id": 24960,
+        "stats_url": "https://www.whoscored.com/regions/233/tournaments/85/seasons/10957/stages/24960/show/usa-major-league-soccer-2026",
+        "discovery_source": "cache"
+      },
+      "counts": {
+        "Overall": {
+          "summary": 30,
+          "defensive": 30,
+          "offensive": 30,
+          "xg": 30,
+          "xga": 30
+        },
+        "Home": {
+          "summary": 30,
+          "defensive": 30,
+          "offensive": 30,
+          "xg": 30,
+          "xga": 30
+        },
+        "Away": {
+          "summary": 30,
+          "defensive": 30,
+          "offensive": 30,
+          "xg": 30,
+          "xga": 30
+        }
+      },
+      "teams": 30,
+      "complete_groups": 15,
+      "normalized_records": 90,
+      "tier_a_validation": "PASS",
+      "elapsed_seconds": 40.0
+    }
+  ],
+  "finished_at": "2026-09-14T15:09:31.106755+00:00",
+  "passed": 15,
+  "failed": 2
+}

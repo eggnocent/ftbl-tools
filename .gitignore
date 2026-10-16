@@ -49,3 +49,14 @@ logs/
 /reports/ou_rerun_2026-08-15_to_2026-09-04/inputs/
 /reports/ou_rerun_2026-08-15_to_2026-09-04_superseded_cache_issue/
 /reports/experiments/crontab_before_ou_validation.txt
+
+# ── Ditambahkan 2026-10-15: artefak lokal, data besar, kredensial sesi ──
+# Dump DB (669M + 383M) melewati batas keras GitHub 100MB; SQL dump juga data lokal.
+backups/
+# Cache hasil scrape (23M), bukan sumber.
+cache/
+# Cookie sesi = kredensial. TIDAK boleh ikut ter-commit.
+sofascore_cookies.json
+whoscored_cookies.json
+# State agent lokal (taste), bukan kode. Analog .claude/ yang sudah di-ignore.
+.commandcode/

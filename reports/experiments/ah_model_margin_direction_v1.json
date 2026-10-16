@@ -1,0 +1,33 @@
+{
+  "experiment_id": "ah_model_margin_direction_v1",
+  "policy_version": "model_margin_direction_v1",
+  "registered_at_wib": "2026-09-08T14:36:52.628670+07:00",
+  "evaluation_start_wib": "2026-09-09T00:00:00+07:00",
+  "evaluation_end_exclusive_wib": "2026-09-30T00:00:00+07:00",
+  "status": "PROTOCOL_REGISTERED",
+  "automation": "No new scheduler installed; evaluate persisted observations for this window after settlement.",
+  "versions": {
+    "code_hash": "f68e56f7362da94d52b9ada1e73682e947a18067c3a85d528602ab441dcfc7bf",
+    "config_hash": "f7c0b0ac0502df8c700d9fee6f310bb7cfb9e7b543ef0f5cc009d4dfa70511c4",
+    "artifact_hash": "a7ab4698f58a57f6042f437b1fcafc3e1d763ac31a89101fe6a563c98f7ea9b8"
+  },
+  "policy_source_sha256": "0f00502c84dcc067cf2d8b2a4ad2b93fcb0bedc8502a743fbedeee57b9404a68",
+  "cohort": "First prematch observation per match in this window, matching stored ah_direction_policy_version and runtime versions; reject missing identity, post-kickoff generation and missing exact quotes from priced analysis; report exclusion counts.",
+  "metrics": [
+    "AH settlement counts: win, half-win, push, half-loss, loss",
+    "AH ungated exact-quote flat-unit ROI",
+    "Final published AH best-bet coverage and exact-contract flat-unit ROI",
+    "All-market final best-bet coverage"
+  ],
+  "strata": [
+    "0 < abs(expected_margin) < 0.5",
+    "abs(expected_margin) >= 0.5",
+    "Home versus Away",
+    "Exact AH line"
+  ],
+  "final_best_bet_source": "Immutable final decision and frozen quote ledger; intermediate Python candidates are not published best bets.",
+  "threshold_policy": "Frozen; do not select new thresholds from the September 6 retrospective replay or mix runtime versions. Coverage target does not force bets.",
+  "existing_experiments": "Earlier O/U and best-bet manifests remain unchanged; this is a separate AH observation cohort.",
+  "retrospective_reference": "reports/ah_direction_replay_2026-09-07.json",
+  "manifest_hash": "11a065cce6315cb2939c147207276e94b3d118bdc0bae23ad61c4cd9ffb5d788"
+}

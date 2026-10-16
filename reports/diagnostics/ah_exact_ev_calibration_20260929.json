@@ -1,0 +1,218 @@
+{
+  "calibration_version": "ah_exact_ev_market_anchor_v1",
+  "coverage": {
+    "exclusions": {
+      "not_same_decision": 5
+    },
+    "mean_effective_cover_difference": 0.0008076456310679704,
+    "physical_quote_verified": 379,
+    "reconstructible": 412
+  },
+  "decision_use": "SHADOW_ONLY",
+  "fit_metric": "multiclass_log_loss",
+  "fitted_model_weight": 0.0,
+  "groups": {
+    "holdout": {
+      "fitted_blend": {
+        "brier": 0.613765323476411,
+        "ev_minus_realized": 0.05777292923914189,
+        "log_loss": 1.022592153104456,
+        "mean_expected_profit": -0.07077921800012192,
+        "n": 163,
+        "positive_ev_count": 1,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.1285521472392638
+      },
+      "market_anchor": {
+        "brier": 0.613765323476411,
+        "ev_minus_realized": 0.05777292923914189,
+        "log_loss": 1.022592153104456,
+        "mean_expected_profit": -0.07077921800012192,
+        "n": 163,
+        "positive_ev_count": 1,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.1285521472392638
+      },
+      "raw_model": {
+        "brier": 0.6398003435582822,
+        "ev_minus_realized": 0.14492101226993864,
+        "log_loss": 1.0620712251050264,
+        "mean_expected_profit": 0.016368865030674848,
+        "n": 163,
+        "positive_ev_count": 57,
+        "positive_ev_realized_roi": -0.18257894736842106,
+        "realized_roi": -0.1285521472392638
+      }
+    },
+    "holdout_odds_at_least_2": {
+      "fitted_blend": {
+        "brier": 0.6457104850123673,
+        "ev_minus_realized": 0.13972607424340178,
+        "log_loss": 1.0693189152446978,
+        "mean_expected_profit": -0.08667392575659824,
+        "n": 55,
+        "positive_ev_count": 1,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.2264
+      },
+      "market_anchor": {
+        "brier": 0.6457104850123673,
+        "ev_minus_realized": 0.13972607424340178,
+        "log_loss": 1.0693189152446978,
+        "mean_expected_profit": -0.08667392575659824,
+        "n": 55,
+        "positive_ev_count": 1,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.2264
+      },
+      "raw_model": {
+        "brier": 0.699579309090909,
+        "ev_minus_realized": 0.5397068363636364,
+        "log_loss": 1.148729680020399,
+        "mean_expected_profit": 0.3133068363636364,
+        "n": 55,
+        "positive_ev_count": 47,
+        "positive_ev_realized_roi": -0.257063829787234,
+        "realized_roi": -0.2264
+      }
+    },
+    "holdout_ungated": {
+      "fitted_blend": {
+        "brier": 0.6141944782365992,
+        "ev_minus_realized": -0.06620015831812458,
+        "log_loss": 1.0239598779048606,
+        "mean_expected_profit": -0.07253349165145792,
+        "n": 105,
+        "positive_ev_count": 0,
+        "positive_ev_realized_roi": null,
+        "realized_roi": -0.0063333333333333314
+      },
+      "market_anchor": {
+        "brier": 0.6141944782365992,
+        "ev_minus_realized": -0.06620015831812458,
+        "log_loss": 1.0239598779048606,
+        "mean_expected_profit": -0.07253349165145792,
+        "n": 105,
+        "positive_ev_count": 0,
+        "positive_ev_realized_roi": null,
+        "realized_roi": -0.0063333333333333314
+      },
+      "raw_model": {
+        "brier": 0.634307619047619,
+        "ev_minus_realized": 0.0517971619047619,
+        "log_loss": 1.056790504882135,
+        "mean_expected_profit": 0.045463828571428576,
+        "n": 105,
+        "positive_ev_count": 44,
+        "positive_ev_realized_roi": -0.10781818181818181,
+        "realized_roi": -0.0063333333333333314
+      }
+    },
+    "holdout_ungated_odds_at_least_2": {
+      "fitted_blend": {
+        "brier": 0.6790993160572905,
+        "ev_minus_realized": 0.07551634910659023,
+        "log_loss": 1.115619347087543,
+        "mean_expected_profit": -0.0888169842267431,
+        "n": 39,
+        "positive_ev_count": 0,
+        "positive_ev_realized_roi": null,
+        "realized_roi": -0.16433333333333333
+      },
+      "market_anchor": {
+        "brier": 0.6790993160572905,
+        "ev_minus_realized": 0.07551634910659023,
+        "log_loss": 1.115619347087543,
+        "mean_expected_profit": -0.0888169842267431,
+        "n": 39,
+        "positive_ev_count": 0,
+        "positive_ev_realized_roi": null,
+        "realized_roi": -0.16433333333333333
+      },
+      "raw_model": {
+        "brier": 0.6963823076923077,
+        "ev_minus_realized": 0.45618984615384617,
+        "log_loss": 1.1465924974324926,
+        "mean_expected_profit": 0.29185651282051284,
+        "n": 39,
+        "positive_ev_count": 34,
+        "positive_ev_realized_roi": -0.18879411764705883,
+        "realized_roi": -0.16433333333333333
+      }
+    },
+    "physical_quote_verified": {
+      "fitted_blend": {
+        "brier": 0.5958454282866146,
+        "ev_minus_realized": 0.09529149394318082,
+        "log_loss": 0.9978004979538688,
+        "mean_expected_profit": -0.06817156674283502,
+        "n": 379,
+        "positive_ev_count": 3,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.16346306068601582
+      },
+      "market_anchor": {
+        "brier": 0.5958454282866146,
+        "ev_minus_realized": 0.09529149394318082,
+        "log_loss": 0.9978004979538688,
+        "mean_expected_profit": -0.06817156674283502,
+        "n": 379,
+        "positive_ev_count": 3,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.16346306068601582
+      },
+      "raw_model": {
+        "brier": 0.6302786385224275,
+        "ev_minus_realized": 0.18782167678100264,
+        "log_loss": 1.0465753357879388,
+        "mean_expected_profit": 0.02435861609498681,
+        "n": 379,
+        "positive_ev_count": 145,
+        "positive_ev_realized_roi": -0.2517551724137931,
+        "realized_roi": -0.16346306068601582
+      }
+    },
+    "train": {
+      "fitted_blend": {
+        "brier": 0.5782603759592786,
+        "ev_minus_realized": 0.09504595804685015,
+        "log_loss": 0.9732663104925307,
+        "mean_expected_profit": -0.06720504596921412,
+        "n": 249,
+        "positive_ev_count": 2,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.16225100401606427
+      },
+      "market_anchor": {
+        "brier": 0.5782603759592786,
+        "ev_minus_realized": 0.09504595804685015,
+        "log_loss": 0.9732663104925307,
+        "mean_expected_profit": -0.06720504596921412,
+        "n": 249,
+        "positive_ev_count": 2,
+        "positive_ev_realized_roi": -1.0,
+        "realized_roi": -0.16225100401606427
+      },
+      "raw_model": {
+        "brier": 0.6126730763052208,
+        "ev_minus_realized": 0.1990626626506024,
+        "log_loss": 1.0203729678479547,
+        "mean_expected_profit": 0.036811658634538155,
+        "n": 249,
+        "positive_ev_count": 103,
+        "positive_ev_realized_roi": -0.2360145631067961,
+        "realized_roi": -0.16225100401606427
+      }
+    }
+  },
+  "holdout_high_odds_model_minus_market_log_loss_bootstrap_95": [
+    0.0019731236878533275,
+    0.16014645161174035
+  ],
+  "holdout_model_minus_market_log_loss_bootstrap_95": [
+    -0.0018473394807530215,
+    0.07940435719296615
+  ],
+  "holdout_rule": "match_date >= 2026-09-09",
+  "training_rule": "match_date < 2026-09-09"
+}

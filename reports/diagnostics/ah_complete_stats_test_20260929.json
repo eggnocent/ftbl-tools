@@ -1,0 +1,90 @@
+{
+  "source": "football.db; Python sqlite3 read-only; AH settlement via settle_ah",
+  "post_match_stats_policy": "diagnostic only; never used as pre-match predictors",
+  "ledger_stats": {
+    "settled_target_rows_with_match_statistics": 163,
+    "core_stats_complete": 162,
+    "xg_complete": 132,
+    "exact_physical_quote_pairs": 153,
+    "date_min": "2026-08-16 00:30:00.000000",
+    "date_max": "2026-09-19 22:00:00.000000"
+  },
+  "paired_exact_line": {
+    "model_pick": {
+      "n": 153,
+      "roi": -0.12670261437908498,
+      "total_units": -19.3855,
+      "positive_profit_count": 85
+    },
+    "same_quote_market_favorite": {
+      "n": 153,
+      "roi": -0.024624183006535957,
+      "total_units": -3.767500000000001,
+      "positive_profit_count": 95
+    },
+    "favorite_minus_model_profit_per_match": 0.10207843137254902,
+    "favorite_minus_model_bootstrap_95": [
+      -0.04039869281045752,
+      0.24422549019607842
+    ],
+    "model_picked_underdog": {
+      "n": 48,
+      "target_roi": -0.24839583333333332,
+      "favorite_roi": 0.07697916666666665,
+      "favorite_minus_target": 0.32537499999999997,
+      "paired_delta_bootstrap_95": [
+        -0.10911458333333335,
+        0.7649166666666667
+      ],
+      "xg_complete": 40,
+      "picked_side_mean_xg_delta": -0.793,
+      "picked_side_xg_dominated_count": 9
+    },
+    "model_picked_same_side_as_favorite": {
+      "n": 105,
+      "target_roi": -0.07107142857142858,
+      "favorite_roi": -0.07107142857142858
+    },
+    "best_bet_selected": {
+      "n": 3,
+      "target_roi": -1.0,
+      "positive_profit_count": 0
+    },
+    "chronological_split": {
+      "oldest_70pct": {
+        "n": 107,
+        "target_roi": -0.11683644859813085,
+        "favorite_roi": -0.016929906542056086,
+        "favorite_minus_target": 0.09990654205607476
+      },
+      "newest_30pct": {
+        "n": 46,
+        "target_roi": -0.14965217391304347,
+        "favorite_roi": -0.042521739130434784,
+        "favorite_minus_target": 0.10713043478260868
+      }
+    }
+  },
+  "wide_match_stats_market_reference": {
+    "selection_rule": "latest pre-kickoff 1xBet quote per exact line; one <=7-day quote per match chosen by devig home probability closest to 50%; bet shorter-price side",
+    "n": 589,
+    "xg_complete": 544,
+    "date_min": "2026-02-28 19:30:00",
+    "date_max": "2026-09-19 22:00:00.000000",
+    "market_favorite_roi": -0.02487011884550085,
+    "market_favorite_positive_profit_count": 290,
+    "quote_age_hours_mean": 15.919236768979909,
+    "odds_bins": {
+      "odds_below_1_70": {
+        "n": 193,
+        "roi": -0.014917098445595866,
+        "positive_profit_count": 99
+      },
+      "odds_1_70_to_2_00": {
+        "n": 396,
+        "roi": -0.029720959595959592,
+        "positive_profit_count": 191
+      }
+    }
+  }
+}

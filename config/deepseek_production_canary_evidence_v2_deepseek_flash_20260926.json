@@ -1,0 +1,31 @@
+{
+  "config_version": "production_early_canary_evidence_v2",
+  "max_probability_delta": 0.01,
+  "treatment": {
+    "treatment_id": "b56b827f95b70fb182881a278f7ffce5b60bc20bcdefe189ff88bf5842142cc6",
+    "provider": "deepseek",
+    "requested_model": "deepseek-flash",
+    "actual_model": "deepseek-flash",
+    "model_fingerprint": "aeb56401ca74e127821c4f9126dcb669",
+    "prompt_version": "evidence_grounded_1x2_context_v2",
+    "schema_version": "evidence_signal_contract_v2",
+    "policy_version": "production_early_canary_evidence_v2",
+    "claim_registry_version": "evidence_claim_registry_v1",
+    "evidence_contract_version": "grounded_context_evidence_v2",
+    "feature_snapshot_version": "prediction_features_v1",
+    "market_policy_version": "python_market_recompute_v1",
+    "bounded_adjustment_policy_version": "bounded_probability_adjustment_v1",
+    "corroborative_only_max_probability_delta": 0.005,
+    "evidence_min_items": 2,
+    "evidence_min_semantic_categories": 2,
+    "deployment_scope": "PRIVATE_ANALYTICS",
+    "runtime_policy_identity": "production_python_economics_early_canary_evidence_v2_deepseek_flash_20260926",
+    "policy_effect": "BOUNDED_PROBABILITY_ADJUSTMENT",
+    "evidence_mode": "grounded_context_v2",
+    "odds_mode": "blinded",
+    "thinking_mode": true,
+    "assignment_version": "case5_early_canary_v1",
+    "assignment_salt": "case5_early_canary_v1",
+    "created_at": "2026-09-26T00:00:00Z"
+  }
+}

@@ -1,0 +1,438 @@
+{
+  "all_target_rows": {
+    "effective_rate": 0.50472334682861,
+    "n": 425,
+    "outcomes": {
+      "half_loss": 61,
+      "half_win": 44,
+      "loss": 153,
+      "push": 2,
+      "win": 165
+    },
+    "profit_units": -68.999,
+    "risked_stake": 370.5,
+    "roi": -0.1623505882352941
+  },
+  "collection_exclusion_reasons": {
+    "target_quote_not_found": 217
+  },
+  "complete_match_ids": [],
+  "coverage": {
+    "complete_paired_rows": 0,
+    "eligible_target_rows": 425,
+    "excluded_without_target_quote_or_score": 217,
+    "missing_alternative_quote_rows": 425,
+    "quote_rows_by_variant": {
+      "opposite_side_same_line": 425,
+      "same_side_deeper": 191,
+      "same_side_shallower": 227,
+      "target": 425
+    }
+  },
+  "development": {
+    "opposite_side_same_line": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "same_side_deeper": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "same_side_shallower": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "target": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    }
+  },
+  "holdout": {
+    "opposite_side_same_line": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "same_side_deeper": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "same_side_shallower": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "target": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    }
+  },
+  "method": {
+    "bookmaker": "1xbet",
+    "holdout_is_not_used_to_select_contract": true,
+    "max_quote_age_minutes": 5,
+    "paired_complete_case": true,
+    "time_split": "oldest 70% development / newest 30% holdout",
+    "variants": [
+      "target",
+      "same_side_shallower",
+      "same_side_deeper",
+      "opposite_side_same_line"
+    ]
+  },
+  "paired": {
+    "opposite_side_same_line": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "same_side_deeper": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "same_side_shallower": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    },
+    "target": {
+      "effective_rate": null,
+      "n": 0,
+      "outcomes": {},
+      "profit_units": 0.0,
+      "roi": null
+    }
+  },
+  "paired_comparisons": {
+    "opposite_side_same_line": {
+      "alternative": {
+        "effective_rate": 0.49527665317139,
+        "n": 425,
+        "outcomes": {
+          "half_loss": 44,
+          "half_win": 61,
+          "loss": 165,
+          "push": 2,
+          "win": 153
+        },
+        "profit_units": -2.6610000000000027,
+        "risked_stake": 370.5,
+        "roi": -0.006261176470588241
+      },
+      "bootstrap_95_interval": [
+        9.176470588235512e-05,
+        0.3246823529411765
+      ],
+      "mean_profit_delta": 0.15608941176470587,
+      "n": 425,
+      "target": {
+        "effective_rate": 0.50472334682861,
+        "n": 425,
+        "outcomes": {
+          "half_loss": 61,
+          "half_win": 44,
+          "loss": 153,
+          "push": 2,
+          "win": 165
+        },
+        "profit_units": -68.999,
+        "risked_stake": 370.5,
+        "roi": -0.1623505882352941
+      }
+    },
+    "same_side_deeper": {
+      "alternative": {
+        "effective_rate": 0.5277777777777778,
+        "n": 191,
+        "outcomes": {
+          "loss": 68,
+          "push": 47,
+          "win": 76
+        },
+        "profit_units": -25.691,
+        "risked_stake": 144.0,
+        "roi": -0.13450785340314136
+      },
+      "bootstrap_95_interval": [
+        -0.008986910994764398,
+        0.0659738219895288
+      ],
+      "mean_profit_delta": 0.02910994764397906,
+      "n": 191,
+      "target": {
+        "effective_rate": 0.5134328358208955,
+        "n": 191,
+        "outcomes": {
+          "half_loss": 27,
+          "half_win": 20,
+          "loss": 68,
+          "win": 76
+        },
+        "profit_units": -31.251,
+        "risked_stake": 167.5,
+        "roi": -0.16361780104712043
+      }
+    },
+    "same_side_shallower": {
+      "alternative": {
+        "effective_rate": 0.5088757396449705,
+        "n": 227,
+        "outcomes": {
+          "loss": 83,
+          "push": 58,
+          "win": 86
+        },
+        "profit_units": -39.955,
+        "risked_stake": 169.0,
+        "roi": -0.17601321585903082
+      },
+      "bootstrap_95_interval": [
+        -0.05434361233480176,
+        0.02776431718061674
+      ],
+      "mean_profit_delta": -0.015229074889867841,
+      "n": 227,
+      "target": {
+        "effective_rate": 0.494949494949495,
+        "n": 227,
+        "outcomes": {
+          "half_loss": 34,
+          "half_win": 24,
+          "loss": 83,
+          "win": 86
+        },
+        "profit_units": -36.498,
+        "risked_stake": 198.0,
+        "roi": -0.160784140969163
+      }
+    }
+  },
+  "paired_delta": {
+    "opposite_side_same_line": {
+      "bootstrap_95_interval": [
+        9.176470588235512e-05,
+        0.3246823529411765
+      ],
+      "mean_profit_delta": 0.15608941176470587
+    },
+    "same_side_deeper": {
+      "bootstrap_95_interval": [
+        -0.008986910994764398,
+        0.0659738219895288
+      ],
+      "mean_profit_delta": 0.02910994764397906
+    },
+    "same_side_shallower": {
+      "bootstrap_95_interval": [
+        -0.05434361233480176,
+        0.02776431718061674
+      ],
+      "mean_profit_delta": -0.015229074889867841
+    }
+  },
+  "time_holdout_by_comparison": {
+    "opposite_side_same_line": {
+      "development": {
+        "alternative": {
+          "effective_rate": 0.4704761904761905,
+          "n": 297,
+          "outcomes": {
+            "half_loss": 44,
+            "half_win": 21,
+            "loss": 117,
+            "push": 2,
+            "win": 113
+          },
+          "profit_units": -8.579500000000003,
+          "risked_stake": 262.5,
+          "roi": -0.0288872053872054
+        },
+        "target": {
+          "effective_rate": 0.5295238095238095,
+          "n": 297,
+          "outcomes": {
+            "half_loss": 21,
+            "half_win": 44,
+            "loss": 113,
+            "push": 2,
+            "win": 117
+          },
+          "profit_units": -43.308,
+          "risked_stake": 262.5,
+          "roi": -0.14581818181818182
+        }
+      },
+      "development_mean_profit_delta": 0.11693097643097643,
+      "holdout": {
+        "alternative": {
+          "effective_rate": 0.5555555555555556,
+          "n": 128,
+          "outcomes": {
+            "half_win": 40,
+            "loss": 48,
+            "win": 40
+          },
+          "profit_units": 5.9185,
+          "risked_stake": 108.0,
+          "roi": 0.04623828125
+        },
+        "target": {
+          "effective_rate": 0.4444444444444444,
+          "n": 128,
+          "outcomes": {
+            "half_loss": 40,
+            "loss": 40,
+            "win": 48
+          },
+          "profit_units": -25.691,
+          "risked_stake": 108.0,
+          "roi": -0.2007109375
+        }
+      },
+      "holdout_mean_profit_delta": 0.24694921875
+    },
+    "same_side_deeper": {
+      "development": {
+        "alternative": {
+          "effective_rate": 0.5392156862745098,
+          "n": 133,
+          "outcomes": {
+            "loss": 47,
+            "push": 31,
+            "win": 55
+          },
+          "profit_units": -19.126,
+          "risked_stake": 102.0,
+          "roi": -0.1438045112781955
+        },
+        "target": {
+          "effective_rate": 0.5531914893617021,
+          "n": 133,
+          "outcomes": {
+            "half_loss": 11,
+            "half_win": 20,
+            "loss": 47,
+            "win": 55
+          },
+          "profit_units": -21.167,
+          "risked_stake": 117.5,
+          "roi": -0.15915037593984963
+        }
+      },
+      "development_mean_profit_delta": 0.015345864661654138,
+      "holdout": {
+        "alternative": {
+          "effective_rate": 0.5,
+          "n": 58,
+          "outcomes": {
+            "loss": 21,
+            "push": 16,
+            "win": 21
+          },
+          "profit_units": -6.5649999999999995,
+          "risked_stake": 42.0,
+          "roi": -0.11318965517241378
+        },
+        "target": {
+          "effective_rate": 0.42,
+          "n": 58,
+          "outcomes": {
+            "half_loss": 16,
+            "loss": 21,
+            "win": 21
+          },
+          "profit_units": -10.084,
+          "risked_stake": 50.0,
+          "roi": -0.17386206896551723
+        }
+      },
+      "holdout_mean_profit_delta": 0.06067241379310345
+    },
+    "same_side_shallower": {
+      "development": {
+        "alternative": {
+          "effective_rate": 0.48,
+          "n": 158,
+          "outcomes": {
+            "loss": 65,
+            "push": 33,
+            "win": 60
+          },
+          "profit_units": -31.654,
+          "risked_stake": 125.0,
+          "roi": -0.20034177215189874
+        },
+        "target": {
+          "effective_rate": 0.508833922261484,
+          "n": 158,
+          "outcomes": {
+            "half_loss": 9,
+            "half_win": 24,
+            "loss": 65,
+            "win": 60
+          },
+          "profit_units": -21.11,
+          "risked_stake": 141.5,
+          "roi": -0.13360759493670885
+        }
+      },
+      "development_mean_profit_delta": -0.06673417721518987,
+      "holdout": {
+        "alternative": {
+          "effective_rate": 0.5909090909090909,
+          "n": 69,
+          "outcomes": {
+            "loss": 18,
+            "push": 25,
+            "win": 26
+          },
+          "profit_units": -8.301,
+          "risked_stake": 44.0,
+          "roi": -0.12030434782608695
+        },
+        "target": {
+          "effective_rate": 0.46017699115044247,
+          "n": 69,
+          "outcomes": {
+            "half_loss": 25,
+            "loss": 18,
+            "win": 26
+          },
+          "profit_units": -15.388,
+          "risked_stake": 56.5,
+          "roi": -0.2230144927536232
+        }
+      },
+      "holdout_mean_profit_delta": 0.10271014492753623
+    }
+  }
+}
